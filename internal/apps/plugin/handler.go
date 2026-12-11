@@ -45,6 +45,12 @@ type ListPluginsResponse struct {
 	Data     *AvailablePluginsResponse `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param version query string false "SeaTunnel 版本"
+// @Param mirror query string false "镜像源 (apache/aliyun/huaweicloud)"
+// @Success 200 {object} ListPluginsResponse
+// @Router /api/v1/plugins [get]
 func (h *Handler) ListAvailablePlugins(c *gin.Context) {
 	version := c.Query("version")
 	mirror := MirrorSource(c.Query("mirror"))
@@ -63,6 +69,12 @@ type RefreshAvailablePluginsRequest struct {
 	Mirror  MirrorSource `json:"mirror"`
 }
 
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param request body RefreshAvailablePluginsRequest false "刷新参数"
+// @Success 200 {object} ListPluginsResponse
+// @Router /api/v1/plugins/refresh [post]
 func (h *Handler) RefreshAvailablePlugins(c *gin.Context) {
 	var req RefreshAvailablePluginsRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -95,6 +107,12 @@ type GetPluginInfoResponse struct {
 	Data     *Plugin `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param name path string true "插件名称"
+// @Param version query string false "SeaTunnel 版本"
+// @Success 200 {object} GetPluginInfoResponse
+// @Router /api/v1/plugins/{name} [get]
 func (h *Handler) GetPluginInfo(c *gin.Context) {
 	name := c.Param("name")
 	if name == "" {
@@ -118,6 +136,11 @@ type ListInstalledPluginsResponse struct {
 	Data     []InstalledPlugin `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param id path int true "集群ID"
+// @Success 200 {object} ListInstalledPluginsResponse
+// @Router /api/v1/clusters/{id}/plugins [get]
 func (h *Handler) ListInstalledPlugins(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -139,6 +162,13 @@ type InstallPluginResponse struct {
 	Data     *PluginInstallStatus `json:"data"`
 }
 
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path int true "集群ID"
+// @Param request body InstallPluginRequest true "安装请求"
+// @Success 200 {object} InstallPluginResponse
+// @Router /api/v1/clusters/{id}/plugins [post]
 func (h *Handler) InstallPlugin(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -170,6 +200,12 @@ type UninstallPluginResponse struct {
 	Data     any    `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param id path int true "集群ID"
+// @Param name path string true "插件名称"
+// @Success 200 {object} UninstallPluginResponse
+// @Router /api/v1/clusters/{id}/plugins/{name} [delete]
 func (h *Handler) UninstallPlugin(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -200,6 +236,12 @@ type EnableDisablePluginResponse struct {
 	Data     *InstalledPlugin `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param id path int true "集群ID"
+// @Param name path string true "插件名称"
+// @Success 200 {object} EnableDisablePluginResponse
+// @Router /api/v1/clusters/{id}/plugins/{name}/enable [put]
 func (h *Handler) EnablePlugin(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -226,6 +268,12 @@ func (h *Handler) EnablePlugin(c *gin.Context) {
 	c.JSON(http.StatusOK, EnableDisablePluginResponse{Data: plugin})
 }
 
+// @Tags plugins
+// @Produce json
+// @Param id path int true "集群ID"
+// @Param name path string true "插件名称"
+// @Success 200 {object} EnableDisablePluginResponse
+// @Router /api/v1/clusters/{id}/plugins/{name}/disable [put]
 func (h *Handler) DisablePlugin(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -263,9 +311,11 @@ type DownloadPluginResponse struct {
 	Data     *DownloadProgress `json:"data"`
 }
 
+// @Tags plugins
+// @Accept json
 // @Produce json
-// @Param name path string true "Plugin name"
-// @Param request body DownloadPluginRequest true "Download request"
+// @Param name path string true "插件名称"
+// @Param request body DownloadPluginRequest true "下载请求"
 // @Success 200 {object} DownloadPluginResponse
 // @Router /api/v1/plugins/{name}/download [post]
 func (h *Handler) DownloadPlugin(c *gin.Context) {
@@ -304,6 +354,12 @@ type DownloadAllPluginsResponse struct {
 	Data     *DownloadAllPluginsProgress `json:"data"`
 }
 
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param request body DownloadAllPluginsRequest true "下载请求"
+// @Success 200 {object} DownloadAllPluginsResponse
+// @Router /api/v1/plugins/download-all [post]
 func (h *Handler) DownloadAllPlugins(c *gin.Context) {
 	var req DownloadAllPluginsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -328,6 +384,12 @@ type GetDownloadStatusResponse struct {
 	Data     *DownloadProgress `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param name path string true "插件名称"
+// @Param version query string true "版本号"
+// @Success 200 {object} GetDownloadStatusResponse
+// @Router /api/v1/plugins/{name}/download/status [get]
 func (h *Handler) GetDownloadStatus(c *gin.Context) {
 	name := c.Param("name")
 	if name == "" {
@@ -351,6 +413,10 @@ type ListLocalPluginsResponse struct {
 	Data     []LocalPlugin `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} ListLocalPluginsResponse
+// @Router /api/v1/plugins/local [get]
 func (h *Handler) ListLocalPlugins(c *gin.Context) {
 	plugins, err := h.service.ListLocalPlugins()
 	if err != nil {
@@ -366,6 +432,10 @@ type ListActiveDownloadsResponse struct {
 	Data     []*DownloadProgress `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} ListActiveDownloadsResponse
+// @Router /api/v1/plugins/downloads [get]
 func (h *Handler) ListActiveDownloads(c *gin.Context) {
 	downloads := h.service.ListActiveDownloads()
 	c.JSON(http.StatusOK, ListActiveDownloadsResponse{Data: downloads})
@@ -376,6 +446,12 @@ type DeleteLocalPluginResponse struct {
 	Data     any    `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param name path string true "插件名称"
+// @Param version query string true "版本号"
+// @Success 200 {object} DeleteLocalPluginResponse
+// @Router /api/v1/plugins/{name}/local [delete]
 func (h *Handler) DeleteLocalPlugin(c *gin.Context) {
 	name := c.Param("name")
 	if name == "" {
@@ -405,6 +481,12 @@ type GetInstallProgressResponse struct {
 	Data     *PluginInstallStatus `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param id path int true "集群ID"
+// @Param name path string true "插件名称"
+// @Success 200 {object} GetInstallProgressResponse
+// @Router /api/v1/clusters/{id}/plugins/{name}/progress [get]
 func (h *Handler) GetInstallProgress(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -427,6 +509,11 @@ type ListDependenciesResponse struct {
 	Data     []PluginDependencyConfig `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param name path string true "插件名称"
+// @Success 200 {object} ListDependenciesResponse
+// @Router /api/v1/plugins/{name}/dependencies [get]
 func (h *Handler) ListDependencies(c *gin.Context) {
 	name := c.Param("name")
 	if name == "" {
@@ -449,6 +536,13 @@ type AddDependencyResponse struct {
 	Data     *PluginDependencyConfig `json:"data"`
 }
 
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param name path string true "插件名称"
+// @Param request body AddDependencyRequest true "添加依赖请求"
+// @Success 200 {object} AddDependencyResponse
+// @Router /api/v1/plugins/{name}/dependencies [post]
 func (h *Handler) AddDependency(c *gin.Context) {
 	name := c.Param("name")
 	if name == "" {
@@ -510,6 +604,12 @@ type DeleteDependencyResponse struct {
 	Data     any    `json:"data"`
 }
 
+// @Tags plugins
+// @Produce json
+// @Param name path string true "插件名称"
+// @Param depId path int true "依赖ID"
+// @Success 200 {object} DeleteDependencyResponse
+// @Router /api/v1/plugins/{name}/dependencies/{depId} [delete]
 func (h *Handler) DeleteDependency(c *gin.Context) {
 	name := c.Param("name")
 	depID, err := strconv.ParseUint(c.Param("depId"), 10, 64)

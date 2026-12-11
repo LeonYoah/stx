@@ -3,9 +3,9 @@
   "baseline_date": "2026-12-11",
   "summary": {
     "route_count": 376,
-    "swagger_path_count": 165,
-    "swagger_operation_count": 190,
-    "swagger_documented_routes": 190,
+    "swagger_path_count": 180,
+    "swagger_operation_count": 207,
+    "swagger_documented_routes": 207,
     "registered_operations": 343,
     "route_exceptions": 33,
     "historical_gaps": 0
@@ -638,7 +638,7 @@
       "status": "operation",
       "operation_id": "cluster.plugin.list",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "POST",
@@ -647,7 +647,7 @@
       "status": "operation",
       "operation_id": "cluster.plugin.install",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "DELETE",
@@ -655,7 +655,7 @@
       "source": "internal/router/router.go:1130",
       "status": "exception",
       "mode": "server_only",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "PUT",
@@ -664,7 +664,7 @@
       "status": "operation",
       "operation_id": "cluster.plugin.disable",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "PUT",
@@ -673,7 +673,7 @@
       "status": "operation",
       "operation_id": "cluster.plugin.enable",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "GET",
@@ -682,7 +682,7 @@
       "status": "operation",
       "operation_id": "cluster.plugin.progress.get",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "POST",
@@ -2342,7 +2342,7 @@
       "status": "operation",
       "operation_id": "plugin.list",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "GET",
@@ -2351,7 +2351,7 @@
       "status": "operation",
       "operation_id": "plugin.get",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "GET",
@@ -2360,7 +2360,7 @@
       "status": "operation",
       "operation_id": "plugin.dependency.list",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "POST",
@@ -2369,7 +2369,7 @@
       "status": "operation",
       "operation_id": "plugin.dependency.add",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "DELETE",
@@ -2377,7 +2377,7 @@
       "source": "internal/router/router.go:1123",
       "status": "exception",
       "mode": "server_only",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "POST",
@@ -2421,7 +2421,7 @@
       "status": "operation",
       "operation_id": "plugin.download.status.get",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "DELETE",
@@ -2429,7 +2429,7 @@
       "source": "internal/router/router.go:1107",
       "status": "exception",
       "mode": "server_only",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "GET",
@@ -2456,7 +2456,7 @@
       "status": "operation",
       "operation_id": "plugin.download-all.start",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "GET",
@@ -2465,7 +2465,7 @@
       "status": "operation",
       "operation_id": "plugin.download.list",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "GET",
@@ -2474,7 +2474,7 @@
       "status": "operation",
       "operation_id": "plugin.local.list",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "POST",
@@ -2483,7 +2483,7 @@
       "status": "operation",
       "operation_id": "plugin.refresh",
       "mode": "normal",
-      "swagger": false
+      "swagger": true
     },
     {
       "method": "POST",

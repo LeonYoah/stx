@@ -1295,7 +1295,8 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
-                                "type": "integer"
+                                "type": "integer",
+                                "format": "int64"
                             }
                         }
                     },
@@ -2489,6 +2490,206 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/cluster.ScalePlanResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/plugins": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.ListInstalledPluginsResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "安装请求",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/plugin.InstallPluginRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.InstallPluginResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/plugins/{name}": {
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.UninstallPluginResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/plugins/{name}/disable": {
+            "put": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.EnableDisablePluginResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/plugins/{name}/enable": {
+            "put": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.EnableDisablePluginResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/clusters/{id}/plugins/{name}/progress": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "集群ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.GetInstallProgressResponse"
                         }
                     }
                 }
@@ -5791,21 +5992,289 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/plugins/{name}/download": {
-            "post": {
+        "/api/v1/plugins": {
+            "get": {
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "plugins"
                 ],
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Plugin name",
+                        "description": "SeaTunnel 版本",
+                        "name": "version",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "镜像源 (apache/aliyun/huaweicloud)",
+                        "name": "mirror",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.ListPluginsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/download-all": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "description": "下载请求",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/plugin.DownloadAllPluginsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.DownloadAllPluginsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/downloads": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.ListActiveDownloadsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/local": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.ListLocalPluginsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/refresh": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "description": "刷新参数",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.RefreshAvailablePluginsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.ListPluginsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/{name}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件名称",
                         "name": "name",
                         "in": "path",
                         "required": true
                     },
                     {
-                        "description": "Download request",
+                        "type": "string",
+                        "description": "SeaTunnel 版本",
+                        "name": "version",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.GetPluginInfoResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/{name}/dependencies": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.ListDependenciesResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "添加依赖请求",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/plugin.AddDependencyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.AddDependencyResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/{name}/dependencies/{depId}": {
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "依赖ID",
+                        "name": "depId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.DeleteDependencyResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/{name}/download": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "下载请求",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -5819,6 +6288,74 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/plugin.DownloadPluginResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/{name}/download/status": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "版本号",
+                        "name": "version",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.GetDownloadStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/plugins/{name}/local": {
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件名称",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "版本号",
+                        "name": "version",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.DeleteLocalPluginResponse"
                         }
                     }
                 }
@@ -10694,7 +11231,8 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number"
+                            "type": "number",
+                            "format": "float64"
                         }
                     }
                 }
@@ -10748,7 +11286,8 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number"
+                            "type": "number",
+                            "format": "float64"
                         }
                     }
                 }
@@ -11221,7 +11760,8 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number"
+                            "type": "number",
+                            "format": "float64"
                         }
                     }
                 }
@@ -13385,6 +13925,185 @@ const docTemplate = `{
                 "RiskR3"
             ]
         },
+        "plugin.AddDependencyRequest": {
+            "type": "object",
+            "required": [
+                "artifact_id",
+                "group_id",
+                "version"
+            ],
+            "properties": {
+                "artifact_id": {
+                    "description": "Maven artifactId",
+                    "type": "string"
+                },
+                "group_id": {
+                    "description": "Maven groupId",
+                    "type": "string"
+                },
+                "plugin_name": {
+                    "description": "插件名称（从 URL 获取）/ Plugin name (from URL)",
+                    "type": "string"
+                },
+                "seatunnel_version": {
+                    "description": "SeaTunnel 版本（用于推导默认 target_dir）/ SeaTunnel version",
+                    "type": "string"
+                },
+                "target_dir": {
+                    "description": "目标目录（可选）/ Target directory",
+                    "type": "string"
+                },
+                "version": {
+                    "description": "版本号（必填）/ Version (required)",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.AddDependencyResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.PluginDependencyConfig"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.AvailablePluginsResponse": {
+            "type": "object",
+            "properties": {
+                "cache_hit": {
+                    "description": "是否命中缓存 / Whether cache was hit",
+                    "type": "boolean"
+                },
+                "catalog_refreshed_at": {
+                    "description": "最近刷新时间 / Catalog refreshed at",
+                    "type": "string"
+                },
+                "catalog_source_mirror": {
+                    "description": "目录实际来源镜像 / Catalog source mirror",
+                    "type": "string"
+                },
+                "mirror": {
+                    "description": "当前请求镜像源 / Requested mirror",
+                    "type": "string"
+                },
+                "plugins": {
+                    "description": "插件列表 / Plugin list",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.Plugin"
+                    }
+                },
+                "source": {
+                    "description": "数据来源 / Data source",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.PluginListSource"
+                        }
+                    ]
+                },
+                "total": {
+                    "description": "总数 / Total count",
+                    "type": "integer"
+                },
+                "version": {
+                    "description": "SeaTunnel 版本 / SeaTunnel version",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.DeleteDependencyResponse": {
+            "type": "object",
+            "properties": {
+                "data": {},
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.DeleteLocalPluginResponse": {
+            "type": "object",
+            "properties": {
+                "data": {},
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.DependencyResolutionMode": {
+            "type": "string",
+            "enum": [
+                "exact",
+                "fallback",
+                "runtime",
+                "none"
+            ],
+            "x-enum-varnames": [
+                "DependencyResolutionModeExact",
+                "DependencyResolutionModeFallback",
+                "DependencyResolutionModeRuntime",
+                "DependencyResolutionModeNone"
+            ]
+        },
+        "plugin.DownloadAllPluginsProgress": {
+            "type": "object",
+            "properties": {
+                "downloaded": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "skipped": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "plugin.DownloadAllPluginsRequest": {
+            "type": "object",
+            "required": [
+                "version"
+            ],
+            "properties": {
+                "mirror": {
+                    "$ref": "#/definitions/plugin.MirrorSource"
+                },
+                "selected_plugin_profiles": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.DownloadAllPluginsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.DownloadAllPluginsProgress"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
         "plugin.DownloadPluginRequest": {
             "type": "object",
             "required": [
@@ -13487,6 +14206,285 @@ const docTemplate = `{
                 }
             }
         },
+        "plugin.EnableDisablePluginResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.InstalledPlugin"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.GetDownloadStatusResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.DownloadProgress"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.GetInstallProgressResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.PluginInstallStatus"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.GetPluginInfoResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.Plugin"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.InstallPluginRequest": {
+            "type": "object",
+            "required": [
+                "plugin_name",
+                "version"
+            ],
+            "properties": {
+                "mirror": {
+                    "description": "镜像源 / Mirror source",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.MirrorSource"
+                        }
+                    ]
+                },
+                "plugin_name": {
+                    "description": "插件名称 / Plugin name",
+                    "type": "string"
+                },
+                "profile_keys": {
+                    "description": "选中的依赖画像 / Selected dependency profiles",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "version": {
+                    "description": "版本号 / Version",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.InstallPluginResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.PluginInstallStatus"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.InstalledPlugin": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {
+                    "type": "string"
+                },
+                "attached_connectors": {
+                    "description": "自动附带的连接器 / Attached connectors",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "bundled": {
+                    "description": "Bundled 表示该连接器来自安装包自带，不是控制面额外安装，列表展示但不提供卸载。\nBundled means the connector ships with the package, not a Control Plane extra install; listed but not uninstallable.",
+                    "type": "boolean"
+                },
+                "category": {
+                    "$ref": "#/definitions/plugin.PluginCategory"
+                },
+                "cluster_id": {
+                    "type": "integer"
+                },
+                "dependencies": {
+                    "description": "自动附带的依赖 / Attached dependencies",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginDependency"
+                    }
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "install_path": {
+                    "type": "string"
+                },
+                "installed_at": {
+                    "type": "string"
+                },
+                "installed_by": {
+                    "description": "安装者 ID / Installed by",
+                    "type": "integer"
+                },
+                "node_statuses": {
+                    "description": "NodeStatuses 部分安装时各节点的状态（持久化为 JSON）。\nNodeStatuses holds per-node states for partial installs (persisted as JSON).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginNodeInstallResult"
+                    }
+                },
+                "plugin_name": {
+                    "type": "string"
+                },
+                "selected_profile_keys": {
+                    "description": "选中的画像 / Selected profiles",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "status": {
+                    "$ref": "#/definitions/plugin.PluginStatus"
+                },
+                "updated_at": {
+                    "description": "更新时间 / Updated at",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.ListActiveDownloadsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.DownloadProgress"
+                    }
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.ListDependenciesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginDependencyConfig"
+                    }
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.ListInstalledPluginsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.InstalledPlugin"
+                    }
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.ListLocalPluginsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.LocalPlugin"
+                    }
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.ListPluginsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/plugin.AvailablePluginsResponse"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.LocalPlugin": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {
+                    "type": "string"
+                },
+                "attached_connectors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "category": {
+                    "$ref": "#/definitions/plugin.PluginCategory"
+                },
+                "connector_path": {
+                    "type": "string"
+                },
+                "dependencies": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginDependency"
+                    }
+                },
+                "dependency_failures": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginDependencyFailure"
+                    }
+                },
+                "downloaded_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "requires_profile_selection": {
+                    "type": "boolean"
+                },
+                "selected_profile_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "plugin.MirrorSource": {
             "type": "string",
             "enum": [
@@ -13499,11 +14497,216 @@ const docTemplate = `{
                 "MirrorSourceApache": "Apache 官方仓库",
                 "MirrorSourceHuaweiCloud": "华为云镜像"
             },
+            "x-enum-descriptions": [
+                "Apache 官方仓库",
+                "阿里云镜像",
+                "华为云镜像"
+            ],
             "x-enum-varnames": [
                 "MirrorSourceApache",
                 "MirrorSourceAliyun",
                 "MirrorSourceHuaweiCloud"
             ]
+        },
+        "plugin.Plugin": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {
+                    "description": "Maven artifactId",
+                    "type": "string"
+                },
+                "category": {
+                    "description": "分类 / Category",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.PluginCategory"
+                        }
+                    ]
+                },
+                "dependencies": {
+                    "description": "依赖库列表 / Dependencies",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginDependency"
+                    }
+                },
+                "dependency_baseline_version": {
+                    "description": "依赖基线版本 / Dependency baseline version",
+                    "type": "string"
+                },
+                "dependency_count": {
+                    "description": "生效依赖数量 / Effective dependency count",
+                    "type": "integer"
+                },
+                "dependency_resolution_mode": {
+                    "description": "依赖解析模式 / Dependency resolution mode",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.DependencyResolutionMode"
+                        }
+                    ]
+                },
+                "dependency_status": {
+                    "description": "依赖状态 / Dependency status",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.PluginDependencyStatus"
+                        }
+                    ]
+                },
+                "description": {
+                    "description": "描述 / Description",
+                    "type": "string"
+                },
+                "display_name": {
+                    "description": "显示名称 / Display name",
+                    "type": "string"
+                },
+                "doc_url": {
+                    "description": "文档链接 / Documentation URL",
+                    "type": "string"
+                },
+                "group_id": {
+                    "description": "Maven groupId",
+                    "type": "string"
+                },
+                "icon": {
+                    "description": "图标 URL / Icon URL",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "插件名称 / Plugin name",
+                    "type": "string"
+                },
+                "requires_profile_selection": {
+                    "type": "boolean"
+                },
+                "version": {
+                    "description": "版本号（与 SeaTunnel 主版本一致）/ Version",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.PluginCategory": {
+            "type": "string",
+            "enum": [
+                "source",
+                "sink",
+                "connector",
+                "transform"
+            ],
+            "x-enum-comments": {
+                "PluginCategoryConnector": "Connector / 连接器 (primary category, can be used as source or sink / 主要分类，可作为 source 或 sink)",
+                "PluginCategorySink": "Sink / Data sink (legacy, for compatibility / 遗留，用于兼容)",
+                "PluginCategorySource": "Source / Data source (legacy, for compatibility / 遗留，用于兼容)",
+                "PluginCategoryTransform": "Transform / 数据转换 (deprecated, not fetched from Maven / 已弃用，不从 Maven 获取)"
+            },
+            "x-enum-descriptions": [
+                "Source / Data source (legacy, for compatibility / 遗留，用于兼容)",
+                "Sink / Data sink (legacy, for compatibility / 遗留，用于兼容)",
+                "Connector / 连接器 (primary category, can be used as source or sink / 主要分类，可作为 source 或 sink)",
+                "Transform / 数据转换 (deprecated, not fetched from Maven / 已弃用，不从 Maven 获取)"
+            ],
+            "x-enum-varnames": [
+                "PluginCategorySource",
+                "PluginCategorySink",
+                "PluginCategoryConnector",
+                "PluginCategoryTransform"
+            ]
+        },
+        "plugin.PluginDependency": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {
+                    "description": "Maven artifactId",
+                    "type": "string"
+                },
+                "group_id": {
+                    "description": "Maven groupId",
+                    "type": "string"
+                },
+                "original_file_name": {
+                    "description": "原始上传文件名 / Original uploaded file name",
+                    "type": "string"
+                },
+                "source_type": {
+                    "description": "依赖来源 / Dependency source",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.PluginDependencySource"
+                        }
+                    ]
+                },
+                "source_url": {
+                    "type": "string"
+                },
+                "target_dir": {
+                    "description": "目标目录 (connectors/、lib/ 或 plugins/\u003cmapping\u003e) / Target directory",
+                    "type": "string"
+                },
+                "version": {
+                    "description": "版本号 / Version",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.PluginDependencyConfig": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {
+                    "description": "Maven artifactId",
+                    "type": "string"
+                },
+                "checksum": {
+                    "description": "文件摘要 / File checksum",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "file_size": {
+                    "description": "文件大小 / File size",
+                    "type": "integer"
+                },
+                "group_id": {
+                    "description": "Maven groupId / 分组标识",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "original_file_name": {
+                    "description": "原始文件名 / Original uploaded file name",
+                    "type": "string"
+                },
+                "plugin_name": {
+                    "description": "插件名称 / Plugin name",
+                    "type": "string"
+                },
+                "seatunnel_version": {
+                    "description": "SeaTunnel 版本 / SeaTunnel version",
+                    "type": "string"
+                },
+                "source_type": {
+                    "description": "来源类型 / Source type",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.PluginDependencySource"
+                        }
+                    ]
+                },
+                "target_dir": {
+                    "description": "目标目录 / Target directory",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "version": {
+                    "description": "版本号 / Version",
+                    "type": "string"
+                }
+            }
         },
         "plugin.PluginDependencyFailure": {
             "type": "object",
@@ -13521,6 +14724,168 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.PluginDependencySource": {
+            "type": "string",
+            "enum": [
+                "maven",
+                "upload",
+                "official"
+            ],
+            "x-enum-varnames": [
+                "PluginDependencySourceMaven",
+                "PluginDependencySourceUpload",
+                "PluginDependencySourceOfficial"
+            ]
+        },
+        "plugin.PluginDependencyStatus": {
+            "type": "string",
+            "enum": [
+                "ready_exact",
+                "ready_fallback",
+                "runtime_analyzed",
+                "not_required",
+                "unknown"
+            ],
+            "x-enum-varnames": [
+                "PluginDependencyStatusReadyExact",
+                "PluginDependencyStatusReadyFallback",
+                "PluginDependencyStatusRuntimeAnalyzed",
+                "PluginDependencyStatusNotRequired",
+                "PluginDependencyStatusUnknown"
+            ]
+        },
+        "plugin.PluginInstallStatus": {
+            "type": "object",
+            "properties": {
+                "cluster_id": {
+                    "description": "集群 ID / Cluster ID",
+                    "type": "integer"
+                },
+                "error": {
+                    "description": "错误信息 / Error message",
+                    "type": "string"
+                },
+                "message": {
+                    "description": "消息 / Message",
+                    "type": "string"
+                },
+                "node_results": {
+                    "description": "NodeResults 逐节点结果。\nNodeResults are the per-node results.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.PluginNodeInstallResult"
+                    }
+                },
+                "partial": {
+                    "description": "Partial 安装失败且部分节点仍保留插件（回滚未完全成功）。\nPartial means the install failed and some nodes still have the plugin (rollback incomplete).",
+                    "type": "boolean"
+                },
+                "plugin_name": {
+                    "description": "插件名称 / Plugin name",
+                    "type": "string"
+                },
+                "progress": {
+                    "description": "进度 (0-100) / Progress",
+                    "type": "integer"
+                },
+                "started_at": {
+                    "description": "开始时间 / Started at",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "状态 / Status: pending|downloading|installing|completed|failed",
+                    "type": "string"
+                },
+                "task_id": {
+                    "description": "异步任务 ID / Async task ID",
+                    "type": "string"
+                },
+                "version": {
+                    "description": "插件版本 / Plugin version",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.PluginListSource": {
+            "type": "string",
+            "enum": [
+                "database",
+                "remote",
+                "seed"
+            ],
+            "x-enum-varnames": [
+                "PluginListSourceDatabase",
+                "PluginListSourceRemote",
+                "PluginListSourceSeed"
+            ]
+        },
+        "plugin.PluginNodeInstallResult": {
+            "type": "object",
+            "properties": {
+                "host_id": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.PluginStatus": {
+            "type": "string",
+            "enum": [
+                "available",
+                "installed",
+                "enabled",
+                "disabled",
+                "partial"
+            ],
+            "x-enum-comments": {
+                "PluginStatusAvailable": "可用 / Available",
+                "PluginStatusDisabled": "已禁用 / Disabled",
+                "PluginStatusEnabled": "已启用 / Enabled",
+                "PluginStatusInstalled": "已安装 / Installed"
+            },
+            "x-enum-descriptions": [
+                "可用 / Available",
+                "已安装 / Installed",
+                "已启用 / Enabled",
+                "已禁用 / Disabled",
+                ""
+            ],
+            "x-enum-varnames": [
+                "PluginStatusAvailable",
+                "PluginStatusInstalled",
+                "PluginStatusEnabled",
+                "PluginStatusDisabled",
+                "PluginStatusPartial"
+            ]
+        },
+        "plugin.RefreshAvailablePluginsRequest": {
+            "type": "object",
+            "properties": {
+                "mirror": {
+                    "$ref": "#/definitions/plugin.MirrorSource"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.UninstallPluginResponse": {
+            "type": "object",
+            "properties": {
+                "data": {},
+                "error_msg": {
                     "type": "string"
                 }
             }
@@ -14390,7 +15755,8 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number"
+                            "type": "number",
+                            "format": "float64"
                         }
                     }
                 },
@@ -14438,7 +15804,8 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number"
+                            "type": "number",
+                            "format": "float64"
                         }
                     }
                 }
@@ -14776,7 +16143,8 @@ const docTemplate = `{
                 "status_counts": {
                     "type": "object",
                     "additionalProperties": {
-                        "type": "integer"
+                        "type": "integer",
+                        "format": "int64"
                     }
                 },
                 "total": {
@@ -14982,7 +16350,8 @@ const docTemplate = `{
                         "items": {
                             "type": "array",
                             "items": {
-                                "type": "number"
+                                "type": "number",
+                                "format": "float64"
                             }
                         }
                     }
@@ -15127,7 +16496,8 @@ const docTemplate = `{
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": "number"
+                            "type": "number",
+                            "format": "float64"
                         }
                     }
                 },

@@ -2105,6 +2105,7 @@ definitions:
       points:
         items:
           items:
+            format: float64
             type: number
           type: array
         type: array
@@ -2140,6 +2141,7 @@ definitions:
       points:
         items:
           items:
+            format: float64
             type: number
           type: array
         type: array
@@ -2457,6 +2459,7 @@ definitions:
       points:
         items:
           items:
+            format: float64
             type: number
           type: array
         type: array
@@ -3960,6 +3963,129 @@ definitions:
     - RiskR1
     - RiskR2
     - RiskR3
+  plugin.AddDependencyRequest:
+    properties:
+      artifact_id:
+        description: Maven artifactId
+        type: string
+      group_id:
+        description: Maven groupId
+        type: string
+      plugin_name:
+        description: 插件名称（从 URL 获取）/ Plugin name (from URL)
+        type: string
+      seatunnel_version:
+        description: SeaTunnel 版本（用于推导默认 target_dir）/ SeaTunnel version
+        type: string
+      target_dir:
+        description: 目标目录（可选）/ Target directory
+        type: string
+      version:
+        description: 版本号（必填）/ Version (required)
+        type: string
+    required:
+    - artifact_id
+    - group_id
+    - version
+    type: object
+  plugin.AddDependencyResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.PluginDependencyConfig'
+      error_msg:
+        type: string
+    type: object
+  plugin.AvailablePluginsResponse:
+    properties:
+      cache_hit:
+        description: 是否命中缓存 / Whether cache was hit
+        type: boolean
+      catalog_refreshed_at:
+        description: 最近刷新时间 / Catalog refreshed at
+        type: string
+      catalog_source_mirror:
+        description: 目录实际来源镜像 / Catalog source mirror
+        type: string
+      mirror:
+        description: 当前请求镜像源 / Requested mirror
+        type: string
+      plugins:
+        description: 插件列表 / Plugin list
+        items:
+          $ref: '#/definitions/plugin.Plugin'
+        type: array
+      source:
+        allOf:
+        - $ref: '#/definitions/plugin.PluginListSource'
+        description: 数据来源 / Data source
+      total:
+        description: 总数 / Total count
+        type: integer
+      version:
+        description: SeaTunnel 版本 / SeaTunnel version
+        type: string
+    type: object
+  plugin.DeleteDependencyResponse:
+    properties:
+      data: {}
+      error_msg:
+        type: string
+    type: object
+  plugin.DeleteLocalPluginResponse:
+    properties:
+      data: {}
+      error_msg:
+        type: string
+    type: object
+  plugin.DependencyResolutionMode:
+    enum:
+    - exact
+    - fallback
+    - runtime
+    - none
+    type: string
+    x-enum-varnames:
+    - DependencyResolutionModeExact
+    - DependencyResolutionModeFallback
+    - DependencyResolutionModeRuntime
+    - DependencyResolutionModeNone
+  plugin.DownloadAllPluginsProgress:
+    properties:
+      downloaded:
+        type: integer
+      failed:
+        type: integer
+      message:
+        type: string
+      skipped:
+        type: integer
+      status:
+        type: string
+      total:
+        type: integer
+    type: object
+  plugin.DownloadAllPluginsRequest:
+    properties:
+      mirror:
+        $ref: '#/definitions/plugin.MirrorSource'
+      selected_plugin_profiles:
+        additionalProperties:
+          items:
+            type: string
+          type: array
+        type: object
+      version:
+        type: string
+    required:
+    - version
+    type: object
+  plugin.DownloadAllPluginsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.DownloadAllPluginsProgress'
+      error_msg:
+        type: string
+    type: object
   plugin.DownloadPluginRequest:
     properties:
       mirror:
@@ -4027,6 +4153,194 @@ definitions:
       version:
         type: string
     type: object
+  plugin.EnableDisablePluginResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.InstalledPlugin'
+      error_msg:
+        type: string
+    type: object
+  plugin.GetDownloadStatusResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.DownloadProgress'
+      error_msg:
+        type: string
+    type: object
+  plugin.GetInstallProgressResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.PluginInstallStatus'
+      error_msg:
+        type: string
+    type: object
+  plugin.GetPluginInfoResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.Plugin'
+      error_msg:
+        type: string
+    type: object
+  plugin.InstallPluginRequest:
+    properties:
+      mirror:
+        allOf:
+        - $ref: '#/definitions/plugin.MirrorSource'
+        description: 镜像源 / Mirror source
+      plugin_name:
+        description: 插件名称 / Plugin name
+        type: string
+      profile_keys:
+        description: 选中的依赖画像 / Selected dependency profiles
+        items:
+          type: string
+        type: array
+      version:
+        description: 版本号 / Version
+        type: string
+    required:
+    - plugin_name
+    - version
+    type: object
+  plugin.InstallPluginResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.PluginInstallStatus'
+      error_msg:
+        type: string
+    type: object
+  plugin.InstalledPlugin:
+    properties:
+      artifact_id:
+        type: string
+      attached_connectors:
+        description: 自动附带的连接器 / Attached connectors
+        items:
+          type: string
+        type: array
+      bundled:
+        description: |-
+          Bundled 表示该连接器来自安装包自带，不是控制面额外安装，列表展示但不提供卸载。
+          Bundled means the connector ships with the package, not a Control Plane extra install; listed but not uninstallable.
+        type: boolean
+      category:
+        $ref: '#/definitions/plugin.PluginCategory'
+      cluster_id:
+        type: integer
+      dependencies:
+        description: 自动附带的依赖 / Attached dependencies
+        items:
+          $ref: '#/definitions/plugin.PluginDependency'
+        type: array
+      id:
+        type: integer
+      install_path:
+        type: string
+      installed_at:
+        type: string
+      installed_by:
+        description: 安装者 ID / Installed by
+        type: integer
+      node_statuses:
+        description: |-
+          NodeStatuses 部分安装时各节点的状态（持久化为 JSON）。
+          NodeStatuses holds per-node states for partial installs (persisted as JSON).
+        items:
+          $ref: '#/definitions/plugin.PluginNodeInstallResult'
+        type: array
+      plugin_name:
+        type: string
+      selected_profile_keys:
+        description: 选中的画像 / Selected profiles
+        items:
+          type: string
+        type: array
+      status:
+        $ref: '#/definitions/plugin.PluginStatus'
+      updated_at:
+        description: 更新时间 / Updated at
+        type: string
+      version:
+        type: string
+    type: object
+  plugin.ListActiveDownloadsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/plugin.DownloadProgress'
+        type: array
+      error_msg:
+        type: string
+    type: object
+  plugin.ListDependenciesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/plugin.PluginDependencyConfig'
+        type: array
+      error_msg:
+        type: string
+    type: object
+  plugin.ListInstalledPluginsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/plugin.InstalledPlugin'
+        type: array
+      error_msg:
+        type: string
+    type: object
+  plugin.ListLocalPluginsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/plugin.LocalPlugin'
+        type: array
+      error_msg:
+        type: string
+    type: object
+  plugin.ListPluginsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/plugin.AvailablePluginsResponse'
+      error_msg:
+        type: string
+    type: object
+  plugin.LocalPlugin:
+    properties:
+      artifact_id:
+        type: string
+      attached_connectors:
+        items:
+          type: string
+        type: array
+      category:
+        $ref: '#/definitions/plugin.PluginCategory'
+      connector_path:
+        type: string
+      dependencies:
+        items:
+          $ref: '#/definitions/plugin.PluginDependency'
+        type: array
+      dependency_failures:
+        items:
+          $ref: '#/definitions/plugin.PluginDependencyFailure'
+        type: array
+      downloaded_at:
+        type: string
+      name:
+        type: string
+      requires_profile_selection:
+        type: boolean
+      selected_profile_keys:
+        items:
+          type: string
+        type: array
+      size:
+        type: integer
+      version:
+        type: string
+    type: object
   plugin.MirrorSource:
     enum:
     - apache
@@ -4037,10 +4351,155 @@ definitions:
       MirrorSourceAliyun: 阿里云镜像
       MirrorSourceApache: Apache 官方仓库
       MirrorSourceHuaweiCloud: 华为云镜像
+    x-enum-descriptions:
+    - Apache 官方仓库
+    - 阿里云镜像
+    - 华为云镜像
     x-enum-varnames:
     - MirrorSourceApache
     - MirrorSourceAliyun
     - MirrorSourceHuaweiCloud
+  plugin.Plugin:
+    properties:
+      artifact_id:
+        description: Maven artifactId
+        type: string
+      category:
+        allOf:
+        - $ref: '#/definitions/plugin.PluginCategory'
+        description: 分类 / Category
+      dependencies:
+        description: 依赖库列表 / Dependencies
+        items:
+          $ref: '#/definitions/plugin.PluginDependency'
+        type: array
+      dependency_baseline_version:
+        description: 依赖基线版本 / Dependency baseline version
+        type: string
+      dependency_count:
+        description: 生效依赖数量 / Effective dependency count
+        type: integer
+      dependency_resolution_mode:
+        allOf:
+        - $ref: '#/definitions/plugin.DependencyResolutionMode'
+        description: 依赖解析模式 / Dependency resolution mode
+      dependency_status:
+        allOf:
+        - $ref: '#/definitions/plugin.PluginDependencyStatus'
+        description: 依赖状态 / Dependency status
+      description:
+        description: 描述 / Description
+        type: string
+      display_name:
+        description: 显示名称 / Display name
+        type: string
+      doc_url:
+        description: 文档链接 / Documentation URL
+        type: string
+      group_id:
+        description: Maven groupId
+        type: string
+      icon:
+        description: 图标 URL / Icon URL
+        type: string
+      name:
+        description: 插件名称 / Plugin name
+        type: string
+      requires_profile_selection:
+        type: boolean
+      version:
+        description: 版本号（与 SeaTunnel 主版本一致）/ Version
+        type: string
+    type: object
+  plugin.PluginCategory:
+    enum:
+    - source
+    - sink
+    - connector
+    - transform
+    type: string
+    x-enum-comments:
+      PluginCategoryConnector: Connector / 连接器 (primary category, can be used as source
+        or sink / 主要分类，可作为 source 或 sink)
+      PluginCategorySink: Sink / Data sink (legacy, for compatibility / 遗留，用于兼容)
+      PluginCategorySource: Source / Data source (legacy, for compatibility / 遗留，用于兼容)
+      PluginCategoryTransform: Transform / 数据转换 (deprecated, not fetched from Maven
+        / 已弃用，不从 Maven 获取)
+    x-enum-descriptions:
+    - Source / Data source (legacy, for compatibility / 遗留，用于兼容)
+    - Sink / Data sink (legacy, for compatibility / 遗留，用于兼容)
+    - Connector / 连接器 (primary category, can be used as source or sink / 主要分类，可作为
+      source 或 sink)
+    - Transform / 数据转换 (deprecated, not fetched from Maven / 已弃用，不从 Maven 获取)
+    x-enum-varnames:
+    - PluginCategorySource
+    - PluginCategorySink
+    - PluginCategoryConnector
+    - PluginCategoryTransform
+  plugin.PluginDependency:
+    properties:
+      artifact_id:
+        description: Maven artifactId
+        type: string
+      group_id:
+        description: Maven groupId
+        type: string
+      original_file_name:
+        description: 原始上传文件名 / Original uploaded file name
+        type: string
+      source_type:
+        allOf:
+        - $ref: '#/definitions/plugin.PluginDependencySource'
+        description: 依赖来源 / Dependency source
+      source_url:
+        type: string
+      target_dir:
+        description: 目标目录 (connectors/、lib/ 或 plugins/<mapping>) / Target directory
+        type: string
+      version:
+        description: 版本号 / Version
+        type: string
+    type: object
+  plugin.PluginDependencyConfig:
+    properties:
+      artifact_id:
+        description: Maven artifactId
+        type: string
+      checksum:
+        description: 文件摘要 / File checksum
+        type: string
+      created_at:
+        type: string
+      file_size:
+        description: 文件大小 / File size
+        type: integer
+      group_id:
+        description: Maven groupId / 分组标识
+        type: string
+      id:
+        type: integer
+      original_file_name:
+        description: 原始文件名 / Original uploaded file name
+        type: string
+      plugin_name:
+        description: 插件名称 / Plugin name
+        type: string
+      seatunnel_version:
+        description: SeaTunnel 版本 / SeaTunnel version
+        type: string
+      source_type:
+        allOf:
+        - $ref: '#/definitions/plugin.PluginDependencySource'
+        description: 来源类型 / Source type
+      target_dir:
+        description: 目标目录 / Target directory
+        type: string
+      updated_at:
+        type: string
+      version:
+        description: 版本号 / Version
+        type: string
+    type: object
   plugin.PluginDependencyFailure:
     properties:
       artifact_id:
@@ -4052,6 +4511,131 @@ definitions:
       target_dir:
         type: string
       version:
+        type: string
+    type: object
+  plugin.PluginDependencySource:
+    enum:
+    - maven
+    - upload
+    - official
+    type: string
+    x-enum-varnames:
+    - PluginDependencySourceMaven
+    - PluginDependencySourceUpload
+    - PluginDependencySourceOfficial
+  plugin.PluginDependencyStatus:
+    enum:
+    - ready_exact
+    - ready_fallback
+    - runtime_analyzed
+    - not_required
+    - unknown
+    type: string
+    x-enum-varnames:
+    - PluginDependencyStatusReadyExact
+    - PluginDependencyStatusReadyFallback
+    - PluginDependencyStatusRuntimeAnalyzed
+    - PluginDependencyStatusNotRequired
+    - PluginDependencyStatusUnknown
+  plugin.PluginInstallStatus:
+    properties:
+      cluster_id:
+        description: 集群 ID / Cluster ID
+        type: integer
+      error:
+        description: 错误信息 / Error message
+        type: string
+      message:
+        description: 消息 / Message
+        type: string
+      node_results:
+        description: |-
+          NodeResults 逐节点结果。
+          NodeResults are the per-node results.
+        items:
+          $ref: '#/definitions/plugin.PluginNodeInstallResult'
+        type: array
+      partial:
+        description: |-
+          Partial 安装失败且部分节点仍保留插件（回滚未完全成功）。
+          Partial means the install failed and some nodes still have the plugin (rollback incomplete).
+        type: boolean
+      plugin_name:
+        description: 插件名称 / Plugin name
+        type: string
+      progress:
+        description: 进度 (0-100) / Progress
+        type: integer
+      started_at:
+        description: 开始时间 / Started at
+        type: string
+      status:
+        description: '状态 / Status: pending|downloading|installing|completed|failed'
+        type: string
+      task_id:
+        description: 异步任务 ID / Async task ID
+        type: string
+      version:
+        description: 插件版本 / Plugin version
+        type: string
+    type: object
+  plugin.PluginListSource:
+    enum:
+    - database
+    - remote
+    - seed
+    type: string
+    x-enum-varnames:
+    - PluginListSourceDatabase
+    - PluginListSourceRemote
+    - PluginListSourceSeed
+  plugin.PluginNodeInstallResult:
+    properties:
+      host_id:
+        type: integer
+      message:
+        type: string
+      node_id:
+        type: integer
+      status:
+        type: string
+    type: object
+  plugin.PluginStatus:
+    enum:
+    - available
+    - installed
+    - enabled
+    - disabled
+    - partial
+    type: string
+    x-enum-comments:
+      PluginStatusAvailable: 可用 / Available
+      PluginStatusDisabled: 已禁用 / Disabled
+      PluginStatusEnabled: 已启用 / Enabled
+      PluginStatusInstalled: 已安装 / Installed
+    x-enum-descriptions:
+    - 可用 / Available
+    - 已安装 / Installed
+    - 已启用 / Enabled
+    - 已禁用 / Disabled
+    - ""
+    x-enum-varnames:
+    - PluginStatusAvailable
+    - PluginStatusInstalled
+    - PluginStatusEnabled
+    - PluginStatusDisabled
+    - PluginStatusPartial
+  plugin.RefreshAvailablePluginsRequest:
+    properties:
+      mirror:
+        $ref: '#/definitions/plugin.MirrorSource'
+      version:
+        type: string
+    type: object
+  plugin.UninstallPluginResponse:
+    properties:
+      data: {}
+      error_msg:
         type: string
     type: object
   seatunnel.VersionCapabilities:
@@ -4649,6 +5233,7 @@ definitions:
       cdc_trend:
         items:
           items:
+            format: float64
             type: number
           type: array
         type: array
@@ -4681,6 +5266,7 @@ definitions:
       write_trend:
         items:
           items:
+            format: float64
             type: number
           type: array
         type: array
@@ -4903,6 +5489,7 @@ definitions:
         type: array
       status_counts:
         additionalProperties:
+          format: int64
           type: integer
         type: object
       total:
@@ -5046,6 +5633,7 @@ definitions:
         additionalProperties:
           items:
             items:
+              format: float64
               type: number
             type: array
           type: array
@@ -5150,6 +5738,7 @@ definitions:
         description: '[ts_ms, value]'
         items:
           items:
+            format: float64
             type: number
           type: array
         type: array
@@ -6362,6 +6951,7 @@ paths:
           description: OK
           schema:
             additionalProperties:
+              format: int64
               type: integer
             type: object
         "400":
@@ -7154,6 +7744,135 @@ paths:
             $ref: '#/definitions/cluster.PrecheckNodeResponse'
       tags:
       - clusters
+  /api/v1/clusters/{id}/plugins:
+    get:
+      parameters:
+      - description: 集群ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.ListInstalledPluginsResponse'
+      tags:
+      - plugins
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 集群ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 安装请求
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/plugin.InstallPluginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.InstallPluginResponse'
+      tags:
+      - plugins
+  /api/v1/clusters/{id}/plugins/{name}:
+    delete:
+      parameters:
+      - description: 集群ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.UninstallPluginResponse'
+      tags:
+      - plugins
+  /api/v1/clusters/{id}/plugins/{name}/disable:
+    put:
+      parameters:
+      - description: 集群ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.EnableDisablePluginResponse'
+      tags:
+      - plugins
+  /api/v1/clusters/{id}/plugins/{name}/enable:
+    put:
+      parameters:
+      - description: 集群ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.EnableDisablePluginResponse'
+      tags:
+      - plugins
+  /api/v1/clusters/{id}/plugins/{name}/progress:
+    get:
+      parameters:
+      - description: 集群ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.GetInstallProgressResponse'
+      tags:
+      - plugins
   /api/v1/clusters/{id}/restart:
     post:
       parameters:
@@ -9367,15 +10086,121 @@ paths:
             $ref: '#/definitions/installer.RefreshVersionsResponse'
       tags:
       - packages
-  /api/v1/plugins/{name}/download:
-    post:
+  /api/v1/plugins:
+    get:
       parameters:
-      - description: Plugin name
+      - description: SeaTunnel 版本
+        in: query
+        name: version
+        type: string
+      - description: 镜像源 (apache/aliyun/huaweicloud)
+        in: query
+        name: mirror
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.ListPluginsResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/{name}:
+    get:
+      parameters:
+      - description: 插件名称
         in: path
         name: name
         required: true
         type: string
-      - description: Download request
+      - description: SeaTunnel 版本
+        in: query
+        name: version
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.GetPluginInfoResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/{name}/dependencies:
+    get:
+      parameters:
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.ListDependenciesResponse'
+      tags:
+      - plugins
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: 添加依赖请求
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/plugin.AddDependencyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.AddDependencyResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/{name}/dependencies/{depId}:
+    delete:
+      parameters:
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: 依赖ID
+        in: path
+        name: depId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.DeleteDependencyResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/{name}/download:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: 下载请求
         in: body
         name: request
         required: true
@@ -9388,6 +10213,113 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/plugin.DownloadPluginResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/{name}/download/status:
+    get:
+      parameters:
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: 版本号
+        in: query
+        name: version
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.GetDownloadStatusResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/{name}/local:
+    delete:
+      parameters:
+      - description: 插件名称
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: 版本号
+        in: query
+        name: version
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.DeleteLocalPluginResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/download-all:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 下载请求
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/plugin.DownloadAllPluginsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.DownloadAllPluginsResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/downloads:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.ListActiveDownloadsResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/local:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.ListLocalPluginsResponse'
+      tags:
+      - plugins
+  /api/v1/plugins/refresh:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 刷新参数
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/plugin.RefreshAvailablePluginsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.ListPluginsResponse'
+      tags:
+      - plugins
   /api/v1/sync/analyses/{analysisId}:
     get:
       parameters:

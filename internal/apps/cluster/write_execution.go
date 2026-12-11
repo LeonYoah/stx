@@ -38,7 +38,7 @@ const (
 	clusterNodeRemoveOperationID = "cluster.node.remove"
 
 	clusterDeleteImpact      = "解绑集群将移除控制面登记记录并停止托管 STX Java Proxy，不会停止节点上运行中的 SeaTunnel 进程或删除安装目录。"
-	clusterForceDeleteImpact = "物理删除集群将自动停止运行中的 SeaTunnel 进程与 STX Java Proxy，通知 Agent 删除节点安装目录，并移除控制面登记记录。"
+	clusterForceDeleteImpact = "物理删除集群将自动停止运行中的 SeaTunnel 进程和 STX Java Proxy，通知 Agent 删除节点安装目录，并移除控制面登记记录。"
 	clusterNodeRemoveImpact  = "移除节点会删除节点定义；如果节点仍在运行，应先停止节点。"
 )
 

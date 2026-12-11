@@ -81,7 +81,6 @@ import {
 import {
   isBareMetalInfra,
   isEphemeralAppCluster,
-  isK8sInfra,
 } from '@/lib/infra';
 import {notifyOnboardingResourcesChanged} from '@/lib/onboarding/events';
 import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
@@ -712,10 +711,6 @@ export function ClusterMain() {
   );
   const batchHasBareMetal = useMemo(
     () => selectedClusters.some((c) => isBareMetalInfra(c.infra_type)),
-    [selectedClusters],
-  );
-  const batchHasK8s = useMemo(
-    () => selectedClusters.some((c) => isK8sInfra(c.infra_type)),
     [selectedClusters],
   );
   const batchHasK8sSession = useMemo(
@@ -1451,11 +1446,6 @@ export function ClusterMain() {
         onConfirm={() => void runBatchDelete()}
       >
         <div className='space-y-2.5'>
-          {batchHasK8s ? (
-            <p className='text-xs leading-relaxed text-muted-foreground'>
-              {t('cluster.batchDeleteK8sHint')}
-            </p>
-          ) : null}
           {batchHasBareMetal || batchHasK8sSession ? (
             <Checkbox
               checked={batchForceDelete}

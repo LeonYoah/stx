@@ -24,7 +24,7 @@ import (
 	"strings"
 )
 
-const RegistryRevision = 28
+const RegistryRevision = 29
 
 var registry = append([]OperationSpec{
 	{
@@ -117,6 +117,27 @@ var registry = append([]OperationSpec{
   "operation_id": "health.get",
   "request_id": "req_example",
   "data": {},
+  "result_meta": {
+    "complete": true
+		}
+}`,
+	},
+	{
+		ID:           "health.ready.get",
+		CommandPath:  []string{"health", "ready"},
+		Method:       "GET",
+		Route:        "/api/v1/health/ready",
+		Mode:         ModeNormal,
+		AuthRequired: false,
+		Risk:         RiskR0,
+		Revision:     1,
+		SupportsPick: true,
+		Example:      "stx health ready",
+		OutputExample: `{
+  "api_version": "v1",
+  "operation_id": "health.ready.get",
+  "request_id": "req_example",
+  "data": {"status":"ready","components":{"db":{"status":"ok"},"tsdb":{"status":"ready"}}},
   "result_meta": {
     "complete": true
 		}
@@ -1515,6 +1536,8 @@ var registry = append([]OperationSpec{
 			{Name: "image_pull_secrets", Location: InputBody, Required: false, Description: "Comma separated pull secret names"},
 			{Name: "service_account", Location: InputBody, Required: false, Description: "Service account name"},
 			{Name: "checkpoint_pvc", Location: InputBody, Required: false, Description: "Checkpoint PVC name"},
+			{Name: "master_replicas", Location: InputBody, Required: false, Description: "Planned master replicas"},
+			{Name: "hybrid_replicas", Location: InputBody, Required: false, Description: "Planned hybrid replicas"},
 			{Name: "access_mode", Location: InputBody, Required: false, Description: "Access mode (in_cluster, external)"},
 		},
 		Example: "stx cluster k8s-precheck --host-id 1 --namespace default",
@@ -2427,6 +2450,7 @@ func monitoringReadOperationSpecs() []OperationSpec {
 	return []OperationSpec{
 		monitoringReadOperation("monitoring.overview.get", []string{"monitoring", "overview", "get"}, "Get monitoring overview", "/api/v1/monitoring/overview", nil),
 		monitoringReadOperation("monitoring.cluster.overview.get", []string{"monitoring", "cluster", "overview", "get"}, "Get cluster monitoring overview", "/api/v1/monitoring/clusters/:id/overview", clusterID),
+		monitoringReadOperation("monitoring.cluster.k8s-resources.get", []string{"monitoring", "cluster", "k8s-resources", "get"}, "Get cluster K8s container resource snapshot and collection capability", "/api/v1/monitoring/clusters/:id/k8s-resources", clusterID),
 		monitoringReadOperation("monitoring.alert-policy.list", []string{"monitoring", "alert-policy", "list"}, "List alert policies", "/api/v1/monitoring/alert-policies", alertPolicyListInputs),
 		monitoringReadOperation("monitoring.alert-policy.execution.list", []string{"monitoring", "alert-policy", "execution", "list"}, "List alert policy executions", "/api/v1/monitoring/alert-policies/:id/executions", policyExecutionInputs),
 		monitoringReadOperation("monitoring.alert-instance.list", []string{"monitoring", "alert-instance", "list"}, "List alert instances", "/api/v1/monitoring/alert-instances", alertInstanceInputs),

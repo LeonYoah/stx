@@ -713,7 +713,7 @@ export function K8sAppTemplateAdvancedSection(
           />
         </div>
 
-        <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+        <div className='grid grid-cols-1 items-end gap-3 sm:grid-cols-2'>
           <Input
             label={t('cluster.k8s.appStartupTimeoutLabel')}
             type='number'

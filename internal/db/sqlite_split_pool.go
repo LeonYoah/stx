@@ -309,3 +309,32 @@ func containsWriteKeywordOutsideQuotes(s string) bool {
 	}
 	return false
 }
+
+type NamedSQLDB struct {
+	Name string
+	DB   *sql.DB
+}
+
+func DBStatsTargets(database *gorm.DB) []NamedSQLDB {
+	if database == nil {
+		return nil
+	}
+	if database.Dialector != nil {
+		if pool, ok := database.ConnPool.(*sqliteSplitConnPool); ok && pool != nil {
+			out := make([]NamedSQLDB, 0, 2)
+			if pool.writeDB != nil {
+				out = append(out, NamedSQLDB{Name: "stx_write", DB: pool.writeDB})
+			}
+			if pool.readDB != nil {
+				out = append(out, NamedSQLDB{Name: "stx_read", DB: pool.readDB})
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+	}
+	if sqlDB, err := database.DB(); err == nil && sqlDB != nil {
+		return []NamedSQLDB{{Name: "stx", DB: sqlDB}}
+	}
+	return nil
+}

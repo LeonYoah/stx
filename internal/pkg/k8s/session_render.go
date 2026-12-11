@@ -48,7 +48,7 @@ func renderSeatunnelYAML(cfg *SessionConfig) string {
           storage.type: hdfs
           fs.defaultFS: file:///tmp/`
 	if cp := cfg.Checkpoint; cp != nil && cp.Enabled {
-		checkpointPlugin = renderStoragePluginConfig(cp, "/tmp/seatunnel/checkpoint_snapshot/")
+		checkpointPlugin = renderStoragePluginConfig(cp, "/tmp/seatunnel/checkpoint_snapshot/", "STX_CHECKPOINT_STORAGE")
 	}
 	// 高级运行参数按版本能力动态渲染：键位语义与裸金属 agent 渲染完全一致
 	//（slot-allocate-strategy 而非误拼的 allocation），未配置时保持上游推荐默认。
@@ -160,7 +160,7 @@ func imageTagVersionString(image string) string {
 // renderStoragePluginConfig 把存储草稿渲染为 plugin-config 行；LOCAL_FILE 走 file:// 本地路径。
 // renderStoragePluginConfig renders a storage draft into plugin-config lines; LOCAL_FILE
 // maps to file:// local paths.
-func renderStoragePluginConfig(spec *SessionStorageSpec, defaultNamespace string) string {
+func renderStoragePluginConfig(spec *SessionStorageSpec, defaultNamespace string, envPrefix string) string {
 	namespace := strings.TrimSpace(spec.Namespace)
 	if namespace == "" {
 		namespace = defaultNamespace
@@ -180,10 +180,10 @@ func renderStoragePluginConfig(spec *SessionStorageSpec, defaultNamespace string
 			lines = append(lines, "          s3.bucket: "+strings.TrimSpace(spec.Bucket))
 		}
 		if spec.AccessKey != "" {
-			lines = append(lines, "          fs.s3a.access.key: "+strings.TrimSpace(spec.AccessKey))
+			lines = append(lines, "          fs.s3a.access.key: '${"+envPrefix+"_ACCESS_KEY}'")
 		}
 		if spec.SecretKey != "" {
-			lines = append(lines, "          fs.s3a.secret.key: "+strings.TrimSpace(spec.SecretKey))
+			lines = append(lines, "          fs.s3a.secret.key: '${"+envPrefix+"_SECRET_KEY}'")
 		}
 	case "OSS":
 		lines = append(lines,
@@ -193,10 +193,10 @@ func renderStoragePluginConfig(spec *SessionStorageSpec, defaultNamespace string
 			lines = append(lines, "          oss.bucket: "+strings.TrimSpace(spec.Bucket))
 		}
 		if spec.AccessKey != "" {
-			lines = append(lines, "          fs.oss.accessKeyId: "+strings.TrimSpace(spec.AccessKey))
+			lines = append(lines, "          fs.oss.accessKeyId: '${"+envPrefix+"_ACCESS_KEY}'")
 		}
 		if spec.SecretKey != "" {
-			lines = append(lines, "          fs.oss.accessKeySecret: "+strings.TrimSpace(spec.SecretKey))
+			lines = append(lines, "          fs.oss.accessKeySecret: '${"+envPrefix+"_SECRET_KEY}'")
 		}
 	case "HDFS":
 		lines = append(lines,
@@ -281,7 +281,7 @@ func renderIMAPMapStoreYAML(cfg *SessionConfig) string {
         enabled: false
 `
 	}
-	pluginLines := renderStoragePluginConfig(imap, "imap-data")
+	pluginLines := renderStoragePluginConfig(imap, "imap-data", "STX_IMAP_STORAGE")
 	// 缩进对齐 map-store.properties 层级（8 空格 → 10 空格）。
 	// Re-indent plugin lines to the map-store properties level.
 	indented := strings.ReplaceAll(pluginLines, "\n          ", "\n            ")
@@ -512,7 +512,6 @@ appender.console.layout.pattern = %d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%-30c{1}] [%
 rootLogger.appenderRef.stdout.ref = LogToConsole
 `
 }
-
 
 // hybridContainerMemory 安全取 hybrid 资源内存（指针可空）。
 // hybridContainerMemory safely reads the hybrid resource memory (pointer nullable).

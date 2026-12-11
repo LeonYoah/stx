@@ -176,14 +176,46 @@ func tsdbExprGCTime(cfg *resolvedRuleConfig, clusterMatcher string) string {
 	return tsdbThresholdExpr(tsdbMetricSelector("seatunnel:gc_time_ratio_percent5m", clusterMatcher), ">", cfg)
 }
 
+func tsdbK8sContainerMetricSelector(metric string, clusterMatcher string, extra ...string) string {
+	matchers := make([]string, 0, len(extra)+2)
+	matchers = append(matchers, `job="`+k8sResourceJobName+`"`)
+	if trimmed := strings.TrimSpace(clusterMatcher); trimmed != "" {
+		matchers = append(matchers, trimmed)
+	}
+	matchers = append(matchers, extra...)
+	return buildPrometheusSelector(metric, matchers...)
+}
+
 func tsdbExprCPUUsage(cfg *resolvedRuleConfig, clusterMatcher string) string {
-	// 用户阈值是百分比，内置表达式以 CPU 核数（ratio）比较，这里换算回 ratio。
-	// The user threshold is a percent while the builtin expression compares CPU cores (ratio),
-	// so it is converted back to a ratio here.
 	threshold := cfg.thresholdValue() / 100
-	return fmt.Sprintf("rate(%s[5m]) > %s",
-		tsdbMetricSelector("process_cpu_seconds_total", clusterMatcher),
-		formatClusterRuleThreshold(threshold))
+	usage := fmt.Sprintf("sum by (%s) (rate(%s[5m]))",
+		clusterRuleAlertGroupBy, tsdbMetricSelector("process_cpu_seconds_total", clusterMatcher))
+	limit := fmt.Sprintf("sum by (%s) (%s)",
+		clusterRuleAlertGroupBy, tsdbK8sContainerMetricSelector("stx_k8s_container_cpu_limit_cores", clusterMatcher))
+	return fmt.Sprintf("%s / (%s or %s * 0 + 1) > %s",
+		usage, limit, usage, formatClusterRuleThreshold(threshold))
+}
+
+func tsdbExprK8sContainerMemoryHigh(cfg *resolvedRuleConfig, clusterMatcher string) string {
+	threshold := cfg.thresholdValue() / 100
+	usage := fmt.Sprintf("sum by (%s) (%s)",
+		clusterRuleAlertGroupBy, tsdbK8sContainerMetricSelector("stx_k8s_container_memory_working_set_bytes", clusterMatcher))
+	limit := fmt.Sprintf("sum by (%s) (%s)",
+		clusterRuleAlertGroupBy, tsdbK8sContainerMetricSelector("stx_k8s_container_memory_limit_bytes", clusterMatcher))
+	return fmt.Sprintf("%s / %s > %s", usage, limit, formatClusterRuleThreshold(threshold))
+}
+
+func tsdbExprK8sPVCUsageHigh(cfg *resolvedRuleConfig, clusterMatcher string) string {
+	threshold := cfg.thresholdValue() / 100
+	used := fmt.Sprintf("sum by (%s) (%s)",
+		clusterRuleAlertGroupBy, tsdbK8sContainerMetricSelector("stx_k8s_pvc_used_bytes", clusterMatcher))
+	capacity := fmt.Sprintf("sum by (%s) (%s)",
+		clusterRuleAlertGroupBy, tsdbK8sContainerMetricSelector("stx_k8s_pvc_capacity_bytes", clusterMatcher))
+	return fmt.Sprintf("%s / %s > %s", used, capacity, formatClusterRuleThreshold(threshold))
+}
+
+func tsdbExprK8sNodePressure(_ *resolvedRuleConfig, clusterMatcher string) string {
+	return fmt.Sprintf("%s == 1", tsdbK8sContainerMetricSelector("stx_k8s_node_condition", clusterMatcher))
 }
 
 func tsdbExprJobThreadPoolQueueBacklog(cfg *resolvedRuleConfig, clusterMatcher string) string {
@@ -296,6 +328,47 @@ var clusterRuleCatalog = []*ClusterRuleDefinition{
 		Engine:         clusterRuleEngineEvent,
 		Severity:       AlertSeverityWarning,
 		DefaultEnabled: true,
+	},
+	{
+		Key:            "k8s_container_memory_high",
+		Name:           "K8s 容器内存占用高",
+		NameEN:         "K8s container memory high",
+		Description:    "容器内存 WorkingSet 相对 Limit 的占比持续超过阈值",
+		DescriptionEN:  "Container memory working set stays above the threshold share of its limit",
+		Engine:         clusterRuleEngineTSDB,
+		Severity:       AlertSeverityWarning,
+		DefaultEnabled: false,
+		Threshold:      &ThresholdSpec{Operator: ">", Unit: clusterRuleThresholdUnitPercent, Default: 85, Min: 1, Max: 100},
+		DefaultFor:     5 * time.Minute,
+		ForEditable:    true,
+		Expr:           tsdbExprK8sContainerMemoryHigh,
+	},
+	{
+		Key:            "k8s_pvc_usage_high",
+		Name:           "K8s PVC 磁盘占用高",
+		NameEN:         "K8s PVC usage high",
+		Description:    "PVC 已用容量占比持续超过阈值",
+		DescriptionEN:  "PVC used capacity share stays above the threshold",
+		Engine:         clusterRuleEngineTSDB,
+		Severity:       AlertSeverityWarning,
+		DefaultEnabled: false,
+		Threshold:      &ThresholdSpec{Operator: ">", Unit: clusterRuleThresholdUnitPercent, Default: 85, Min: 1, Max: 100},
+		DefaultFor:     10 * time.Minute,
+		ForEditable:    true,
+		Expr:           tsdbExprK8sPVCUsageHigh,
+	},
+	{
+		Key:            "k8s_node_pressure",
+		Name:           "K8s 节点压力",
+		NameEN:         "K8s node pressure",
+		Description:    "节点处于内存/磁盘/PID 压力状态，Pod 可能被驱逐",
+		DescriptionEN:  "Node reports memory, disk or PID pressure; pods may be evicted",
+		Engine:         clusterRuleEngineTSDB,
+		Severity:       AlertSeverityWarning,
+		DefaultEnabled: true,
+		DefaultFor:     2 * time.Minute,
+		ForEditable:    true,
+		Expr:           tsdbExprK8sNodePressure,
 	},
 	{
 		Key:            "sync_status_unavailable",
@@ -492,5 +565,5 @@ func lookupClusterRuleDefinition(ruleKey string) *ClusterRuleDefinition {
 			return def
 		}
 	}
-	return nil
+	return lookupPlatformRuleDefinition(key)
 }

@@ -518,6 +518,21 @@ export function DataSyncStudio() {
   const analysisGenerationRef = useRef(0);
   const actionPendingRef = useRef<PendingActionKind | null>(null);
   actionPendingRef.current = actionPending;
+  const actionLockRef = useRef<PendingActionKind | null>(null);
+  const beginPendingAction = (kind: PendingActionKind): boolean => {
+    if (actionLockRef.current !== null || actionPendingRef.current !== null) {
+      return false;
+    }
+    actionLockRef.current = kind;
+    setActionPending(kind);
+    return true;
+  };
+  const endPendingAction = (kind: PendingActionKind) => {
+    if (actionLockRef.current === kind) {
+      actionLockRef.current = null;
+    }
+    setActionPending((current) => (current === kind ? null : current));
+  };
   const analysisRunning =
     actionPending === 'test_connections' || actionPending === 'dag';
   useEffect(() => {
@@ -1196,7 +1211,7 @@ export function DataSyncStudio() {
       isOwner: editor.isOwner ?? true,
       canRun: editor.canRun ?? true,
       currentUserId: currentUser?.id,
-      disableRecover: hasActiveRun || hasActivePreview,
+      disableRecover: hasActiveRun || hasActivePreview || actionPending !== null,
     }),
     [
       currentUser?.is_admin,
@@ -1205,6 +1220,7 @@ export function DataSyncStudio() {
       editor.canRun,
       hasActiveRun,
       hasActivePreview,
+      actionPending,
     ],
   );
   const confirmJobDelete = () => {
@@ -4173,7 +4189,9 @@ export function DataSyncStudio() {
         ...nextDefinition,
       },
     };
-    setActionPending('preview');
+    if (!beginPendingAction('preview')) {
+      return;
+    }
     try {
       const job = await services.sync.previewTask(editor.id, {
         row_limit: normalizedRowLimit,
@@ -4190,7 +4208,7 @@ export function DataSyncStudio() {
         formatSyncUserFacingError(error, t('previewFailed'), t, {preview: true}),
       );
     } finally {
-      setActionPending((current) => (current === 'preview' ? null : current));
+      endPendingAction('preview');
     }
   };
 
@@ -4212,6 +4230,11 @@ export function DataSyncStudio() {
     if (!actionContext) {
       return;
     }
+    const pendingKind: PendingActionKind =
+      mode === 'recover' ? 'recover' : 'run';
+    if (!beginPendingAction(pendingKind)) {
+      return;
+    }
     try {
       const resolvedRecoverSourceId =
         mode === 'recover'
@@ -4219,9 +4242,6 @@ export function DataSyncStudio() {
           : null;
       if (mode === 'recover' && !resolvedRecoverSourceId) {
         throw new Error(t('noRecoverSource'));
-      }
-      if (mode === 'recover') {
-        setActionPending('recover');
       }
       const job =
         mode === 'recover'
@@ -4252,11 +4272,14 @@ export function DataSyncStudio() {
     } catch (error) {
       setActionError(formatSyncUserFacingError(error, t('runFailed'), t));
     } finally {
-      setActionPending((current) => (current === 'recover' ? null : current));
+      endPendingAction(pendingKind);
     }
   };
 
   const handleCancelJob = async (jobId: number, stopWithSavepoint = false) => {
+    if (!beginPendingAction('stop')) {
+      return;
+    }
     try {
       const cancelled = await services.sync.cancelJob(jobId, {
         stop_with_savepoint: stopWithSavepoint,
@@ -4273,6 +4296,8 @@ export function DataSyncStudio() {
       toast.error(
         error instanceof Error ? error.message : t('cancelTaskFailed'),
       );
+    } finally {
+      endPendingAction('stop');
     }
   };
 
@@ -4290,8 +4315,10 @@ export function DataSyncStudio() {
   };
 
   const handleRecoverFromHistory = (jobId: number) => {
+    if (!beginPendingAction('recover')) {
+      return;
+    }
     void (async () => {
-      setActionPending('recover');
       try {
         const job = await services.sync.recoverJob(jobId);
         if (editor.id) {
@@ -4306,7 +4333,7 @@ export function DataSyncStudio() {
           formatSyncUserFacingError(error, t('recoverActionLabel'), t),
         );
       } finally {
-        setActionPending((current) => (current === 'recover' ? null : current));
+        endPendingAction('recover');
       }
     })();
   };
@@ -5161,6 +5188,7 @@ export function DataSyncStudio() {
                           saving ||
                           hasActiveRun ||
                           hasActivePreview ||
+                          actionPending !== null ||
                           !editor.canRun,
                         onSelect: () => {
                           void handleRun('run');
@@ -5171,7 +5199,8 @@ export function DataSyncStudio() {
                         label: t('stop'),
                         icon: <Square />,
                         iconOnly: studioTopbarTier !== 'wide',
-                        disabled: activeJobs.length === 0,
+                        disabled:
+                          activeJobs.length === 0 || actionPending !== null,
                         onSelect: () => {
                           void handleStopActiveJob('normal');
                         },
@@ -5238,7 +5267,8 @@ export function DataSyncStudio() {
                           label: t('savepointStop'),
                           disabled:
                             executionMode === 'local' ||
-                            activeJobs.length === 0,
+                            activeJobs.length === 0 ||
+                            actionPending !== null,
                           onSelect: () => {
                             void handleStopActiveJob('savepoint');
                           },
@@ -6657,7 +6687,8 @@ export function DataSyncStudio() {
           isOwner: editor.isOwner ?? true,
           canRun: editor.canRun ?? true,
           currentUserId: currentUser?.id,
-          disableRecover: hasActiveRun || hasActivePreview,
+          disableRecover:
+            hasActiveRun || hasActivePreview || actionPending !== null,
         }}
         onRecover={handleRecoverFromHistory}
         onCancel={handleCancelJob}

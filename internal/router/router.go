@@ -86,7 +86,8 @@ import (
 
 func Serve() {
 	auth.OnUserBound = audit.BindOperator
-	ctx := context.Background()
+	ctx, cancelRoot := context.WithCancel(context.Background())
+	defer cancelRoot()
 
 	otel_trace.Init()
 	defer otel_trace.Shutdown(ctx)
@@ -108,7 +109,18 @@ func Serve() {
 		}
 		return float64(len(agentManager.ListAgents()))
 	})
-	db.SetQueryObserver(self.RecordDBQuery)
+	db.SetQueryObserver(func(ev db.QueryEvent) {
+		self.RecordDBQueryEvent(selfmetrics.DBQueryEvent{
+			Elapsed:   ev.Elapsed,
+			Err:       ev.Err,
+			Slow:      ev.Slow,
+			Rows:      ev.Rows,
+			Op:        ev.Op,
+			SQL:       ev.SQL,
+			RequestID: ev.RequestID,
+			Timestamp: ev.Timestamp,
+		})
+	})
 
 	if leftovers := config.LegacyObservabilitySections(); len(leftovers) > 0 {
 		logger.WarnF(ctx, "deprecated external monitoring sections [%s] detected; they no longer take effect, please remove them from the config file", strings.Join(leftovers, ", "))
@@ -125,8 +137,8 @@ func Serve() {
 
 			selfCollectors := self.Collectors()
 			if globalDB := db.GetGlobalDB(); globalDB != nil {
-				if sqlDB, derr := globalDB.DB(); derr == nil && sqlDB != nil {
-					selfCollectors = append(selfCollectors, promcollectors.NewDBStatsCollector(sqlDB, "stx"))
+				for _, target := range db.DBStatsTargets(globalDB) {
+					selfCollectors = append(selfCollectors, promcollectors.NewDBStatsCollector(target.DB, target.Name))
 				}
 			}
 			if rerr := embedts.RegisterSelfCollectors(selfCollectors...); rerr != nil {
@@ -159,7 +171,6 @@ func Serve() {
 	}
 
 	r := gin.New()
-	r.Use(recoveryMiddleware())
 
 	if err := session.InitSessionStore(); err != nil {
 		logger.Error(ctx, "failed to initialize session store", zap.Error(err))
@@ -170,7 +181,7 @@ func Serve() {
 
 	oauth.InitOAuthProviders()
 
-	r.Use(otelgin.Middleware(config.Config.App.AppName), loggerMiddleware(), localeMiddleware(), self.GinMiddleware())
+	r.Use(otelgin.Middleware(config.Config.App.AppName), self.GinMiddleware(), loggerMiddleware(), recoveryMiddleware(self.RecordHTTPPanic), localeMiddleware())
 
 	apiGroup := r.Group(config.Config.App.APIPrefix)
 	{
@@ -190,6 +201,7 @@ func Serve() {
 			userWriteHandler := userwrite.NewHandler(executionService, auditRepo)
 
 			apiV1Router.GET("/health", health.Health)
+			apiV1Router.GET("/health/ready", health.Ready)
 
 			apiV1Router.GET("/version", capability.Version)
 
@@ -258,6 +270,7 @@ func Serve() {
 
 			k8sClientManager := k8s.NewClientManager(host.K8sCredentialsLoaderFromRepository(hostRepo))
 			hostHandler.SetK8sClientManager(k8sClientManager)
+			hostService.StartK8sProbeLoop(context.Background(), k8sClientManager, time.Minute)
 
 			localRuntime := k8s.DetectLocalRuntime()
 			if localRuntime.InPod && localRuntime.AutoRegister {
@@ -504,6 +517,7 @@ func Serve() {
 
 			monitoringRepo := monitoringapp.NewRepository(db.GetDB(context.Background()))
 			monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
+			monitoringService.SetSelfMetrics(self)
 			retentionService.SetLocalAlertGuard(monitoringService.UnresolvedLocalAlertEventIDs)
 			monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 
@@ -614,7 +628,13 @@ func Serve() {
 				if err := monitoringService.StartMetricEvaluator(ctx); err != nil {
 					logger.ErrorF(ctx, "embedded alert evaluator failed to start, metric alerts will not be evaluated: %v", err)
 				}
+
 			}
+
+			k8sResourceCollector := monitoringapp.NewK8sResourceCollector(monitoringService)
+			k8sResourceCollector.Start(ctx)
+			defer k8sResourceCollector.Stop()
+			monitoringHandler.SetK8sResourceCollector(k8sResourceCollector)
 
 			monitoringRouter := apiV1Router.Group("/monitoring")
 			monitoringRouter.Use(auth.LoginRequired())
@@ -622,6 +642,7 @@ func Serve() {
 			{
 				monitoringRouter.GET("/overview", monitoringHandler.GetOverview)
 				monitoringRouter.GET("/clusters/:id/overview", monitoringHandler.GetClusterOverview)
+				monitoringRouter.GET("/clusters/:id/k8s-resources", monitoringHandler.GetClusterK8sResources)
 				monitoringRouter.GET("/alert-policies", monitoringHandler.ListAlertPolicies)
 				monitoringRouter.GET("/alert-policies/:id/executions", monitoringHandler.ListAlertPolicyExecutions)
 				monitoringRouter.POST("/alert-policies", monitoringHandler.CreateAlertPolicy)
@@ -837,6 +858,7 @@ func Serve() {
 
 			syncRepo := syncapp.NewRepository(db.GetDB(context.Background()))
 			syncService := syncapp.NewService(syncRepo)
+			syncService.SetSelfMetrics(self)
 			syncService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
@@ -846,6 +868,30 @@ func Serve() {
 			syncService.SetEngineClient(syncEngineClient)
 			syncService.SetApplicationClusterProvider(clusterService)
 			syncService.RegisterApplicationBackend(syncapp.NewK8sApplicationBackend(k8sClientManager, syncEngineClient))
+			k8sResourceCollector.SetAppJobResourceRecorder(func(recCtx context.Context, sample monitoringapp.K8sAppJobResourceSample) {
+				pods := make([]syncapp.K8sAppPodUsage, 0, len(sample.Pods))
+				for _, pod := range sample.Pods {
+					pods = append(pods, syncapp.K8sAppPodUsage{
+						Key:         pod.Key,
+						Role:        pod.Role,
+						CPUCores:    pod.CPUCores,
+						MemoryBytes: pod.MemoryBytes,
+					})
+				}
+				syncService.RecordK8sAppResourcePeak(
+					recCtx,
+					sample.TemplateClusterID,
+					sample.Namespace,
+					sample.ApplicationID,
+					sample.ActivePods,
+					sample.TotalCPUCores,
+					sample.TotalMemoryBytes,
+					sample.MaxPodMemoryRatio,
+					sample.OOMKilled,
+					pods,
+					sample.SampledAt,
+				)
+			})
 			syncRuntimeResolver := syncapp.NewDefaultClusterRuntimeResolver(clusterRepo, hostRepo)
 			syncRuntimeResolver.SetK8sClientManager(k8sClientManager)
 			syncService.SetRuntimeResolver(syncRuntimeResolver)
@@ -1227,6 +1273,7 @@ func Serve() {
 	go func() {
 		defer close(shutdownDone)
 		<-shutdownCtx.Done()
+		cancelRoot()
 		logger.Info(ctx, "HTTP server shutting down")
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -1311,6 +1358,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 	monitorService := monitor.NewService(monitorRepo)
 	monitoringRepo := monitoringapp.NewRepository(db.GetDB(ctx))
 	monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
+	monitoringService.SetSelfMetrics(self)
 	monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 	grpcServer.SetClusterNodeProvider(&grpcClusterNodeProviderAdapter{
 		clusterService: clusterService,

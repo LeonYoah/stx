@@ -243,7 +243,7 @@ func normalizeLoggedErrorText(raw string) string {
 	return string(runes[:maxLoggedErrorLength-3]) + "..."
 }
 
-func recoveryMiddleware() gin.HandlerFunc {
+func recoveryMiddleware(panicObservers ...func()) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			r := recover()
@@ -273,6 +273,11 @@ func recoveryMiddleware() gin.HandlerFunc {
 			}
 			fields = append(fields, zap.String("stack", string(debug.Stack())))
 			logger.Error(ctx, "http request panic", fields...)
+			for _, observe := range panicObservers {
+				if observe != nil {
+					observe()
+				}
+			}
 			reqID := strings.TrimSpace(logger.RequestIDFromContext(ctx))
 			errorMsg := locale.Pick(ctx, "服务器内部错误", "Internal server error")
 			if reqID != "" {

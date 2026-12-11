@@ -34,7 +34,6 @@ import {Button} from '@/components/ui/button';
 import services from '@/lib/services';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import {HomeService, type HomeAttentionItem} from '@/lib/services/dashboard';
-import {HostType} from '@/lib/services/host/types';
 import {formatTimeTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {AttentionStrip} from './AttentionStrip';
@@ -60,9 +59,6 @@ export function HomeDashboard() {
   const t = useTranslations('dashboard.home');
   const {query, update} = useDashboardQuery();
   const [clusters, setClusters] = useState<{id: number; name: string}[]>([]);
-  const [hasBareMetalHosts, setHasBareMetalHosts] = useState<boolean | null>(
-    null,
-  );
   const [rangeTrimmed, setRangeTrimmed] = useState(false);
 
   useEffect(() => {
@@ -79,39 +75,11 @@ export function HomeDashboard() {
         );
       }
     });
-    const fetchHosts = services.host?.getHostsSafe;
-    if (typeof fetchHosts === 'function') {
-      fetchHosts.call(services.host, {current: 1, size: 100}).then((result) => {
-        if (disposed) {
-          return;
-        }
-        if (!result.success) {
-          setHasBareMetalHosts(true);
-          return;
-        }
-        const hostList = result.data?.hosts ?? [];
-        setHasBareMetalHosts(
-          hostList.length === 0 ||
-            hostList.some((item) => item.host_type !== HostType.KUBERNETES),
-        );
-      });
-    } else {
-      setHasBareMetalHosts(true);
-    }
     return () => {
       disposed = true;
     };
   }, []);
 
-  useEffect(() => {
-    if (hasBareMetalHosts === false && query.tab === 'hosts') {
-      update({tab: 'cluster'});
-    }
-  }, [hasBareMetalHosts, query.tab, update]);
-
-  const showHostsTab =
-    hasBareMetalHosts === true ||
-    (hasBareMetalHosts === null && query.tab === 'hosts');
   const clusterNames = useMemo(
     () => new Map(clusters.map((item) => [item.id, item.name])),
     [clusters],
@@ -326,9 +294,7 @@ export function HomeDashboard() {
           <TabsList aria-label={t('title')}>
             <TabsTrigger value='cluster'>{t('tabs.cluster')}</TabsTrigger>
             <TabsTrigger value='jobs'>{t('tabs.jobs')}</TabsTrigger>
-            {showHostsTab ? (
-              <TabsTrigger value='hosts'>{t('tabs.hosts')}</TabsTrigger>
-            ) : null}
+            <TabsTrigger value='hosts'>{t('tabs.hosts')}</TabsTrigger>
             <TabsTrigger value='platform'>{t('tabs.platform')}</TabsTrigger>
             <TabsTrigger value='list'>{t('tabs.list')}</TabsTrigger>
           </TabsList>
@@ -339,11 +305,9 @@ export function HomeDashboard() {
         <TabsContent value='jobs'>
           <JobsTab query={query} />
         </TabsContent>
-        {showHostsTab ? (
-          <TabsContent value='hosts'>
-            <HostsTab query={query} />
-          </TabsContent>
-        ) : null}
+        <TabsContent value='hosts'>
+          <HostsTab query={query} />
+        </TabsContent>
         <TabsContent value='platform'>
           <PlatformTab />
         </TabsContent>

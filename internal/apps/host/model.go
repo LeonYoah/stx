@@ -196,6 +196,7 @@ type HostInfo struct {
 	K8sDefaultServiceAccount string     `json:"k8s_default_service_account,omitempty"`
 	K8sPermissionMode        string     `json:"k8s_permission_mode,omitempty"`
 	K8sCredentialExpiresAt   *time.Time `json:"k8s_credential_expires_at,omitempty"`
+	K8sCredentialWarning     string     `json:"k8s_credential_warning,omitempty"`
 	HasK8sKubeconfig         bool       `json:"has_k8s_kubeconfig,omitempty"`
 	HasK8sToken              bool       `json:"has_k8s_token,omitempty"`
 
@@ -262,6 +263,15 @@ func (h *Host) ToHostInfo(heartbeatTimeout time.Duration, since time.Time) *Host
 		info.K8sDefaultServiceAccount = h.K8sDefaultServiceAccount
 		info.K8sPermissionMode = h.K8sPermissionMode
 		info.K8sCredentialExpiresAt = h.K8sCredentialExpiresAt
+		if h.K8sCredentialExpiresAt != nil {
+			remaining := time.Until(*h.K8sCredentialExpiresAt)
+			switch {
+			case remaining <= 7*24*time.Hour:
+				info.K8sCredentialWarning = "critical"
+			case remaining <= 30*24*time.Hour:
+				info.K8sCredentialWarning = "warning"
+			}
+		}
 		info.HasK8sKubeconfig = strings.TrimSpace(h.K8sKubeconfig) != ""
 		info.HasK8sToken = strings.TrimSpace(h.K8sToken) != ""
 	default:

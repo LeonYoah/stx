@@ -34,12 +34,15 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	pluginapp "github.com/LeonYoah/stx/internal/apps/plugin"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
+	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 var ErrK8sHostInvalid = errors.New("cluster: k8s host invalid or not kubernetes type")
@@ -618,6 +621,169 @@ func (s *Service) UninstallK8sSession(ctx context.Context, cluster *Cluster) err
 	}
 }
 
+func k8sScaleTarget(cfg *k8s.SessionConfig, component string) (string, string) {
+	if cfg == nil {
+		return "", ""
+	}
+	component = strings.ToLower(strings.TrimSpace(component))
+	if cfg.IsHybrid() || component == "hybrid" {
+		kind := cfg.MasterWorkloadKind
+		if kind == "" {
+			kind = "StatefulSet"
+		}
+		return kind, strings.TrimSpace(cfg.HybridWorkloadName)
+	}
+	switch component {
+	case "master":
+		kind := cfg.MasterWorkloadKind
+		if kind == "" {
+			kind = "StatefulSet"
+		}
+		return kind, strings.TrimSpace(cfg.MasterWorkloadName)
+	case "worker":
+		kind := cfg.WorkerWorkloadKind
+		if kind == "" {
+			kind = "StatefulSet"
+		}
+		return kind, strings.TrimSpace(cfg.WorkerWorkloadName)
+	}
+	return "", ""
+}
+
+func (s *Service) ensureNoHPAConflict(ctx context.Context, cfg *k8s.SessionConfig, component string) error {
+	kind, name := k8sScaleTarget(cfg, component)
+	if name == "" {
+		return nil
+	}
+	clientset, err := s.k8sManager.Clientset(ctx, cfg.HostID)
+	if err != nil {
+		return err
+	}
+	hpas, err := clientset.AutoscalingV2().HorizontalPodAutoscalers(cfg.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if apierrors.IsForbidden(err) {
+			logger.WarnF(ctx, "cluster: skip HPA conflict check for %s/%s because horizontalpodautoscalers list is forbidden", kind, name)
+			return nil
+		}
+		return fmt.Errorf("cluster: verify HPA conflicts for %s/%s failed: %w", kind, name, err)
+	}
+	for i := range hpas.Items {
+		ref := hpas.Items[i].Spec.ScaleTargetRef
+		if strings.EqualFold(ref.Kind, kind) && ref.Name == name {
+			return fmt.Errorf("cluster: %s/%s is managed by HorizontalPodAutoscaler %q; remove or suspend the HPA before manual scaling", kind, name, hpas.Items[i].Name)
+		}
+	}
+	return nil
+}
+
+var k8sUpgradeRolloutTimeout = 2 * time.Minute
+var k8sUpgradePollInterval = 2 * time.Second
+
+func desiredWorkloadReplicas(specReplicas *int32) int32 {
+	if specReplicas == nil {
+		return 1
+	}
+	return *specReplicas
+}
+
+func statefulSetRolloutReady(sts *appsv1.StatefulSet) (bool, string) {
+	if sts == nil {
+		return false, "missing"
+	}
+	desired := desiredWorkloadReplicas(sts.Spec.Replicas)
+	if sts.Status.ObservedGeneration < sts.Generation {
+		return false, fmt.Sprintf("observedGeneration=%d generation=%d", sts.Status.ObservedGeneration, sts.Generation)
+	}
+	if sts.Status.UpdatedReplicas < desired || sts.Status.ReadyReplicas < desired {
+		return false, fmt.Sprintf("updatedReplicas=%d readyReplicas=%d desired=%d", sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, desired)
+	}
+	if sts.Status.CurrentRevision != sts.Status.UpdateRevision {
+		return false, fmt.Sprintf("currentRevision=%s updateRevision=%s", sts.Status.CurrentRevision, sts.Status.UpdateRevision)
+	}
+	return true, ""
+}
+
+func deploymentRolloutReady(dep *appsv1.Deployment) (bool, string) {
+	if dep == nil {
+		return false, "missing"
+	}
+	desired := desiredWorkloadReplicas(dep.Spec.Replicas)
+	if dep.Status.ObservedGeneration < dep.Generation {
+		return false, fmt.Sprintf("observedGeneration=%d generation=%d", dep.Status.ObservedGeneration, dep.Generation)
+	}
+	if dep.Status.UpdatedReplicas < desired || dep.Status.ReadyReplicas < desired || dep.Status.AvailableReplicas < desired {
+		return false, fmt.Sprintf("updatedReplicas=%d readyReplicas=%d availableReplicas=%d desired=%d", dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.AvailableReplicas, desired)
+	}
+	return true, ""
+}
+
+func (s *Service) waitK8sWorkloadRollout(ctx context.Context, cfg *k8s.SessionConfig, kind, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return nil
+	}
+	clientset, err := s.k8sManager.Clientset(ctx, cfg.HostID)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(k8sUpgradeRolloutTimeout)
+	progress := "initializing"
+	for {
+		ready := false
+		switch strings.ToLower(strings.TrimSpace(kind)) {
+		case "statefulset", "":
+			sts, getErr := clientset.AppsV1().StatefulSets(cfg.Namespace).Get(ctx, name, metav1.GetOptions{})
+			if getErr != nil {
+				return fmt.Errorf("cluster: get statefulset %q during rollout verification failed: %w", name, getErr)
+			}
+			ready, progress = statefulSetRolloutReady(sts)
+		case "deployment":
+			dep, getErr := clientset.AppsV1().Deployments(cfg.Namespace).Get(ctx, name, metav1.GetOptions{})
+			if getErr != nil {
+				return fmt.Errorf("cluster: get deployment %q during rollout verification failed: %w", name, getErr)
+			}
+			ready, progress = deploymentRolloutReady(dep)
+		default:
+			return fmt.Errorf("cluster: unsupported workload kind %q for rollout verification", kind)
+		}
+		if ready {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("cluster: workload %s/%s rollout did not finish within %s (%s)", strings.ToLower(kind), name, k8sUpgradeRolloutTimeout, progress)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("cluster: workload %s/%s rollout verification interrupted: %w", strings.ToLower(kind), name, ctx.Err())
+		case <-time.After(k8sUpgradePollInterval):
+		}
+	}
+}
+
+func k8sUpgradeTargets(cfg *k8s.SessionConfig) []struct{ kind, name string } {
+	if cfg == nil {
+		return nil
+	}
+	if cfg.IsHybrid() {
+		kind := cfg.MasterWorkloadKind
+		if kind == "" {
+			kind = "StatefulSet"
+		}
+		return []struct{ kind, name string }{{kind, cfg.HybridWorkloadName}}
+	}
+	masterKind := cfg.MasterWorkloadKind
+	if masterKind == "" {
+		masterKind = "StatefulSet"
+	}
+	workerKind := cfg.WorkerWorkloadKind
+	if workerKind == "" {
+		workerKind = "StatefulSet"
+	}
+	return []struct{ kind, name string }{{masterKind, cfg.MasterWorkloadName}, {workerKind, cfg.WorkerWorkloadName}}
+}
+
 func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, component string, replicas int) error {
 	if cluster == nil || !cluster.Capabilities().SupportsScale {
 		return errors.New("cluster: scaling is not supported for this deployment mode")
@@ -628,6 +794,9 @@ func (s *Service) ScaleK8sComponent(ctx context.Context, cluster *Cluster, compo
 	}
 	if replicas < 0 || replicas > 50 {
 		return errors.New("cluster: replicas out of range")
+	}
+	if err := s.ensureNoHPAConflict(ctx, cfg, component); err != nil {
+		return err
 	}
 	ops := k8s.NewSessionManager(s.k8sManager)
 	if err := ops.Scale(ctx, cfg, component, replicas); err != nil {
@@ -687,7 +856,9 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	fail := func(step error) error {
 		cluster.Config["upgrade_status"] = "failed"
 		cluster.Config["upgrade_error"] = step.Error()
-		_ = s.repo.Update(ctx, cluster)
+		updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = s.repo.Update(updateCtx, cluster)
 		return step
 	}
 
@@ -703,6 +874,11 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	if err := ops.UpgradeImage(ctx, cfg, image); err != nil {
 		return fail(err)
 	}
+	for _, target := range k8sUpgradeTargets(cfg) {
+		if err := s.waitK8sWorkloadRollout(ctx, cfg, target.kind, target.name); err != nil {
+			return fail(err)
+		}
+	}
 
 	if mode := cfg.JavaProxy.Mode; mode == "" || mode == k8s.JavaProxyModeManaged {
 		proxyDeployment, _, _ := k8s.ProxyResourceNames(cluster.EffectiveClusterCode())
@@ -710,6 +886,9 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 			proxyDeployment = cfg.JavaProxy.DeploymentName
 		}
 		if err := ops.PatchProxyImage(ctx, cfg, proxyDeployment, image); err != nil {
+			return fail(err)
+		}
+		if err := s.waitK8sWorkloadRollout(ctx, cfg, "Deployment", proxyDeployment); err != nil && !apierrors.IsNotFound(err) {
 			return fail(err)
 		}
 	}

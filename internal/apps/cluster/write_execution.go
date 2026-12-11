@@ -37,8 +37,9 @@ const (
 	clusterDeleteOperationID     = "cluster.delete"
 	clusterNodeRemoveOperationID = "cluster.node.remove"
 
-	clusterDeleteImpact     = "删除集群会移除集群定义和节点记录；集群必须先停止，force_delete 还会请求 Agent 删除节点安装目录。"
-	clusterNodeRemoveImpact = "移除节点会删除节点定义；如果节点仍在运行，应先停止节点。"
+	clusterDeleteImpact      = "解绑集群将移除控制面登记记录并停止托管 STX Java Proxy，不会停止节点上运行中的 SeaTunnel 进程或删除安装目录。"
+	clusterForceDeleteImpact = "物理删除集群将自动停止运行中的 SeaTunnel 进程和 STX Java Proxy，通知 Agent 删除节点安装目录，并移除控制面登记记录。"
+	clusterNodeRemoveImpact  = "移除节点会删除节点定义；如果节点仍在运行，应先停止节点。"
 )
 
 func (h *Handler) clusterDeleteImpactMessage(ctx context.Context, clusterID uint, forceDelete bool) string {
@@ -86,9 +87,14 @@ func (h *Handler) clusterDeleteImpactMessage(ctx context.Context, clusterID uint
 				"Unbinding this adopted Kubernetes cluster removes its control-plane record and STX Java Proxy without deleting or modifying your existing SeaTunnel Kubernetes workloads or Services.")
 		}
 	}
+	if forceDelete {
+		return locale.Pick(ctx,
+			clusterForceDeleteImpact,
+			"Force-deleting this cluster stops running SeaTunnel processes and STX Java Proxy, asks Agents to remove node installation directories, and removes its control-plane record.")
+	}
 	return locale.Pick(ctx,
 		clusterDeleteImpact,
-		"Deleting this cluster removes its cluster definition and node records; the cluster must be stopped first, and force_delete also asks Agents to remove node installation directories.")
+		"Unbinding this cluster removes its control-plane record and stops managed STX Java Proxy without stopping running SeaTunnel processes or removing installation directories.")
 }
 
 func (h *Handler) SetExecutionService(svc *executionapp.Service) {

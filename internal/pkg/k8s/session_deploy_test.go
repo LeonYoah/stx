@@ -158,3 +158,167 @@ func TestDeploy_preInjectsEventReportIntoInitialConfigMap(t *testing.T) {
 		t.Fatalf("expected ConfigMap created before StatefulSet, cmIdx=%d stsIdx=%d", createCMIdx, createSTSIdx)
 	}
 }
+
+func TestDeploy_storageCredentialsSecretAndProductionPodTemplate(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	sm := NewSessionManager(newTestManager(client))
+	cfg := testSessionConfig()
+	cfg.Checkpoint = &SessionStorageSpec{Enabled: true, StorageType: "S3", AccessKey: "checkpoint-ak", SecretKey: "checkpoint-sk"}
+	cfg.IMAP = &SessionStorageSpec{Enabled: true, StorageType: "OSS", AccessKey: "imap-ak", SecretKey: "imap-sk"}
+	cfg.Storage.DataStorageClass = "fast-ssd"
+	cfg.Storage.DataSize = "20Gi"
+
+	_, err := sm.Deploy(ctx, &DeployOptions{Config: cfg, ClusterCode: "e2e", ClusterID: 42, CreateRBAC: true})
+	if err != nil {
+		t.Fatalf("Deploy error: %v", err)
+	}
+
+	secret, err := client.CoreV1().Secrets("e2e-ns").Get(ctx, "e2e-storage-credentials", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get credential secret: %v", err)
+	}
+	if string(secret.Data["STX_CHECKPOINT_STORAGE_ACCESS_KEY"]) != "checkpoint-ak" || string(secret.Data["STX_IMAP_STORAGE_SECRET_KEY"]) != "imap-sk" {
+		t.Fatalf("unexpected credential secret data keys: %+v", secret.Data)
+	}
+	cm, err := client.CoreV1().ConfigMaps("e2e-ns").Get(ctx, "e2e-configs", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get configmap: %v", err)
+	}
+	for file, content := range cm.Data {
+		for _, plaintext := range []string{"checkpoint-ak", "checkpoint-sk", "imap-ak", "imap-sk"} {
+			if strings.Contains(content, plaintext) {
+				t.Fatalf("configmap %s contains plaintext credential", file)
+			}
+		}
+	}
+
+	sts, err := client.AppsV1().StatefulSets("e2e-ns").Get(ctx, "e2e-master", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get master statefulset: %v", err)
+	}
+	container := sts.Spec.Template.Spec.Containers[0]
+	if container.StartupProbe == nil || container.StartupProbe.FailureThreshold < 30 {
+		t.Fatalf("missing protective startup probe: %+v", container.StartupProbe)
+	}
+	if container.Lifecycle == nil || container.Lifecycle.PreStop == nil {
+		t.Fatal("missing prestop lifecycle hook")
+	}
+	if container.SecurityContext == nil || container.SecurityContext.AllowPrivilegeEscalation == nil || *container.SecurityContext.AllowPrivilegeEscalation {
+		t.Fatalf("missing non-privileged security context: %+v", container.SecurityContext)
+	}
+	if sts.Spec.Template.Spec.SecurityContext == nil || sts.Spec.Template.Spec.SecurityContext.SeccompProfile == nil {
+		t.Fatal("missing pod seccomp security context")
+	}
+	if sts.Spec.Template.Annotations["stx.seatunnel.apache.org/config-sha256"] == "" {
+		t.Fatal("missing config hash pod template annotation")
+	}
+	if len(sts.Spec.VolumeClaimTemplates) != 1 {
+		t.Fatalf("expected one volume claim template, got %+v", sts.Spec.VolumeClaimTemplates)
+	}
+	claim := sts.Spec.VolumeClaimTemplates[0]
+	if claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName != "fast-ssd" {
+		t.Fatalf("unexpected storage class: %+v", claim.Spec.StorageClassName)
+	}
+	if claim.Spec.Resources.Requests.Storage().String() != "20Gi" {
+		t.Fatalf("unexpected storage size: %s", claim.Spec.Resources.Requests.Storage().String())
+	}
+	envByName := map[string]corev1.EnvVar{}
+	for _, item := range container.Env {
+		envByName[item.Name] = item
+	}
+	for _, name := range []string{"STX_CHECKPOINT_STORAGE_ACCESS_KEY", "STX_CHECKPOINT_STORAGE_SECRET_KEY", "STX_IMAP_STORAGE_ACCESS_KEY", "STX_IMAP_STORAGE_SECRET_KEY"} {
+		item, ok := envByName[name]
+		if !ok || item.ValueFrom == nil || item.ValueFrom.SecretKeyRef == nil || item.ValueFrom.SecretKeyRef.Name != "e2e-storage-credentials" {
+			t.Fatalf("missing secret env ref %s: %+v", name, container.Env)
+		}
+	}
+}
+
+func TestManualCleanupCommandIncludesFullLifecycleResources(t *testing.T) {
+	cmd := ManualCleanupCommand("seatunnel", "demo")
+	for _, resource := range []string{"statefulset", "deployment", "service", "configmap", "secret", "serviceaccount", "role", "rolebinding"} {
+		if !strings.Contains(cmd, resource) {
+			t.Fatalf("cleanup command missing %s: %s", resource, cmd)
+		}
+	}
+	if strings.Contains(cmd, ",pvc") {
+		t.Fatalf("cleanup command should preserve persistent volumes and omit pvc: %s", cmd)
+	}
+}
+
+func TestStorageCredentialSecretPreservesExistingValuesForReadBackReferences(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "e2e-storage-credentials",
+			Namespace: "e2e-ns",
+			Labels:    sessionLabels("e2e", 42, "storage-credentials"),
+		},
+		Data: map[string][]byte{
+			"STX_CHECKPOINT_STORAGE_ACCESS_KEY": []byte("real-ak"),
+			"STX_CHECKPOINT_STORAGE_SECRET_KEY": []byte("real-sk"),
+		},
+	})
+	cfg := testSessionConfig()
+	cfg.Checkpoint = &SessionStorageSpec{
+		Enabled:   true,
+		AccessKey: "${STX_CHECKPOINT_STORAGE_ACCESS_KEY}",
+		SecretKey: "${STX_CHECKPOINT_STORAGE_SECRET_KEY}",
+	}
+	names := ResourceNamesFor("e2e")
+	if err := ensureSessionStorageCredentialSecret(ctx, client, cfg, names, "e2e", 42); err != nil {
+		t.Fatalf("ensure secret: %v", err)
+	}
+	secret, err := client.CoreV1().Secrets("e2e-ns").Get(ctx, "e2e-storage-credentials", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get secret: %v", err)
+	}
+	if string(secret.Data["STX_CHECKPOINT_STORAGE_ACCESS_KEY"]) != "real-ak" || string(secret.Data["STX_CHECKPOINT_STORAGE_SECRET_KEY"]) != "real-sk" {
+		t.Fatalf("read-back references overwrote real credentials: %+v", secret.Data)
+	}
+	env := storageCredentialEnv(cfg, names.StorageCredentialSecret)
+	if len(env) != 2 {
+		t.Fatalf("expected env refs to remain for read-back placeholders, got %+v", env)
+	}
+}
+
+func TestSessionConfigContentHashChangesWithConfigAndCredentials(t *testing.T) {
+	cfg := testSessionConfig()
+	base := sessionConfigContentHash(cfg, "e2e")
+	changed := testSessionConfig()
+	changed.MasterHTTPPort = 18080
+	if sessionConfigContentHash(changed, "e2e") == base {
+		t.Fatal("config hash did not change when config content changed")
+	}
+	withCredentials := testSessionConfig()
+	withCredentials.Checkpoint = &SessionStorageSpec{Enabled: true, AccessKey: "ak", SecretKey: "sk"}
+	if sessionConfigContentHash(withCredentials, "e2e") != base {
+		t.Fatal("config hash must describe configmap content only")
+	}
+}
+
+func TestSessionContainerCommandMaterializesCredentialConfig(t *testing.T) {
+	cfg := &SessionConfig{
+		Checkpoint: &SessionStorageSpec{Enabled: true, StorageType: "S3", AccessKey: "access", SecretKey: "secret"},
+	}
+	plain := sessionContainerCommand(&SessionConfig{}, "master")
+	if strings.Join(plain, " ") != "/opt/seatunnel/bin/seatunnel-cluster.sh -r master" {
+		t.Fatalf("expected direct command without storage credentials, got %v", plain)
+	}
+	cmd := sessionContainerCommand(cfg, "hybrid")
+	if len(cmd) != 3 || cmd[0] != "/bin/bash" || cmd[1] != "-c" {
+		t.Fatalf("expected bash materialization wrapper, got %v", cmd)
+	}
+	for _, fragment := range []string{
+		"SEATUNNEL_CONFIG=$(materialize_config /opt/seatunnel/config/seatunnel.yaml)",
+		"HAZELCAST_CONFIG=$(materialize_config \"/opt/seatunnel/config/hazelcast.yaml\")",
+		"STX_CHECKPOINT_STORAGE_ACCESS_KEY",
+		"STX_IMAP_STORAGE_SECRET_KEY",
+		"exec /opt/seatunnel/bin/seatunnel-cluster.sh -r master_and_worker",
+	} {
+		if !strings.Contains(cmd[2], fragment) {
+			t.Fatalf("credential materialization command missing %q: %s", fragment, cmd[2])
+		}
+	}
+}

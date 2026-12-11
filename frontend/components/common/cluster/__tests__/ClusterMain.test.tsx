@@ -948,7 +948,7 @@ describe('ClusterMain', () => {
     expect(screen.queryByTestId('cluster-batch-bar')).not.toBeInTheDocument();
   });
 
-  it('skips running bare-metal clusters during batch delete and keeps failed items selected for retry', async () => {
+  it('unbinds running and stopped bare-metal clusters by default during batch delete and keeps failed items selected for retry', async () => {
     const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '');
     getClustersSafe.mockResolvedValue({
       success: true,
@@ -978,6 +978,7 @@ describe('ClusterMain', () => {
     });
     deleteClusterSafe
       .mockResolvedValueOnce({success: true})
+      .mockResolvedValueOnce({success: true})
       .mockResolvedValueOnce({success: false, error: 'node busy'});
 
     renderMain();
@@ -995,28 +996,29 @@ describe('ClusterMain', () => {
     );
 
     const dialog = await screen.findByTestId('cluster-batch-delete-dialog');
-    expect(
-      screen.getByTestId('cluster-batch-delete-skipped-hint'),
-    ).toBeInTheDocument();
     const forceCheckbox = within(dialog).getByRole('checkbox');
     expect(forceCheckbox).not.toBeChecked();
+    expect(forceCheckbox).not.toBeDisabled();
 
     fireEvent.click(
       within(dialog).getByRole('button', {name: zh.common.delete}),
     );
 
     await waitFor(() => {
-      expect(deleteClusterSafe).toHaveBeenCalledTimes(2);
+      expect(deleteClusterSafe).toHaveBeenCalledTimes(3);
     });
-    expect(deleteClusterSafe).toHaveBeenNthCalledWith(1, 2, {
+    expect(deleteClusterSafe).toHaveBeenNthCalledWith(1, 1, {
       forceDelete: false,
     });
-    expect(deleteClusterSafe).toHaveBeenNthCalledWith(2, 3, {
+    expect(deleteClusterSafe).toHaveBeenNthCalledWith(2, 2, {
+      forceDelete: false,
+    });
+    expect(deleteClusterSafe).toHaveBeenNthCalledWith(3, 3, {
       forceDelete: false,
     });
     expect(warnSpy).toHaveBeenCalled();
     expect(screen.getByTestId('cluster-batch-bar')).toHaveTextContent(
-      '成功 1 个，跳过 1 个，失败 1 个',
+      '成功 2 个，跳过 0 个，失败 1 个',
     );
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
@@ -1031,6 +1033,49 @@ describe('ClusterMain', () => {
       ).toBeChecked();
     });
     warnSpy.mockRestore();
+  });
+
+  it('allows both unbind (default) and opt-in physical delete on a running bare-metal cluster', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [
+          makeCluster({
+            id: 51,
+            name: 'bm-running-only',
+            infra_type: 'bare_metal',
+            status: ClusterStatus.RUNNING,
+          }),
+        ],
+      },
+    });
+    deleteClusterSafe.mockResolvedValue({success: true});
+
+    renderMain();
+    const row51 = await screen.findByTestId('cluster-row-51');
+    fireEvent.click(within(row51).getByRole('checkbox'));
+    fireEvent.click(
+      within(screen.getByTestId('cluster-batch-bar')).getByRole('button', {
+        name: zh.cluster.batchDelete,
+      }),
+    );
+
+    const dialog = await screen.findByTestId('cluster-batch-delete-dialog');
+    const forceCheckbox = within(dialog).getByRole('checkbox');
+    expect(forceCheckbox).not.toBeChecked();
+    expect(forceCheckbox).not.toBeDisabled();
+
+    fireEvent.click(forceCheckbox);
+    expect(forceCheckbox).toBeChecked();
+
+    fireEvent.click(
+      within(dialog).getByRole('button', {name: zh.common.delete}),
+    );
+
+    await waitFor(() => {
+      expect(deleteClusterSafe).toHaveBeenCalledWith(51, {forceDelete: true});
+    });
   });
 
   it('passes forceDelete=true for single and batch deletion of ephemeral K8s App instances', async () => {
@@ -1258,5 +1303,53 @@ describe('ClusterMain', () => {
     await waitFor(() => {
       expect(deleteClusterSafe).toHaveBeenCalledWith(42, {forceDelete: true});
     });
+  });
+
+  it('displays deleted_count and skipped_count including zero after ephemeral cleanup', async () => {
+    currentSearch = 'scope=app_instances';
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [
+          makeCluster({
+            id: 99,
+            name: 'ephemeral-run-1',
+            status: ClusterStatus.STOPPED,
+            infra_type: 'kubernetes_application_instance',
+            auto_registered: true,
+            parent_cluster_id: 2,
+          }),
+        ],
+      },
+    });
+    cleanupEphemeralAppClusters.mockResolvedValueOnce({
+      deleted_count: 0,
+      skipped_count: 22,
+      deleted_ids: [],
+    });
+
+    renderMain();
+
+    const cleanupBtn = await screen.findByRole('button', {
+      name: zh.cluster.k8s.cleanupEphemeral,
+    });
+    fireEvent.click(cleanupBtn);
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(zh.cluster.k8s.cleanupEphemeralDesc);
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: zh.cluster.k8s.cleanupEphemeral,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(successSpy).toHaveBeenCalledWith(
+        '已清理 0 个临时实例（保留 22 个）',
+      );
+    });
+    successSpy.mockRestore();
   });
 });

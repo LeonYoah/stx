@@ -47,6 +47,8 @@ export const TREND_COLORS = {
   write: 'var(--series-2)',
   checkpoint: 'var(--series-3)',
   committed: 'var(--series-4)',
+  cpu: 'var(--series-3)',
+  memory: 'var(--series-4)',
 } as const;
 
 /** 非 Source / Sink 的序列（Transform、背压队列）轮流用剩下两种分类色。 / Non source/sink series (transforms, queues) alternate the two remaining colors. */

@@ -53,22 +53,35 @@ func (m *ClientManager) ListNamespaceWarningEvents(ctx context.Context, hostID u
 	if err != nil {
 		return nil, false, err
 	}
-	evList, err := clientset.CoreV1().Events(ns).List(ctx, metav1.ListOptions{
-		FieldSelector: "type=Warning",
-		Limit:         200,
-	})
-	if err != nil {
-		if apierrors.IsForbidden(err) {
-			return []WarningEvent{}, true, nil
+	items := make([]corev1.Event, 0, 200)
+	continueToken := ""
+	for {
+		evList, err := clientset.CoreV1().Events(ns).List(ctx, metav1.ListOptions{
+			FieldSelector: "type=Warning",
+			Limit:         200,
+			Continue:      continueToken,
+		})
+		if err != nil {
+			if apierrors.IsForbidden(err) {
+				return []WarningEvent{}, true, nil
+			}
+			return nil, false, fmt.Errorf("k8s: list namespace warning events failed: %w", err)
 		}
-		return nil, false, fmt.Errorf("k8s: list namespace warning events failed: %w", err)
+		if evList == nil {
+			break
+		}
+		items = append(items, evList.Items...)
+		continueToken = evList.Continue
+		if continueToken == "" {
+			break
+		}
 	}
-	if evList == nil || len(evList.Items) == 0 {
+	if len(items) == 0 {
 		return []WarningEvent{}, false, nil
 	}
-	result := make([]WarningEvent, 0, len(evList.Items))
-	for i := range evList.Items {
-		ev := &evList.Items[i]
+	result := make([]WarningEvent, 0, len(items))
+	for i := range items {
+		ev := &items[i]
 		if !strings.EqualFold(strings.TrimSpace(ev.Type), corev1.EventTypeWarning) {
 			continue
 		}
@@ -100,6 +113,9 @@ func (m *ClientManager) ListNamespaceWarningEvents(ctx context.Context, hostID u
 		})
 	}
 	sortWarningEventsDesc(result)
+	if len(result) > 200 {
+		result = result[:200]
+	}
 	return result, false, nil
 }
 

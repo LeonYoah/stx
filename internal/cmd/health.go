@@ -53,7 +53,32 @@ func newHealthCommandWithStore(storeProvider authStoreProvider) *cobra.Command {
 			return renderCommandResultWithRequestID(command, "health.get", requestID, data)
 		},
 	}
-	command.Flags().StringVar(&server, "server", "", "Remote STX server URL")
-	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
+	readyCommand := &cobra.Command{
+		Use:   "ready",
+		Short: "Check whether a remote STX server is ready",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			store, err := storeProvider()
+			if err != nil {
+				return classifyAuthCommandError(err)
+			}
+			resolved, err := store.Resolve(cliConfig.Overrides{Namespace: namespace, Server: server})
+			if err != nil {
+				return classifyAuthCommandError(err)
+			}
+			client, err := cliClient.New(resolved, nil)
+			if err != nil {
+				return err
+			}
+			requestID, data, err := client.HealthReady(command.Context())
+			if err != nil {
+				return err
+			}
+			return renderCommandResultWithRequestID(command, "health.ready.get", requestID, data)
+		},
+	}
+	command.AddCommand(readyCommand)
+	command.PersistentFlags().StringVar(&server, "server", "", "Remote STX server URL")
+	command.PersistentFlags().StringVar(&namespace, "namespace", "", "Local namespace to use")
 	return command
 }

@@ -29,9 +29,11 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -613,5 +615,176 @@ func TestPodLogWindowScalingAndStreaming(t *testing.T) {
 	}
 	if headSession != "line-1\n" {
 		t.Fatalf("PodHeadLogs = %q, want first line", headSession)
+	}
+}
+
+func TestPodInfoCapturesTerminationInitAndResources(t *testing.T) {
+	finished := metav1.NewTime(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC))
+	deleting := metav1.NewTime(time.Date(2026, 12, 7, 12, 5, 0, 0, time.UTC))
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "demo-master-0",
+			Namespace:         "ns1",
+			DeletionTimestamp: &deleting,
+		},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "init"}},
+			Containers: []corev1.Container{
+				{Name: "envoy"},
+				{
+					Name:    "demo-master",
+					Image:   "apache/seatunnel:2.3.12",
+					Command: []string{"/opt/seatunnel/bin/seatunnel-cluster.sh"},
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: resource.MustParse("1Gi")},
+						Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("2Gi")},
+					},
+				},
+			},
+		},
+		Status: corev1.PodStatus{
+			Phase:  corev1.PodRunning,
+			Reason: "",
+			InitContainerStatuses: []corev1.ContainerStatus{{
+				Name:  "init",
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			}},
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:         "demo-master",
+				RestartCount: 4,
+				LastTerminationState: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137, FinishedAt: finished},
+				},
+			}},
+		},
+	}
+
+	info := podToInfo(pod)
+	if info.MainContainerName != "demo-master" || len(info.Containers) != 2 || len(info.InitContainerStatuses) != 1 {
+		t.Fatalf("unexpected pod info containers: %+v", info)
+	}
+	if info.LastTerminated == nil || info.LastTerminated.Reason != "OOMKilled" || info.LastTerminated.ExitCode != 137 || !info.LastTerminated.FinishedAt.Equal(finished.Time.UTC()) {
+		t.Fatalf("termination not captured: %+v", info.LastTerminated)
+	}
+	if info.DeletionTimestamp == nil || !info.DeletionTimestamp.Equal(deleting.Time.UTC()) {
+		t.Fatalf("deletion timestamp not captured: %+v", info.DeletionTimestamp)
+	}
+	if info.Containers[1].Resources.CPURequest != "500m" || info.Containers[1].Resources.MemoryLimit != "2Gi" {
+		t.Fatalf("resources not captured: %+v", info.Containers[1].Resources)
+	}
+}
+
+func TestPatchWorkloadImageTargetsBusinessContainerWithSidecar(t *testing.T) {
+	ctx := context.Background()
+	replicas := int32(1)
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo-master", Namespace: "ns1"},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{Containers: []corev1.Container{
+					{Name: "envoy", Image: "envoyproxy/envoy:v1"},
+					{Name: "demo-master", Image: "apache/seatunnel:2.3.11", Command: []string{"/opt/seatunnel/bin/seatunnel-cluster.sh"}},
+				}},
+			},
+		},
+	}
+	cs := fake.NewSimpleClientset(deployment)
+	if err := patchWorkloadImage(ctx, cs, "ns1", "Deployment", "demo-master", "apache/seatunnel:2.3.12"); err != nil {
+		t.Fatalf("patchWorkloadImage: %v", err)
+	}
+	updated, err := cs.AppsV1().Deployments("ns1").Get(ctx, "demo-master", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get patched deployment: %v", err)
+	}
+	if updated.Spec.Template.Spec.Containers[0].Image != "envoyproxy/envoy:v1" {
+		t.Fatalf("sidecar image must stay unchanged: %+v", updated.Spec.Template.Spec.Containers[0])
+	}
+	if updated.Spec.Template.Spec.Containers[1].Image != "apache/seatunnel:2.3.12" {
+		t.Fatalf("business container image not patched: %+v", updated.Spec.Template.Spec.Containers[1])
+	}
+}
+
+func TestStreamPodLogsSelectsMainContainerAndPrevious(t *testing.T) {
+	ctx := context.Background()
+	rawCS := fake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo-master-0", Namespace: "ns1"},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{
+			{Name: "envoy"},
+			{Name: "demo-master", Command: []string{"/opt/seatunnel/bin/seatunnel-cluster.sh"}},
+		}},
+	})
+	captureCS := &streamLogCaptureClientset{Interface: rawCS, logs: map[string]string{"demo-master-0": "previous log\n"}}
+	mgr := NewClientManagerWithFactory(
+		func(context.Context, uint) (*Credentials, error) {
+			return &Credentials{AuthMode: AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "tok"}, nil
+		},
+		func(*rest.Config) (kubernetes.Interface, error) { return captureCS, nil },
+	)
+	stream, err := NewSessionManager(mgr).StreamPodLogs(ctx, &SessionConfig{HostID: 1, Namespace: "ns1"}, "demo-master-0", 100, PodLogOptions{Previous: true})
+	if err != nil {
+		t.Fatalf("StreamPodLogs: %v", err)
+	}
+	_ = stream.Close()
+	if captureCS.lastOpts == nil || captureCS.lastOpts.Container != "demo-master" || !captureCS.lastOpts.Previous {
+		t.Fatalf("expected main container previous logs, got %+v", captureCS.lastOpts)
+	}
+
+	_, err = NewSessionManager(mgr).PodLogs(ctx, &SessionConfig{HostID: 1, Namespace: "ns1"}, "demo-master-0", 10, nil, PodLogOptions{Container: "envoy"})
+	if err != nil {
+		t.Fatalf("PodLogs explicit container: %v", err)
+	}
+	if captureCS.lastOpts == nil || captureCS.lastOpts.Container != "envoy" {
+		t.Fatalf("explicit container not propagated: %+v", captureCS.lastOpts)
+	}
+}
+
+func TestListNamespaceWarningEventsPaginatesAndKeepsLatest(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	cs := fake.NewSimpleClientset()
+	var continues []string
+	cs.PrependReactor("list", "events", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		listAction, ok := action.(interface{ GetListOptions() metav1.ListOptions })
+		if !ok {
+			t.Fatalf("unexpected list action type %T", action)
+		}
+		continueToken := listAction.GetListOptions().Continue
+		continues = append(continues, continueToken)
+		if continueToken == "" {
+			return true, &corev1.EventList{
+				ListMeta: metav1.ListMeta{Continue: "next"},
+				Items: []corev1.Event{{
+					ObjectMeta:     metav1.ObjectMeta{Name: "ev-old", Namespace: "ns1"},
+					Type:           corev1.EventTypeWarning,
+					Reason:         "OldWarning",
+					InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "old-pod"},
+					LastTimestamp:  metav1.NewTime(now.Add(-time.Hour)),
+				}},
+			}, nil
+		}
+		return true, &corev1.EventList{Items: []corev1.Event{{
+			ObjectMeta:     metav1.ObjectMeta{Name: "ev-new", Namespace: "ns1"},
+			Type:           corev1.EventTypeWarning,
+			Reason:         "OOMKilling",
+			InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "new-pod"},
+			LastTimestamp:  metav1.NewTime(now),
+		}}}, nil
+	})
+	mgr := NewClientManagerWithFactory(
+		func(context.Context, uint) (*Credentials, error) {
+			return &Credentials{AuthMode: AuthModeToken, APIURL: "https://127.0.0.1:6443", Token: "tok"}, nil
+		},
+		func(*rest.Config) (kubernetes.Interface, error) { return cs, nil },
+	)
+	events, forbidden, err := mgr.ListNamespaceWarningEvents(ctx, 1, "ns1")
+	if err != nil || forbidden {
+		t.Fatalf("ListNamespaceWarningEvents err=%v forbidden=%t", err, forbidden)
+	}
+	if len(continues) != 2 || continues[0] != "" || continues[1] != "next" {
+		t.Fatalf("expected continue-token pagination, got %v", continues)
+	}
+	if len(events) != 2 || events[0].Reason != "OOMKilling" {
+		t.Fatalf("latest event must sort first after pagination: %+v", events)
 	}
 }

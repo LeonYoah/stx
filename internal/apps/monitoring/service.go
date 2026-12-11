@@ -31,6 +31,9 @@ import (
 	"time"
 
 	"github.com/prometheus/common/model"
+	"golang.org/x/sync/singleflight"
+	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
@@ -38,6 +41,7 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -79,6 +83,49 @@ type Service struct {
 	clusterRuleLayersExpiresAt time.Time
 
 	platformHosts platformHostLister
+
+	selfMetrics atomic.Pointer[selfmetrics.Metrics]
+
+	platformSnapshotCacheMu    sync.Mutex
+	platformSnapshotCache      *PlatformSnapshot
+	platformSnapshotCacheUntil time.Time
+	platformSnapshotGroup      singleflight.Group
+}
+
+func (s *Service) SetSelfMetrics(m *selfmetrics.Metrics) {
+	if s == nil {
+		return
+	}
+	if m == nil {
+		s.selfMetrics.Store(nil)
+		return
+	}
+	s.selfMetrics.Store(m)
+}
+
+func (s *Service) selfMetricsOrNil() *selfmetrics.Metrics {
+	if s == nil {
+		return nil
+	}
+	return s.selfMetrics.Load()
+}
+
+func (s *Service) observeAlertDispatchQueueLen(n int) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.SetAlertDispatchQueueLen(n)
+	}
+}
+
+func (s *Service) observeAlertDispatchDropped() {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordAlertDispatchDropped()
+	}
+}
+
+func (s *Service) observeAlertDelivery(channelType, result string) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordAlertDelivery(channelType, result)
+	}
 }
 
 func (s *Service) GetLatestClosedJobAlertTimesByTaskIDs(ctx context.Context, clusterID uint, ruleKey string, taskIDs []uint) (map[uint]time.Time, error) {
@@ -472,7 +519,11 @@ func (s *Service) embeddedTSDBComponent(obsCfg config.ObservabilityConfig) *Inte
 		},
 	}
 	if !component.Healthy {
-		component.Error = "monitoring storage is not running (open failed or not started yet)"
+		if lastErr := strings.TrimSpace(embedts.LastError()); lastErr != "" {
+			component.Error = lastErr
+		} else {
+			component.Error = "monitoring storage is not running (open failed or not started yet)"
+		}
 		return component
 	}
 	if status, ok := embedts.GetStorageStatus(); ok {
@@ -1033,12 +1084,14 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 	if path == "" {
 		path = metricsPath
 	}
-	if cfg.AccessMode == k8s.AccessModeExternal {
+	externalMode := cfg.AccessMode == k8s.AccessModeExternal
+	masterServiceFallback := func() {
 		base, baseErr := k8s.ResolveMasterBaseURL(ctx, s.k8sManager, cfg, c.EffectiveClusterCode())
 		if baseErr != nil {
-			return out
+			logger.WarnF(ctx, "k8s metrics targets: master service fallback resolution failed for cluster %d: %v", c.ID, baseErr)
+			return
 		}
-		return append(out, &managedMetricsTarget{
+		out = append(out, &managedMetricsTarget{
 			ClusterID:   c.ID,
 			ClusterName: strings.TrimSpace(c.Name),
 			Env:         resolveClusterEnvLabel(c),
@@ -1048,9 +1101,17 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 			Transport:   rt,
 		})
 	}
+	if externalMode && !canProxyK8sPods(ctx, s.k8sManager, cfg.HostID, cfg.Namespace) {
+		masterServiceFallback()
+		return out
+	}
 	ops := k8s.NewSessionManager(s.k8sManager)
 	pods, err := ops.SessionPods(ctx, cfg, c.EffectiveClusterCode())
 	if err != nil {
+		logger.WarnF(ctx, "k8s metrics targets: list pods failed for cluster %d: %v", c.ID, err)
+		if externalMode {
+			masterServiceFallback()
+		}
 		return out
 	}
 	seenPod := make(map[string]struct{}, len(pods))
@@ -1060,7 +1121,10 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 		}
 		podName := strings.TrimSpace(pod.Name)
 		podIP := strings.TrimSpace(pod.PodIP)
-		if podName == "" || podIP == "" {
+		if podName == "" {
+			continue
+		}
+		if !externalMode && podIP == "" {
 			continue
 		}
 		if _, dup := seenPod[podName]; dup {
@@ -1068,9 +1132,13 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 		}
 		podRole := normalizeK8sPodRole(pod, cfg)
 		podPort := cfg.EffectiveMetricsPortForRole(podRole)
-		base, err := transport.PodBaseURL(ctx, podName, podIP, podPort)
+		base, podRT, err := transport.PodEndpoint(ctx, podName, podIP, podPort)
 		if err != nil {
+			logger.WarnF(ctx, "k8s metrics targets: pod endpoint resolution failed for %s in cluster %d: %v", podName, c.ID, err)
 			continue
+		}
+		if podRT == nil {
+			podRT = rt
 		}
 		seenPod[podName] = struct{}{}
 		out = append(out, &managedMetricsTarget{
@@ -1080,8 +1148,65 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 			Target:      podName,
 			ProbeURL:    strings.TrimRight(base, "/") + ensureLeadingSlash(path),
 			Scope:       metricsTargetScopePod,
-			Transport:   rt,
+			Transport:   podRT,
 		})
 	}
+	if len(out) == 0 && externalMode {
+		logger.WarnF(ctx, "k8s metrics targets: no pod endpoints resolved for cluster %d, falling back to master service", c.ID)
+		masterServiceFallback()
+	}
 	return out
+}
+
+type k8sPodProxyPermEntry struct {
+	allowed   bool
+	expiresAt time.Time
+}
+
+var (
+	k8sPodProxyPermMu    sync.Mutex
+	k8sPodProxyPermCache = map[string]k8sPodProxyPermEntry{}
+)
+
+func canProxyK8sPods(ctx context.Context, mgr *k8s.ClientManager, hostID uint, namespace string) bool {
+	if mgr == nil || hostID == 0 {
+		return false
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	key := fmt.Sprintf("%d:%s", hostID, ns)
+	now := time.Now()
+	k8sPodProxyPermMu.Lock()
+	if entry, ok := k8sPodProxyPermCache[key]; ok && now.Before(entry.expiresAt) {
+		k8sPodProxyPermMu.Unlock()
+		return entry.allowed
+	}
+	k8sPodProxyPermMu.Unlock()
+
+	clientset, err := mgr.Clientset(ctx, hostID)
+	if err != nil {
+		return false
+	}
+	ssarCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(ssarCtx, &authorizationv1.SelfSubjectAccessReview{
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Namespace:   ns,
+				Verb:        "get",
+				Resource:    "pods",
+				Subresource: "proxy",
+			},
+		},
+	}, metav1.CreateOptions{})
+	allowed := err == nil && resp != nil && resp.Status.Allowed
+	k8sPodProxyPermMu.Lock()
+	k8sPodProxyPermCache[key] = k8sPodProxyPermEntry{
+		allowed:   allowed,
+		expiresAt: time.Now().Add(5 * time.Minute),
+	}
+	k8sPodProxyPermMu.Unlock()
+	return allowed
 }

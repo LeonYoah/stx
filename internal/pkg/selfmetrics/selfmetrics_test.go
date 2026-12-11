@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -237,14 +238,59 @@ func TestGRPCInterceptors_CountAndObserve(t *testing.T) {
 	require.Equal(t, 1.0, counterValue(t, requests, map[string]string{
 		"method": "/stx.agent.AgentService/Heartbeat", "code": codes.NotFound.String(),
 	}))
-	require.Equal(t, 1.0, counterValue(t, requests, map[string]string{
+	streamReq := findMetric(requests, map[string]string{
 		"method": "/stx.agent.AgentService/CommandStream", "code": codes.OK.String(),
-	}))
+	})
+	require.Nil(t, streamReq)
 
 	duration := fams["stx_server_grpc_request_duration_seconds"]
 	d := findMetric(duration, map[string]string{"method": "/stx.agent.AgentService/Heartbeat"})
 	require.NotNil(t, d)
 	require.Equal(t, uint64(2), d.GetHistogram().GetSampleCount())
+	streamDuration := findMetric(duration, map[string]string{"method": "/stx.agent.AgentService/CommandStream"})
+	require.Nil(t, streamDuration)
+
+	closed := fams["stx_server_grpc_streams_closed_total"]
+	require.NotNil(t, closed)
+	require.Equal(t, 1.0, counterValue(t, closed, map[string]string{
+		"method": "/stx.agent.AgentService/CommandStream", "code": codes.OK.String(),
+	}))
+	active := fams["stx_server_grpc_streams_active"]
+	require.NotNil(t, active)
+	activeMetric := findMetric(active, map[string]string{"method": "/stx.agent.AgentService/CommandStream"})
+	require.NotNil(t, activeMetric)
+	require.Equal(t, 0.0, activeMetric.GetGauge().GetValue())
+}
+
+func TestStreamInterceptor_ActiveGaugeTracksOpenStreams(t *testing.T) {
+	m := New("1.0.0", nil)
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- m.StreamServerInterceptor(nil, fakeServerStream{},
+			&grpc.StreamServerInfo{FullMethod: "/stx.agent.AgentService/LogStream"},
+			func(srv any, ss grpc.ServerStream) error {
+				<-release
+				return status.Error(codes.Canceled, "client gone")
+			})
+	}()
+	require.Eventually(t, func() bool {
+		fams := gather(t, m)
+		active := findMetric(fams["stx_server_grpc_streams_active"], map[string]string{"method": "/stx.agent.AgentService/LogStream"})
+		return active != nil && active.GetGauge().GetValue() == 1.0
+	}, 2*time.Second, 10*time.Millisecond)
+	close(release)
+	require.Error(t, <-done)
+
+	fams := gather(t, m)
+	active := findMetric(fams["stx_server_grpc_streams_active"], map[string]string{"method": "/stx.agent.AgentService/LogStream"})
+	require.NotNil(t, active)
+	require.Equal(t, 0.0, active.GetGauge().GetValue())
+	require.Equal(t, 1.0, counterValue(t, fams["stx_server_grpc_streams_closed_total"], map[string]string{
+		"method": "/stx.agent.AgentService/LogStream", "code": codes.Canceled.String(),
+	}))
+	duration := fams["stx_server_grpc_request_duration_seconds"]
+	require.Nil(t, findMetric(duration, map[string]string{"method": "/stx.agent.AgentService/LogStream"}))
 }
 
 func TestBuildInfoAndAgentsConnected(t *testing.T) {

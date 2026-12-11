@@ -240,7 +240,7 @@ func TestRemoveNodeRequiresR2Confirmation(t *testing.T) {
 	}
 }
 
-func TestDeleteClusterPropagatesRunningConflictAfterConfirm(t *testing.T) {
+func TestDeleteClusterAllowsRunningClusterAfterConfirmForUnbindAndForceDelete(t *testing.T) {
 	env := newDeleteConfirmEnv(t)
 	if err := env.svc.repo.RemoveNode(t.Context(), env.node.ID); err != nil {
 		t.Fatalf("remove fixture node: %v", err)
@@ -248,16 +248,40 @@ func TestDeleteClusterPropagatesRunningConflictAfterConfirm(t *testing.T) {
 	if err := env.svc.repo.UpdateStatus(t.Context(), env.cluster.ID, ClusterStatusRunning); err != nil {
 		t.Fatalf("mark running: %v", err)
 	}
-	path := fmt.Sprintf("/clusters/%d", env.cluster.ID)
+	forcePath := fmt.Sprintf("/clusters/%d?force_delete=true", env.cluster.ID)
 
-	first := performClusterDeleteRequest(env.router, http.MethodDelete, path, "cluster-del-running", "", true, "web")
-	confirmationID := parseConfirmationID(t, first.Body.Bytes())
-	second := performClusterDeleteRequest(env.router, http.MethodDelete, path, "cluster-del-running", confirmationID, true, "web")
-	if second.Code != http.StatusConflict {
-		t.Fatalf("running cluster delete must stay conflict after confirm: status=%d body=%s", second.Code, second.Body.String())
+	first := performClusterDeleteRequest(env.router, http.MethodDelete, forcePath, "cluster-del-running-force", "", true, "web")
+	if first.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 confirmation challenge, got %d: %s", first.Code, first.Body.String())
 	}
-	if _, err := env.svc.Get(t.Context(), env.cluster.ID); err != nil {
-		t.Fatalf("running cluster must remain: %v", err)
+	confirmationID := parseConfirmationID(t, first.Body.Bytes())
+	second := performClusterDeleteRequest(env.router, http.MethodDelete, forcePath, "cluster-del-running-force", confirmationID, true, "web")
+	if second.Code != http.StatusOK {
+		t.Fatalf("running cluster force delete must succeed after confirm: status=%d body=%s", second.Code, second.Body.String())
+	}
+	if _, err := env.svc.Get(t.Context(), env.cluster.ID); err == nil {
+		t.Fatal("running cluster should be removed after confirmed force delete")
+	}
+
+	secondCluster, err := env.svc.Create(t.Context(), &CreateClusterRequest{
+		Name:           "confirm-running-unbind",
+		DeploymentMode: DeploymentModeHybrid,
+	})
+	if err != nil {
+		t.Fatalf("create second cluster: %v", err)
+	}
+	if err := env.svc.repo.UpdateStatus(t.Context(), secondCluster.ID, ClusterStatusRunning); err != nil {
+		t.Fatalf("mark second running: %v", err)
+	}
+	unbindPath := fmt.Sprintf("/clusters/%d", secondCluster.ID)
+	unbindFirst := performClusterDeleteRequest(env.router, http.MethodDelete, unbindPath, "cluster-del-running-unbind", "", true, "web")
+	unbindConfirmID := parseConfirmationID(t, unbindFirst.Body.Bytes())
+	unbindSecond := performClusterDeleteRequest(env.router, http.MethodDelete, unbindPath, "cluster-del-running-unbind", unbindConfirmID, true, "web")
+	if unbindSecond.Code != http.StatusOK {
+		t.Fatalf("running cluster unbind must succeed after confirm: status=%d body=%s", unbindSecond.Code, unbindSecond.Body.String())
+	}
+	if _, err := env.svc.Get(t.Context(), secondCluster.ID); err == nil {
+		t.Fatal("running cluster should be removed after unbind")
 	}
 }
 

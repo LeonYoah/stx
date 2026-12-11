@@ -24,6 +24,7 @@ import {Button as ArcButton} from '@/components/arc/button/button';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {
   ClusterDeleteConfirmBody,
+  getClusterActionFlags,
   resolveClusterDeleteForce,
 } from './useClusterLifecycle';
 import {
@@ -93,7 +94,6 @@ import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import services from '@/lib/services';
 import {
   ClusterInfo,
-  ClusterStatus,
   ClusterStatusInfo,
   K8sPodInfo,
   NodeInfo,
@@ -1465,10 +1465,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
     return <ClusterDetailSkeleton />;
   }
 
-  const canDelete = clusterCaps.isKubernetes
-    ? cluster.status !== ClusterStatus.DEPLOYING
-    : cluster.status !== ClusterStatus.RUNNING &&
-      cluster.status !== ClusterStatus.DEPLOYING;
+  const {canDelete} = getClusterActionFlags(cluster);
   const webUIProxyURL = hasWebUI ? `/api/v1/clusters/${clusterId}/webui/` : '';
   const k8sNs = getClusterK8sNamespace(cluster);
   const k8sImage = getClusterK8sImage(cluster);

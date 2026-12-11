@@ -263,10 +263,16 @@ func cleanupFailedK8sDeploy(ctx context.Context, mgr *k8s.ClientManager, cfg *k8
 				delErr = clientset.CoreV1().ConfigMaps(ns).Delete(ctx, name, deleteOpts)
 			case "secret":
 				delErr = clientset.CoreV1().Secrets(ns).Delete(ctx, name, deleteOpts)
+			case "serviceaccount":
+				delErr = clientset.CoreV1().ServiceAccounts(ns).Delete(ctx, name, deleteOpts)
+			case "role":
+				delErr = clientset.RbacV1().Roles(ns).Delete(ctx, name, deleteOpts)
+			case "rolebinding":
+				delErr = clientset.RbacV1().RoleBindings(ns).Delete(ctx, name, deleteOpts)
 			}
 			if delErr != nil && !apierrors.IsNotFound(delErr) {
 				if apierrors.IsForbidden(delErr) {
-					if kind == "secret" {
+					if kind == "secret" || kind == "serviceaccount" || kind == "role" || kind == "rolebinding" {
 						continue
 					}
 					switch kind {
@@ -320,6 +326,27 @@ func cleanupFailedK8sDeploy(ctx context.Context, mgr *k8s.ClientManager, cfg *k8
 			names = append(names, item.Name)
 		}
 		remove("secret", names)
+	}
+	if list, err := clientset.CoreV1().ServiceAccounts(ns).List(ctx, listOpts); err == nil {
+		names := make([]string, 0, len(list.Items))
+		for _, item := range list.Items {
+			names = append(names, item.Name)
+		}
+		remove("serviceaccount", names)
+	}
+	if list, err := clientset.RbacV1().Roles(ns).List(ctx, listOpts); err == nil {
+		names := make([]string, 0, len(list.Items))
+		for _, item := range list.Items {
+			names = append(names, item.Name)
+		}
+		remove("role", names)
+	}
+	if list, err := clientset.RbacV1().RoleBindings(ns).List(ctx, listOpts); err == nil {
+		names := make([]string, 0, len(list.Items))
+		for _, item := range list.Items {
+			names = append(names, item.Name)
+		}
+		remove("rolebinding", names)
 	}
 	if len(forbidden) > 0 {
 		cmd := k8s.ManualCleanupCommand(ns, clusterCode)

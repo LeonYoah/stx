@@ -70,7 +70,7 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 	items := make([]*AlertInstance, 0, 32)
 
 	includeLocal := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth
-	includeRemote := filter.SourceType == "" || filter.SourceType == AlertSourceTypeMetric
+	includeRemote := filter.SourceType == "" || filter.SourceType == AlertSourceTypeMetric || filter.SourceType == AlertSourceTypePlatformHealth
 	includeSync := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth || filter.SourceType == AlertSourceTypeJob
 
 	if includeLocal {
@@ -894,6 +894,11 @@ func (s *Service) buildRemoteAlertInstances(ctx context.Context, filter *AlertIn
 			continue
 		}
 
+		sourceType := remoteRecordSourceType(row)
+		if filter.SourceType != "" && sourceType != filter.SourceType {
+			continue
+		}
+
 		if filter.Severity != "" && !strings.EqualFold(strings.TrimSpace(row.Severity), string(filter.Severity)) {
 			continue
 		}
@@ -936,7 +941,7 @@ func (s *Service) buildRemoteAlertInstances(ctx context.Context, filter *AlertIn
 
 		item := &AlertInstance{
 			AlertID:         sourceKey,
-			SourceType:      AlertSourceTypeMetric,
+			SourceType:      sourceType,
 			ClusterID:       strings.TrimSpace(row.ClusterID),
 			ClusterName:     strings.TrimSpace(row.ClusterName),
 			Severity:        AlertSeverity(strings.TrimSpace(row.Severity)),
@@ -1082,7 +1087,11 @@ var legacyAlertNameRuleKeys = map[string]string{
 }
 
 func remoteRecordRuleKey(record *RemoteAlertRecord) string {
-	return strings.TrimSpace(parseRemoteAlertLabels(record)["template_key"])
+	labels := parseRemoteAlertLabels(record)
+	if key := strings.TrimSpace(labels["rule_key"]); key != "" {
+		return key
+	}
+	return strings.TrimSpace(labels["template_key"])
 }
 
 func parseAlertSourceKey(sourceKey string) (*parsedAlertSourceKey, error) {
@@ -1126,6 +1135,13 @@ func parseAlertSourceKey(sourceKey string) (*parsedAlertSourceKey, error) {
 	}
 
 	return nil, fmt.Errorf("invalid alert id")
+}
+
+func remoteRecordSourceType(row *RemoteAlertRecord) AlertSourceType {
+	if isPlatformScopedRemoteAlert(row) || strings.EqualFold(strings.TrimSpace(parseRemoteAlertLabels(row)["category"]), string(AlertSourceTypePlatformHealth)) {
+		return AlertSourceTypePlatformHealth
+	}
+	return AlertSourceTypeMetric
 }
 
 const remoteAlertStaleThreshold = time.Hour

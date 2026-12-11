@@ -84,6 +84,36 @@ const (
 	metricEvaluatorDropWarnInterval = time.Minute
 )
 
+type tolerantRegisterer struct {
+	inner prometheus.Registerer
+}
+
+func (t tolerantRegisterer) Register(c prometheus.Collector) error {
+	err := t.inner.Register(c)
+	var already prometheus.AlreadyRegisteredError
+	if errors.As(err, &already) {
+		return nil
+	}
+	return err
+}
+
+func (t tolerantRegisterer) MustRegister(cs ...prometheus.Collector) {
+	for _, c := range cs {
+		_ = t.Register(c)
+	}
+}
+
+func (t tolerantRegisterer) Unregister(c prometheus.Collector) bool {
+	return t.inner.Unregister(c)
+}
+
+func embedtsRulesRegisterer() prometheus.Registerer {
+	if reg := embedts.SelfRegistry(); reg != nil {
+		return tolerantRegisterer{inner: reg}
+	}
+	return prometheus.NewRegistry()
+}
+
 // metricRuleExprParser 是规则表达式的共享解析器（线程安全）。
 // metricRuleExprParser is the shared rule expression parser (thread-safe).
 var metricRuleExprParser = parser.NewParser(parser.Options{})
@@ -178,7 +208,7 @@ func NewMetricEvaluator(service *Service, opts MetricEvaluatorOptions) (*MetricE
 	e := &MetricEvaluator{
 		service:    service,
 		opts:       opts.withDefaults(),
-		sources:    []string{builtinMetricRulesSource, managedMetricRulesSource},
+		sources:    []string{builtinMetricRulesSource, managedMetricRulesSource, platformMetricRulesSource},
 		loader:     newMetricRuleGroupLoader(),
 		dispatchCh: nil, // Start 中初始化 / initialised in Start
 		reloadCh:   make(chan struct{}, 1),
@@ -211,7 +241,7 @@ func (e *MetricEvaluator) Start(ctx context.Context) error {
 		AppendableV2:    appendable,
 		NotifyFunc:      e.onRuleAlerts,
 		Logger:          slog.New(&metricEvaluatorSlogHandler{ctx: e.ctx}),
-		Registerer:      prometheus.NewRegistry(),
+		Registerer:      embedtsRulesRegisterer(),
 		ExternalURL:     &url.URL{},
 		ResendDelay:     e.opts.ResendDelay,
 		ForGracePeriod:  metricEvaluatorForGracePeriod,
@@ -300,8 +330,63 @@ func (e *MetricEvaluator) updateRuleGroups(ctx context.Context) {
 		}
 		e.loader.setGroups(managedMetricRulesSource, groups)
 	}
+	if slices.Contains(e.sources, platformMetricRulesSource) {
+		groups, err := e.buildPlatformRuleGroups(ctx)
+		if err != nil {
+			logger.WarnF(ctx, "platform metric rule group rebuild failed, keeping previous set: %v", err)
+			return
+		}
+		e.loader.setGroups(platformMetricRulesSource, groups)
+	}
 	if err := e.manager.Update(e.opts.Interval, e.sources, labels.EmptyLabels(), "", nil); err != nil {
 		logger.WarnF(ctx, "rule group update failed: %v", err)
+	}
+}
+
+func (e *MetricEvaluator) buildPlatformRuleGroups(ctx context.Context) (*rulefmt.RuleGroups, error) {
+	ruleList := make([]rulefmt.Rule, 0, len(platformRuleCatalog))
+	for _, def := range platformRuleCatalog {
+		if def == nil || def.Expr == nil {
+			continue
+		}
+		cfg, err := e.service.ResolveClusterRule(ctx, def.Key, 0)
+		if err != nil {
+			return nil, err
+		}
+		if cfg == nil || !cfg.Enabled {
+			continue
+		}
+		ruleList = append(ruleList, *buildPlatformRule(cfg))
+	}
+	return &rulefmt.RuleGroups{
+		Groups: []rulefmt.RuleGroup{
+			{Name: platformMetricRuleGroupName, Rules: ruleList},
+		},
+	}, nil
+}
+
+func buildPlatformRule(cfg *resolvedRuleConfig) *rulefmt.Rule {
+	def := cfg.Definition
+	annotations := map[string]string{
+		"rule_key":      def.Key,
+		"rule_name":     escapePrometheusTemplateText(def.Name),
+		"cluster_scope": "平台",
+		"condition":     buildClusterRuleConditionText(cfg),
+		"summary":       escapePrometheusTemplateText(def.Name),
+		"description":   fmt.Sprintf(`%s；当前值：{{ printf "%%.6f" $value }}。`, escapePrometheusTemplateText(def.Description)),
+		"current_value": `{{ printf "%.6f" $value }}`,
+	}
+	return &rulefmt.Rule{
+		Alert: def.Key,
+		Expr:  def.Expr(cfg, ""),
+		For:   model.Duration(time.Duration(cfg.ForSeconds) * time.Second),
+		Labels: map[string]string{
+			"managed_by":                  "stx",
+			"rule_key":                    def.Key,
+			"severity":                    string(resolveRuleSeverity(cfg)),
+			platformRuleAlertLabelScope:   platformRuleAlertScopeValue,
+		},
+		Annotations: annotations,
 	}
 }
 
@@ -427,8 +512,11 @@ func (e *MetricEvaluator) onRuleAlerts(_ context.Context, _ string, alerts ...*r
 		}
 		select {
 		case e.dispatchCh <- record:
+			e.service.observeAlertDispatchQueueLen(len(e.dispatchCh))
 		default:
 			dropped := e.droppedDispatches.Add(1)
+			e.service.observeAlertDispatchDropped()
+			e.service.observeAlertDispatchQueueLen(len(e.dispatchCh))
 			now := time.Now().UnixNano()
 			if last := e.lastDropWarnAt.Load(); now-last >= int64(metricEvaluatorDropWarnInterval) && e.lastDropWarnAt.CompareAndSwap(last, now) {
 				logger.WarnF(e.ctx, "alert dispatch queue is full, %d records dropped so far; firing alerts self-heal on resend", dropped)
@@ -451,6 +539,7 @@ func (e *MetricEvaluator) dispatchLoop() {
 			if record == nil {
 				continue
 			}
+			e.service.observeAlertDispatchQueueLen(len(e.dispatchCh))
 			if err := e.service.ingestRemoteAlertRecord(e.ctx, record); err != nil {
 				logger.WarnF(e.ctx, "builtin alert delivery failed: %v", err)
 			}
@@ -503,16 +592,22 @@ func remoteAlertRecordFromRuleAlert(alert *rules.Alert, now time.Time) *RemoteAl
 	}
 	startsAt = startsAt.UTC()
 
+	platformScope := strings.EqualFold(strings.TrimSpace(labelsMap[platformRuleAlertLabelScope]), platformRuleAlertScopeValue)
 	clusterID := strings.TrimSpace(labelsMap["cluster_id"])
-	if clusterID == "" {
+	clusterName := strings.TrimSpace(labelsMap["cluster_name"])
+	env := strings.TrimSpace(labelsMap["env"])
+	if platformScope {
+		clusterID = ""
+		clusterName = ""
+		env = ""
+	}
+	if clusterID == "" && !platformScope {
 		clusterID = "unknown"
 	}
-	clusterName := strings.TrimSpace(labelsMap["cluster_name"])
-	if clusterName == "" {
+	if clusterName == "" && !platformScope {
 		clusterName = "unknown"
 	}
-	env := strings.TrimSpace(labelsMap["env"])
-	if env == "" {
+	if env == "" && !platformScope {
 		env = "unknown"
 	}
 	alertName := strings.TrimSpace(firstNonEmpty(labelsMap["policy_name"], annotationsMap["policy_name"], annotationsMap["rule_name"], labelsMap["alertname"]))

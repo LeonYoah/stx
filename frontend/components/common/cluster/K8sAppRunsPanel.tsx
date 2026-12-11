@@ -67,6 +67,36 @@ function readCount(...values: unknown[]): number {
   return 0;
 }
 
+const TERMINAL_RUN_STATES = new Set([
+  'SUCCEEDED',
+  'SUCCESS',
+  'COMPLETED',
+  'FAILED',
+  'ERROR',
+  'CANCELED',
+  'CANCELLED',
+  'STOPPED',
+]);
+
+function isTerminalRunState(state: string): boolean {
+  return TERMINAL_RUN_STATES.has(state.trim().toUpperCase());
+}
+
+function formatRunWorkers(
+  state: string,
+  runningWorkers: number,
+  totalWorkers: number,
+  configuredWorkers: number,
+): string {
+  if (totalWorkers > 0) {
+    return `${runningWorkers} / ${totalWorkers}`;
+  }
+  if (!isTerminalRunState(state)) {
+    return `${runningWorkers} / ${configuredWorkers}`;
+  }
+  return configuredWorkers > 0 ? String(configuredWorkers) : '-';
+}
+
 function resolveRunState(run: K8sAppRunInfo): string {
   const k8sState = readNonEmptyString(run.k8s_state);
   if (k8sState && k8sState.toUpperCase() !== 'UNKNOWN') {
@@ -206,6 +236,13 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
                   run.total_workers,
                   run.worker_pods,
                 );
+                const configuredWorkers = readCount(run.configured_workers);
+                const workerDisplay = formatRunWorkers(
+                  state,
+                  runningWorkers,
+                  totalWorkers,
+                  configuredWorkers,
+                );
                 const displayTimestamp = readNonEmptyString(
                   run.finished_at,
                   run.created_at,
@@ -302,7 +339,7 @@ export function K8sAppRunsPanel({clusterId}: {clusterId: number}) {
                       )}
                     </TableCell>
                     <TableCell className='px-2.5 py-2 text-center font-mono text-xs tabular-nums'>
-                      {runningWorkers} / {totalWorkers}
+                      {workerDisplay}
                     </TableCell>
                     <TableCell className='px-2.5 py-2 pr-4 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
                       {displayTimestamp

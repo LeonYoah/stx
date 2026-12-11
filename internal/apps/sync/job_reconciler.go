@@ -141,9 +141,14 @@ func (s *Service) reconcileYoungApplicationJobs(ctx context.Context) error {
 }
 
 func (s *Service) reconcileActiveJobs(ctx context.Context) error {
+	startedAt := time.Now()
+	defer func() {
+		s.observeReconcilerRound(time.Since(startedAt))
+	}()
 	s.backfillFailedJobErrors(ctx, time.Now())
 	jobs, err := s.listActiveJobInstances(ctx, 500)
 	if err != nil {
+		s.observeReconcilerError()
 		return err
 	}
 	taskCluster := map[uint]uint{}
@@ -229,6 +234,15 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 
 func (s *Service) finishClusterReconcile(ctx context.Context, clusterID uint, err error) {
 	outcome := s.reconcile.finish(clusterID, err, reconcileInterval(), reconcileMaxBackoff())
+	if err != nil {
+		s.observeReconcilerError()
+	}
+	if outcome.EnteredBackoff {
+		s.observeReconcilerBackoffDelta(1)
+	}
+	if outcome.Recovered {
+		s.observeReconcilerBackoffDelta(-1)
+	}
 	s.reportClusterStatus(clusterID, outcome, err)
 	switch {
 	case outcome.EnteredBackoff:

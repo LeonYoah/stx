@@ -187,8 +187,11 @@ func GetStorageStatus() (StorageStatus, bool) {
 		out.OldestSampleMs = oldest.UnixMilli()
 	}
 	if inst.registry != nil {
-		out.CompactionsFailed = registryCounterValue(inst.registry, "prometheus_tsdb_compactions_failed_total")
-		out.SizeRetentions = registryCounterValue(inst.registry, "prometheus_tsdb_size_retentions_total")
+		mfs, err := inst.registry.Gather()
+		if err == nil {
+			out.CompactionsFailed = sumCounterFamilies(mfs, "prometheus_tsdb_compactions_failed_total")
+			out.SizeRetentions = sumCounterFamilies(mfs, "prometheus_tsdb_size_retentions_total")
+		}
 	}
 	return out, true
 }
@@ -222,19 +225,6 @@ func resetSelfMetricsTracker() {
 	selfTracker.Reset()
 }
 
-// registryCounterValue 从 registry 读取指定 counter 的合计值；缺失时返回 0。
-// registryCounterValue sums one named counter from the registry; missing metrics read as 0.
-func registryCounterValue(reg *prometheus.Registry, name string) float64 {
-	if reg == nil {
-		return 0
-	}
-	mfs, err := reg.Gather()
-	if err != nil {
-		return 0
-	}
-	return sumCounterFamilies(mfs, name)
-}
-
 // sumCounterFamilies 合计指定名称的 counter / gauge 值。
 // sumCounterFamilies sums counter / gauge values of the named metric family.
 func sumCounterFamilies(mfs []*dto.MetricFamily, name string) float64 {
@@ -265,4 +255,12 @@ func logSelfScrapeError(ctx context.Context, err error) {
 		return
 	}
 	logger.WarnF(ctx, "embedded tsdb self-scrape failed: %v", err)
+}
+
+func SelfRegistry() *prometheus.Registry {
+	inst := snapshot()
+	if inst == nil {
+		return nil
+	}
+	return inst.registry
 }

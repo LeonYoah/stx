@@ -705,7 +705,7 @@ function EngineObsEmpty({t}: {t: ReturnType<typeof useTranslations>}) {
   );
 }
 
-function TrendSection({
+export function TrendSection({
   title,
   unit,
   badge,

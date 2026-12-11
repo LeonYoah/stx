@@ -15,7 +15,13 @@
  * limitations under the License.
  */
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -152,6 +158,52 @@ describe('Diagnostics capability gating', () => {
     expect(customSet?.has('process_events')).toBe(false);
 
     expect(resolveSupportedDiagnosticsResourceSet(bareMetalOption)).toBeNull();
+  });
+
+  it('renders thread_cpu parameters inside the selected resource card', async () => {
+    listResourcesSafe.mockResolvedValueOnce({
+      success: true,
+      data: [
+        ...sampleResources,
+        {
+          code: 'thread_cpu',
+          title: '线程 CPU 热点',
+          description: '采样热点线程',
+          step_code: 'COLLECT_THREAD_CPU',
+          risk: 'R0',
+          impact: 'low',
+          timeout_seconds: 30,
+          execution_location: 'agent',
+          result_type: 'json',
+          bundle_allowed: true,
+          admin_only: false,
+          default_selected: false,
+        },
+      ],
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <DiagnosticResourceSelector
+          selectedResources={['thread_cpu']}
+          onChange={vi.fn()}
+          resourceParams={{}}
+          onResourceParamsChange={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const title = await screen.findByText('线程 CPU 热点');
+    const card = title.closest('div.rounded-lg');
+    expect(card).not.toBeNull();
+    expect(
+      within(card as HTMLElement).getByTestId(
+        'diagnostics-resource-inline-thread_cpu',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(card as HTMLElement).getByText('采样窗口（秒）'),
+    ).toBeInTheDocument();
   });
 
   it('disables unsupported resources and strips them when cluster is a K8s App Template', async () => {

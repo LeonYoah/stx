@@ -770,6 +770,15 @@ func Serve() {
 				})
 
 				agentRouter.GET("/assets/stx-java-proxy.sh", agentHandler.DownloadSTXJavaProxyScript)
+
+				agentRouter.GET("/assets/stx-preview-sink.jar", agentHandler.DownloadPreviewSinkJar)
+
+				agentRouter.GET("/assets/stx-preview-sink-v2.jar", func(c *gin.Context) {
+					agentHandler.DownloadPreviewSinkEpochJarFor(c, "v2")
+				})
+				agentRouter.GET("/assets/stx-preview-sink-v3.jar", func(c *gin.Context) {
+					agentHandler.DownloadPreviewSinkEpochJarFor(c, "v3")
+				})
 			}
 
 			auditHandler := audit.NewHandler(auditRepo)

@@ -236,3 +236,26 @@ func TestSubmitBuiltinAndK8sConnectorErrorsDoNotMisclassifyAsMissing(t *testing.
 		}
 	})
 }
+
+func TestClassifyPreviewSinkIncompatibleError(t *testing.T) {
+	samples := []string{
+		"java.lang.NoSuchMethodError: 'void io.github.leonyoah.stx.preview.StxPreviewSink.<init>()'",
+		"java.lang.UnsupportedClassVersionError: io/github/leonyoah/stx/preview/StxPreviewSink has been compiled by a more recent version",
+		"Unable to create a sink for identifier 'StxPreview' | caused by: java.lang.AbstractMethodError: SupportSchemaEvolutionSink",
+	}
+	for _, sample := range samples {
+		got := classifyEngineSubmitError(errors.New(sample))
+		if !errors.Is(got, ErrPreviewSinkIncompatible) {
+			t.Fatalf("sample %q: expected ErrPreviewSinkIncompatible, got %v", sample, got)
+		}
+		if code := syncErrorCode(got); code != ErrorCodePreviewSinkIncompatible {
+			t.Fatalf("sample %q: expected code %q, got %q", sample, ErrorCodePreviewSinkIncompatible, code)
+		}
+	}
+
+	nonPreview := classifyEngineSubmitError(errors.New("java.lang.NoSuchMethodError: com.example.OtherPlugin.run()"))
+	if errors.Is(nonPreview, ErrPreviewSinkIncompatible) {
+		t.Fatalf("non-preview error should not classify as ErrPreviewSinkIncompatible: %v", nonPreview)
+	}
+}
+

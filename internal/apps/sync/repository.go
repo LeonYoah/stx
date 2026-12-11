@@ -79,6 +79,13 @@ func (r *Repository) ExistingEngineJobIDs(ctx context.Context, clusterID uint, e
 	return out, nil
 }
 
+func (r *Repository) DeletePreviewSchemaEventsByTaskIDs(ctx context.Context, taskIDs []uint) error {
+	if len(taskIDs) == 0 {
+		return nil
+	}
+	subQuery := r.db.WithContext(ctx).Model(&PreviewSession{}).Select("id").Where("task_id IN ?", taskIDs)
+	return r.db.WithContext(ctx).Where("session_id IN (?)", subQuery).Delete(&PreviewSchemaEvent{}).Error
+}
 func (r *Repository) DeletePreviewRowsByTaskIDs(ctx context.Context, taskIDs []uint) error {
 	if len(taskIDs) == 0 {
 		return nil
@@ -911,6 +918,31 @@ func (r *Repository) DeletePreviewRowsByTableID(ctx context.Context, tableID uin
 	return r.db.WithContext(ctx).Where("table_id = ?", tableID).Delete(&PreviewRow{}).Error
 }
 
+func (r *Repository) CreatePreviewSchemaEvents(ctx context.Context, events []*PreviewSchemaEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Create(&events).Error
+}
+
+func (r *Repository) ListPreviewSchemaEventsByTableID(ctx context.Context, tableID uint) ([]*PreviewSchemaEvent, error) {
+	var items []*PreviewSchemaEvent
+	if err := r.db.WithContext(ctx).Where("table_id = ?", tableID).Order("event_index ASC, id ASC").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (r *Repository) DeletePreviewSchemaEventsByTableID(ctx context.Context, tableID uint) error {
+	return r.db.WithContext(ctx).Where("table_id = ?", tableID).Delete(&PreviewSchemaEvent{}).Error
+}
+
+func (r *Repository) DeletePreviewSchemaEventsBySessionIDs(ctx context.Context, sessionIDs []uint) error {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Where("session_id IN ?", sessionIDs).Delete(&PreviewSchemaEvent{}).Error
+}
 func (r *Repository) ListPreviewTablesBySessionID(ctx context.Context, sessionID uint) ([]*PreviewTable, error) {
 	var items []*PreviewTable
 	if err := r.db.WithContext(ctx).Where("session_id = ?", sessionID).Order("table_path ASC").Find(&items).Error; err != nil {

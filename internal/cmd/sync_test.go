@@ -704,3 +704,35 @@ func TestSyncJobCancelWarnsWhenStopOutcomeUnknown(t *testing.T) {
 		t.Fatalf("stderr must warn about the unknown stop outcome: %s", stderr)
 	}
 }
+
+func TestSyncTaskPreviewPassesModeFlag(t *testing.T) {
+	var capturedBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeSyncCapabilities(t, writer, "sync.task.preview", "R2")
+		case "/api/v1/sync/tasks/7/preview":
+			if err := json.NewDecoder(request.Body).Decode(&capturedBody); err != nil {
+				t.Fatalf("decode preview request: %v", err)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 15, "status": "running"}})
+		default:
+			t.Fatalf("unexpected path: %s", request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runSyncCommand(t, store, "sync", "task", "preview", "7", "--mode", "source", "--row-limit", "25", "--confirm")
+	if exitCode != 0 {
+		t.Fatalf("preview failed: code=%d stderr=%s", exitCode, stderr)
+	}
+	if capturedBody["mode"] != "source" {
+		t.Fatalf("expected mode=source, got %v", capturedBody["mode"])
+	}
+	if capturedBody["row_limit"] != float64(25) {
+		t.Fatalf("expected row_limit=25, got %v", capturedBody["row_limit"])
+	}
+}
+

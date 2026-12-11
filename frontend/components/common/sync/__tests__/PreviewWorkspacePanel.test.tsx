@@ -30,9 +30,6 @@ vi.mock('@monaco-editor/react', () => ({
   default: () => null,
 }));
 
-// jsdom 没有布局，beUI Table 的虚拟列表量不出任何可见行；测试里把虚拟项展开成全部行。
-// jsdom has no layout, so the beUI table virtualizer measures zero visible rows;
-// expand every row in tests.
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({
     count,
@@ -59,6 +56,13 @@ beforeAll(() => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }) as never;
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
 });
 
 function previewJob(): SyncJobInstance {
@@ -149,7 +153,6 @@ describe('PreviewWorkspacePanel', () => {
     );
     expect(rowCount.closest('.studio-data-table__footer')).toBeTruthy();
 
-    // beUI 排序按钮的可访问名就是列名。 / The beUI sort button's accessible name is the column name.
     fireEvent.click(screen.getByRole('button', {name: 'id'}));
     expect(firstCellTexts()).toEqual(['1', '2']);
   });
@@ -164,8 +167,6 @@ describe('PreviewWorkspacePanel', () => {
     expect(
       screen.getByLabelText(zh.workbenchStudio.dataTable).getAttribute('aria-busy'),
     ).toBe('true');
-    // beUI 骨架行是 animate-pulse 占位条，不是 data-slot="skeleton"。
-    // beUI skeleton rows are animate-pulse bars, not data-slot="skeleton".
     expect(document.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', {name: 'id'})).toBeTruthy();
     expect(screen.queryByText(zh.workbenchStudio.preparingPreview)).toBeNull();
@@ -198,5 +199,98 @@ describe('PreviewWorkspacePanel', () => {
         zh.workbenchStudio.previewRowLimitReached.replace('{limit}', '20'),
       ),
     ).toBeTruthy();
+  });
+
+  it('renders DDL badge, switches between data and schema timeline, and toggles warnings', () => {
+    renderPreview({
+      previewSnapshot: previewSnapshot({
+        warnings: ['Fallback HTTP preview active'],
+      }),
+      datasets: [
+        {
+          name: 'db.t1',
+          columns: ['id', 'name', 'email'],
+          rows: [{id: 1, name: 'alice', email: 'a@example.com'}],
+          page_size: 20,
+          total: 1,
+          schema_change_count: 1,
+          schema_changes: [
+            {
+              id: 7,
+              event_index: 2,
+              after_row_index: 1,
+              schema_version: 2,
+              event_type: 'ALTER_TABLE_ADD_COLUMNS',
+              is_restore: true,
+              statement: 'ALTER TABLE db.t1 ADD COLUMN email VARCHAR(64)',
+              before_columns: ['id', 'name'],
+              after_columns: ['id', 'name', 'email'],
+              occurred_at: '2026-12-11T03:00:00Z',
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(
+      screen.getByText(zh.workbenchStudio.previewDdlBadgeCount.replace('{count}', '1')),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(zh.workbenchStudio.previewSchemaChangeCount.replace('{count}', '1')),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('preview-view-ddl'));
+    expect(screen.getByText('ALTER_TABLE_ADD_COLUMNS')).toBeTruthy();
+    expect(screen.getByText(zh.workbenchStudio.previewDdlRestoreBadge)).toBeTruthy();
+    expect(
+      screen.getByText(zh.workbenchStudio.previewDdlSchemaVersion.replace('{version}', '2')),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(zh.workbenchStudio.previewDdlAfterRow.replace('{row}', '1')),
+    ).toBeTruthy();
+    expect(screen.getByText('email')).toBeTruthy();
+    expect(
+      screen.getByText('ALTER TABLE db.t1 ADD COLUMN email VARCHAR(64)'),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: zh.workbenchStudio.previewWarningsButton.replace('{count}', '1'),
+      }),
+    );
+    expect(screen.getByText('Fallback HTTP preview active')).toBeTruthy();
+  });
+
+  it('auto-selects schema changes tab when rows are empty but DDL events exist', () => {
+    renderPreview({
+      datasets: [
+        {
+          name: 'db.only_ddl',
+          columns: [],
+          rows: [],
+          page_size: 1,
+          total: 0,
+          schema_change_count: 1,
+          schema_changes: [
+            {
+              id: 9,
+              event_index: 1,
+              after_row_index: 0,
+              schema_version: 2,
+              event_type: 'ALTER_TABLE_DROP_COLUMNS',
+              statement: 'ALTER TABLE db.only_ddl DROP COLUMN legacy_flag',
+              before_columns: ['id', 'legacy_flag'],
+              after_columns: ['id'],
+              occurred_at: '2026-12-11T03:01:00Z',
+            },
+          ],
+        },
+      ],
+      selectedDatasetName: 'db.only_ddl',
+    });
+
+    expect(screen.getByText('ALTER_TABLE_DROP_COLUMNS')).toBeTruthy();
+    expect(screen.getByText('legacy_flag')).toBeTruthy();
+    expect(screen.getByText(zh.workbenchStudio.previewDdlBeforeFirstRow)).toBeTruthy();
   });
 });

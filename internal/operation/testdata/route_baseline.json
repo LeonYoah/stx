@@ -2,12 +2,12 @@
   "version": 1,
   "baseline_date": "2026-12-11",
   "summary": {
-    "route_count": 374,
+    "route_count": 377,
     "swagger_path_count": 176,
     "swagger_operation_count": 203,
     "swagger_documented_routes": 203,
     "registered_operations": 341,
-    "route_exceptions": 33,
+    "route_exceptions": 36,
     "historical_gaps": 0
   },
   "routes": [
@@ -129,6 +129,30 @@
       "method": "GET",
       "path": "/api/v1/agent/assets/stx-java-proxy.sh",
       "source": "internal/router/router.go:772",
+      "status": "exception",
+      "mode": "download",
+      "swagger": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agent/assets/stx-preview-sink.jar",
+      "source": "internal/router/router.go:774",
+      "status": "exception",
+      "mode": "download",
+      "swagger": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agent/assets/stx-preview-sink-v2.jar",
+      "source": "internal/router/router.go:776",
+      "status": "exception",
+      "mode": "download",
+      "swagger": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agent/assets/stx-preview-sink-v3.jar",
+      "source": "internal/router/router.go:779",
       "status": "exception",
       "mode": "download",
       "swagger": false

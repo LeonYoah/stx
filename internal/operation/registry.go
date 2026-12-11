@@ -2863,6 +2863,9 @@ var routeExceptions = []RouteException{
 	{Method: "GET", Route: "/api/v1/agent/assets/stx-java-proxy-v2.jar", Mode: ModeDownload, Reason: "Epoch v2 Java Proxy jar used by the managed runtime setup flow"},
 	{Method: "GET", Route: "/api/v1/agent/assets/stx-java-proxy-v3.jar", Mode: ModeDownload, Reason: "Epoch v3 Java Proxy jar used by the managed runtime setup flow"},
 	{Method: "GET", Route: "/api/v1/agent/assets/stx-java-proxy.sh", Mode: ModeDownload, Reason: "Java Proxy launcher used by the managed runtime setup flow"},
+	{Method: "GET", Route: "/api/v1/agent/assets/stx-preview-sink.jar", Mode: ModeDownload, Reason: "Preview sink jar used by the managed runtime setup flow"},
+	{Method: "GET", Route: "/api/v1/agent/assets/stx-preview-sink-v2.jar", Mode: ModeDownload, Reason: "Epoch v2 preview sink jar used by the managed runtime setup flow"},
+	{Method: "GET", Route: "/api/v1/agent/assets/stx-preview-sink-v3.jar", Mode: ModeDownload, Reason: "Epoch v3 preview sink jar used by the managed runtime setup flow"},
 }
 
 func Registry() []OperationSpec {

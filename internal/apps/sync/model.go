@@ -557,14 +557,15 @@ type PreviewSession struct {
 	RowLimit       int        `json:"row_limit" gorm:"not null;default:100"`
 	TimeoutMinutes int        `json:"timeout_minutes" gorm:"not null;default:10"`
 	Status         string     `json:"status" gorm:"size:32;not null;default:collecting;index"`
-	TotalRows      int        `json:"total_rows" gorm:"not null;default:0"`
-	TableCount     int        `json:"table_count" gorm:"not null;default:0"`
-	Truncated      bool       `json:"truncated" gorm:"not null;default:false"`
-	LastError      string     `json:"last_error" gorm:"type:text"`
-	StartedAt      *time.Time `json:"started_at"`
-	FinishedAt     *time.Time `json:"finished_at" gorm:"index"`
-	CreatedAt      time.Time  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt      time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	TotalRows          int        `json:"total_rows" gorm:"not null;default:0"`
+	TableCount         int        `json:"table_count" gorm:"not null;default:0"`
+	TotalSchemaChanges int        `json:"total_schema_changes" gorm:"not null;default:0"`
+	Truncated          bool       `json:"truncated" gorm:"not null;default:false"`
+	LastError          string     `json:"last_error" gorm:"type:text"`
+	StartedAt          *time.Time `json:"started_at"`
+	FinishedAt         *time.Time `json:"finished_at" gorm:"index"`
+	CreatedAt          time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt          time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 func (PreviewSession) TableName() string {
@@ -572,14 +573,15 @@ func (PreviewSession) TableName() string {
 }
 
 type PreviewTable struct {
-	ID          uint            `json:"id" gorm:"primaryKey;autoIncrement"`
-	SessionID   uint            `json:"session_id" gorm:"not null;index:idx_sync_preview_tables_session_path,priority:1"`
-	TablePath   string          `json:"table_path" gorm:"size:512;not null;index:idx_sync_preview_tables_session_path,priority:2"`
-	DisplayName string          `json:"display_name" gorm:"size:512"`
-	Columns     JSONStringSlice `json:"columns" gorm:"type:json"`
-	RowCount    int             `json:"row_count" gorm:"not null;default:0"`
-	CreatedAt   time.Time       `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt   time.Time       `json:"updated_at" gorm:"autoUpdateTime"`
+	ID                uint            `json:"id" gorm:"primaryKey;autoIncrement"`
+	SessionID         uint            `json:"session_id" gorm:"not null;index:idx_sync_preview_tables_session_path,priority:1"`
+	TablePath         string          `json:"table_path" gorm:"size:512;not null;index:idx_sync_preview_tables_session_path,priority:2"`
+	DisplayName       string          `json:"display_name" gorm:"size:512"`
+	Columns           JSONStringSlice `json:"columns" gorm:"type:json"`
+	RowCount          int             `json:"row_count" gorm:"not null;default:0"`
+	SchemaChangeCount int             `json:"schema_change_count" gorm:"not null;default:0"`
+	CreatedAt         time.Time       `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt         time.Time       `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 func (PreviewTable) TableName() string {
@@ -595,10 +597,29 @@ type PreviewRow struct {
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
 }
 
-// TableName returns the preview row table name.
-// TableName 返回预览数据行表名。
 func (PreviewRow) TableName() string {
 	return "sync_preview_rows"
+}
+
+type PreviewSchemaEvent struct {
+	ID            uint            `json:"id" gorm:"primaryKey;autoIncrement"`
+	SessionID     uint            `json:"session_id" gorm:"index;not null"`
+	TableID       uint            `json:"table_id" gorm:"index;not null"`
+	EventIndex    int             `json:"event_index" gorm:"index;not null"`
+	AfterRowIndex int             `json:"after_row_index" gorm:"not null;default:0"`
+	SchemaVersion int             `json:"schema_version" gorm:"not null;default:1"`
+	EventType     string          `json:"event_type" gorm:"size:64;not null;index"`
+	IsRestore     bool            `json:"is_restore" gorm:"not null;default:false"`
+	Statement     string          `json:"statement" gorm:"type:text"`
+	Detail        JSONMap         `json:"detail" gorm:"type:json"`
+	BeforeColumns JSONStringSlice `json:"before_columns" gorm:"type:json"`
+	AfterColumns  JSONStringSlice `json:"after_columns" gorm:"type:json"`
+	OccurredAt    time.Time       `json:"occurred_at" gorm:"index;not null"`
+	CreatedAt     time.Time       `json:"created_at" gorm:"autoCreateTime"`
+}
+
+func (PreviewSchemaEvent) TableName() string {
+	return "sync_preview_schema_events"
 }
 
 // Curated template section / origin constants.

@@ -196,9 +196,39 @@ func sanitizePreviewTableForResponse(table *PreviewTableData) *PreviewTableData 
 		return nil
 	}
 	clone := *table
+	if table.Columns != nil {
+		clone.Columns = append([]string{}, table.Columns...)
+	} else {
+		clone.Columns = []string{}
+	}
 	clone.Rows = make([]map[string]interface{}, len(table.Rows))
 	for index, row := range table.Rows {
 		clone.Rows[index] = map[string]interface{}(audit.RedactDetails(audit.AuditDetails(row)))
+	}
+	if table.SchemaChanges != nil {
+		changes := make([]*PreviewSchemaChange, 0, len(table.SchemaChanges))
+		for _, item := range table.SchemaChanges {
+			if item == nil {
+				continue
+			}
+			itemClone := *item
+			itemClone.Statement = audit.RedactText(item.Statement)
+			if item.Detail != nil {
+				itemClone.Detail = map[string]interface{}(audit.RedactDetails(audit.AuditDetails(item.Detail)))
+			}
+			if item.BeforeColumns != nil {
+				itemClone.BeforeColumns = append([]string{}, item.BeforeColumns...)
+			} else {
+				itemClone.BeforeColumns = []string{}
+			}
+			if item.AfterColumns != nil {
+				itemClone.AfterColumns = append([]string{}, item.AfterColumns...)
+			} else {
+				itemClone.AfterColumns = []string{}
+			}
+			changes = append(changes, &itemClone)
+		}
+		clone.SchemaChanges = changes
 	}
 	return &clone
 }

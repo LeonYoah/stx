@@ -1169,6 +1169,12 @@ export function DataSyncStudio() {
                 ? previewSnapshot.selected_table.rows || []
                 : [],
             total: table.row_count,
+            schema_change_count: table.schema_change_count || 0,
+            schema_changes:
+              table.schema_changes ||
+              (table.table_path === previewSnapshot.selected_table?.table_path
+                ? previewSnapshot.selected_table.schema_changes || []
+                : []),
             page: 1,
             page_size: Math.max(
               previewSnapshot.selected_table?.rows?.length || 0,

@@ -20,7 +20,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,12 +31,16 @@ import (
 
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
 
-var stxJavaProxyVersionPattern = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
+var (
+	stxJavaProxyVersionPattern = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
+	previewSinkEpochPattern    = regexp.MustCompile(`^v[0-9]+$`)
+)
 
 type EndpointResolver func(ctx context.Context, requestOrigin string) (httpURL string, grpcAddr string)
 
@@ -431,6 +434,105 @@ func (h *Handler) resolveSTXJavaProxyJarAsset(version string) (string, string, e
 	}
 
 	return h.stxJavaProxyJarPath, filepath.Base(h.stxJavaProxyJarPath), nil
+}
+
+func (h *Handler) DownloadPreviewSinkJar(c *gin.Context) {
+	version := strings.TrimSpace(c.Query("version"))
+	if version != "" && !stxJavaProxyVersionPattern.MatchString(version) {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(), "无效的 preview sink 版本参数", "invalid version parameter: only letters, numbers, dot, underscore, and hyphen are allowed"),
+		})
+		return
+	}
+	candidates := seatunnelmeta.PreviewSinkJarCandidates(version)
+	var fallbackPath string
+	var fallbackName string
+	for _, name := range candidates {
+		assetPath, found := h.resolvePreviewSinkJarAsset(name)
+		if found {
+			h.serveStaticAssetDownload(
+				c,
+				assetPath,
+				name,
+				"application/java-archive",
+				"Preview sink jar",
+				"Preview sink jar",
+			)
+			return
+		}
+		if fallbackName == "" {
+			fallbackPath = assetPath
+			fallbackName = name
+		}
+	}
+	if fallbackName == "" {
+		fallbackName = seatunnelmeta.PreviewSinkDefaultJarName
+		fallbackPath, _ = h.resolvePreviewSinkJarAsset(fallbackName)
+	}
+	h.serveStaticAssetDownload(
+		c,
+		fallbackPath,
+		fallbackName,
+		"application/java-archive",
+		"Preview sink jar",
+		"Preview sink jar",
+	)
+}
+
+func (h *Handler) DownloadPreviewSinkEpochJar(c *gin.Context) {
+	h.DownloadPreviewSinkEpochJarFor(c, c.Param("epoch"))
+}
+
+func (h *Handler) DownloadPreviewSinkEpochJarFor(c *gin.Context, epoch string) {
+	trimmed := strings.TrimSpace(epoch)
+	if !previewSinkEpochPattern.MatchString(trimmed) {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(), "无效的 preview sink jar 代际参数", "invalid preview sink jar epoch"),
+		})
+		return
+	}
+	fileName := fmt.Sprintf(seatunnelmeta.PreviewSinkEpochJarPattern, trimmed)
+	assetPath, _ := h.resolvePreviewSinkJarAsset(fileName)
+	h.serveStaticAssetDownload(
+		c,
+		assetPath,
+		fileName,
+		"application/java-archive",
+		"Preview sink jar",
+		"Preview sink jar",
+	)
+}
+
+func (h *Handler) resolvePreviewSinkJarAsset(fileName string) (string, bool) {
+	cleanName := filepath.Base(strings.TrimSpace(fileName))
+	baseDir := filepath.Dir(strings.TrimSpace(h.stxJavaProxyJarPath))
+	if baseDir == "" || baseDir == "." {
+		baseDir = "./lib"
+	}
+	primary := filepath.Join(baseDir, cleanName)
+	if info, err := os.Stat(primary); err == nil && !info.IsDir() {
+		return primary, true
+	}
+	if baseDir == "./lib" || baseDir == "/opt/stx/lib" {
+		fallbacks := []string{
+			filepath.Join("/opt/stx/lib", cleanName),
+			filepath.Join("/opt/stx/default-lib", cleanName),
+			filepath.Join("./lib", cleanName),
+			filepath.Join("./default-lib", cleanName),
+			filepath.Join("../lib", cleanName),
+			filepath.Join("../../lib", cleanName),
+			filepath.Join("../../../lib", cleanName),
+		}
+		if exePath, err := os.Executable(); err == nil {
+			fallbacks = append([]string{filepath.Join(filepath.Dir(exePath), "lib", cleanName)}, fallbacks...)
+		}
+		for _, candidate := range fallbacks {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, true
+			}
+		}
+	}
+	return primary, false
 }
 
 func (h *Handler) serveStaticAssetDownload(

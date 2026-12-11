@@ -1085,6 +1085,19 @@ describe('formatSyncUserFacingError', () => {
     expect(formatted.action?.href).toBe('/plugins?q=http');
   });
 
+  it('classifies preview_sink_incompatible error_code and message marker', () => {
+    const error = Object.assign(
+      new Error('PREVIEW_SINK_INCOMPATIBLE: class file version mismatch'),
+      {errorCode: 'preview_sink_incompatible'},
+    );
+    const formatted = formatSyncUserFacingError(error, 'Default Title', t, {
+      preview: true,
+    });
+    expect(formatted.category).toBe('runtime');
+    expect(formatted.title).toBe('previewSinkIncompatibleTitle');
+    expect(formatted.suggestion).toBe('previewSinkIncompatibleSuggestion');
+  });
+
   it('uses the preview-specific description for the injected Http sink', () => {
     const raw = "Unable to create a sink for identifier 'Http'";
     const formatted = formatSyncUserFacingError(raw, 'Default Title', t, {

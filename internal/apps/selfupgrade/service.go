@@ -1782,6 +1782,13 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 			for _, m := range matches {
 				_ = copyFile(m, filepath.Join(proxyDstDir, filepath.Base(m)))
 			}
+			previewMatches, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-preview-sink*.jar"))
+			if len(previewMatches) == 0 {
+				previewMatches, _ = filepath.Glob(filepath.Join(dir, "stx-preview-sink*.jar"))
+			}
+			for _, m := range previewMatches {
+				_ = copyFile(m, filepath.Join(proxyDstDir, filepath.Base(m)))
+			}
 			proxySh := filepath.Join(dir, "scripts", "stx-java-proxy.sh")
 			if _, err := os.Stat(proxySh); err == nil {
 				_ = os.MkdirAll("./scripts", 0o755)

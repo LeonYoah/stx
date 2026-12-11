@@ -70,7 +70,7 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 	items := make([]*AlertInstance, 0, 32)
 
 	includeLocal := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth
-	includeRemote := filter.SourceType == "" || filter.SourceType == AlertSourceTypeMetric
+	includeRemote := filter.SourceType == "" || filter.SourceType == AlertSourceTypeMetric || filter.SourceType == AlertSourceTypePlatformHealth
 	includeSync := filter.SourceType == "" || filter.SourceType == AlertSourceTypePlatformHealth || filter.SourceType == AlertSourceTypeJob
 
 	if includeLocal {
@@ -934,9 +934,17 @@ func (s *Service) buildRemoteAlertInstances(ctx context.Context, filter *AlertIn
 			alertNameEN = strings.TrimSpace(def.NameEN)
 		}
 
+		instanceSourceType := AlertSourceTypeMetric
+		if isPlatformScopedRemoteAlert(row) {
+			instanceSourceType = AlertSourceTypePlatformHealth
+		}
+		if filter.SourceType != "" && filter.SourceType != instanceSourceType {
+			continue
+		}
+
 		item := &AlertInstance{
 			AlertID:         sourceKey,
-			SourceType:      AlertSourceTypeMetric,
+			SourceType:      instanceSourceType,
 			ClusterID:       strings.TrimSpace(row.ClusterID),
 			ClusterName:     strings.TrimSpace(row.ClusterName),
 			Severity:        AlertSeverity(strings.TrimSpace(row.Severity)),
@@ -1082,7 +1090,11 @@ var legacyAlertNameRuleKeys = map[string]string{
 }
 
 func remoteRecordRuleKey(record *RemoteAlertRecord) string {
-	return strings.TrimSpace(parseRemoteAlertLabels(record)["template_key"])
+	labels := parseRemoteAlertLabels(record)
+	if key := strings.TrimSpace(labels["rule_key"]); key != "" {
+		return key
+	}
+	return strings.TrimSpace(labels["template_key"])
 }
 
 func parseAlertSourceKey(sourceKey string) (*parsedAlertSourceKey, error) {

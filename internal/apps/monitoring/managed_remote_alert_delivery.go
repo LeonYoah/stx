@@ -210,7 +210,7 @@ func (s *Service) dispatchManagedRemoteAlertPolicyDelivery(
 	if delivery == nil {
 		delivery = &NotificationDelivery{
 			AlertID:      sourceKey,
-			SourceType:   string(AlertSourceTypeMetric),
+			SourceType:   string(remoteAlertDeliverySourceType(record)),
 			SourceKey:    sourceKey,
 			PolicyID:     policy.ID,
 			ClusterID:    strings.TrimSpace(record.ClusterID),
@@ -280,6 +280,7 @@ func (s *Service) dispatchManagedRemoteAlertPolicyDelivery(
 			logger.Error(ctx, "remote alert notification delivery persistence failed", append(logFields, zap.Error(err))...)
 			return nil, err
 		}
+		s.observeAlertDelivery(string(channel.Type), "failed")
 		return &alertPolicyChannelDispatchResult{LastError: sendErr.Error()}, sendErr
 	}
 
@@ -290,6 +291,7 @@ func (s *Service) dispatchManagedRemoteAlertPolicyDelivery(
 		return nil, err
 	}
 	logger.Info(ctx, "remote alert notification delivered", logFields...)
+	s.observeAlertDelivery(string(channel.Type), "success")
 	return &alertPolicyChannelDispatchResult{
 		DeliveryCountDelta: 1,
 		LastDeliveredAt:    toUTCTimePointer(delivery.SentAt),
@@ -352,7 +354,7 @@ func buildManagedRemoteAlertPolicyPayload(
 	labels := parseRemoteAlertLabels(record)
 	annotations := parseRemoteAlertAnnotations(record)
 	alert := map[string]interface{}{
-		"source_type":  AlertSourceTypeMetric,
+		"source_type":  remoteAlertDeliverySourceType(record),
 		"source_key":   buildRemoteAlertSourceKey(record.Fingerprint, record.StartsAt),
 		"event_type":   eventType,
 		"status":       strings.ToLower(string(eventType)),
@@ -402,4 +404,16 @@ func buildManagedRemoteAlertPolicyPayload(
 	default:
 		return nil, fmt.Errorf("unsupported channel type")
 	}
+}
+
+func isPlatformScopedRemoteAlert(record *RemoteAlertRecord) bool {
+	labels := parseRemoteAlertLabels(record)
+	return strings.EqualFold(strings.TrimSpace(labels[platformRuleAlertLabelScope]), platformRuleAlertScopeValue)
+}
+
+func remoteAlertDeliverySourceType(record *RemoteAlertRecord) AlertSourceType {
+	if isPlatformScopedRemoteAlert(record) {
+		return AlertSourceTypePlatformHealth
+	}
+	return AlertSourceTypeMetric
 }

@@ -148,6 +148,7 @@ database:
   username: "root"
   password: ""
   database: "stx"
+  slow_threshold_ms: 1000
   max_idle_conn: 10
   max_open_conn: 100
   conn_max_lifetime: 3600

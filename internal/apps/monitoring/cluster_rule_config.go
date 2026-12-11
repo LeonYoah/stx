@@ -615,6 +615,9 @@ func (s *Service) SaveClusterRuleOverride(ctx context.Context, ruleKey string, c
 	if clusterID == 0 {
 		return nil, fmt.Errorf("cluster id is required")
 	}
+	if isPlatformRuleKey(ruleKey) {
+		return nil, fmt.Errorf("%w: platform rules do not support cluster-level overrides", ErrClusterRuleUnsupportedField)
+	}
 	if err := s.validateClusterRuleSave(ctx, ruleKey, clusterID, fields); err != nil {
 		return nil, err
 	}
@@ -759,7 +762,7 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 		layers.overrides[def.Key][clusterID] = candidate
 	}
 	effective := resolveClusterRuleFromLayers(def, layers, clusterID)
-	if resolveRuleSeverity(effective) == AlertSeverityCritical {
+	if effective.Enabled && resolveRuleSeverity(effective) == AlertSeverityCritical {
 		if err := s.validateClusterRuleEffectiveNotification(ctx, effective.ChannelIDs, effective.ReceiverUserIDs); err != nil {
 			return err
 		}
@@ -770,7 +773,7 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 
 	for _, overrideClusterID := range layers.overrideClusterIDs(def.Key) {
 		overrideEffective := resolveClusterRuleFromLayers(def, layers, overrideClusterID)
-		if resolveRuleSeverity(overrideEffective) != AlertSeverityCritical {
+		if !overrideEffective.Enabled || resolveRuleSeverity(overrideEffective) != AlertSeverityCritical {
 			continue
 		}
 		if err := s.validateClusterRuleEffectiveNotification(ctx, overrideEffective.ChannelIDs, overrideEffective.ReceiverUserIDs); err != nil {

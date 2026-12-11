@@ -156,3 +156,60 @@ func TestGetPlatformSnapshot_MergesHostsAndMetrics(t *testing.T) {
 		t.Fatalf("legacy agent should keep nil metrics: %+v", legacy)
 	}
 }
+
+func TestGetPlatformSnapshot_CacheAndSingleflight(t *testing.T) {
+	original := config.Config.Observability.Enabled
+	t.Cleanup(func() { config.Config.Observability.Enabled = original })
+	config.Config.Observability.Enabled = true
+
+	ctx := context.Background()
+	if err := embedts.Start(ctx, embedts.Options{Dir: t.TempDir()}); err != nil {
+		t.Fatalf("start embedded tsdb: %v", err)
+	}
+	t.Cleanup(func() { _ = embedts.Close() })
+
+	service := NewService(nil, nil, nil)
+	service.SetPlatformHostLister(&stubPlatformHostLister{timeout: 30 * time.Second})
+
+	first, err := service.GetPlatformSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("GetPlatformSnapshot: %v", err)
+	}
+	second, err := service.GetPlatformSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("GetPlatformSnapshot: %v", err)
+	}
+	if first != second {
+		t.Fatal("expected cached snapshot instance within TTL")
+	}
+
+	const callers = 8
+	results := make(chan *PlatformSnapshot, callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			snap, err := service.GetPlatformSnapshot(ctx)
+			if err != nil {
+				t.Errorf("concurrent GetPlatformSnapshot: %v", err)
+				return
+			}
+			results <- snap
+		}()
+	}
+	for i := 0; i < callers; i++ {
+		if snap := <-results; snap != first {
+			t.Fatal("expected singleflight-shared snapshot instance across concurrent callers")
+		}
+	}
+
+	service.platformSnapshotCacheMu.Lock()
+	service.platformSnapshotCacheUntil = time.Now().Add(-time.Second)
+	service.platformSnapshotCacheMu.Unlock()
+
+	third, err := service.GetPlatformSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("GetPlatformSnapshot after expiry: %v", err)
+	}
+	if third == first {
+		t.Fatal("expected recomputed snapshot after TTL expiry")
+	}
+}

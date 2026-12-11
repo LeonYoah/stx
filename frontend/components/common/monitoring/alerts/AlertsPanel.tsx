@@ -22,6 +22,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useLocale, useTranslations} from 'next-intl';
 import {
+  ArrowUpRight,
   BellOff,
   CheckCheck,
   ChevronRight,
@@ -31,6 +32,13 @@ import {
   Send,
   Zap,
 } from 'lucide-react';
+import {
+  buildAlertTimeWindow,
+  buildClusterDashboardHref,
+  buildClusterDetailHref,
+  buildHostDashboardHref,
+  parsePositiveIntId,
+} from '@/lib/observability-links';
 import {
   AnimatedActivityIcon as Activity,
   AnimatedExternalLinkIcon as ExternalLink,
@@ -1212,6 +1220,7 @@ function AlertDetailBody({
   const t = useTranslations('monitoring');
   const tMc = useTranslations('monitoringCenter');
   const tAlert = useTranslations('syncAlert');
+  const tObs = useTranslations('observability');
   const tsT = useTranslations('troubleshooting');
   const locale = useLocale();
   const alertDisplayName =
@@ -1469,23 +1478,87 @@ function AlertDetailBody({
                 </span>
               </div>
             ) : null}
-            {alert.source_ref?.link ? (
-              <div className={styles.kvRow}>
+            {alert.source_ref?.link ||
+            parsePositiveIntId(alert.cluster_id) ||
+            alert.source_ref?.hostname ? (
+              <div className={cn(styles.kvRow, 'flex-wrap gap-1.5')}>
                 <span className={layout.detailFootGrow} />
-                <Button
-                  type='button'
-                  variant='secondary'
-                  size='sm'
-                  data-testid='alert-open-job'
-                  onClick={() =>
-                    router.push(alert.source_ref?.link || '/workbench')
-                  }
-                >
-                  <ExternalLink className='size-3.5' aria-hidden />
-                  {alert.source_ref.job_id
-                    ? tAlert('openJob')
-                    : tAlert('openTask')}
-                </Button>
+                {parsePositiveIntId(alert.cluster_id) ? (
+                  <>
+                    <Button
+                      type='button'
+                      variant='secondary'
+                      size='sm'
+                      data-testid='alert-open-cluster-dashboard'
+                      onClick={() =>
+                        router.push(
+                          buildClusterDashboardHref({
+                            clusterId: alert.cluster_id,
+                            node: alert.source_ref?.hostname,
+                            ...buildAlertTimeWindow(
+                              alert.firing_at || alert.created_at,
+                            ),
+                          }),
+                        )
+                      }
+                    >
+                      <ArrowUpRight className='size-3.5' aria-hidden />
+                      {tObs('clusterDashboard')}
+                    </Button>
+                    <Button
+                      type='button'
+                      variant='secondary'
+                      size='sm'
+                      data-testid='alert-open-cluster-nodes'
+                      onClick={() =>
+                        router.push(
+                          buildClusterDetailHref(alert.cluster_id, 'nodes'),
+                        )
+                      }
+                    >
+                      <ArrowUpRight className='size-3.5' aria-hidden />
+                      {tObs('clusterNodes')}
+                    </Button>
+                  </>
+                ) : null}
+                {alert.source_ref?.hostname ? (
+                  <Button
+                    type='button'
+                    variant='secondary'
+                    size='sm'
+                    data-testid='alert-open-host-dashboard'
+                    onClick={() =>
+                      router.push(
+                        buildHostDashboardHref({
+                          host: alert.source_ref?.hostname,
+                          clusterId: alert.cluster_id,
+                          ...buildAlertTimeWindow(
+                            alert.firing_at || alert.created_at,
+                          ),
+                        }),
+                      )
+                    }
+                  >
+                    <ArrowUpRight className='size-3.5' aria-hidden />
+                    {tObs('hostDashboard')}
+                  </Button>
+                ) : null}
+                {alert.source_ref?.link ? (
+                  <Button
+                    type='button'
+                    variant='secondary'
+                    size='sm'
+                    data-testid='alert-open-job'
+                    onClick={() =>
+                      router.push(alert.source_ref?.link || '/workbench')
+                    }
+                  >
+                    <ExternalLink className='size-3.5' aria-hidden />
+                    {alert.source_ref.job_id
+                      ? tAlert('openJob')
+                      : tAlert('openTask')}
+                  </Button>
+                ) : null}
               </div>
             ) : null}
           </div>

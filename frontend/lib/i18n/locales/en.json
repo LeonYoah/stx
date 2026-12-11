@@ -8143,5 +8143,115 @@
       "itemOne": "registry",
       "itemOther": "registries"
     }
+  },
+  "observability": {
+    "coreMonitoring": "Core monitoring",
+    "expandDashboard": "Open dashboard",
+    "jobsDashboard": "Jobs dashboard",
+    "hostDashboard": "Host dashboard",
+    "clusterDashboard": "Cluster dashboard",
+    "clusterNodes": "Cluster nodes",
+    "hostDetail": "Host details",
+    "openSourceJob": "Source job",
+    "openInDashboard": "Open in dashboard",
+    "goHostDetail": "Host details",
+    "goAlertCenter": "Alert center",
+    "alertBadge": "Alerts {count}",
+    "backToAlerts": "Back to alerts",
+    "viewNodeTrend": "Node trend",
+    "viewHostTrend": "Host trend",
+    "viewTrend": "Inspect trend",
+    "inspectNodeTooltip": "Inspect node trend and live logs",
+    "inspectCpuTooltip": "Inspect CPU trend",
+    "inspectMemTooltip": "Inspect memory trend",
+    "inspectLogsTooltip": "Inspect live logs",
+    "inspectHostTooltip": "Inspect host disk and connection trends",
+    "nodeFilter": "Node filter: {node}",
+    "hostFilter": "Host filter: {host}",
+    "clearFilter": "Show all",
+    "rangeLabel": "Time range",
+    "range": {
+      "15m": "15m",
+      "1h": "1h",
+      "6h": "6h"
+    },
+    "tabs": {
+      "trend": "Metrics",
+      "logs": "Live logs"
+    },
+    "metricSwitch": {
+      "label": "Metric",
+      "mem": "Memory",
+      "cpu": "CPU"
+    },
+    "charts": {
+      "heapTitle": "JVM Heap",
+      "cpuTitle": "CPU",
+      "gcTitle": "GC time",
+      "podMemoryTitle": "Pod memory",
+      "podCpuTitle": "Pod CPU",
+      "appRuns24h": "24h runs",
+      "appPeakMemory": "Peak instance memory",
+      "appSucceeded": "Succeeded",
+      "appFailed": "Failed",
+      "hostCpu": "Host CPU",
+      "hostMemory": "Host memory",
+      "hostDisk": "Disk usage",
+      "hostFd": "File descriptors",
+      "warningLine": "80% threshold",
+      "time": "Time",
+      "legendClear": "Only this",
+      "legendAll": "Show all",
+      "empty": "No samples"
+    },
+    "summary": {
+      "peakHeap": "Peak Heap",
+      "peakMem": "Peak memory",
+      "peakCpu": "Peak CPU",
+      "onlineNodes": "Online nodes",
+      "pvcUsage": "PVC usage",
+      "nodePressure": "Node pressure",
+      "normal": "Normal",
+      "oldGen": "JVM Old Gen",
+      "fullGc": "Full GC",
+      "restarts": "Restarts",
+      "cpuUsage": "CPU usage",
+      "memUsage": "Memory usage",
+      "rootFs": "Root volume",
+      "inode": "Inode",
+      "tcpConn": "TCP connections",
+      "deployedClusters": "Clusters",
+      "noDeployedClusters": "No deployed clusters",
+      "runs24h": "24h runs",
+      "runsFailed": "{count} failed",
+      "liveSnapshot": "Live resource snapshot"
+    },
+    "alerts": {
+      "title": "Active alerts",
+      "empty": "No active alerts",
+      "target": "Target",
+      "rule": "Rule",
+      "firedAt": "Fired at",
+      "duration": "Duration"
+    },
+    "logs": {
+      "loading": "Loading logs…",
+      "empty": "No log output",
+      "loadError": "Failed to load logs",
+      "unavailable": "Live logs are not available for this target",
+      "refresh": "Refresh logs"
+    },
+    "empty": {
+      "tsdbUnavailableTitle": "Metrics storage unavailable",
+      "tsdbUnavailableDesc": "Time-series storage is currently unavailable. Check platform monitoring status.",
+      "viewPlatformStatus": "Monitoring status",
+      "waitingSamplesTitle": "Waiting for initial samples",
+      "waitingSamplesDesc": "New clusters typically emit initial samples within 30s and refresh automatically.",
+      "queryFailedTitle": "Metrics query failed",
+      "retry": "Retry",
+      "noRunsTitle": "No runs in the last 24h",
+      "noRunsDesc": "Run statistics and peak memory trends appear after submitting jobs on this template.",
+      "hostMetricsUnsupported": "System metric series are not available for this host type"
+    }
   }
 }

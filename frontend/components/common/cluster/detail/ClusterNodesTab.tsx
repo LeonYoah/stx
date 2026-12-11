@@ -20,6 +20,7 @@
 import {useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
+  AnimatedActivityIcon as Activity,
   AnimatedFileTextIcon as FileText,
   AnimatedPencilIcon as Pencil,
   AnimatedPlayIcon as Play,
@@ -52,6 +53,13 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import type {ObservabilitySheetTarget} from '@/components/common/observability/ObjectObservabilitySheet';
+import {
   NodeJavaHomeCell,
   type NodeJavaRuntimeView,
 } from '@/components/common/java/NodeJavaHomeCell';
@@ -66,6 +74,7 @@ import {ProcessEventList} from '../ProcessEventList';
 
 export interface ClusterNodesTabProps {
   clusterId: number;
+  clusterName?: string;
   nodes: NodeInfo[];
   refreshing: boolean;
   isOperating: boolean;
@@ -85,6 +94,7 @@ export interface ClusterNodesTabProps {
   onRemoveNode: (node: NodeInfo) => void;
   onMainStatusRefresh?: () => void;
   lifecyclePollEpoch?: number;
+  onOpenObservabilitySheet?: (target: ObservabilitySheetTarget) => void;
 }
 
 function getRoleKey(role: string): string {
@@ -93,6 +103,7 @@ function getRoleKey(role: string): string {
 
 export function ClusterNodesTab({
   clusterId,
+  clusterName,
   nodes,
   refreshing,
   isOperating,
@@ -112,6 +123,7 @@ export function ClusterNodesTab({
   onRemoveNode,
   onMainStatusRefresh,
   lifecyclePollEpoch = 0,
+  onOpenObservabilitySheet,
 }: ClusterNodesTabProps) {
   const t = useTranslations();
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -284,6 +296,7 @@ export function ClusterNodesTab({
           />
         }
       >
+        <TooltipProvider delayDuration={350} skipDelayDuration={300}>
         <div className='overflow-x-auto'>
           <Table className='[&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
             <TableHeader>
@@ -322,6 +335,10 @@ export function ClusterNodesTab({
                     ? t(masterStateKey)
                     : node.master_state;
                 const busy = nodeOperating === node.id;
+                const nodeInstance =
+                  node.host_ip && node.hazelcast_port > 0
+                    ? `${node.host_ip}:${node.hazelcast_port}`
+                    : node.host_ip || node.host_name || `#${node.id}`;
                 return (
                   <TableRow key={node.id} className='hover:bg-muted/25'>
                     <TableCell className='pl-4'>
@@ -335,7 +352,30 @@ export function ClusterNodesTab({
                       #{node.id}
                     </TableCell>
                     <TableCell className='font-medium whitespace-nowrap'>
-                      {node.host_name || '-'}
+                      {onOpenObservabilitySheet && (node.host_name || node.host_ip) ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <button
+                              type='button'
+                              data-testid={`cluster-node-host-trigger-${node.id}`}
+                              onClick={() =>
+                                onOpenObservabilitySheet({
+                                  view: 'host',
+                                  hostId: node.host_id,
+                                  hostName: node.host_name || node.host_ip || `#${node.host_id}`,
+                                  clusterId,
+                                })
+                              }
+                              className='transition-colors hover:text-primary'
+                            >
+                              {node.host_name || '-'}
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t('observability.inspectHostTooltip')}</TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        node.host_name || '-'
+                      )}
                     </TableCell>
                     <TableCell className='font-mono text-xs whitespace-nowrap tabular-nums'>
                       {node.host_ip || '-'}
@@ -379,6 +419,34 @@ export function ClusterNodesTab({
                     </TableCell>
                     <TableCell className='pr-4 text-right'>
                       <div className='flex items-center justify-end gap-0.5'>
+                        {onOpenObservabilitySheet ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type='button'
+                                variant='ghost'
+                                size='sm'
+                                iconOnly
+                                data-testid={`cluster-node-trend-trigger-${node.id}`}
+                                aria-label={t('observability.viewTrend')}
+                                onClick={() =>
+                                  onOpenObservabilitySheet({
+                                    view: 'node',
+                                    clusterId,
+                                    clusterName,
+                                    node: nodeInstance,
+                                    nodeId: node.id,
+                                    metric: 'mem',
+                                    defaultTab: 'trend',
+                                  })
+                                }
+                              >
+                                <Activity className='size-3.5' aria-hidden />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('observability.inspectNodeTooltip')}</TooltipContent>
+                          </Tooltip>
+                        ) : null}
                         <Button
                           type='button'
                           variant='ghost'
@@ -473,6 +541,7 @@ export function ClusterNodesTab({
             </TableBody>
           </Table>
         </div>
+        </TooltipProvider>
       </TableCard>
 
       {selectedNodeIds.size > 0 ? (

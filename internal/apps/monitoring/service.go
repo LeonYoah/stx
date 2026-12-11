@@ -1151,7 +1151,7 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 			Transport:   podRT,
 		})
 	}
-	if len(out) == 0 && externalMode {
+	if len(out) == 0 && externalMode && len(pods) > 0 {
 		logger.WarnF(ctx, "k8s metrics targets: no pod endpoints resolved for cluster %d, falling back to master service", c.ID)
 		masterServiceFallback()
 	}
@@ -1201,7 +1201,10 @@ func canProxyK8sPods(ctx context.Context, mgr *k8s.ClientManager, hostID uint, n
 			},
 		},
 	}, metav1.CreateOptions{})
-	allowed := err == nil && resp != nil && resp.Status.Allowed
+	if err != nil || resp == nil {
+		return false
+	}
+	allowed := resp.Status.Allowed
 	k8sPodProxyPermMu.Lock()
 	k8sPodProxyPermCache[key] = k8sPodProxyPermEntry{
 		allowed:   allowed,

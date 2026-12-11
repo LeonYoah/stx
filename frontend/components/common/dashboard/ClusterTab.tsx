@@ -100,6 +100,26 @@ const HEALTH_TONE: Record<string, string> = {
   unhealthy: 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400',
 };
 
+function filterByNodeQuery<T>(
+  items: T[],
+  nodeFilter: string,
+  getLabel: (item: T) => string,
+): T[] {
+  const lower = nodeFilter.trim().toLowerCase();
+  if (!lower) {
+    return items;
+  }
+  const exact = items.filter(
+    (item) => getLabel(item).trim().toLowerCase() === lower,
+  );
+  if (exact.length > 0) {
+    return exact;
+  }
+  return items.filter((item) =>
+    getLabel(item).trim().toLowerCase().includes(lower),
+  );
+}
+
 export function ClusterTab({
   query,
   update,
@@ -179,8 +199,13 @@ export function ClusterTab({
     },
     [clusterNames, nodeColors],
   );
+  const nodeFilter = (query.node ?? '').trim();
   const lineFor = (key: string, reference?: {label: string; value: number}) => {
-    const items = byKey.get(key) ?? [];
+    const items = filterByNodeQuery(
+      byKey.get(key) ?? [],
+      nodeFilter,
+      (item) => item.label,
+    );
     const named = disambiguate(items);
     const chart = toLineChartData(named, formatLabel, formatAxis);
     if (reference && chart.data.length > 0) {
@@ -375,22 +400,15 @@ export function ClusterTab({
   const allGood =
     signalItems.length > 0 && signalItems.every((item) => item.ok);
 
-  const nodeFilter = (query.node ?? '').trim();
   const activeFocus = useFocusPanelHighlight(
     query.focus === 'mem' || query.focus === 'cpu' ? query.focus : '',
     Boolean(data && hasMetrics),
     `cluster-tab:${query.clusterId ?? 'all'}:${nodeFilter}`,
   );
-  const displayedNodes = useMemo(() => {
-    if (!nodeFilter) {
-      return visibleNodes;
-    }
-    const lower = nodeFilter.toLowerCase();
-    const matched = visibleNodes.filter((node) =>
-      node.instance.toLowerCase().includes(lower),
-    );
-    return matched.length > 0 ? matched : visibleNodes;
-  }, [visibleNodes, nodeFilter]);
+  const displayedNodes = useMemo(
+    () => filterByNodeQuery(visibleNodes, nodeFilter, (node) => node.instance),
+    [visibleNodes, nodeFilter],
+  );
 
   return (
     <div className='flex flex-col gap-3' data-testid='home-cluster-tab'>

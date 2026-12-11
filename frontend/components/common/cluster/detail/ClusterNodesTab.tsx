@@ -437,7 +437,6 @@ export function ClusterNodesTab({
                                     node: nodeInstance,
                                     nodeId: node.id,
                                     metric: 'mem',
-                                    defaultTab: 'trend',
                                   })
                                 }
                               >

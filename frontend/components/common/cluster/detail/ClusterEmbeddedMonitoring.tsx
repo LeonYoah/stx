@@ -179,11 +179,13 @@ export function ClusterEmbeddedMonitoring({
   nodes,
   k8sPods,
   onOpenSheet,
+  variant = 'card',
 }: {
   cluster: ClusterInfo;
   nodes: NodeInfo[];
   k8sPods?: K8sPodInfo[];
   onOpenSheet?: (target: ObservabilitySheetTarget) => void;
+  variant?: 'card' | 'section';
 }) {
   const tObs = useTranslations('observability');
   const caps = getClusterCapabilitiesFromCluster(cluster);
@@ -398,7 +400,7 @@ export function ClusterEmbeddedMonitoring({
       if (outcome === 'failed') {
         failedBuckets[idx] += 1;
         totalFailed += 1;
-      } else {
+      } else if (outcome === 'success') {
         succeededBuckets[idx] += 1;
         totalSuccess += 1;
       }
@@ -444,7 +446,7 @@ export function ClusterEmbeddedMonitoring({
         [
           {
             key: 'memory',
-            name: tObs('metricSwitch.mem'),
+            name: tObs('charts.podMemoryTitle'),
             points: samples.map((s) => [s.ts, s.memory_bytes / (1024 * 1024)]),
             color: TREND_COLORS.memory,
           },
@@ -456,7 +458,7 @@ export function ClusterEmbeddedMonitoring({
         [
           {
             key: 'cpu',
-            name: tObs('metricSwitch.cpu'),
+            name: tObs('charts.podCpuTitle'),
             points: samples.map((s) => [s.ts, s.cpu_cores]),
             color: TREND_COLORS.cpu,
           },
@@ -521,7 +523,6 @@ export function ClusterEmbeddedMonitoring({
       restarts: matchedPod?.restarts,
       k8sResource: podRes ?? null,
       metric: metricChoice,
-      defaultTab: 'trend',
     });
   };
 
@@ -541,7 +542,11 @@ export function ClusterEmbeddedMonitoring({
 
   return (
     <div
-      className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'
+      className={
+        variant === 'section'
+          ? 'space-y-3 border-b-[0.5px] border-border/80 pb-5'
+          : 'rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'
+      }
       data-testid='cluster-embedded-monitoring'
     >
       <div className='mb-4 flex flex-wrap items-center justify-between gap-2'>
@@ -771,11 +776,13 @@ export function ClusterEmbeddedMonitoring({
               </div>
               <div className='mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums'>
                 {caps.isK8sSession
-                  ? k8sSummary.pressures.length > 0
-                    ? k8sSummary.pressures.map((p) => p.condition).join(', ')
-                    : k8sSummary.pvcCap > 0
-                      ? `${Math.round((k8sSummary.pvcUsed / k8sSummary.pvcCap) * 100)}%`
-                      : tObs('summary.normal')
+                  ? !k8sResources?.result
+                    ? tObs('summary.unknown')
+                    : k8sSummary.pressures.length > 0
+                      ? k8sSummary.pressures.map((p) => p.condition).join(', ')
+                      : k8sSummary.pvcCap > 0
+                        ? `${Math.round((k8sSummary.pvcUsed / k8sSummary.pvcCap) * 100)}%`
+                        : tObs('summary.normal')
                   : `${onlineNodes} / ${nodes.length}`}
               </div>
             </div>
@@ -790,20 +797,9 @@ export function ClusterEmbeddedMonitoring({
             />
           ) : (
             <div className='grid gap-3 lg:grid-cols-2'>
-              <TrendSection
-                title={
-                  caps.isK8sSession
-                    ? tObs('charts.podMemoryTitle')
-                    : tObs('charts.heapTitle')
-                }
-                unit='%'
-              >
+              <TrendSection title={tObs('charts.heapTitle')} unit='%'>
                 <LineChart
-                  label={
-                    caps.isK8sSession
-                      ? tObs('charts.podMemoryTitle')
-                      : tObs('charts.heapTitle')
-                  }
+                  label={tObs('charts.heapTitle')}
                   unit='%'
                   data={heapChart.data}
                   series={heapChart.series}
@@ -818,48 +814,32 @@ export function ClusterEmbeddedMonitoring({
 
               <TrendSection
                 title={
-                  caps.isK8sSession
-                    ? tObs('charts.podCpuTitle')
-                    : gcChart.data.length > 0
-                      ? tObs('charts.gcTitle')
-                      : tObs('charts.cpuTitle')
+                  !caps.isK8sSession && gcChart.data.length > 0
+                    ? tObs('charts.gcTitle')
+                    : tObs('charts.cpuTitle')
                 }
                 unit={
-                  caps.isK8sSession
-                    ? 'Cores'
-                    : gcChart.data.length > 0
-                      ? '%'
-                      : 'Cores'
+                  !caps.isK8sSession && gcChart.data.length > 0 ? '%' : 'Cores'
                 }
               >
                 <LineChart
                   label={
-                    caps.isK8sSession
-                      ? tObs('charts.podCpuTitle')
-                      : gcChart.data.length > 0
-                        ? tObs('charts.gcTitle')
-                        : tObs('charts.cpuTitle')
+                    !caps.isK8sSession && gcChart.data.length > 0
+                      ? tObs('charts.gcTitle')
+                      : tObs('charts.cpuTitle')
                   }
                   unit={
-                    caps.isK8sSession
-                      ? ''
-                      : gcChart.data.length > 0
-                        ? '%'
-                        : ''
+                    !caps.isK8sSession && gcChart.data.length > 0 ? '%' : ''
                   }
                   data={
-                    caps.isK8sSession
-                      ? cpuChart.data
-                      : gcChart.data.length > 0
-                        ? gcChart.data
-                        : cpuChart.data
+                    !caps.isK8sSession && gcChart.data.length > 0
+                      ? gcChart.data
+                      : cpuChart.data
                   }
                   series={
-                    caps.isK8sSession
-                      ? cpuChart.series
-                      : gcChart.data.length > 0
-                        ? gcChart.series
-                        : cpuChart.series
+                    !caps.isK8sSession && gcChart.data.length > 0
+                      ? gcChart.series
+                      : cpuChart.series
                   }
                   height={180}
                   emptyLabel={tObs('charts.empty')}

@@ -123,16 +123,27 @@ function k8sStatusTone(status: K8sHostStatusKey): ChipTone {
   }
 }
 
-function matchesHostParam(host: HomeHostEntry, target: string): boolean {
-  const normalized = target.trim().toLowerCase();
+function filterHostsByParam(
+  hosts: HomeHostEntry[],
+  hostFilter: string,
+): HomeHostEntry[] {
+  const normalized = hostFilter.trim().toLowerCase();
   if (!normalized) {
-    return true;
+    return hosts;
   }
-  return (
-    String(host.id) === normalized ||
-    host.name.trim().toLowerCase() === normalized ||
-    host.ip.trim().toLowerCase() === normalized ||
-    host.name.trim().toLowerCase().includes(normalized)
+  if (/^\d+$/.test(normalized)) {
+    return hosts.filter((item) => String(item.id) === normalized);
+  }
+  const exact = hosts.filter(
+    (item) =>
+      item.name.trim().toLowerCase() === normalized ||
+      item.ip.trim().toLowerCase() === normalized,
+  );
+  if (exact.length > 0) {
+    return exact;
+  }
+  return hosts.filter((item) =>
+    item.name.trim().toLowerCase().includes(normalized),
   );
 }
 
@@ -168,16 +179,11 @@ export function HostsTab({
   const data = resource.data;
   const allHosts = useMemo(() => data?.hosts ?? [], [data?.hosts]);
   const hostFilter = (query.host ?? '').trim();
-  const hosts = useMemo(() => {
-    if (!hostFilter) {
-      return allHosts;
-    }
-    const matched = allHosts.filter((item) => matchesHostParam(item, hostFilter));
-    return matched.length > 0 ? matched : allHosts;
-  }, [allHosts, hostFilter]);
-  const hasMatchedHostFilter =
-    Boolean(hostFilter) &&
-    allHosts.some((item) => matchesHostParam(item, hostFilter));
+  const hosts = useMemo(
+    () => filterHostsByParam(allHosts, hostFilter),
+    [allHosts, hostFilter],
+  );
+  const hasMatchedHostFilter = Boolean(hostFilter) && hosts.length > 0;
 
   const activeFocus = useFocusPanelHighlight(
     query.focus ?? '',

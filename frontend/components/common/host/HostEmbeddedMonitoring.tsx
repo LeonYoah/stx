@@ -33,6 +33,7 @@ import {
 import {TrendSection} from '@/components/common/sync/job-detail/MetricsTrendView';
 import {
   TREND_COLORS,
+  colorByName,
   toLineChartData,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {ObservabilityEmptyCard} from '@/components/common/observability/ObservabilityEmptyCard';
@@ -49,6 +50,7 @@ import {
 import services from '@/lib/services';
 import {
   HomeService,
+  type HomeDetailPanel,
   type HomeHostDashboard,
   type HomeHostEntry,
 } from '@/lib/services/dashboard';
@@ -178,55 +180,50 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
   }, [host.id, host.name, hostDashboard]);
 
   const charts = useMemo(() => {
+    const empty = {data: [], series: []};
     if (!matchedEntry) {
       return {
-        cpuMem: {data: [], series: []},
-        diskFd: {data: [], series: []},
+        cpu: empty,
+        memory: empty,
+        disk: empty,
+        fds: empty,
         diskIsBytes: false,
       };
     }
+    const buildPanelChart = (
+      panel: HomeDetailPanel | undefined,
+      fallbackColor: string,
+    ) => {
+      const series = panel?.series ?? [];
+      if (series.length === 0) {
+        return empty;
+      }
+      const colors = colorByName(series.map((s) => s.label));
+      return toLineChartData(
+        series.map((s) => ({
+          key: s.label,
+          name: s.label,
+          points: s.points,
+          color: colors.get(s.label) ?? fallbackColor,
+        })),
+        formatLabel,
+        formatAxis,
+      );
+    };
     const byKey = new Map(matchedEntry.panels.map((p) => [p.key, p]));
     const cpuPanel = byKey.get('cpu');
     const memPanel = byKey.get('memory') ?? byKey.get('mem');
     const diskPanel = byKey.get('disk_util') ?? byKey.get('fs_used');
     const fdPanel = byKey.get('fds');
 
-    const cpuMemSeries = [
-      ...(cpuPanel?.series.slice(0, 1).map((s) => ({
-        key: 'cpu',
-        name: tObs('charts.hostCpu'),
-        points: s.points,
-        color: TREND_COLORS.cpu,
-      })) ?? []),
-      ...(memPanel?.series.slice(0, 1).map((s) => ({
-        key: 'mem',
-        name: tObs('charts.hostMemory'),
-        points: s.points,
-        color: TREND_COLORS.memory,
-      })) ?? []),
-    ];
-
-    const diskFdSeries = [
-      ...(diskPanel?.series.slice(0, 1).map((s) => ({
-        key: 'disk',
-        name: `${tObs('charts.hostDisk')} (${s.label})`,
-        points: s.points,
-        color: TREND_COLORS.read,
-      })) ?? []),
-      ...(fdPanel?.series.slice(0, 1).map((s) => ({
-        key: 'fds',
-        name: tObs('charts.hostFd'),
-        points: s.points,
-        color: TREND_COLORS.write,
-      })) ?? []),
-    ];
-
     return {
-      cpuMem: toLineChartData(cpuMemSeries, formatLabel, formatAxis),
-      diskFd: toLineChartData(diskFdSeries, formatLabel, formatAxis),
+      cpu: buildPanelChart(cpuPanel, TREND_COLORS.cpu),
+      memory: buildPanelChart(memPanel, TREND_COLORS.memory),
+      disk: buildPanelChart(diskPanel, TREND_COLORS.read),
+      fds: buildPanelChart(fdPanel, TREND_COLORS.write),
       diskIsBytes: diskPanel?.unit === 'bytes',
     };
-  }, [matchedEntry, tObs]);
+  }, [matchedEntry]);
 
   return (
     <section
@@ -305,48 +302,92 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
         />
       ) : matchedEntry && !matchedEntry.metrics_supported ? (
         <ObservabilityEmptyCard kind='unsupported' heightClass='h-[120px]' />
-      ) : charts.cpuMem.data.length === 0 && charts.diskFd.data.length === 0 ? (
+      ) : charts.cpu.data.length === 0 &&
+        charts.memory.data.length === 0 &&
+        charts.disk.data.length === 0 &&
+        charts.fds.data.length === 0 ? (
         <ObservabilityEmptyCard
           kind='waiting_samples'
           heightClass='h-[150px]'
         />
       ) : (
-        <div className='grid gap-3'>
-          <TrendSection
-            title={`${tObs('charts.hostCpu')} / ${tObs('charts.hostMemory')}`}
-          >
-            <LineChart
-              label={`${tObs('charts.hostCpu')} / ${tObs('charts.hostMemory')}`}
-              data={charts.cpuMem.data}
-              series={charts.cpuMem.series}
-              height={150}
-              emptyLabel={tObs('charts.empty')}
-              clearLabel={tObs('charts.legendClear')}
-              resetLabel={tObs('charts.legendAll')}
-              categoryLabel={tObs('charts.time')}
-              formatValue={(value) => formatCompactNumber(value)}
-            />
-          </TrendSection>
+        <div className='grid gap-3 lg:grid-cols-2'>
+          <div data-testid='host-chart-cpu'>
+            <TrendSection title={tObs('charts.hostCpu')} unit='%'>
+              <LineChart
+                label={tObs('charts.hostCpu')}
+                unit='%'
+                data={charts.cpu.data}
+                series={charts.cpu.series}
+                height={150}
+                emptyLabel={tObs('charts.empty')}
+                clearLabel={tObs('charts.legendClear')}
+                resetLabel={tObs('charts.legendAll')}
+                categoryLabel={tObs('charts.time')}
+                formatValue={(value) => `${value.toFixed(1)}%`}
+              />
+            </TrendSection>
+          </div>
 
-          <TrendSection
-            title={`${tObs('charts.hostDisk')} / ${tObs('charts.hostFd')}`}
-          >
-            <LineChart
-              label={`${tObs('charts.hostDisk')} / ${tObs('charts.hostFd')}`}
-              data={charts.diskFd.data}
-              series={charts.diskFd.series}
-              height={150}
-              emptyLabel={tObs('charts.empty')}
-              clearLabel={tObs('charts.legendClear')}
-              resetLabel={tObs('charts.legendAll')}
-              categoryLabel={tObs('charts.time')}
-              formatValue={(value) =>
-                charts.diskIsBytes
-                  ? formatBytes(value)
-                  : formatCompactNumber(value)
-              }
-            />
-          </TrendSection>
+          <div data-testid='host-chart-memory'>
+            <TrendSection title={tObs('charts.hostMemory')}>
+              <LineChart
+                label={tObs('charts.hostMemory')}
+                data={charts.memory.data}
+                series={charts.memory.series}
+                height={150}
+                emptyLabel={tObs('charts.empty')}
+                clearLabel={tObs('charts.legendClear')}
+                resetLabel={tObs('charts.legendAll')}
+                categoryLabel={tObs('charts.time')}
+                formatValue={(value) => formatBytes(value)}
+              />
+            </TrendSection>
+          </div>
+
+          {charts.disk.data.length > 0 ? (
+            <div data-testid='host-chart-disk'>
+              <TrendSection
+                title={tObs('charts.hostDisk')}
+                unit={charts.diskIsBytes ? undefined : '%'}
+              >
+                <LineChart
+                  label={tObs('charts.hostDisk')}
+                  unit={charts.diskIsBytes ? '' : '%'}
+                  data={charts.disk.data}
+                  series={charts.disk.series}
+                  height={150}
+                  emptyLabel={tObs('charts.empty')}
+                  clearLabel={tObs('charts.legendClear')}
+                  resetLabel={tObs('charts.legendAll')}
+                  categoryLabel={tObs('charts.time')}
+                  formatValue={(value) =>
+                    charts.diskIsBytes
+                      ? formatBytes(value)
+                      : `${value.toFixed(1)}%`
+                  }
+                />
+              </TrendSection>
+            </div>
+          ) : null}
+
+          {charts.fds.data.length > 0 ? (
+            <div data-testid='host-chart-fds'>
+              <TrendSection title={tObs('charts.hostFd')}>
+                <LineChart
+                  label={tObs('charts.hostFd')}
+                  data={charts.fds.data}
+                  series={charts.fds.series}
+                  height={150}
+                  emptyLabel={tObs('charts.empty')}
+                  clearLabel={tObs('charts.legendClear')}
+                  resetLabel={tObs('charts.legendAll')}
+                  categoryLabel={tObs('charts.time')}
+                  formatValue={(value) => formatCompactNumber(value)}
+                />
+              </TrendSection>
+            </div>
+          ) : null}
         </div>
       )}
 

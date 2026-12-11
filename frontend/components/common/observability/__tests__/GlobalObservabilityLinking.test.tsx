@@ -15,12 +15,15 @@
  * limitations under the License.
  */
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import {AttentionStrip} from '@/components/common/dashboard/AttentionStrip';
+import {ClusterTab} from '@/components/common/dashboard/ClusterTab';
+import {HostsTab} from '@/components/common/dashboard/HostsTab';
 import {ClusterEmbeddedMonitoring} from '@/components/common/cluster/detail/ClusterEmbeddedMonitoring';
+import {HostEmbeddedMonitoring} from '@/components/common/host/HostEmbeddedMonitoring';
 import {
   ObjectObservabilitySheet,
   type ObservabilitySheetTarget,
@@ -33,6 +36,12 @@ import {
   NodeStatus,
   type ClusterInfo,
 } from '@/lib/services/cluster/types';
+import {
+  AgentStatus,
+  HostStatus,
+  HostType,
+  type HostInfo,
+} from '@/lib/services/host/types';
 
 const mocks = vi.hoisted(() => ({
   getClusters: vi.fn(),
@@ -41,6 +50,7 @@ const mocks = vi.hoisted(() => ({
   getAlertInstances: vi.fn(),
   getClusterK8sResources: vi.fn(),
   listK8sApplications: vi.fn(),
+  getClustersSafe: vi.fn(),
   getNodeLogsSafe: vi.fn(),
   getK8sPodLogs: vi.fn(),
   getJob: vi.fn(),
@@ -62,6 +72,7 @@ vi.mock('@/lib/services', () => ({
     },
     cluster: {
       listK8sApplications: mocks.listK8sApplications,
+      getClustersSafe: mocks.getClustersSafe,
       getNodeLogsSafe: mocks.getNodeLogsSafe,
       getK8sPodLogs: mocks.getK8sPodLogs,
     },
@@ -384,5 +395,521 @@ describe('Global observability linking flows', () => {
       'href',
       '/dashboard?tab=hosts&host=5&cluster=7&range=1h&focus=disk',
     );
+  });
+
+  it('ObjectObservabilitySheet node view renders memory and CPU panels on a single page without tabs', async () => {
+    mocks.getClusters.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [],
+      nodes: [],
+      signals: null,
+      series: [
+        {
+          key: 'heap',
+          label: '10.0.0.1:5801',
+          points: [[1700000000000, 65]],
+        },
+        {
+          key: 'cpu',
+          label: '10.0.0.1:5801',
+          points: [[1700000000000, 1.25]],
+        },
+      ],
+    });
+    mocks.getClustersDetail.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      group: 'jvm',
+      panels: [],
+      events: [],
+    });
+
+    wrap(
+      <ObjectObservabilitySheet
+        open
+        target={{
+          view: 'node',
+          clusterId: 7,
+          clusterName: 'prod-baremetal',
+          node: '10.0.0.1:5801',
+          nodeId: 11,
+        }}
+        onOpenChange={() => undefined}
+      />,
+    );
+
+    expect(
+      await screen.findByTestId('obs-sheet-node-memory-chart'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('obs-sheet-node-cpu-chart'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('obs-sheet-tab-trend')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('obs-sheet-tab-logs')).not.toBeInTheDocument();
+  });
+
+  it('ObjectObservabilitySheet node view shows waiting empty state instead of falling back to other nodes', async () => {
+    mocks.getClusters.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [],
+      nodes: [],
+      signals: null,
+      series: [
+        {
+          key: 'heap',
+          label: '10.0.0.99:5801',
+          points: [[1700000000000, 77]],
+        },
+      ],
+    });
+    mocks.getClustersDetail.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      group: 'jvm',
+      panels: [],
+      events: [],
+    });
+
+    wrap(
+      <ObjectObservabilitySheet
+        open
+        target={{
+          view: 'node',
+          clusterId: 7,
+          clusterName: 'prod-baremetal',
+          node: '10.0.0.2:5801',
+          nodeId: 12,
+        }}
+        onOpenChange={() => undefined}
+      />,
+    );
+
+    expect(
+      await screen.findByTestId('obs-empty-waiting_samples'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('obs-sheet-node-memory-chart'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('ObjectObservabilitySheet host view prioritizes exact hostId over earlier fuzzy name matches', async () => {
+    mocks.getHosts.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      step_seconds: 60,
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      hosts: [
+        {
+          id: 5,
+          name: 'worker-10',
+          ip: '10.0.0.10',
+          host_type: 'bare_metal',
+          agent_status: 'online',
+          cpu_cores: 8,
+          total_memory_bytes: 16 * 1024 ** 3,
+          metrics_supported: true,
+          panels: [
+            {
+              key: 'fs_used',
+              unit: 'percent',
+              series: [{instance: '10.0.0.10', label: '/', points: [[1700000000000, 88]]}],
+            },
+          ],
+        },
+        {
+          id: 12,
+          name: 'worker-1',
+          ip: '10.0.0.1',
+          host_type: 'bare_metal',
+          agent_status: 'online',
+          cpu_cores: 8,
+          total_memory_bytes: 16 * 1024 ** 3,
+          metrics_supported: true,
+          panels: [
+            {
+              key: 'fs_used',
+              unit: 'percent',
+              series: [{instance: '10.0.0.1', label: '/', points: [[1700000000000, 31]]}],
+            },
+          ],
+        },
+      ],
+    });
+
+    wrap(
+      <ObjectObservabilitySheet
+        open
+        target={{view: 'host', hostId: 12, hostName: 'worker-1', clusterId: 7}}
+        onOpenChange={() => undefined}
+      />,
+    );
+
+    expect(
+      await screen.findByTestId('obs-sheet-open-host-detail'),
+    ).toHaveAttribute('href', '/hosts/12');
+    expect(screen.getByText('31%')).toBeInTheDocument();
+    expect(screen.queryByText('88%')).not.toBeInTheDocument();
+  });
+
+  it('HostEmbeddedMonitoring separates CPU and memory into unit-compatible charts and keeps all series', async () => {
+    mocks.getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {clusters: []},
+    });
+    mocks.getClusters.mockResolvedValue({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [],
+      nodes: [],
+      signals: null,
+      series: [],
+    });
+    mocks.getAlertInstances.mockResolvedValue({
+      generated_at: '2026-12-10T10:00:00Z',
+      page: 1,
+      page_size: 50,
+      total: 0,
+      stats: {
+        firing: 0,
+        resolved: 0,
+        closed: 0,
+        critical: 0,
+        warning: 0,
+        acknowledged: 0,
+        silenced: 0,
+      },
+      alerts: [],
+    });
+    mocks.getHosts.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      step_seconds: 60,
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      hosts: [
+        {
+          id: 5,
+          name: 'worker-host-1',
+          ip: '10.0.0.5',
+          host_type: 'bare_metal',
+          agent_status: 'online',
+          cpu_cores: 8,
+          total_memory_bytes: 16 * 1024 ** 3,
+          metrics_supported: true,
+          panels: [
+            {
+              key: 'cpu',
+              unit: 'percent',
+              series: [
+                {instance: '10.0.0.5', label: 'user', points: [[1700000000000, 42]]},
+                {instance: '10.0.0.5', label: 'system', points: [[1700000000000, 12]]},
+              ],
+            },
+            {
+              key: 'memory',
+              unit: 'bytes',
+              series: [
+                {instance: '10.0.0.5', label: 'available', points: [[1700000000000, 8 * 1024 ** 3]]},
+                {instance: '10.0.0.5', label: 'used', points: [[1700000000000, 6 * 1024 ** 3]]},
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const host: HostInfo = {
+      id: 5,
+      name: 'worker-host-1',
+      host_type: HostType.BARE_METAL,
+      description: '',
+      ip_address: '10.0.0.5',
+      status: HostStatus.CONNECTED,
+      agent_status: AgentStatus.INSTALLED,
+      cpu_usage: 0,
+      memory_usage: 0,
+      disk_usage: 0,
+      is_online: true,
+      last_check: null,
+      cpu_cores: 8,
+      total_memory: 16 * 1024 ** 3,
+      total_disk: 100 * 1024 ** 3,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+    };
+
+    wrap(<HostEmbeddedMonitoring host={host} />);
+
+    const cpuChart = await screen.findByTestId('host-chart-cpu');
+    const memChart = screen.getByTestId('host-chart-memory');
+    expect(within(cpuChart).getByTitle('user')).toBeInTheDocument();
+    expect(within(cpuChart).getByTitle('system')).toBeInTheDocument();
+    expect(within(cpuChart).queryByTitle('used')).not.toBeInTheDocument();
+    expect(within(memChart).getByTitle('available')).toBeInTheDocument();
+    expect(within(memChart).getByTitle('used')).toBeInTheDocument();
+  });
+
+  it('ClusterEmbeddedMonitoring counts only completed template runs as succeeded and shows unknown when K8s snapshot is null', async () => {
+    const nowIso = new Date().toISOString();
+    mocks.listK8sApplications.mockResolvedValueOnce([
+      {
+        cluster_id: 19,
+        name: 'app-run-1',
+        namespace: 'st-apps',
+        status: 'RUNNING',
+        phase: 'Running',
+        started_at: nowIso,
+      },
+      {
+        cluster_id: 19,
+        name: 'app-run-2',
+        namespace: 'st-apps',
+        status: 'CANCELED',
+        phase: 'Canceled',
+        started_at: nowIso,
+      },
+      {
+        cluster_id: 19,
+        name: 'app-run-3',
+        namespace: 'st-apps',
+        status: 'COMPLETED',
+        phase: 'Completed',
+        started_at: nowIso,
+      },
+    ]);
+    const tplCluster: ClusterInfo = {
+      ...baseCluster,
+      id: 19,
+      name: 'app-tpl-1',
+      infra_type: 'kubernetes_application_template',
+    };
+
+    const {unmount} = wrap(
+      <ClusterEmbeddedMonitoring cluster={tplCluster} nodes={[]} />,
+    );
+
+    const succeededBtn = await screen.findByRole('button', {
+      name: /Highlight 成功/,
+    });
+    expect(within(succeededBtn).getByTitle('1')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {name: /Highlight 失败/}),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    mocks.getClusters.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [],
+      nodes: [],
+      signals: null,
+      series: [
+        {
+          key: 'heap',
+          label: 'stsession-master-0',
+          points: [[1700000000000, 40]],
+        },
+      ],
+    });
+    mocks.getClusterK8sResources.mockRejectedValueOnce(new Error('timeout'));
+
+    const sessionCluster: ClusterInfo = {
+      ...baseCluster,
+      id: 21,
+      name: 'k8s-session',
+      infra_type: 'kubernetes_session',
+    };
+
+    wrap(<ClusterEmbeddedMonitoring cluster={sessionCluster} nodes={[]} />);
+
+    expect(await screen.findByText('未知')).toBeInTheDocument();
+    expect(screen.queryByText('正常')).not.toBeInTheDocument();
+  });
+
+  it('ClusterTab filters chart series and node table rows by query.node', async () => {
+    mocks.getClusters.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [
+        {
+          id: 7,
+          name: 'prod-baremetal',
+          deployment_mode: 'separated',
+          status: 'running',
+          health: 'healthy',
+          online_nodes: 2,
+          total_nodes: 2,
+          running_jobs: 1,
+          active_alerts: 0,
+        },
+      ],
+      nodes: [
+        {
+          cluster_id: 7,
+          cluster_name: 'prod-baremetal',
+          node_id: 11,
+          instance: '10.0.0.1:5801',
+          role: 'master',
+          status: 'running',
+          agent_online: true,
+          heap_percent: 62,
+          cpu_cores: 1.1,
+        },
+        {
+          cluster_id: 7,
+          cluster_name: 'prod-baremetal',
+          node_id: 12,
+          instance: '10.0.0.2:5801',
+          role: 'worker',
+          status: 'running',
+          agent_online: true,
+          heap_percent: 81,
+          cpu_cores: 2.4,
+        },
+      ],
+      signals: null,
+      series: [
+        {
+          key: 'heap',
+          label: '10.0.0.1:5801',
+          cluster_id: 7,
+          points: [[1700000000000, 62]],
+        },
+        {
+          key: 'heap',
+          label: '10.0.0.2:5801',
+          cluster_id: 7,
+          points: [[1700000000000, 81]],
+        },
+      ],
+    });
+    mocks.getClustersDetail.mockResolvedValue({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      group: 'jvm',
+      panels: [],
+      events: [],
+    });
+
+    wrap(
+      <ClusterTab
+        query={{
+          tab: 'cluster',
+          range: '1h',
+          clusterId: 7,
+          node: '10.0.0.2:5801',
+          status: '',
+          mode: '',
+          source: '',
+          q: '',
+          sort: '',
+          order: '',
+          page: 1,
+          listRange: '24h',
+          start: undefined,
+          end: undefined,
+        }}
+        update={() => undefined}
+      />,
+    );
+
+    const heapFigure = await screen.findByRole('figure', {
+      name: 'JVM 堆内存使用率',
+    });
+    await waitFor(() => {
+      expect(heapFigure).toHaveTextContent('10.0.0.2:5801');
+      expect(heapFigure).not.toHaveTextContent('10.0.0.1:5801');
+    });
+  });
+
+  it('HostsTab filters numeric query.host strictly by host id', async () => {
+    mocks.getHosts.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      step_seconds: 60,
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      hosts: [
+        {
+          id: 5,
+          name: 'worker-alpha',
+          ip: '10.0.0.5',
+          host_type: 'bare_metal',
+          agent_status: 'online',
+          cpu_cores: 8,
+          total_memory_bytes: 16 * 1024 ** 3,
+          metrics_supported: true,
+          panels: [],
+        },
+        {
+          id: 19,
+          name: 'worker-50',
+          ip: '10.0.0.50',
+          host_type: 'bare_metal',
+          agent_status: 'online',
+          cpu_cores: 8,
+          total_memory_bytes: 16 * 1024 ** 3,
+          metrics_supported: true,
+          panels: [],
+        },
+      ],
+    });
+
+    wrap(
+      <HostsTab
+        query={{
+          tab: 'hosts',
+          range: '1h',
+          clusterId: undefined,
+          host: '5',
+          status: '',
+          mode: '',
+          source: '',
+          q: '',
+          sort: '',
+          order: '',
+          page: 1,
+          listRange: '24h',
+          start: undefined,
+          end: undefined,
+        }}
+        update={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByTestId('host-card-link-5')).toBeInTheDocument();
+    expect(screen.queryByTestId('host-card-link-19')).not.toBeInTheDocument();
   });
 });

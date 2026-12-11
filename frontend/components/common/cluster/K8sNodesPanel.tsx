@@ -504,7 +504,7 @@ export function K8sNodesPanel({
             <TableBody>
             {filtered.map((pod) => {
               const podRes = podResources.get(pod.name) ?? null;
-              const openPodSheet = (metric: 'mem' | 'cpu', defaultTab: 'trend' | 'logs' = 'trend') => {
+              const openPodSheet = (metric: 'mem' | 'cpu') => {
                 onOpenObservabilitySheet?.({
                   view: 'node',
                   clusterId,
@@ -515,15 +515,6 @@ export function K8sNodesPanel({
                   restarts: pod.restarts,
                   k8sResource: podRes,
                   metric,
-                  defaultTab,
-                });
-              };
-              const openHostSheet = () => {
-                if (!pod.node_name) {return;}
-                onOpenObservabilitySheet?.({
-                  view: 'host',
-                  hostName: pod.node_name,
-                  clusterId,
                 });
               };
               return (
@@ -537,25 +528,15 @@ export function K8sNodesPanel({
                     <span>{pod.node_name || '-'}</span>
                     {l2Available && pod.node_name && pressureNodes.has(pod.node_name)
                       ? pressureNodes.get(pod.node_name)!.map((condition) => (
-                        <Tooltip key={condition}>
-                          <TooltipTrigger asChild>
-                            <button
-                              type='button'
-                              onClick={openHostSheet}
-                              data-testid={`k8s-node-pressure-${pod.node_name}-${condition}`}
-                              className='transition-opacity hover:opacity-80'
-                            >
-                              <SoftChip tone='amber'>
-                                {condition === 'MemoryPressure'
-                                  ? t('cluster.k8s.pressureMemory')
-                                  : condition === 'DiskPressure'
-                                    ? t('cluster.k8s.pressureDisk')
-                                    : t('cluster.k8s.pressurePid')}
-                              </SoftChip>
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t('observability.inspectHostTooltip')}</TooltipContent>
-                        </Tooltip>
+                        <span key={condition} data-testid={`k8s-node-pressure-${pod.node_name}-${condition}`}>
+                          <SoftChip tone='amber'>
+                            {condition === 'MemoryPressure'
+                              ? t('cluster.k8s.pressureMemory')
+                              : condition === 'DiskPressure'
+                                ? t('cluster.k8s.pressureDisk')
+                                : t('cluster.k8s.pressurePid')}
+                          </SoftChip>
+                        </span>
                       ))
                       : null}
                   </span>
@@ -567,13 +548,13 @@ export function K8sNodesPanel({
                   </SoftChip>
                 </TableCell>
                 <TableCell className='text-xs tabular-nums'>
-                  {pod.restarts > 0 && onOpenObservabilitySheet ? (
+                  {pod.restarts > 0 ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <button
                           type='button'
                           data-testid={`k8s-pod-restarts-trigger-${pod.name}`}
-                          onClick={() => openPodSheet('mem', 'logs')}
+                          onClick={() => openPodLogs(pod.name)}
                           className='font-mono font-medium text-amber-600 underline decoration-amber-500/40 underline-offset-2 transition-colors hover:text-amber-500 dark:text-amber-400'
                         >
                           {pod.restarts}
@@ -595,7 +576,7 @@ export function K8sNodesPanel({
                           <button
                             type='button'
                             data-testid={`k8s-pod-cpu-trigger-${pod.name}`}
-                            onClick={() => openPodSheet('cpu', 'trend')}
+                            onClick={() => openPodSheet('cpu')}
                             className='rounded-sm transition-opacity hover:opacity-80'
                           >
                             {renderUsage(podRes.cpu_usage_cores, podRes.cpu_limit_cores, (v) => `${v.toFixed(2)}c`)}
@@ -618,7 +599,7 @@ export function K8sNodesPanel({
                           <button
                             type='button'
                             data-testid={`k8s-pod-mem-trigger-${pod.name}`}
-                            onClick={() => openPodSheet('mem', 'trend')}
+                            onClick={() => openPodSheet('mem')}
                             className='rounded-sm transition-opacity hover:opacity-80'
                           >
                             {renderUsage(podRes.memory_working_set_bytes, podRes.memory_limit_bytes, formatBytes)}
@@ -631,26 +612,7 @@ export function K8sNodesPanel({
                     )}
                   </TableCell>
                 ) : null}
-                {l2Available ? (
-                  <TableCell className='tabular-nums'>
-                    {onOpenObservabilitySheet && pod.node_name ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type='button'
-                            onClick={openHostSheet}
-                            className='rounded-sm transition-opacity hover:opacity-80'
-                          >
-                            {renderPvcUsage(pod.name)}
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t('observability.inspectHostTooltip')}</TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      renderPvcUsage(pod.name)
-                    )}
-                  </TableCell>
-                ) : null}
+                {l2Available ? <TableCell className='tabular-nums'>{renderPvcUsage(pod.name)}</TableCell> : null}
                 <TableCell className='pr-4'>
                   <div className='flex justify-end gap-1'>
                     <Button

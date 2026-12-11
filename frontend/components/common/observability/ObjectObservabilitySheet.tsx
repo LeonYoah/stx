@@ -26,13 +26,6 @@ import {LineChart} from '@/components/arc/line-chart/line-chart';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@/components/arc/tabs/tabs';
-import {
-  ExpandableTextPanel,
   NeutralChip,
   SoftChip,
   TruncatedText,
@@ -90,7 +83,6 @@ export type ObservabilitySheetTarget =
       restarts?: number;
       k8sResource?: K8sContainerResource | null;
       metric?: 'mem' | 'cpu';
-      defaultTab?: 'trend' | 'logs';
     }
   | {
       view: 'host';
@@ -118,18 +110,24 @@ function matchesInstance(candidate: string, target: string): boolean {
   return c === t || c.includes(t) || t.includes(c);
 }
 
-function matchesHostEntry(entry: HomeHostEntry, hostId?: number, hostName?: string): boolean {
-  if (hostId && entry.id === hostId) {
-    return true;
+function findHostEntry(
+  hosts: HomeHostEntry[],
+  hostId?: number,
+  hostName?: string,
+): HomeHostEntry | null {
+  if (hostId && hostId > 0) {
+    return hosts.find((entry) => entry.id === hostId) ?? null;
   }
   const target = (hostName ?? '').trim().toLowerCase();
   if (!target) {
-    return false;
+    return null;
   }
   return (
-    entry.name.trim().toLowerCase() === target ||
-    entry.ip.trim().toLowerCase() === target ||
-    entry.name.trim().toLowerCase().includes(target)
+    hosts.find(
+      (entry) =>
+        entry.name.trim().toLowerCase() === target ||
+        entry.ip.trim().toLowerCase() === target,
+    ) ?? null
   );
 }
 
@@ -166,8 +164,6 @@ export function ObjectObservabilitySheet({
     {view: 'alerts'}
   > | null>(null);
   const [range, setRange] = useState<EmbeddedObservabilityRange>('1h');
-  const [metric, setMetric] = useState<'mem' | 'cpu'>('mem');
-  const [nodeTab, setNodeTab] = useState<'trend' | 'logs'>('trend');
 
   const [clusterData, setClusterData] = useState<HomeClusterDashboard | null>(null);
   const [detailData, setDetailData] = useState<HomeClusterDetail | null>(null);
@@ -177,21 +173,11 @@ export function ObjectObservabilitySheet({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [logs, setLogs] = useState<string>('');
-  const [logsLoading, setLogsLoading] = useState(false);
-  const [logsError, setLogsError] = useState<string | null>(null);
-
   useEffect(() => {
     if (open && target) {
       setActiveTarget(target);
       setReturnAlertsTarget(null);
       setError(null);
-      setLogs('');
-      setLogsError(null);
-      if (target.view === 'node') {
-        setMetric(target.metric ?? 'mem');
-        setNodeTab(target.defaultTab ?? 'trend');
-      }
     }
   }, [open, target]);
 
@@ -269,89 +255,41 @@ export function ObjectObservabilitySheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-fetch when target/range/open changes
   }, [open, activeTarget, range]);
 
-  const loadLogs = useCallback(async () => {
-    if (!open || !activeTarget || activeTarget.view !== 'node') {
-      return;
-    }
-    if (activeTarget.isKubernetes && activeTarget.podName) {
-      setLogsLoading(true);
-      setLogsError(null);
-      try {
-        const text = await services.cluster.getK8sPodLogs(
-          activeTarget.clusterId,
-          activeTarget.podName,
-          200,
-        );
-        setLogs(text || '');
-      } catch (err) {
-        setLogsError(err instanceof Error ? err.message : tObs('logs.loadError'));
-      } finally {
-        setLogsLoading(false);
-      }
-      return;
-    }
-    if (activeTarget.nodeId) {
-      setLogsLoading(true);
-      setLogsError(null);
-      try {
-        const res = await services.cluster.getNodeLogsSafe(
-          activeTarget.clusterId,
-          activeTarget.nodeId,
-          {lines: 200},
-        );
-        if (res.success && res.data) {
-          setLogs(res.data.logs || '');
-        } else {
-          setLogsError(res.error || tObs('logs.loadError'));
-        }
-      } catch (err) {
-        setLogsError(err instanceof Error ? err.message : tObs('logs.loadError'));
-      } finally {
-        setLogsLoading(false);
-      }
-    }
-  }, [open, activeTarget, tObs]);
-
-  useEffect(() => {
-    if (open && activeTarget?.view === 'node' && nodeTab === 'logs') {
-      void loadLogs();
-    }
-  }, [open, activeTarget, nodeTab, loadLogs]);
-
-  const nodeChart = useMemo(() => {
+  const nodeCharts = useMemo(() => {
     if (!activeTarget || activeTarget.view !== 'node' || !clusterData) {
-      return {data: [], series: []};
+      return {mem: {data: [], series: []}, cpu: {data: [], series: []}};
     }
-    const seriesKey = metric === 'mem' ? 'heap' : 'cpu';
-    const matching = (clusterData.series ?? []).filter(
-      (item) =>
-        item.key === seriesKey && matchesInstance(item.label, activeTarget.node),
-    );
-    const chosen =
-      matching.length > 0
-        ? matching
-        : (clusterData.series ?? []).filter((item) => item.key === seriesKey);
-    const named = chosen.map((item) => ({
-      key: item.label,
-      name: item.label,
-      points: item.points,
-      color: metric === 'mem' ? TREND_COLORS.memory : TREND_COLORS.cpu,
-    }));
-    const chart = toLineChartData(named, formatLabel, formatAxis);
-    if (metric === 'mem' && chart.data.length > 0) {
-      chart.series.push({
-        key: '__warning',
-        label: tObs('charts.warningLine'),
-        dashed: true,
-        color: 'var(--warning)',
-      });
-      chart.data = chart.data.map((datum) => ({
-        ...datum,
-        values: {...datum.values, __warning: 80},
+    const buildSeries = (seriesKey: 'heap' | 'cpu', withWarning: boolean) => {
+      const matching = (clusterData.series ?? []).filter(
+        (item) =>
+          item.key === seriesKey && matchesInstance(item.label, activeTarget.node),
+      );
+      const named = matching.map((item) => ({
+        key: item.label,
+        name: item.label,
+        points: item.points,
+        color: seriesKey === 'heap' ? TREND_COLORS.memory : TREND_COLORS.cpu,
       }));
-    }
-    return chart;
-  }, [activeTarget, clusterData, metric, tObs]);
+      const chart = toLineChartData(named, formatLabel, formatAxis);
+      if (withWarning && chart.data.length > 0) {
+        chart.series.push({
+          key: '__warning',
+          label: tObs('charts.warningLine'),
+          dashed: true,
+          color: 'var(--warning)',
+        });
+        chart.data = chart.data.map((datum) => ({
+          ...datum,
+          values: {...datum.values, __warning: 80},
+        }));
+      }
+      return chart;
+    };
+    return {
+      mem: buildSeries('heap', true),
+      cpu: buildSeries('cpu', false),
+    };
+  }, [activeTarget, clusterData, tObs]);
 
   const nodeSummary = useMemo(() => {
     if (!activeTarget || activeTarget.view !== 'node') {
@@ -430,10 +368,10 @@ export function ObjectObservabilitySheet({
     if (!activeTarget || activeTarget.view !== 'host' || !hostData) {
       return null;
     }
-    return (
-      hostData.hosts.find((entry) =>
-        matchesHostEntry(entry, activeTarget.hostId, activeTarget.hostName),
-      ) ?? null
+    return findHostEntry(
+      hostData.hosts,
+      activeTarget.hostId,
+      activeTarget.hostName,
     );
   }, [activeTarget, hostData]);
 
@@ -498,12 +436,6 @@ export function ObjectObservabilitySheet({
         ? activeTarget.hostName
         : tObs('alerts.title');
 
-  const canLoadLogs =
-    activeTarget?.view === 'node' &&
-    Boolean(
-      (activeTarget.isKubernetes && activeTarget.podName) || activeTarget.nodeId,
-    );
-
   const rangeControl = (
     <SegmentedControl
       label={tObs('rangeLabel')}
@@ -560,141 +492,105 @@ export function ObjectObservabilitySheet({
 
         <div className='min-h-0 flex-1 overflow-y-auto px-5 py-4'>
           {activeTarget?.view === 'node' ? (
-            <Tabs
-              value={nodeTab}
-              onValueChange={(v) => setNodeTab(v as 'trend' | 'logs')}
-              className='flex flex-col gap-4'
-            >
-              <div className='flex flex-wrap items-center justify-between gap-2'>
-                <TabsList aria-label={titleText}>
-                  <TabsTrigger value='trend' data-testid='obs-sheet-tab-trend'>
-                    {tObs('tabs.trend')}
-                  </TabsTrigger>
-                  <TabsTrigger value='logs' data-testid='obs-sheet-tab-logs'>
-                    {tObs('tabs.logs')}
-                  </TabsTrigger>
-                </TabsList>
-                {nodeTab === 'trend' ? rangeControl : null}
-              </div>
+            <div className='space-y-4' data-testid='obs-sheet-node-view'>
+              <div className='flex items-center justify-end'>{rangeControl}</div>
 
-              <TabsContent value='trend' className='space-y-4'>
-                <div className='flex items-center justify-between gap-2'>
-                  <SegmentedControl
-                    label={tObs('metricSwitch.label')}
-                    value={metric}
-                    onValueChange={(v) => setMetric(v as 'mem' | 'cpu')}
-                    options={[
-                      {value: 'mem', label: tObs('metricSwitch.mem')},
-                      {value: 'cpu', label: tObs('metricSwitch.cpu')},
-                    ]}
-                  />
-                  <span className='text-xs text-muted-foreground tabular-nums'>
-                    {metric === 'mem' ? '%' : 'Cores'}
-                  </span>
+              {error && !clusterData ? (
+                <ObservabilityEmptyCard
+                  kind='error'
+                  errorDetail={error}
+                  onRetry={() => void loadViewData(false)}
+                  heightClass='h-[200px]'
+                />
+              ) : loading && !clusterData ? (
+                <div className='space-y-3'>
+                  <Skeleton className='h-[176px] w-full rounded-lg' />
+                  <Skeleton className='h-[176px] w-full rounded-lg' />
                 </div>
+              ) : clusterData?.source === 'none' ? (
+                <ObservabilityEmptyCard
+                  kind='tsdb_unavailable'
+                  heightClass='h-[200px]'
+                />
+              ) : nodeCharts.mem.data.length === 0 &&
+                nodeCharts.cpu.data.length === 0 ? (
+                <ObservabilityEmptyCard
+                  kind='waiting_samples'
+                  heightClass='h-[200px]'
+                />
+              ) : (
+                <>
+                  {nodeSummary ? (
+                    <div className='grid grid-cols-3 gap-2.5'>
+                      {nodeSummary.items.map((item) => (
+                        <div
+                          key={item.label}
+                          className='rounded-md bg-muted/35 px-3 py-2.5'
+                        >
+                          <div className='truncate text-[11px] text-muted-foreground'>
+                            {item.label}
+                          </div>
+                          <div className='mt-1 font-mono text-sm font-semibold text-foreground tabular-nums'>
+                            {item.value}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
 
-                {error && !clusterData ? (
-                  <ObservabilityEmptyCard
-                    kind='error'
-                    errorDetail={error}
-                    onRetry={() => void loadViewData(false)}
-                    heightClass='h-[200px]'
-                  />
-                ) : loading && !clusterData ? (
-                  <Skeleton className='h-[200px] w-full rounded-lg' />
-                ) : clusterData?.source === 'none' ? (
-                  <ObservabilityEmptyCard
-                    kind='tsdb_unavailable'
-                    heightClass='h-[200px]'
-                  />
-                ) : nodeChart.data.length === 0 ? (
-                  <ObservabilityEmptyCard
-                    kind='waiting_samples'
-                    heightClass='h-[200px]'
-                  />
-                ) : (
-                  <div className='rounded-lg border border-border/60 p-3'>
+                  <section
+                    className='space-y-2 border-t-[0.5px] border-border/80 pt-4'
+                    data-testid='obs-sheet-node-memory-chart'
+                  >
+                    <div className='flex items-baseline justify-between gap-2'>
+                      <h4 className='text-xs font-medium text-foreground'>
+                        {tObs('charts.heapTitle')}
+                      </h4>
+                      <span className='text-[11px] text-muted-foreground tabular-nums'>
+                        %
+                      </span>
+                    </div>
                     <LineChart
-                      label={
-                        metric === 'mem'
-                          ? tObs('metricSwitch.mem')
-                          : tObs('metricSwitch.cpu')
-                      }
-                      unit={metric === 'mem' ? '%' : ''}
-                      data={nodeChart.data}
-                      series={nodeChart.series}
-                      height={200}
+                      label={tObs('charts.heapTitle')}
+                      unit='%'
+                      data={nodeCharts.mem.data}
+                      series={nodeCharts.mem.series}
+                      height={160}
                       emptyLabel={tObs('charts.empty')}
                       clearLabel={tObs('charts.legendClear')}
                       resetLabel={tObs('charts.legendAll')}
                       categoryLabel={tObs('charts.time')}
-                      formatValue={(value) =>
-                        metric === 'mem'
-                          ? `${value.toFixed(1)}%`
-                          : value.toFixed(2)
-                      }
+                      formatValue={(value) => `${value.toFixed(1)}%`}
                     />
-                  </div>
-                )}
+                  </section>
 
-                {nodeSummary ? (
-                  <div className='grid grid-cols-3 gap-2.5'>
-                    {nodeSummary.items.map((item) => (
-                      <div
-                        key={item.label}
-                        className='rounded-md bg-muted/35 px-3 py-2.5'
-                      >
-                        <div className='truncate text-[11px] text-muted-foreground'>
-                          {item.label}
-                        </div>
-                        <div className='mt-1 font-mono text-sm font-semibold text-foreground tabular-nums'>
-                          {item.value}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </TabsContent>
-
-              <TabsContent value='logs' className='space-y-3'>
-                {!canLoadLogs ? (
-                  <p className='rounded-lg bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground'>
-                    {tObs('logs.unavailable')}
-                  </p>
-                ) : (
-                  <>
-                    <div className='flex justify-end'>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='secondary'
-                        loading={logsLoading}
-                        onClick={() => void loadLogs()}
-                      >
-                        <RefreshCw className='size-3.5' aria-hidden />
-                        {tObs('logs.refresh')}
-                      </Button>
+                  <section
+                    className='space-y-2 border-t-[0.5px] border-border/80 pt-4'
+                    data-testid='obs-sheet-node-cpu-chart'
+                  >
+                    <div className='flex items-baseline justify-between gap-2'>
+                      <h4 className='text-xs font-medium text-foreground'>
+                        {tObs('charts.cpuTitle')}
+                      </h4>
+                      <span className='text-[11px] text-muted-foreground tabular-nums'>
+                        {tClusterTab('charts.cpuUnit')}
+                      </span>
                     </div>
-                    {logsError ? (
-                      <ObservabilityEmptyCard
-                        kind='error'
-                        errorDetail={logsError}
-                        onRetry={() => void loadLogs()}
-                        heightClass='h-[240px]'
-                      />
-                    ) : logsLoading && !logs ? (
-                      <Skeleton className='h-[320px] w-full rounded-lg' />
-                    ) : !logs ? (
-                      <p className='rounded-lg bg-muted/30 px-4 py-12 text-center text-xs text-muted-foreground'>
-                        {tObs('logs.empty')}
-                      </p>
-                    ) : (
-                      <ExpandableTextPanel content={logs} height={360} />
-                    )}
-                  </>
-                )}
-              </TabsContent>
-            </Tabs>
+                    <LineChart
+                      label={tObs('charts.cpuTitle')}
+                      data={nodeCharts.cpu.data}
+                      series={nodeCharts.cpu.series}
+                      height={160}
+                      emptyLabel={tObs('charts.empty')}
+                      clearLabel={tObs('charts.legendClear')}
+                      resetLabel={tObs('charts.legendAll')}
+                      categoryLabel={tObs('charts.time')}
+                      formatValue={(value) => value.toFixed(2)}
+                    />
+                  </section>
+                </>
+              )}
+            </div>
           ) : activeTarget?.view === 'host' ? (
             <div className='space-y-4'>
               <div className='flex items-center justify-end'>{rangeControl}</div>
@@ -864,8 +760,6 @@ export function ObjectObservabilitySheet({
                                 data-testid={`obs-alert-node-trend-${alert.alert_id}`}
                                 onClick={() => {
                                   setReturnAlertsTarget(activeTarget);
-                                  setMetric('mem');
-                                  setNodeTab('trend');
                                   setActiveTarget({
                                     view: 'node',
                                     clusterId: alertClusterId,
@@ -916,7 +810,7 @@ export function ObjectObservabilitySheet({
                   clusterId: activeTarget.clusterId,
                   node: activeTarget.node,
                   range,
-                  focus: metric,
+                  focus: activeTarget.metric ?? 'mem',
                 })}
                 data-testid='obs-sheet-open-dashboard'
                 className='inline-flex h-8 items-center gap-1.5 rounded-md border border-border/80 bg-secondary px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted'

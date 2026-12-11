@@ -109,7 +109,18 @@ func Serve() {
 		}
 		return float64(len(agentManager.ListAgents()))
 	})
-	db.SetQueryObserver(self.RecordDBQuery)
+	db.SetQueryObserver(func(ev db.QueryEvent) {
+		self.RecordDBQueryEvent(selfmetrics.DBQueryEvent{
+			Elapsed:   ev.Elapsed,
+			Err:       ev.Err,
+			Slow:      ev.Slow,
+			Rows:      ev.Rows,
+			Op:        ev.Op,
+			SQL:       ev.SQL,
+			RequestID: ev.RequestID,
+			Timestamp: ev.Timestamp,
+		})
+	})
 
 	if leftovers := config.LegacyObservabilitySections(); len(leftovers) > 0 {
 		logger.WarnF(ctx, "deprecated external monitoring sections [%s] detected; they no longer take effect, please remove them from the config file", strings.Join(leftovers, ", "))
@@ -126,8 +137,8 @@ func Serve() {
 
 			selfCollectors := self.Collectors()
 			if globalDB := db.GetGlobalDB(); globalDB != nil {
-				if sqlDB, derr := globalDB.DB(); derr == nil && sqlDB != nil {
-					selfCollectors = append(selfCollectors, promcollectors.NewDBStatsCollector(sqlDB, "stx"))
+				for _, target := range db.DBStatsTargets(globalDB) {
+					selfCollectors = append(selfCollectors, promcollectors.NewDBStatsCollector(target.DB, target.Name))
 				}
 			}
 			if rerr := embedts.RegisterSelfCollectors(selfCollectors...); rerr != nil {
@@ -160,7 +171,6 @@ func Serve() {
 	}
 
 	r := gin.New()
-	r.Use(recoveryMiddleware())
 
 	if err := session.InitSessionStore(); err != nil {
 		logger.Error(ctx, "failed to initialize session store", zap.Error(err))
@@ -171,7 +181,7 @@ func Serve() {
 
 	oauth.InitOAuthProviders()
 
-	r.Use(otelgin.Middleware(config.Config.App.AppName), loggerMiddleware(), localeMiddleware(), self.GinMiddleware())
+	r.Use(otelgin.Middleware(config.Config.App.AppName), self.GinMiddleware(), loggerMiddleware(), recoveryMiddleware(self.RecordHTTPPanic), localeMiddleware())
 
 	apiGroup := r.Group(config.Config.App.APIPrefix)
 	{
@@ -191,6 +201,7 @@ func Serve() {
 			userWriteHandler := userwrite.NewHandler(executionService, auditRepo)
 
 			apiV1Router.GET("/health", health.Health)
+			apiV1Router.GET("/health/ready", health.Ready)
 
 			apiV1Router.GET("/version", capability.Version)
 
@@ -505,6 +516,7 @@ func Serve() {
 
 			monitoringRepo := monitoringapp.NewRepository(db.GetDB(context.Background()))
 			monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
+			monitoringService.SetSelfMetrics(self)
 			retentionService.SetLocalAlertGuard(monitoringService.UnresolvedLocalAlertEventIDs)
 			monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 
@@ -845,6 +857,7 @@ func Serve() {
 
 			syncRepo := syncapp.NewRepository(db.GetDB(context.Background()))
 			syncService := syncapp.NewService(syncRepo)
+			syncService.SetSelfMetrics(self)
 			syncService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			syncService.SetExecutionService(executionService)
 			executionProviders.Register("sync", syncService)
@@ -1344,6 +1357,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 	monitorService := monitor.NewService(monitorRepo)
 	monitoringRepo := monitoringapp.NewRepository(db.GetDB(ctx))
 	monitoringService := monitoringapp.NewService(clusterService, monitorService, monitoringRepo)
+	monitoringService.SetSelfMetrics(self)
 	monitorService.SetOnEventRecorded(monitoringService.DispatchAlertPolicyEvent)
 	grpcServer.SetClusterNodeProvider(&grpcClusterNodeProviderAdapter{
 		clusterService: clusterService,

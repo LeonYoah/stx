@@ -1087,7 +1087,11 @@ var legacyAlertNameRuleKeys = map[string]string{
 }
 
 func remoteRecordRuleKey(record *RemoteAlertRecord) string {
-	return strings.TrimSpace(parseRemoteAlertLabels(record)["template_key"])
+	labels := parseRemoteAlertLabels(record)
+	if key := strings.TrimSpace(labels["rule_key"]); key != "" {
+		return key
+	}
+	return strings.TrimSpace(labels["template_key"])
 }
 
 func parseAlertSourceKey(sourceKey string) (*parsedAlertSourceKey, error) {
@@ -1134,7 +1138,7 @@ func parseAlertSourceKey(sourceKey string) (*parsedAlertSourceKey, error) {
 }
 
 func remoteRecordSourceType(row *RemoteAlertRecord) AlertSourceType {
-	if strings.EqualFold(strings.TrimSpace(parseRemoteAlertLabels(row)["category"]), string(AlertSourceTypePlatformHealth)) {
+	if isPlatformScopedRemoteAlert(row) || strings.EqualFold(strings.TrimSpace(parseRemoteAlertLabels(row)["category"]), string(AlertSourceTypePlatformHealth)) {
 		return AlertSourceTypePlatformHealth
 	}
 	return AlertSourceTypeMetric

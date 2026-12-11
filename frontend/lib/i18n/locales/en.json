@@ -712,7 +712,24 @@
           "dbWait": "Connection waits",
           "headSeries": "Head series",
           "blocks": "Block size",
-          "compactions": "Compactions failed"
+          "compactions": "Compactions failed",
+          "dbP95": "DB query P95",
+          "dbSlow": "Slow SQL (1h)",
+          "dbErrors": "DB errors (1h)",
+          "dbPoolWrite": "Write pool",
+          "dbPoolRead": "Read pool",
+          "dbPoolDefault": "DB pool",
+          "dbPoolWriteHint": "Write pool: in use / open",
+          "dbPoolReadHint": "Read pool: in use / open",
+          "serverCpu": "CPU",
+          "fdUsage": "FD usage",
+          "grpcStreams": "gRPC active streams",
+          "gcPause": "GC pause rate",
+          "dispatchDropped": "Dispatch dropped",
+          "reconcilerErrors": "Reconciler errors",
+          "headBytes": "Head size",
+          "sizeRetentions": "Size retentions",
+          "oldestSample": "Oldest sample"
         },
         "signals": {
           "ok": "OK",
@@ -733,7 +750,9 @@
           "empty": "No registered agents",
           "online": "Online",
           "offline": "Offline",
-          "versionMismatch": "Version mismatch"
+          "versionMismatch": "Version mismatch",
+          "heap": "Heap",
+          "heartbeatFailures": "Heartbeat failures"
         },
         "noPromDesc": "Built-in monitoring is off, so platform self-monitoring is unavailable. It can be enabled in the server config.",
         "noPromUnavailableDesc": "Monitoring data is temporarily unavailable (storage not ready or a query failed) and will retry automatically.",
@@ -742,6 +761,21 @@
           "d": "d",
           "h": "h",
           "m": "m"
+        },
+        "slowSql": {
+          "title": "Slow SQL & slow routes",
+          "none": "No slow SQL in the last hour",
+          "summary": "{count} slow SQL in the last hour (threshold {threshold}ms)",
+          "time": "Time",
+          "elapsed": "Elapsed",
+          "op": "Op",
+          "rows": "Rows",
+          "sql": "SQL",
+          "error": "Error",
+          "slowRoutes": "Top slow routes",
+          "errorRoutes": "Top 5xx routes",
+          "routeEmpty": "No significant slow routes in 5m",
+          "errorRouteEmpty": "No 5xx in 5m"
         }
       }
     }

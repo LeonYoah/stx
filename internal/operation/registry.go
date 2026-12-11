@@ -123,6 +123,27 @@ var registry = append([]OperationSpec{
 }`,
 	},
 	{
+		ID:           "health.ready.get",
+		CommandPath:  []string{"health", "ready"},
+		Method:       "GET",
+		Route:        "/api/v1/health/ready",
+		Mode:         ModeNormal,
+		AuthRequired: false,
+		Risk:         RiskR0,
+		Revision:     1,
+		SupportsPick: true,
+		Example:      "stx health ready",
+		OutputExample: `{
+  "api_version": "v1",
+  "operation_id": "health.ready.get",
+  "request_id": "req_example",
+  "data": {"status":"ready","components":{"db":{"status":"ok"},"tsdb":{"status":"ready"}}},
+  "result_meta": {
+    "complete": true
+		}
+}`,
+	},
+	{
 		ID:           "auth.user-info.get",
 		CommandPath:  []string{"auth", "user-info", "get"},
 		Summary:      "Get current user information",

@@ -26,6 +26,8 @@ package otel_trace
 
 import (
 	"context"
+	"strings"
+
 	"github.com/LeonYoah/stx/internal/config"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -37,8 +39,7 @@ func newTracerProvider() (*sdktrace.TracerProvider, error) {
 	// 初始化 Resource
 	r, err := resource.Merge(
 		resource.Default(),
-		resource.NewWithAttributes(
-			semconv.SchemaURL,
+		resource.NewSchemaless(
 			semconv.ServiceName(config.Config.App.AppName),
 		),
 	)
@@ -47,7 +48,11 @@ func newTracerProvider() (*sdktrace.TracerProvider, error) {
 	}
 
 	// 初始化 Exporter
-	traceExporter, err := otlptracegrpc.New(context.Background())
+	endpoint := ""
+	if config.Config != nil {
+		endpoint = config.Config.Telemetry.Endpoint
+	}
+	traceExporter, err := otlptracegrpc.New(context.Background(), buildOTLPExporterOptions(endpoint)...)
 	if err != nil {
 		return nil, err
 	}
@@ -58,4 +63,17 @@ func newTracerProvider() (*sdktrace.TracerProvider, error) {
 		sdktrace.WithResource(r),
 	)
 	return tracerProvider, nil
+}
+
+func buildOTLPExporterOptions(endpoint string) []otlptracegrpc.Option {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return nil
+	}
+	if strings.HasPrefix(endpoint, "http://") || strings.HasPrefix(endpoint, "https://") {
+		return []otlptracegrpc.Option{otlptracegrpc.WithEndpointURL(endpoint)}
+	}
+	return []otlptracegrpc.Option{
+		otlptracegrpc.WithEndpoint(endpoint),
+	}
 }

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/prometheus/common/model"
+	"golang.org/x/sync/singleflight"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -40,6 +41,7 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -81,6 +83,49 @@ type Service struct {
 	clusterRuleLayersExpiresAt time.Time
 
 	platformHosts platformHostLister
+
+	selfMetrics atomic.Pointer[selfmetrics.Metrics]
+
+	platformSnapshotCacheMu    sync.Mutex
+	platformSnapshotCache      *PlatformSnapshot
+	platformSnapshotCacheUntil time.Time
+	platformSnapshotGroup      singleflight.Group
+}
+
+func (s *Service) SetSelfMetrics(m *selfmetrics.Metrics) {
+	if s == nil {
+		return
+	}
+	if m == nil {
+		s.selfMetrics.Store(nil)
+		return
+	}
+	s.selfMetrics.Store(m)
+}
+
+func (s *Service) selfMetricsOrNil() *selfmetrics.Metrics {
+	if s == nil {
+		return nil
+	}
+	return s.selfMetrics.Load()
+}
+
+func (s *Service) observeAlertDispatchQueueLen(n int) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.SetAlertDispatchQueueLen(n)
+	}
+}
+
+func (s *Service) observeAlertDispatchDropped() {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordAlertDispatchDropped()
+	}
+}
+
+func (s *Service) observeAlertDelivery(channelType, result string) {
+	if m := s.selfMetricsOrNil(); m != nil {
+		m.RecordAlertDelivery(channelType, result)
+	}
 }
 
 func (s *Service) GetLatestClosedJobAlertTimesByTaskIDs(ctx context.Context, clusterID uint, ruleKey string, taskIDs []uint) (map[uint]time.Time, error) {

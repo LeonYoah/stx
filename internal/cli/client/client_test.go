@@ -196,3 +196,34 @@ func TestWithTimeoutReturnsIsolatedClient(t *testing.T) {
 		t.Fatalf("原客户端不应被修改 / original client must remain unchanged: client=%s http=%s", client.timeout, client.httpClient.Timeout)
 	}
 }
+
+func TestHealthReadyParsesServiceUnavailableBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(writer).Encode(Response{Data: json.RawMessage(`{"status":"not_ready","components":{"db_write":{"status":"failed","error":"ping timeout"},"tsdb":{"status":"ready"}}}`)})
+	}))
+	defer server.Close()
+
+	client, err := New(cliConfig.Resolved{Server: server.URL, Timeout: time.Second}, server.Client())
+	if err != nil {
+		t.Fatalf("创建客户端失败: %v", err)
+	}
+	_, data, err := client.HealthReady(context.Background())
+	if err == nil {
+		t.Fatal("HealthReady 在 503 时应返回非空错误以保证非零退出码")
+	}
+	if !strings.Contains(err.Error(), "db_write=failed (ping timeout)") {
+		t.Fatalf("错误信息应包含失败组件明细: %v", err)
+	}
+	if data["status"] != "not_ready" {
+		t.Fatalf("status = %v", data["status"])
+	}
+	components, ok := data["components"].(map[string]any)
+	if !ok {
+		t.Fatalf("components 缺失: %v", data)
+	}
+	dbWrite, ok := components["db_write"].(map[string]any)
+	if !ok || dbWrite["status"] != "failed" {
+		t.Fatalf("db_write 组件明细丢失: %v", components)
+	}
+}

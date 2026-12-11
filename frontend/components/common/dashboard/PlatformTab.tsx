@@ -17,10 +17,11 @@
 
 'use client';
 
-import {useMemo} from 'react';
+import {useMemo, useState} from 'react';
+import {ChevronDown} from 'lucide-react';
 import {useFormatter, useTranslations} from 'next-intl';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
-import {TruncatedText} from '@/components/common/layout';
+import {CollapsiblePanel, TruncatedText} from '@/components/common/layout';
 import {Badge} from '@/components/ui/badge';
 import {
   StudioTable,
@@ -37,6 +38,7 @@ import {toLineChartData} from '@/components/common/sync/job-detail/metrics-trend
 import services from '@/lib/services';
 import type {
   PlatformAgentSnapshot,
+  PlatformSlowSQLRecord,
   PlatformSnapshotData,
 } from '@/lib/services/monitoring';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
@@ -292,17 +294,59 @@ export function PlatformTab() {
                     value: `${format.number((server?.http_p95_seconds ?? 0) * 1000, {maximumFractionDigits: 0})}ms`,
                   },
                   {
-                    key: 'db',
-                    label: t('rows.dbPool'),
-                    title: t('rows.dbPoolHint'),
-                    value: `${formatCompactNumber(server?.db_in_use)}/${formatCompactNumber(server?.db_open)}`,
+                    key: 'dbp95',
+                    label: t('rows.dbP95'),
+                    value: `${format.number((server?.db_p95_seconds ?? 0) * 1000, {maximumFractionDigits: 0})}ms`,
                   },
+                  {
+                    key: 'dbslow',
+                    label: t('rows.dbSlow'),
+                    value: formatCompactNumber(server?.db_slow_queries_1h),
+                    ok: (server?.db_slow_queries_1h ?? 0) === 0,
+                  },
+                  {
+                    key: 'dberrors',
+                    label: t('rows.dbErrors'),
+                    value: formatCompactNumber(server?.db_errors_1h),
+                    ok: (server?.db_errors_1h ?? 0) === 0,
+                  },
+                  ...dbPoolRows(server, t),
                   {
                     key: 'wait',
                     label: t('rows.dbWait'),
-                    value: `${formatCompactNumber(server?.db_wait_count_rate)}/s`,
+                    value: `${format.number(server?.db_wait_duration_rate ?? 0, {maximumFractionDigits: 3})}s/s`,
+                  },
+                  {
+                    key: 'cpu',
+                    label: t('rows.serverCpu'),
+                    value: `${format.number(server?.cpu_ratio ?? 0, {maximumFractionDigits: 2})}`,
+                  },
+                  {
+                    key: 'fd',
+                    label: t('rows.fdUsage'),
+                    value: `${format.number((server?.fd_usage_ratio ?? 0) * 100, {maximumFractionDigits: 1})}%`,
+                    ok: (server?.fd_usage_ratio ?? 0) < 0.8,
+                  },
+                  {
+                    key: 'grpcstreams',
+                    label: t('rows.grpcStreams'),
+                    value: formatCompactNumber(server?.grpc_active_streams),
+                  },
+                  {
+                    key: 'dropped',
+                    label: t('rows.dispatchDropped'),
+                    value: formatCompactNumber(server?.alert_dispatch_dropped_1h),
+                    ok: (server?.alert_dispatch_dropped_1h ?? 0) === 0,
+                  },
+                  {
+                    key: 'reconciler',
+                    label: t('rows.reconcilerErrors'),
+                    value: formatCompactNumber(server?.reconciler_errors_1h),
+                    ok: (server?.reconciler_errors_1h ?? 0) === 0,
                   },
                 ]}
+                okLabel={t('signals.ok')}
+                badLabel={t('signals.bad')}
               />
               <PanelList
                 title={t('panels.storage')}
@@ -328,12 +372,33 @@ export function PlatformTab() {
                     ),
                     ok: (server?.tsdb?.compactions_failed ?? 0) === 0,
                   },
+                  {
+                    key: 'headbytes',
+                    label: t('rows.headBytes'),
+                    value:
+                      server?.tsdb?.head_bytes !== undefined
+                        ? formatBytes(server.tsdb.head_bytes)
+                        : '-',
+                  },
+                  {
+                    key: 'sizeretentions',
+                    label: t('rows.sizeRetentions'),
+                    value: formatCompactNumber(server?.tsdb?.size_retentions),
+                    ok: (server?.tsdb?.size_retentions ?? 0) === 0,
+                  },
+                  {
+                    key: 'oldest',
+                    label: t('rows.oldestSample'),
+                    value: formatOldestSample(server?.tsdb?.oldest_sample_ms),
+                  },
                 ]}
                 okLabel={t('signals.ok')}
                 badLabel={t('signals.bad')}
               />
             </div>
           </DashboardPanel>
+
+          <SlowSQLDisclosure snapshot={snapshot ?? undefined} />
 
           {/* Agent 进程表：与节点表同款 StudioTable / Agent table, same StudioTable as the node table */}
           <DashboardPanel
@@ -361,7 +426,13 @@ export function PlatformTab() {
                       {t('agents.goroutines')}
                     </StudioTableColumn>
                     <StudioTableColumn align='end' style={{minWidth: 0}}>
+                      {t('agents.heap')}
+                    </StudioTableColumn>
+                    <StudioTableColumn align='end' style={{minWidth: 0}}>
                       {t('agents.cmdFailures')}
+                    </StudioTableColumn>
+                    <StudioTableColumn align='end' style={{minWidth: 0}}>
+                      {t('agents.heartbeatFailures')}
                     </StudioTableColumn>
                     <StudioTableColumn>
                       {t('agents.lastReport')}
@@ -369,7 +440,7 @@ export function PlatformTab() {
                   </StudioTableHeader>
                   <StudioTableBody dimmed={resource.refreshing}>
                     {agents.length === 0 ? (
-                      <StudioTableEmptyRow colSpan={9}>
+                      <StudioTableEmptyRow colSpan={11}>
                         {t('agents.empty')}
                       </StudioTableEmptyRow>
                     ) : (
@@ -513,6 +584,11 @@ function AgentRow({
           ? format.number(agent.goroutines)
           : '-'}
       </StudioTableCell>
+      <StudioTableCell align='end' className='tabular-nums'>
+        {agent.heap_inuse_bytes !== undefined && agent.heap_inuse_bytes !== null
+          ? formatBytes(agent.heap_inuse_bytes)
+          : '-'}
+      </StudioTableCell>
       <StudioTableCell
         align='end'
         className={cn(
@@ -526,11 +602,234 @@ function AgentRow({
           ? format.number(agent.command_failures_1h)
           : '-'}
       </StudioTableCell>
+      <StudioTableCell
+        align='end'
+        className={cn(
+          'tabular-nums',
+          (agent.heartbeat_failures_1h ?? 0) > 0 &&
+            'text-destructive font-medium',
+        )}
+      >
+        {agent.heartbeat_failures_1h !== undefined &&
+        agent.heartbeat_failures_1h !== null
+          ? format.number(agent.heartbeat_failures_1h)
+          : '-'}
+      </StudioTableCell>
       <StudioTableCell className='whitespace-nowrap text-muted-foreground'>
         {agent.last_report_at
           ? formatDateTimeMinuteTz(agent.last_report_at)
           : '-'}
       </StudioTableCell>
     </StudioTableRow>
+  );
+}
+
+function formatOldestSample(oldestMs?: number): string {
+  if (!oldestMs) {
+    return '-';
+  }
+  const ageSeconds = Math.max(0, Math.floor((Date.now() - oldestMs) / 1000));
+  const hours = Math.floor(ageSeconds / 3600);
+  if (hours >= 24) {
+    return `${Math.floor(hours / 24)}d`;
+  }
+  if (hours >= 1) {
+    return `${hours}h`;
+  }
+  return `${Math.max(1, Math.floor(ageSeconds / 60))}m`;
+}
+
+type PlatformTFunc = ReturnType<typeof useTranslations>;
+
+function dbPoolRows(server: PlatformSnapshotData['server'], t: PlatformTFunc) {
+  const pools = server?.db_pools ?? [];
+  if (pools.length === 0) {
+    return [
+      {
+        key: 'db',
+        label: t('rows.dbPool'),
+        title: t('rows.dbPoolHint'),
+        value: `${formatCompactNumber(server?.db_in_use)}/${formatCompactNumber(server?.db_open)}`,
+      },
+    ];
+  }
+  return pools.map((pool) => {
+    const poolName = pool.name ?? 'default';
+    const labelKey =
+      poolName === 'write'
+        ? 'rows.dbPoolWrite'
+        : poolName === 'read'
+          ? 'rows.dbPoolRead'
+          : 'rows.dbPoolDefault';
+    const hintKey =
+      poolName === 'write'
+        ? 'rows.dbPoolWriteHint'
+        : poolName === 'read'
+          ? 'rows.dbPoolReadHint'
+          : 'rows.dbPoolHint';
+    return {
+      key: `dbpool-${poolName}`,
+      label: t(labelKey),
+      title: t(hintKey),
+      value: `${formatCompactNumber(pool.in_use)}/${formatCompactNumber(pool.open)}`,
+    };
+  });
+}
+
+function SlowSQLDisclosure({snapshot}: {snapshot?: PlatformSnapshotData}) {
+  const t = useTranslations('dashboard.home.platformTab');
+  const format = useFormatter();
+  const [open, setOpen] = useState(false);
+
+  const records = useMemo(
+    () => (snapshot?.recent_slow_sql ?? []).slice(0, 20),
+    [snapshot?.recent_slow_sql],
+  );
+  const slowCount = snapshot?.server?.db_slow_queries_1h ?? 0;
+  const displayCount = Math.max(Math.round(slowCount), records.length);
+  const threshold = snapshot?.server?.db_slow_threshold_ms ?? 0;
+  const slowRoutes = snapshot?.slow_routes ?? [];
+  const errorRoutes = snapshot?.error_routes ?? [];
+
+  const summary =
+    displayCount > 0
+      ? t('slowSql.summary', {count: displayCount, threshold})
+      : t('slowSql.none');
+
+  return (
+    <DashboardPanel testId='home-slow-sql-panel'>
+      <button
+        type='button'
+        className='flex w-full items-center gap-2 text-left'
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <h3 className='text-sm font-medium'>{t('slowSql.title')}</h3>
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate text-xs',
+            displayCount > 0
+              ? 'text-amber-600 dark:text-amber-400'
+              : 'text-muted-foreground',
+          )}
+        >
+          {summary}
+        </span>
+        <ChevronDown
+          className={cn(
+            'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+            open && 'rotate-180',
+          )}
+        />
+      </button>
+      <CollapsiblePanel open={open}>
+        <div className='mt-3 flex flex-col gap-3'>
+          {records.length > 0 ? (
+            <div className='overflow-x-auto rounded-lg border border-border/50'>
+              <table className='w-full min-w-[720px] text-xs'>
+                <thead>
+                  <tr className='border-b border-border/60 text-left text-muted-foreground'>
+                    <th className='px-2 py-1.5 font-medium'>{t('slowSql.time')}</th>
+                    <th className='px-2 py-1.5 font-medium'>{t('slowSql.elapsed')}</th>
+                    <th className='px-2 py-1.5 font-medium'>{t('slowSql.op')}</th>
+                    <th className='px-2 py-1.5 font-medium'>{t('slowSql.rows')}</th>
+                    <th className='px-2 py-1.5 font-medium'>{t('slowSql.sql')}</th>
+                    <th className='px-2 py-1.5 font-medium'>{t('slowSql.error')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {records.map((record, index) => (
+                    <SlowSQLRow key={`${record.timestamp ?? index}-${index}`} record={record} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          <div className='grid gap-3 md:grid-cols-2'>
+            <RouteStatList
+              title={t('slowSql.slowRoutes')}
+              emptyLabel={t('slowSql.routeEmpty')}
+              entries={slowRoutes.map((route) => ({
+                key: `${route.method}-${route.route}`,
+                label: `${route.method ?? ''} ${route.route ?? ''}`.trim(),
+                value: `${format.number((route.p95_seconds ?? 0) * 1000, {maximumFractionDigits: 0})}ms`,
+              }))}
+            />
+            <RouteStatList
+              title={t('slowSql.errorRoutes')}
+              emptyLabel={t('slowSql.errorRouteEmpty')}
+              entries={errorRoutes.map((route) => ({
+                key: `${route.method}-${route.route}`,
+                label: `${route.method ?? ''} ${route.route ?? ''}`.trim(),
+                value: `${format.number(route.error_rate ?? 0, {maximumFractionDigits: 2})}/s`,
+              }))}
+            />
+          </div>
+        </div>
+      </CollapsiblePanel>
+    </DashboardPanel>
+  );
+}
+
+function SlowSQLRow({record}: {record: PlatformSlowSQLRecord}) {
+  return (
+    <tr className='border-b border-border/40 last:border-0'>
+      <td className='whitespace-nowrap px-2 py-1.5 text-muted-foreground'>
+        {record.timestamp ? formatDateTimeMinuteTz(record.timestamp) : '-'}
+      </td>
+      <td className='whitespace-nowrap px-2 py-1.5 tabular-nums'>
+        {record.elapsed_ms !== undefined ? `${record.elapsed_ms}ms` : '-'}
+      </td>
+      <td className='px-2 py-1.5'>{record.op || '-'}</td>
+      <td className='px-2 py-1.5 tabular-nums'>
+        {record.rows !== undefined ? record.rows : '-'}
+      </td>
+      <td className='max-w-[360px] px-2 py-1.5'>
+        <TruncatedText
+          text={record.sql || '-'}
+          className='font-mono text-[11px]'
+        />
+      </td>
+      <td className='max-w-[180px] px-2 py-1.5'>
+        {record.error ? (
+          <TruncatedText text={record.error} className='text-destructive' />
+        ) : (
+          '-'
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function RouteStatList({
+  title,
+  entries,
+  emptyLabel,
+}: {
+  title: string;
+  entries: {key: string; label: string; value: string}[];
+  emptyLabel: string;
+}) {
+  return (
+    <div className='rounded-lg border border-border/50 p-3'>
+      <h4 className='mb-1 text-xs font-medium'>{title}</h4>
+      {entries.length === 0 ? (
+        <p className='py-2 text-xs text-muted-foreground'>{emptyLabel}</p>
+      ) : (
+        <ul className='flex flex-col divide-y divide-border/60'>
+          {entries.map((entry) => (
+            <li key={entry.key} className='flex items-center gap-2 py-1.5 text-xs'>
+              <TruncatedText
+                text={entry.label}
+                className='min-w-0 flex-1 font-mono text-[11px] text-muted-foreground'
+              />
+              <span className='shrink-0 text-sm font-medium tabular-nums'>
+                {entry.value}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

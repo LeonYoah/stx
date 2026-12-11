@@ -25,8 +25,17 @@
 package health
 
 import (
-	"github.com/gin-gonic/gin"
+	"strings"
+	"context"
 	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
 )
 
 type HealthResponse struct {
@@ -40,7 +49,93 @@ type HealthResponse struct {
 // @Success 200 {object} HealthResponse
 // @Router /api/v1/health [get]
 func Health(c *gin.Context) {
-	// 返回空对象而不是 null，便于 CLI 和 Agent 将健康检查结果当作稳定 JSON 数据处理。
-	// Return an empty object instead of null so the CLI and agents can consume a stable JSON value.
 	c.JSON(http.StatusOK, HealthResponse{Data: map[string]any{}})
+}
+
+const readyCheckTimeout = 2 * time.Second
+
+type readyComponent struct {
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+type ReadyResponse struct {
+	Status     string                    `json:"status"`
+	Components map[string]readyComponent `json:"components"`
+}
+
+var readyDBProvider = func() *gorm.DB {
+	return db.GetGlobalDB()
+}
+
+func checkReadyDB(ctx context.Context) map[string]readyComponent {
+	out := map[string]readyComponent{}
+	database := readyDBProvider()
+	if database == nil {
+		out["db"] = readyComponent{Status: "failed", Error: "database not initialized"}
+		return out
+	}
+	targets := db.DBStatsTargets(database)
+	if len(targets) == 0 {
+		out["db"] = readyComponent{Status: "failed", Error: "database connection unavailable"}
+		return out
+	}
+	for _, target := range targets {
+		pingCtx, cancel := context.WithTimeout(ctx, readyCheckTimeout)
+		err := target.DB.PingContext(pingCtx)
+		cancel()
+		key := "db"
+		if target.Name != "stx" {
+			key = "db_" + strings.TrimPrefix(target.Name, "stx_")
+		}
+		if err != nil {
+			out[key] = readyComponent{Status: "failed", Error: err.Error()}
+		} else {
+			out[key] = readyComponent{Status: "ok"}
+		}
+	}
+	return out
+}
+
+func checkReadyTSDB() readyComponent {
+	if !config.Config.Observability.Enabled {
+		return readyComponent{Status: "disabled"}
+	}
+	if embedts.Ready() {
+		return readyComponent{Status: "ready"}
+	}
+	return readyComponent{Status: "unavailable"}
+}
+
+// @Tags health
+// @Produce json
+// @Success 200 {object} HealthResponse
+// @Failure 503 {object} HealthResponse
+// @Router /api/v1/health/ready [get]
+func Ready(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), readyCheckTimeout+time.Second)
+	defer cancel()
+
+	components := checkReadyDB(ctx)
+	components["tsdb"] = checkReadyTSDB()
+
+	dbReady := true
+	for key, component := range components {
+		if key == "tsdb" {
+			continue
+		}
+		if component.Status != "ok" {
+			dbReady = false
+		}
+	}
+
+	status := "ready"
+	code := http.StatusOK
+	if !dbReady {
+		status = "not_ready"
+		code = http.StatusServiceUnavailable
+	}
+	c.JSON(code, HealthResponse{
+		Data: ReadyResponse{Status: status, Components: components},
+	})
 }

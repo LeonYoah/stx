@@ -669,7 +669,13 @@ func (s *Service) sendAlertMessage(
 	if err != nil {
 		return nil, err
 	}
-	return sendNotification(ctx, channel, payload)
+	attempt, sendErr := sendNotification(ctx, channel, payload)
+	result := "success"
+	if sendErr != nil {
+		result = "failed"
+	}
+	s.observeAlertDelivery(string(channel.Type), result)
+	return attempt, sendErr
 }
 
 func buildLocalAlertPolicyPayload(

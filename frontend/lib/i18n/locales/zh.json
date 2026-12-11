@@ -712,7 +712,24 @@
           "dbWait": "连接等待",
           "headSeries": "Head 序列",
           "blocks": "Block 占用",
-          "compactions": "压缩失败"
+          "compactions": "压缩失败",
+          "dbP95": "DB 查询 P95",
+          "dbSlow": "慢 SQL (1h)",
+          "dbErrors": "DB 错误 (1h)",
+          "dbPoolWrite": "写连接池",
+          "dbPoolRead": "读连接池",
+          "dbPoolDefault": "DB 连接池",
+          "dbPoolWriteHint": "写池：使用中 / 打开",
+          "dbPoolReadHint": "读池：使用中 / 打开",
+          "serverCpu": "CPU",
+          "fdUsage": "FD 占用",
+          "grpcStreams": "gRPC 活动流",
+          "gcPause": "GC 暂停速率",
+          "dispatchDropped": "告警派发丢弃",
+          "reconcilerErrors": "对账错误",
+          "headBytes": "Head 占用",
+          "sizeRetentions": "容量截断",
+          "oldestSample": "最早样本"
         },
         "signals": {
           "ok": "正常",
@@ -733,7 +750,9 @@
           "empty": "暂无已注册 Agent",
           "online": "在线",
           "offline": "离线",
-          "versionMismatch": "版本不一致"
+          "versionMismatch": "版本不一致",
+          "heap": "堆内存",
+          "heartbeatFailures": "心跳失败"
         },
         "noPromDesc": "内置监控未启用，平台自监控不可用。可在服务端配置开启。",
         "noPromUnavailableDesc": "监控数据暂不可用（存储未就绪或查询失败），会自动重试。",
@@ -742,6 +761,21 @@
           "d": "天",
           "h": "小时",
           "m": "分"
+        },
+        "slowSql": {
+          "title": "慢 SQL 与慢接口",
+          "none": "近 1 小时无慢 SQL",
+          "summary": "近 1 小时 {count} 条慢 SQL（阈值 {threshold}ms）",
+          "time": "时间",
+          "elapsed": "耗时",
+          "op": "操作",
+          "rows": "行数",
+          "sql": "SQL",
+          "error": "错误",
+          "slowRoutes": "慢接口 Top",
+          "errorRoutes": "5xx 接口 Top",
+          "routeEmpty": "近 5 分钟无显著慢接口",
+          "errorRouteEmpty": "近 5 分钟无 5xx"
         }
       }
     }

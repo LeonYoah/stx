@@ -111,7 +111,10 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
   useEffect(() => {
     let alive = true;
     void Promise.all([
-      services.cluster.getClustersSafe({current: 1, size: 100}).catch(() => null),
+      (
+        services.cluster?.getClustersSafe?.({current: 1, size: 100}) ??
+        Promise.resolve(null)
+      ).catch(() => null),
       HomeService.getClusters({range: '1h'}).catch(() => null),
     ]).then(([clustersRes, clusterDash]) => {
       if (!alive) {
@@ -139,8 +142,13 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
       );
     });
 
-    void services.monitoring
-      .getAlertInstances({status: 'firing', page: 1, page_size: 50})
+    void (
+      services.monitoring?.getAlertInstances?.({
+        status: 'firing',
+        page: 1,
+        page_size: 50,
+      }) ?? Promise.resolve(null)
+    )
       .then((res) => {
         if (!alive || !res) {
           return;

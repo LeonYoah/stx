@@ -57,6 +57,21 @@ vi.mock('@/lib/services', () => ({
       getLocalClusterSafe,
       registerLocalClusterSafe,
     },
+    cluster: {
+      getClustersSafe: vi
+        .fn()
+        .mockResolvedValue({success: true, data: {clusters: [], total: 0}}),
+    },
+    monitoring: {
+      getAlertInstances: vi.fn().mockResolvedValue({alerts: [], total: 0}),
+    },
+  },
+}));
+
+vi.mock('@/lib/services/dashboard', () => ({
+  HomeService: {
+    getHosts: vi.fn().mockResolvedValue({hosts: [], summary: {}}),
+    getClusters: vi.fn().mockResolvedValue({nodes: [], summary: {}}),
   },
 }));
 

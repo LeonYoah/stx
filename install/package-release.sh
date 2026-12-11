@@ -517,19 +517,39 @@ build_stx_java_proxy_jar() {
   fi
 }
 
-# 将可用的 STX Java Proxy JAR 放入发布目录。/ Stage available STX Java Proxy JARs in the release directory.
+build_stx_preview_sink_jar() {
+  local sink_project_dir="$ROOT_DIR/tools/stx-preview-sink"
+  local sink_target_dir="$sink_project_dir/target"
+  local sink_out="$BUILD_DIR/stx-preview-sink.jar"
+
+  mkdir -p "$BUILD_DIR"
+  echo "building stx-preview-sink jar ..."
+  (
+    cd "$ROOT_DIR"
+    mvn -q -f "$sink_project_dir/pom.xml" clean test package
+  )
+  local built_sink_jar="$sink_target_dir/stx-preview-sink.jar"
+  if [[ ! -f "$built_sink_jar" ]]; then
+    echo "failed to locate built stx-preview-sink.jar under $sink_target_dir"
+    exit 1
+  fi
+  if [[ -f "$ROOT_DIR/scripts/check-preview-sink-jar.sh" ]]; then
+    bash "$ROOT_DIR/scripts/check-preview-sink-jar.sh" "$built_sink_jar"
+  fi
+  cp "$built_sink_jar" "$sink_out"
+}
+
 stage_stx_java_proxy_jars() {
   local destination_dir="$1"
   mkdir -p "$destination_dir"
 
   if [[ -d "$ROOT_DIR/lib" ]]; then
-    find "$ROOT_DIR/lib" -maxdepth 1 -type f -name 'stx-java-proxy-*.jar' -print0 | while IFS= read -r -d '' jar_path; do
+    find "$ROOT_DIR/lib" -maxdepth 1 -type f \( -name 'stx-java-proxy-*.jar' -o -name 'stx-preview-sink*.jar' \) -print0 | while IFS= read -r -d '' jar_path; do
       cp "$jar_path" "$destination_dir/"
     done
   fi
 
-  # 发布构建目录内全部代际 jar（v2/v3）。 / Stage every epoch jar produced in BUILD_DIR.
-  find "$BUILD_DIR" -maxdepth 1 -type f -name 'stx-java-proxy-*.jar' -print0 | while IFS= read -r -d '' jar_path; do
+  find "$BUILD_DIR" -maxdepth 1 -type f \( -name 'stx-java-proxy-*.jar' -o -name 'stx-preview-sink*.jar' \) -print0 | while IFS= read -r -d '' jar_path; do
     cp "$jar_path" "$destination_dir/"
   done
 }
@@ -537,6 +557,7 @@ stage_stx_java_proxy_jars() {
 if [[ "$DEPS_ONLY" != "true" ]]; then
   build_agent_binaries
   build_stx_java_proxy_jar
+  build_stx_preview_sink_jar
   for arch in "${ARCHES[@]}"; do
     build_stx_binary "$arch"
   done
@@ -622,6 +643,13 @@ if [[ "$LAYOUT" == "split" ]]; then
     if [[ -f "$epoch_jar" ]]; then
       cp "$epoch_jar" "$OUTPUT_DIR/stx-java-proxy-${epoch}.jar"
       write_sha256 "$OUTPUT_DIR/stx-java-proxy-${epoch}.jar"
+    fi
+  done
+  for preview_jar in "$BUILD_DIR"/stx-preview-sink*.jar; do
+    if [[ -f "$preview_jar" ]]; then
+      preview_name="$(basename "$preview_jar")"
+      cp "$preview_jar" "$OUTPUT_DIR/$preview_name"
+      write_sha256 "$OUTPUT_DIR/$preview_name"
     fi
   done
   if [[ -f "$ROOT_DIR/scripts/stx-java-proxy.sh" ]]; then
@@ -729,9 +757,9 @@ EOF
   (
     cd "$OUTPUT_DIR"
     if command -v sha256sum >/dev/null 2>&1; then
-      sha256sum stx-linux-* stx-agent-linux-* frontend-standalone-*.tar.gz stx-upgrade-*.tar.gz stx-java-proxy-*.jar stx-java-proxy.sh 2>/dev/null >SHA256SUMS || true
+      sha256sum stx-linux-* stx-agent-linux-* frontend-standalone-*.tar.gz stx-upgrade-*.tar.gz stx-java-proxy-*.jar stx-preview-sink*.jar stx-java-proxy.sh 2>/dev/null >SHA256SUMS || true
     else
-      shasum -a 256 stx-linux-* stx-agent-linux-* frontend-standalone-*.tar.gz stx-upgrade-*.tar.gz stx-java-proxy-*.jar stx-java-proxy.sh 2>/dev/null >SHA256SUMS || true
+      shasum -a 256 stx-linux-* stx-agent-linux-* frontend-standalone-*.tar.gz stx-upgrade-*.tar.gz stx-java-proxy-*.jar stx-preview-sink*.jar stx-java-proxy.sh 2>/dev/null >SHA256SUMS || true
     fi
   )
 

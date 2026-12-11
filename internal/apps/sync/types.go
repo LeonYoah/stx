@@ -202,30 +202,48 @@ type DAGResult struct {
 }
 
 type PreviewSnapshot struct {
-	SessionID      uint                `json:"session_id"`
-	JobInstanceID  uint                `json:"job_instance_id"`
-	PlatformJobID  string              `json:"platform_job_id"`
-	EngineJobID    string              `json:"engine_job_id"`
-	Status         string              `json:"status"`
-	EmptyReason    string              `json:"empty_reason,omitempty"`
-	RowLimit       int                 `json:"row_limit"`
-	TimeoutMinutes int                 `json:"timeout_minutes"`
-	TotalRows      int                 `json:"total_rows"`
-	TableCount     int                 `json:"table_count"`
-	Truncated      bool                `json:"truncated"`
-	InjectedScript string              `json:"injected_script,omitempty"`
-	ContentFormat  string              `json:"content_format,omitempty"`
-	Tables         []*PreviewTableData `json:"tables"`
-	SelectedTable  *PreviewTableData   `json:"selected_table,omitempty"`
-	Warnings       []string            `json:"warnings,omitempty"`
+	SessionID          uint                `json:"session_id"`
+	JobInstanceID      uint                `json:"job_instance_id"`
+	PlatformJobID      string              `json:"platform_job_id"`
+	EngineJobID        string              `json:"engine_job_id"`
+	Status             string              `json:"status"`
+	EmptyReason        string              `json:"empty_reason,omitempty"`
+	RowLimit           int                 `json:"row_limit"`
+	TimeoutMinutes     int                 `json:"timeout_minutes"`
+	TotalRows          int                 `json:"total_rows"`
+	TableCount         int                 `json:"table_count"`
+	TotalSchemaChanges int                 `json:"total_schema_changes"`
+	PreviewSinkMode    string              `json:"preview_sink_mode,omitempty"`
+	Truncated          bool                `json:"truncated"`
+	InjectedScript     string              `json:"injected_script,omitempty"`
+	ContentFormat      string              `json:"content_format,omitempty"`
+	Tables             []*PreviewTableData `json:"tables"`
+	SelectedTable      *PreviewTableData   `json:"selected_table,omitempty"`
+	Warnings           []string            `json:"warnings,omitempty"`
+}
+
+type PreviewSchemaChange struct {
+	ID            uint                   `json:"id"`
+	EventIndex    int                    `json:"event_index"`
+	AfterRowIndex int                    `json:"after_row_index"`
+	SchemaVersion int                    `json:"schema_version"`
+	EventType     string                 `json:"event_type"`
+	IsRestore     bool                   `json:"is_restore,omitempty"`
+	Statement     string                 `json:"statement,omitempty"`
+	Detail        map[string]interface{} `json:"detail,omitempty"`
+	BeforeColumns []string               `json:"before_columns"`
+	AfterColumns  []string               `json:"after_columns"`
+	OccurredAt    string                 `json:"occurred_at"`
 }
 
 type PreviewTableData struct {
-	ID        uint                     `json:"id"`
-	TablePath string                   `json:"table_path"`
-	Columns   []string                 `json:"columns"`
-	RowCount  int                      `json:"row_count"`
-	Rows      []map[string]interface{} `json:"rows,omitempty"`
+	ID                uint                     `json:"id"`
+	TablePath         string                   `json:"table_path"`
+	Columns           []string                 `json:"columns"`
+	RowCount          int                      `json:"row_count"`
+	Rows              []map[string]interface{} `json:"rows,omitempty"`
+	SchemaChangeCount int                      `json:"schema_change_count"`
+	SchemaChanges     []*PreviewSchemaChange   `json:"schema_changes,omitempty"`
 }
 
 type CheckpointSnapshot struct {

@@ -933,6 +933,18 @@ if $DO_BUILD && $RUN_BACKEND; then
     if [[ "$proxy_synced" != "true" ]]; then
       echo "      未找到任何 stx-java-proxy 薄 jar，跳过同步."
     fi
+    if [[ -f "tools/stx-preview-sink/pom.xml" ]]; then
+      mvn -q -f tools/stx-preview-sink/pom.xml -DskipTests package
+      preview_sink_jar="tools/stx-preview-sink/target/stx-preview-sink.jar"
+      if [[ -f "$preview_sink_jar" ]]; then
+        cp -f "$preview_sink_jar" "lib/stx-preview-sink.jar"
+        echo "      已同步 stx-preview-sink jar 到 lib/stx-preview-sink.jar."
+        if [[ -d "$AGENT_PROXY_LIB_DIR" ]]; then
+          cp -f "$preview_sink_jar" "$AGENT_PROXY_LIB_DIR/stx-preview-sink.jar"
+          echo "      已同步 stx-preview-sink jar 到 $AGENT_PROXY_LIB_DIR/stx-preview-sink.jar."
+        fi
+      fi
+    fi
   else
     echo "      未找到 mvn，跳过 stx-java-proxy 薄 jar 构建与同步."
   fi

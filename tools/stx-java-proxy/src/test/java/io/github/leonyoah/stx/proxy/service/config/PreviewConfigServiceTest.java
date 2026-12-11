@@ -145,6 +145,168 @@ public class PreviewConfigServiceTest {
         Assertions.assertTrue(content.contains("Http {"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDeriveUnifiedPreviewWithStxPreviewAndTransform() {
+        PreviewConfigService previewConfigService = previewServiceWithStubDag(1, 1, 1);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("content", jdbcTransformConfig(""));
+        request.put("contentFormat", "hocon");
+        request.put("httpSink", httpSink("https://proxy.example.com/api/v1/sync/preview/collect"));
+        request.put(
+                "previewSink",
+                stxPreviewSink(
+                        "https://proxy.example.com/api/v1/sync/preview/collect",
+                        "/usr/local/lib/stx-agent/stx-preview-sink.jar"));
+        request.put("platformJobId", "preview-unified-1");
+        request.put("engineJobId", "preview-unified-1");
+        request.put("previewRowLimit", 150);
+        request.put("outputFormat", "json");
+
+        Map<String, Object> response = previewConfigService.deriveUnifiedPreview(request);
+        Assertions.assertEquals(Boolean.TRUE, response.get("ok"));
+        Assertions.assertEquals("unified_preview", response.get("mode"));
+
+        String content = String.valueOf(response.get("content"));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"Sql\""));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"StxPreview\""));
+        Assertions.assertFalse(content.contains("\"plugin_name\":\"Metadata\""));
+        Assertions.assertFalse(content.contains("\"plugin_name\":\"Http\""));
+        Assertions.assertFalse(content.contains("\"plugin_name\":\"Console\""));
+        Assertions.assertTrue(content.contains("platform_job_id=preview-unified-1"));
+        Assertions.assertTrue(content.contains("row_limit=150"));
+        Assertions.assertFalse(content.contains("jarPath"));
+
+        Map<String, Object> config = (Map<String, Object>) response.get("config");
+        Map<String, Object> env = (Map<String, Object>) config.get("env");
+        Assertions.assertEquals(
+                "file:///usr/local/lib/stx-agent/stx-preview-sink.jar", env.get("jars"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDeriveUnifiedPreviewMergesAndDeduplicatesEnvJars() {
+        PreviewConfigService previewConfigService = previewServiceWithStubDag(1, 1, 1);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put(
+                "content",
+                jdbcTransformConfig(
+                        "  jars = \"file:///opt/custom.jar, file:///opt/stx/stx-preview-sink.jar\"\n"));
+        request.put("contentFormat", "hocon");
+        request.put("httpSink", httpSink("https://proxy.example.com/api/v1/sync/preview/collect"));
+        request.put(
+                "previewSink",
+                stxPreviewSink(
+                        "https://proxy.example.com/api/v1/sync/preview/collect",
+                        "/opt/stx/stx-preview-sink.jar"));
+        request.put("outputFormat", "json");
+
+        Map<String, Object> response = previewConfigService.deriveUnifiedPreview(request);
+        Map<String, Object> config = (Map<String, Object>) response.get("config");
+        Map<String, Object> env = (Map<String, Object>) config.get("env");
+        Assertions.assertEquals(
+                "file:///opt/custom.jar;file:///opt/stx/stx-preview-sink.jar", env.get("jars"));
+    }
+
+    @Test
+    public void testDeriveUnifiedPreviewFallsBackToHttpWithoutPreviewSink() {
+        PreviewConfigService previewConfigService = previewServiceWithStubDag(1, 1, 1);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("content", jdbcTransformConfig(""));
+        request.put("contentFormat", "hocon");
+        request.put("httpSink", httpSink("https://proxy.example.com/api/v1/sync/preview/collect"));
+        request.put("outputFormat", "json");
+
+        Map<String, Object> response = previewConfigService.deriveUnifiedPreview(request);
+        Assertions.assertEquals("unified_preview", response.get("mode"));
+        String content = String.valueOf(response.get("content"));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"Sql\""));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"Metadata\""));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"Http\""));
+        Assertions.assertFalse(content.contains("\"plugin_name\":\"StxPreview\""));
+    }
+
+    @Test
+    public void testDeriveSourcePreviewWithTransformsIncludesWholeGraph() {
+        PreviewConfigService previewConfigService = previewServiceWithStubDag(1, 1, 1);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("content", jdbcTransformConfig(""));
+        request.put("contentFormat", "hocon");
+        request.put("httpSink", httpSink("https://proxy.example.com/source-preview"));
+        request.put("outputFormat", "json");
+
+        Map<String, Object> response = previewConfigService.deriveSourcePreview(request);
+        Assertions.assertEquals("graph_preview", response.get("mode"));
+        String content = String.valueOf(response.get("content"));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"Sql\""));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"Metadata\""));
+    }
+
+    @Test
+    public void testDeriveUnifiedPreviewSingleSourceWithoutExplicitPluginOutput() {
+        PreviewConfigService previewConfigService = previewServiceWithStubDag(1, 0, 1);
+        String config =
+                String.join(
+                        "\n",
+                        "env {",
+                        "  job.mode = \"batch\"",
+                        "}",
+                        "source {",
+                        "  FakeSource {",
+                        "    row.num = 5",
+                        "  }",
+                        "}",
+                        "sink {",
+                        "  Console {",
+                        "  }",
+                        "}");
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("content", config);
+        request.put("contentFormat", "hocon");
+        request.put(
+                "previewSink",
+                stxPreviewSink(
+                        "https://proxy.example.com/api/v1/sync/preview/collect",
+                        "/opt/stx/stx-preview-sink.jar"));
+        request.put("outputFormat", "json");
+
+        Map<String, Object> response = previewConfigService.deriveUnifiedPreview(request);
+        String content = String.valueOf(response.get("content"));
+        Assertions.assertTrue(content.contains("__st_preview_source_0"));
+        Assertions.assertTrue(content.contains("\"plugin_name\":\"StxPreview\""));
+    }
+
+    private String jdbcTransformConfig(String envExtraLines) {
+        return String.join(
+                "\n",
+                "env {",
+                "  job.mode = \"batch\"",
+                envExtraLines.isEmpty() ? "" : envExtraLines.trim(),
+                "}",
+                "source {",
+                "  Jdbc {",
+                "    plugin_output = \"users_src\"",
+                "    url = \"jdbc:mysql://127.0.0.1:3307/seatunnel_demo\"",
+                "    username = \"root\"",
+                "    password = \"seatunnel\"",
+                "    driver = \"com.mysql.cj.jdbc.Driver\"",
+                "    table_path = \"seatunnel_demo.users\"",
+                "  }",
+                "}",
+                "transform {",
+                "  Sql {",
+                "    plugin_input = [\"users_src\"]",
+                "    plugin_output = \"cleaned\"",
+                "    query = \"select * from users_src\"",
+                "  }",
+                "}",
+                "sink {",
+                "  Console {",
+                "    plugin_input = [\"cleaned\"]",
+                "  }",
+                "}");
+    }
+
     private String jdbcSingleTableConfig() {
         return String.join(
                 "\n",
@@ -179,6 +341,15 @@ public class PreviewConfigServiceTest {
         Map<String, Object> sink = new LinkedHashMap<>();
         sink.put("url", url);
         sink.put("array_mode", false);
+        return sink;
+    }
+
+    private Map<String, Object> stxPreviewSink(String url, String jarPath) {
+        Map<String, Object> sink = new LinkedHashMap<>();
+        sink.put("url", url);
+        sink.put("jarPath", jarPath);
+        sink.put("headers", singletonMap("X-Preview-Token", "tok-1"));
+        sink.put("row_limit", 150);
         return sink;
     }
 

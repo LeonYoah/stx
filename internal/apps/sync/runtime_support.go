@@ -234,6 +234,23 @@ type clusterJobLogPayload struct {
 	FileSize   int64  `json:"file_size,omitempty"`
 }
 
+type PreviewCollectEvent struct {
+	Type           string                 `json:"type"`
+	TableID        string                 `json:"table_id"`
+	RowKind        string                 `json:"row_kind"`
+	SchemaVersion  int                    `json:"schema_version"`
+	Columns        []string               `json:"columns"`
+	Data           map[string]interface{} `json:"data"`
+	SchemaMismatch bool                   `json:"schema_mismatch"`
+	EventType      string                 `json:"event_type"`
+	IsRestore      bool                   `json:"is_restore"`
+	Statement      string                 `json:"statement"`
+	Detail         map[string]interface{} `json:"detail"`
+	BeforeColumns  []string               `json:"before_columns"`
+	AfterColumns   []string               `json:"after_columns"`
+	OccurredAt     string                 `json:"occurred_at"`
+}
+
 type PreviewCollectRequest struct {
 	PlatformJobID string                   `json:"platform_job_id"`
 	EngineJobID   string                   `json:"engine_job_id"`
@@ -241,6 +258,7 @@ type PreviewCollectRequest struct {
 	Catalog       map[string]interface{}   `json:"catalog"`
 	Columns       []interface{}            `json:"columns"`
 	Rows          []map[string]interface{} `json:"rows"`
+	Events        []PreviewCollectEvent    `json:"events,omitempty"`
 	RowLimit      int                      `json:"row_limit"`
 	Page          int                      `json:"page"`
 	PageSize      int                      `json:"page_size"`
@@ -1762,17 +1780,24 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 	if instance.ResultPreview == nil {
 		instance.ResultPreview = JSONMap{}
 	}
-	datasetName := strings.TrimSpace(req.Dataset)
-	if datasetName == "" {
-		datasetName = "preview_dataset"
-	}
-
 	schemaOrder := extractPreviewSchemaOrderFromJob(instance, "")
 	if len(schemaOrder) == 0 && instance.TaskID > 0 {
 		if task, taskErr := s.repo.GetTaskByID(ctx, instance.TaskID); taskErr == nil && task != nil {
 			schemaOrder = extractPreviewSchemaOrderFromJob(instance, string(task.Content))
 		}
 	}
+	rowLimit := normalizePreviewRowLimit(req.RowLimit)
+	if session.RowLimit > 0 {
+		rowLimit = normalizePreviewRowLimit(session.RowLimit)
+	}
+	if len(req.Events) > 0 {
+		return s.collectPreviewEvents(ctx, req, instance, session, schemaOrder, rowLimit)
+	}
+	datasetName := strings.TrimSpace(req.Dataset)
+	if datasetName == "" {
+		datasetName = "preview_dataset"
+	}
+
 	columns := interfaceSliceToStrings(req.Columns)
 	if len(columns) == 0 && len(req.Rows) > 0 {
 		seen := map[string]struct{}{}
@@ -1790,10 +1815,6 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 		}
 	}
 	columns = alignPreviewColumnsOrder(columns, schemaOrder, nil)
-	rowLimit := normalizePreviewRowLimit(req.RowLimit)
-	if session.RowLimit > 0 {
-		rowLimit = normalizePreviewRowLimit(session.RowLimit)
-	}
 	acceptedRows := req.Rows
 	if session.TotalRows >= rowLimit {
 		acceptedRows = []map[string]interface{}{}
@@ -1822,7 +1843,9 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 			session.TableCount += 1
 		} else {
 			if len(columns) > 0 {
-				table.Columns = append(JSONStringSlice{}, columns...)
+				mergedCols := alignPreviewColumnsOrder(mergePreviewColumnsUnion(table.Columns, columns), schemaOrder, nil)
+				table.Columns = append(JSONStringSlice{}, mergedCols...)
+				columns = mergedCols
 			} else if len(table.Columns) > 0 && len(schemaOrder) > 0 {
 				table.Columns = alignPreviewColumnsOrder(table.Columns, schemaOrder, nil)
 			}
@@ -1831,8 +1854,16 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 				if session.TotalRows < 0 {
 					session.TotalRows = 0
 				}
+				session.TotalSchemaChanges -= table.SchemaChangeCount
+				if session.TotalSchemaChanges < 0 {
+					session.TotalSchemaChanges = 0
+				}
 				table.RowCount = 0
+				table.SchemaChangeCount = 0
 				if err := tx.DeletePreviewRowsByTableID(ctx, table.ID); err != nil {
+					return err
+				}
+				if err := tx.DeletePreviewSchemaEventsByTableID(ctx, table.ID); err != nil {
 					return err
 				}
 			}
@@ -1872,14 +1903,15 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 		}
 		datasets := toDatasetSlice(instance.ResultPreview["datasets"])
 		dataset := JSONMap{
-			"name":       datasetName,
-			"catalog":    cloneAnyMap(req.Catalog),
-			"columns":    columns,
-			"rows":       acceptedRows,
-			"page":       normalizePositive(req.Page, 1),
-			"page_size":  normalizePositive(req.PageSize, len(acceptedRows)),
-			"total":      normalizePositive(req.Total, len(acceptedRows)),
-			"updated_at": time.Now().Format(time.RFC3339),
+			"name":                datasetName,
+			"catalog":             cloneAnyMap(req.Catalog),
+			"columns":             columns,
+			"rows":                acceptedRows,
+			"page":                normalizePositive(req.Page, 1),
+			"page_size":           normalizePositive(req.PageSize, len(acceptedRows)),
+			"total":               normalizePositive(req.Total, len(acceptedRows)),
+			"schema_change_count": table.SchemaChangeCount,
+			"updated_at":          time.Now().Format(time.RFC3339),
 		}
 		replaced := false
 		for idx, item := range datasets {
@@ -1913,6 +1945,7 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 		instance.ResultPreview["preview_row_limit"] = rowLimit
 		instance.ResultPreview["preview_total_rows"] = session.TotalRows
 		instance.ResultPreview["preview_table_count"] = session.TableCount
+		instance.ResultPreview["preview_total_schema_changes"] = session.TotalSchemaChanges
 		instance.ResultPreview["preview_truncated"] = session.Truncated
 		return tx.UpdateJobInstance(ctx, instance)
 	}); err != nil {
@@ -1922,6 +1955,284 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 		_, _ = s.CancelJob(ctx, instance.ID, false)
 	}
 	return nil
+}
+
+func (s *Service) collectPreviewEvents(
+	ctx context.Context,
+	req *PreviewCollectRequest,
+	instance *JobInstance,
+	session *PreviewSession,
+	schemaOrder []string,
+	rowLimit int,
+) error {
+	tablesByKey := make(map[string]*PreviewTable)
+	tableOrder := make([]string, 0, 4)
+	pendingRows := make([]*PreviewRow, 0, len(req.Events))
+	pendingSchemaEvents := make([]*PreviewSchemaEvent, 0, 4)
+	rowsByTableKey := make(map[string][]map[string]interface{})
+
+	ensureTable := func(rawTableID string) (*PreviewTable, string, error) {
+		tablePath := strings.TrimSpace(rawTableID)
+		if tablePath == "" {
+			tablePath = strings.TrimSpace(req.Dataset)
+		}
+		if tablePath == "" {
+			tablePath = "preview_dataset"
+		}
+		key := strings.ToLower(tablePath)
+		if existing, ok := tablesByKey[key]; ok {
+			return existing, key, nil
+		}
+		table, err := s.repo.GetPreviewTableByPath(ctx, session.ID, tablePath)
+		if err != nil && !errors.Is(err, ErrTaskNotFound) {
+			return nil, "", err
+		}
+		if table == nil {
+			table = &PreviewTable{
+				SessionID:   session.ID,
+				TablePath:   tablePath,
+				DisplayName: tablePath,
+				Columns:     JSONStringSlice{},
+			}
+			if createErr := s.repo.CreatePreviewTable(ctx, table); createErr != nil {
+				return nil, "", createErr
+			}
+			session.TableCount += 1
+		}
+		tablesByKey[key] = table
+		tableOrder = append(tableOrder, key)
+		return table, key, nil
+	}
+
+	var lastColumns []string
+	for _, event := range req.Events {
+		table, key, err := ensureTable(event.TableID)
+		if err != nil {
+			return err
+		}
+		kind := strings.ToLower(strings.TrimSpace(event.Type))
+		if kind == "" && strings.TrimSpace(event.EventType) != "" {
+			kind = "schema_change"
+		}
+		if kind == "" {
+			kind = "row"
+		}
+
+		switch kind {
+		case "schema_change":
+			mergedCols := mergePreviewColumnsUnion(event.BeforeColumns, event.AfterColumns)
+			mergedCols = mergePreviewColumnsUnion(table.Columns, mergedCols)
+			mergedCols = alignPreviewColumnsOrder(mergedCols, schemaOrder, nil)
+			table.Columns = append(JSONStringSlice{}, mergedCols...)
+			lastColumns = mergedCols
+
+			beforeCols := make(JSONStringSlice, len(event.BeforeColumns))
+			copy(beforeCols, event.BeforeColumns)
+			afterCols := make(JSONStringSlice, len(event.AfterColumns))
+			copy(afterCols, event.AfterColumns)
+			eventType := strings.TrimSpace(event.EventType)
+			if eventType == "" {
+				eventType = "SCHEMA_CHANGE"
+			}
+			pendingSchemaEvents = append(pendingSchemaEvents, &PreviewSchemaEvent{
+				SessionID:     session.ID,
+				TableID:       table.ID,
+				EventIndex:    table.SchemaChangeCount,
+				AfterRowIndex: table.RowCount,
+				SchemaVersion: maxIntValue(event.SchemaVersion, 1),
+				EventType:     eventType,
+				IsRestore:     event.IsRestore,
+				Statement:     event.Statement,
+				Detail:        cloneJSONMap(event.Detail),
+				BeforeColumns: beforeCols,
+				AfterColumns:  afterCols,
+				OccurredAt:    parsePreviewEventTimestamp(event.OccurredAt),
+			})
+			table.SchemaChangeCount += 1
+			session.TotalSchemaChanges += 1
+		default:
+			if session.TotalRows >= rowLimit {
+				session.Truncated = true
+				continue
+			}
+			rowData := cloneAnyMap(event.Data)
+			if rowKind := strings.TrimSpace(event.RowKind); rowKind != "" {
+				rowData["RowKind"] = rowKind
+			}
+			incomingCols := make([]string, 0, len(event.Columns)+len(rowData)+1)
+			seenCol := map[string]struct{}{}
+			if _, hasRowKind := rowData["RowKind"]; hasRowKind {
+				incomingCols = append(incomingCols, "RowKind")
+				seenCol["RowKind"] = struct{}{}
+			}
+			for _, col := range event.Columns {
+				trimmed := strings.TrimSpace(col)
+				if trimmed == "" {
+					continue
+				}
+				if _, ok := seenCol[trimmed]; !ok {
+					seenCol[trimmed] = struct{}{}
+					incomingCols = append(incomingCols, trimmed)
+				}
+			}
+			for k := range rowData {
+				trimmed := strings.TrimSpace(k)
+				if trimmed == "" {
+					continue
+				}
+				if _, ok := seenCol[trimmed]; !ok {
+					seenCol[trimmed] = struct{}{}
+					incomingCols = append(incomingCols, trimmed)
+				}
+			}
+			mergedCols := alignPreviewColumnsOrder(mergePreviewColumnsUnion(table.Columns, incomingCols), schemaOrder, nil)
+			table.Columns = append(JSONStringSlice{}, mergedCols...)
+			lastColumns = mergedCols
+
+			pendingRows = append(pendingRows, &PreviewRow{
+				SessionID: session.ID,
+				TableID:   table.ID,
+				RowIndex:  table.RowCount,
+				RowData:   cloneJSONMap(rowData),
+			})
+			table.RowCount += 1
+			session.TotalRows += 1
+			rowsByTableKey[key] = append(rowsByTableKey[key], rowData)
+		}
+	}
+
+	if len(pendingRows) > 0 {
+		if err := s.repo.CreatePreviewRows(ctx, pendingRows); err != nil {
+			return err
+		}
+	}
+	if len(pendingSchemaEvents) > 0 {
+		if err := s.repo.CreatePreviewSchemaEvents(ctx, pendingSchemaEvents); err != nil {
+			return err
+		}
+	}
+	for _, key := range tableOrder {
+		if err := s.repo.UpdatePreviewTable(ctx, tablesByKey[key]); err != nil {
+			return err
+		}
+	}
+	if session.TotalRows >= rowLimit {
+		session.Truncated = true
+	}
+	session.RowLimit = rowLimit
+	if session.Truncated {
+		session.Status = "truncated"
+		finishedAt := time.Now()
+		session.FinishedAt = &finishedAt
+	} else {
+		session.Status = "collecting"
+	}
+	if err := s.repo.UpdatePreviewSession(ctx, session); err != nil {
+		return err
+	}
+
+	datasets := toDatasetSlice(instance.ResultPreview["datasets"])
+	for _, key := range tableOrder {
+		table := tablesByKey[key]
+		acceptedTableRows := rowsByTableKey[key]
+		if acceptedTableRows == nil {
+			acceptedTableRows = []map[string]interface{}{}
+		}
+		replaced := false
+		for idx, item := range datasets {
+			if strings.EqualFold(strings.TrimSpace(stringValue(item, "name")), table.TablePath) {
+				existingRows := mapRowsValue(item["rows"])
+				combinedRows := trimPreviewRows(append(existingRows, acceptedTableRows...), rowLimit)
+				datasets[idx] = JSONMap{
+					"name":                table.TablePath,
+					"catalog":             cloneAnyMap(req.Catalog),
+					"columns":             append([]string{}, table.Columns...),
+					"rows":                combinedRows,
+					"page":                1,
+					"page_size":           len(combinedRows),
+					"total":               len(combinedRows),
+					"schema_change_count": table.SchemaChangeCount,
+					"updated_at":          time.Now().Format(time.RFC3339),
+				}
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			combinedRows := trimPreviewRows(acceptedTableRows, rowLimit)
+			datasets = append(datasets, JSONMap{
+				"name":                table.TablePath,
+				"catalog":             cloneAnyMap(req.Catalog),
+				"columns":             append([]string{}, table.Columns...),
+				"rows":                combinedRows,
+				"page":                1,
+				"page_size":           len(combinedRows),
+				"total":               len(combinedRows),
+				"schema_change_count": table.SchemaChangeCount,
+				"updated_at":          time.Now().Format(time.RFC3339),
+			})
+		}
+	}
+	instance.ResultPreview["datasets"] = datasets
+	if len(lastColumns) > 0 {
+		instance.ResultPreview["columns"] = lastColumns
+	}
+	aggregatedRows := make([]map[string]interface{}, 0)
+	for _, item := range datasets {
+		aggregatedRows = append(aggregatedRows, mapRowsValue(item["rows"])...)
+	}
+	instance.ResultPreview["rows"] = aggregatedRows
+	instance.ResultPreview["preview_row_limit"] = rowLimit
+	instance.ResultPreview["preview_total_rows"] = session.TotalRows
+	instance.ResultPreview["preview_table_count"] = session.TableCount
+	instance.ResultPreview["preview_total_schema_changes"] = session.TotalSchemaChanges
+	instance.ResultPreview["preview_truncated"] = session.Truncated
+	if err := s.repo.UpdateJobInstance(ctx, instance); err != nil {
+		return err
+	}
+	if session.Truncated && (instance.Status == JobStatusPending || instance.Status == JobStatusRunning) {
+		_, _ = s.CancelJob(ctx, instance.ID, false)
+	}
+	return nil
+}
+
+func mergePreviewColumnsUnion(existing []string, incoming []string) []string {
+	merged := make([]string, 0, len(existing)+len(incoming))
+	seen := make(map[string]struct{}, len(existing)+len(incoming))
+	for _, list := range [][]string{existing, incoming} {
+		for _, col := range list {
+			trimmed := strings.TrimSpace(col)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			merged = append(merged, trimmed)
+		}
+	}
+	return merged
+}
+
+func parsePreviewEventTimestamp(raw string) time.Time {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+			return parsed.UTC()
+		}
+		if parsed, err := time.Parse(time.RFC3339, trimmed); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return time.Now().UTC()
+}
+
+func maxIntValue(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
 }
 
 func trimPreviewRows(value interface{}, rowLimit int) []map[string]interface{} {
@@ -2059,6 +2370,9 @@ func mergePreviewDeriveMetadata(existing JSONMap, previewResult *ConfigToolPrevi
 	}
 	if len(previewResult.Graph.Nodes) > 0 {
 		existing["graph"] = map[string]interface{}{"nodes": previewResult.Graph.Nodes, "edges": previewResult.Graph.Edges}
+	}
+	if strings.TrimSpace(previewResult.PreviewSinkMode) != "" {
+		existing["preview_sink_mode"] = strings.TrimSpace(previewResult.PreviewSinkMode)
 	}
 	return existing
 }

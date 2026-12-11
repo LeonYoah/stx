@@ -108,8 +108,11 @@ if [ "$want_backend" = "true" ]; then
   for name in $proxy_jars; do
     cp "$releases_dir/$name" "$out_dir/lib/$name"
   done
-  # actions/upload-artifact 不保留可执行位，这里统一补齐。
-  # actions/upload-artifact drops the executable bit; restore it here.
+  for jar_path in "$releases_dir"/stx-preview-sink*.jar; do
+    if [ -s "$jar_path" ]; then
+      cp "$jar_path" "$out_dir/lib/$(basename "$jar_path")"
+    fi
+  done
   chmod 0755 "$out_dir/stx" "$out_dir"/lib/agent/*
   chmod 0644 "$out_dir"/lib/*.jar
 fi

@@ -44,7 +44,7 @@ func newSubmitAuditFixture(t *testing.T) (*Handler, *audit.Repository, *Service,
 		t.Fatalf("open db: %v", err)
 	}
 	if err := database.AutoMigrate(
-		&Task{}, &TaskVersion{}, &JobInstance{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{},
+		&Task{}, &TaskVersion{}, &JobInstance{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{},
 		&SchedulerConnection{}, &TaskSchedulerBinding{},
 		&auth.User{}, &audit.AuditLog{},
 		&executionapp.Execution{}, &executionapp.Confirmation{},

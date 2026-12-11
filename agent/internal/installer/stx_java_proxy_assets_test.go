@@ -28,9 +28,43 @@ import (
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 )
 
-// TestEnsureSTXJavaProxySupportAssetsDownloadsFromAssetBase 覆盖 DEF-R2-1：本地缺资产时从控制面资产基址拉取脚本与 jar。
-// TestEnsureSTXJavaProxySupportAssetsDownloadsFromAssetBase covers DEF-R2-1: missing local assets are pulled from the Control Plane asset base.
 func TestEnsureSTXJavaProxySupportAssetsDownloadsFromAssetBase(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(stxJavaProxyHomeEnvVar, home)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/" + seatunnelmeta.STXJavaProxyScriptFileName:
+			_, _ = w.Write([]byte("#!/bin/sh\necho proxy\n"))
+		case "/stx-java-proxy-v2.jar":
+			_, _ = w.Write([]byte("jar-v2-bytes"))
+		case "/" + seatunnelmeta.PreviewSinkDefaultJarName:
+			_, _ = w.Write([]byte("preview-sink-bytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	if err := EnsureSTXJavaProxySupportAssets(context.Background(), t.TempDir(), "2.3.13", server.URL); err != nil {
+		t.Fatalf("EnsureSTXJavaProxySupportAssets: %v", err)
+	}
+
+	script := filepath.Join(home, "scripts", seatunnelmeta.STXJavaProxyScriptFileName)
+	jar := filepath.Join(home, "lib", seatunnelmeta.STXJavaProxyJarFileName("2.3.13"))
+	previewJar := filepath.Join(home, "lib", seatunnelmeta.PreviewSinkDefaultJarName)
+	if got, err := os.ReadFile(script); err != nil || string(got) == "" {
+		t.Fatalf("script not staged at %s: %v %q", script, err, got)
+	}
+	if got, err := os.ReadFile(jar); err != nil || string(got) != "jar-v2-bytes" {
+		t.Fatalf("jar not staged at %s: %v %q", jar, err, got)
+	}
+	if got, err := os.ReadFile(previewJar); err != nil || string(got) != "preview-sink-bytes" {
+		t.Fatalf("preview sink jar not staged at %s: %v %q", previewJar, err, got)
+	}
+}
+
+func TestEnsureSTXJavaProxySupportAssetsPreviewSinkOptionalOn404(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(stxJavaProxyHomeEnvVar, home)
 
@@ -47,26 +81,22 @@ func TestEnsureSTXJavaProxySupportAssetsDownloadsFromAssetBase(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	if err := EnsureSTXJavaProxySupportAssets(context.Background(), t.TempDir(), "2.3.13", server.URL); err != nil {
-		t.Fatalf("EnsureSTXJavaProxySupportAssets: %v", err)
+		t.Fatalf("EnsureSTXJavaProxySupportAssets failed when preview sink missing: %v", err)
 	}
 
-	script := filepath.Join(home, "scripts", seatunnelmeta.STXJavaProxyScriptFileName)
-	jar := filepath.Join(home, "lib", seatunnelmeta.STXJavaProxyJarFileName("2.3.13"))
-	if got, err := os.ReadFile(script); err != nil || string(got) == "" {
-		t.Fatalf("script not staged at %s: %v %q", script, err, got)
-	}
-	if got, err := os.ReadFile(jar); err != nil || string(got) != "jar-v2-bytes" {
-		t.Fatalf("jar not staged at %s: %v %q", jar, err, got)
+	previewJar := filepath.Join(home, "lib", seatunnelmeta.PreviewSinkDefaultJarName)
+	if _, err := os.Stat(previewJar); !os.IsNotExist(err) {
+		t.Fatalf("expected absent preview sink jar on 404, stat err=%v", err)
 	}
 }
 
-// TestEnsureSTXJavaProxySupportAssetsNoopWhenPresent 本地已有资产时不再覆盖。
-// TestEnsureSTXJavaProxySupportAssetsNoopWhenPresent leaves existing local assets untouched.
 func TestEnsureSTXJavaProxySupportAssetsNoopWhenPresent(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(stxJavaProxyHomeEnvVar, home)
 	script := filepath.Join(home, "scripts", seatunnelmeta.STXJavaProxyScriptFileName)
 	jar := filepath.Join(home, "lib", "stx-java-proxy-v2.jar")
+	previewEpochJar := filepath.Join(home, "lib", "stx-preview-sink-v2.jar")
+	previewDefaultJar := filepath.Join(home, "lib", seatunnelmeta.PreviewSinkDefaultJarName)
 	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +107,12 @@ func TestEnsureSTXJavaProxySupportAssetsNoopWhenPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(jar, []byte("existing-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(previewEpochJar, []byte("existing-preview-v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(previewDefaultJar, []byte("existing-preview-default"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,5 +129,8 @@ func TestEnsureSTXJavaProxySupportAssetsNoopWhenPresent(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(jar); string(got) != "existing-jar" {
 		t.Fatalf("jar overwritten: %q", got)
+	}
+	if got, _ := os.ReadFile(previewDefaultJar); string(got) != "existing-preview-default" {
+		t.Fatalf("preview sink jar overwritten: %q", got)
 	}
 }

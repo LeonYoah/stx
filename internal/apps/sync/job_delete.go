@@ -115,6 +115,9 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 	}
 	return r.Transaction(ctx, func(tx *Repository) error {
 		sessions := tx.db.WithContext(ctx).Model(&PreviewSession{}).Select("id").Where("job_instance_id IN ?", ids)
+		if err := tx.db.WithContext(ctx).Where("session_id IN (?)", sessions).Delete(&PreviewSchemaEvent{}).Error; err != nil {
+			return err
+		}
 		if err := tx.db.WithContext(ctx).Where("session_id IN (?)", sessions).Delete(&PreviewRow{}).Error; err != nil {
 			return err
 		}

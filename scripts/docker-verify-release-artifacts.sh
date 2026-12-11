@@ -14,14 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 校验镜像内的 stx / agent / java-proxy / 前端文件与 dist/releases/ 中的发版产物逐字节一致（sha256）。
-# Verify that stx / agent / java-proxy / frontend files inside an image are byte-identical (sha256)
-# to the release artifacts in dist/releases/.
-#
-# 用法 / Usage:
-#   scripts/docker-verify-release-artifacts.sh <image> <backend|frontend|all-in-one> <amd64|arm64> [releases-dir]
-# 环境变量 / Env: DOCKER (default: docker)
-
 set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
@@ -37,7 +29,6 @@ fi
 
 sha_of() { sha256sum "$1" | awk '{print $1}'; }
 
-# 期望值：发版产物路径 => 镜像内路径。/ Expected: release artifact => path inside the image.
 pairs=()
 frontend_dir=""
 case "$KIND" in
@@ -51,6 +42,12 @@ case "$KIND" in
       "stx-java-proxy-v2.jar=/opt/stx/lib/stx-java-proxy-v2.jar"
       "stx-java-proxy-v3.jar=/opt/stx/lib/stx-java-proxy-v3.jar"
     )
+    if [[ -f "$RELEASES_DIR/stx-preview-sink.jar" ]]; then
+      pairs+=(
+        "stx-preview-sink.jar=/opt/stx/lib/stx-preview-sink.jar"
+        "stx-preview-sink.jar=/opt/stx/default-lib/stx-preview-sink.jar"
+      )
+    fi
     [[ "$KIND" == "all-in-one" ]] && frontend_dir="/opt/stx/frontend"
     ;;
   frontend)
@@ -67,8 +64,7 @@ for pair in "${pairs[@]}"; do
   paths+=("${pair#*=}")
 done
 
-# 一次 docker run 取回镜像内全部 sha256。/ Fetch every in-image sha256 with a single docker run.
-# shellcheck disable=SC2016 # expanded inside the container
+# shellcheck disable=SC2016
 script='set -e
 for p in "$@"; do sha256sum "$p"; done
 if [ -n "$FRONTEND_DIR" ]; then

@@ -232,6 +232,7 @@ jobs:
             release-assets/stx-agent-linux-*
             release-assets/stx-upgrade-*
             release-assets/stx-java-proxy*
+            release-assets/stx-preview-sink*
             release-assets/frontend-standalone-*.tar.gz
             release-assets/frontend-standalone-*.tar.gz.sha256
             release-assets/SHA256SUMS

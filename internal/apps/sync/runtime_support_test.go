@@ -312,6 +312,15 @@ type capturePreviewConfigToolClient struct {
 	lastPreviewReq *ConfigToolPreviewRequest
 }
 
+func (c *capturePreviewConfigToolClient) DeriveUnifiedPreview(_ context.Context, _ *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
+	c.lastPreviewReq = req
+	return &ConfigToolPreviewResponse{
+		OK:            true,
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Http {} }",
+		ContentFormat: "hocon",
+	}, nil
+}
+
 func (c *capturePreviewConfigToolClient) DeriveSourcePreview(_ context.Context, _ *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
 	c.lastPreviewReq = req
 	return &ConfigToolPreviewResponse{
@@ -340,7 +349,7 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &TaskSchedulerBinding{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}); err != nil {
+	if err := db.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &TaskSchedulerBinding{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 

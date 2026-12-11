@@ -212,6 +212,20 @@ export interface SyncJobK8sEvent {
   last_seen?: string;
 }
 
+export interface SyncPreviewSchemaChange {
+  id: number;
+  event_index: number;
+  after_row_index: number;
+  schema_version: number;
+  event_type: string;
+  is_restore?: boolean;
+  statement?: string;
+  detail?: SyncJSON;
+  before_columns?: string[];
+  after_columns?: string[];
+  occurred_at?: string;
+}
+
 export interface SyncPreviewDataset {
   name: string;
   catalog?: SyncJSON;
@@ -220,6 +234,8 @@ export interface SyncPreviewDataset {
   page?: number;
   page_size?: number;
   total?: number;
+  schema_change_count?: number;
+  schema_changes?: SyncPreviewSchemaChange[];
   updated_at?: string;
 }
 
@@ -229,6 +245,8 @@ export interface SyncPreviewTableSnapshot {
   columns: string[];
   row_count: number;
   rows?: SyncJSON[];
+  schema_change_count?: number;
+  schema_changes?: SyncPreviewSchemaChange[];
 }
 
 export interface SyncPreviewSnapshot {
@@ -241,6 +259,8 @@ export interface SyncPreviewSnapshot {
   row_limit: number;
   total_rows: number;
   table_count: number;
+  total_schema_changes?: number;
+  preview_sink_mode?: string;
   truncated: boolean;
   injected_script?: string;
   content_format?: string;

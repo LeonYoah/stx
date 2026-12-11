@@ -95,6 +95,7 @@ import type {
   SyncCheckpointSnapshot,
   SyncJobSummary,
   SyncPreviewDataset,
+  SyncPreviewSchemaChange,
   SyncPreviewSnapshot,
 } from '@/lib/services/sync';
 import {
@@ -111,6 +112,7 @@ import {
 } from './sync-studio-utils';
 import {formatDateTimeTz} from '@/lib/timezone';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import {isCheckpointTerminalStatus} from '@/lib/sync-snapshots';
 
@@ -207,6 +209,20 @@ function rememberPreviewDatasetShare(sizes: number[]) {
   window.sessionStorage.setItem(PREVIEW_DATASET_SHARE_KEY, String(Math.round(share)));
 }
 
+function diffPreviewSchemaColumns(change: SyncPreviewSchemaChange) {
+  const before = Array.isArray(change.before_columns) ? change.before_columns : [];
+  const after = Array.isArray(change.after_columns) ? change.after_columns : [];
+  if (before.length === 0 && after.length === 0) {
+    return {added: [] as string[], dropped: [] as string[]};
+  }
+  const beforeSet = new Set(before);
+  const afterSet = new Set(after);
+  return {
+    added: before.length > 0 ? after.filter((col) => !beforeSet.has(col)) : [],
+    dropped: after.length > 0 ? before.filter((col) => !afterSet.has(col)) : [],
+  };
+}
+
 export function PreviewWorkspacePanel({
   job,
   previewSnapshot,
@@ -226,6 +242,11 @@ export function PreviewWorkspacePanel({
 }) {
   const t = useTranslations('workbenchStudio');
   const [previewScriptOpen, setPreviewScriptOpen] = useState(false);
+  const [warningsExpanded, setWarningsExpanded] = useState(false);
+  const [viewOverride, setViewOverride] = useState<{
+    dataset: string;
+    view: 'data' | 'ddl';
+  } | null>(null);
   const [datasetShare] = useState(readPreviewDatasetShare);
 
   if (!job) {
@@ -241,6 +262,21 @@ export function PreviewWorkspacePanel({
     null;
   const columns = activeDataset?.columns || [];
   const rows = (activeDataset?.rows || []) as Array<Record<string, unknown>>;
+  const schemaChanges = activeDataset?.schema_changes || [];
+  const schemaChangeCount =
+    activeDataset?.schema_change_count ?? schemaChanges.length;
+  const hasSchemaChanges = schemaChangeCount > 0 || schemaChanges.length > 0;
+  const activeDatasetName = activeDataset?.name || '';
+  const resolvedView: 'data' | 'ddl' = !hasSchemaChanges
+    ? 'data'
+    : viewOverride && viewOverride.dataset === activeDatasetName
+      ? viewOverride.view
+      : rows.length === 0 && schemaChanges.length > 0
+        ? 'ddl'
+        : 'data';
+  const warnings = (previewSnapshot?.warnings || []).filter(
+    (item) => typeof item === 'string' && item.trim().length > 0,
+  );
   const previewContent =
     typeof previewSnapshot?.injected_script === 'string' &&
     previewSnapshot.injected_script
@@ -254,8 +290,10 @@ export function PreviewWorkspacePanel({
   const previewEmptyMessage =
     previewSnapshot?.empty_reason === 'preview_not_ready'
       ? t('preparingPreview')
-      : t('noPreviewDataFallback');
-  const showSkeleton = Boolean(loading) && columns.length === 0;
+      : hasSchemaChanges
+        ? t('previewDdlEmptyDataFallback')
+        : t('noPreviewDataFallback');
+  const showSkeleton = Boolean(loading) && columns.length === 0 && !hasSchemaChanges;
 
   return (
     <div className='studio-preview-split'>
@@ -278,32 +316,46 @@ export function PreviewWorkspacePanel({
         <ScrollArea className='min-h-0 flex-1'>
           <div className='space-y-0.5 pr-1'>
             {datasets.length > 0 ? (
-              datasets.map((dataset) => (
-                <Tooltip key={dataset.name}>
-                  <TooltipTrigger asChild>
-                    <button
-                      type='button'
-                      title={dataset.name}
-                      className='studio-preview-split__dataset'
-                      data-selected={
-                        dataset.name === activeDataset?.name ? 'true' : undefined
-                      }
-                      onClick={() => onSelectDataset(dataset.name)}
+              datasets.map((dataset) => {
+                const datasetDdlCount =
+                  dataset.schema_change_count ??
+                  (dataset.schema_changes || []).length;
+                return (
+                  <Tooltip key={dataset.name}>
+                    <TooltipTrigger asChild>
+                      <button
+                        type='button'
+                        title={dataset.name}
+                        className='studio-preview-split__dataset'
+                        data-selected={
+                          dataset.name === activeDataset?.name ? 'true' : undefined
+                        }
+                        onClick={() => onSelectDataset(dataset.name)}
+                      >
+                        <span className='min-w-0 truncate'>{dataset.name}</span>
+                        <span className='flex shrink-0 items-center gap-1'>
+                          {datasetDdlCount > 0 ? (
+                            <span className='rounded bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] leading-none text-amber-700 tabular-nums dark:text-amber-300'>
+                              {t('previewDdlBadgeCount', {
+                                count: datasetDdlCount,
+                              })}
+                            </span>
+                          ) : null}
+                          <span className='font-mono text-[10px] text-muted-foreground tabular-nums'>
+                            {dataset.total ?? (dataset.rows || []).length}
+                          </span>
+                        </span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side='right'
+                      className='max-w-[480px] break-all'
                     >
-                      <span className='min-w-0 truncate'>{dataset.name}</span>
-                      <span className='shrink-0 font-mono text-[10px] text-muted-foreground'>
-                        {dataset.total ?? (dataset.rows || []).length}
-                      </span>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side='right'
-                    className='max-w-[480px] break-all'
-                  >
-                    {dataset.name}
-                  </TooltipContent>
-                </Tooltip>
-              ))
+                      {dataset.name}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })
             ) : (
               <div className='px-2 py-2 text-xs text-muted-foreground'>
                 {t('noDatasets')}
@@ -320,23 +372,179 @@ export function PreviewWorkspacePanel({
         minSize={240}
       >
       <StudioTable label={t('dataTable')} busy={Boolean(loading)}>
-        <div className='flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3'>
-          <span className='min-w-0 truncate text-xs font-medium'>
-            {activeDataset?.name || t('dataTable')}
-          </span>
-          {previewContent ? (
-            <Button
-              size='sm'
-              variant='ghost'
-              className='h-7 px-2 text-xs text-muted-foreground hover:text-foreground'
-              onClick={() => setPreviewScriptOpen(true)}
-            >
-              {t('injectedScript')}
-            </Button>
-          ) : null}
+        <div className='flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1'>
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            <span className='min-w-0 truncate text-xs font-medium'>
+              {activeDataset?.name || t('dataTable')}
+            </span>
+            {hasSchemaChanges ? (
+              <SegmentedControl
+                className='shrink-0'
+                label={t('previewViewSwitch')}
+                value={resolvedView}
+                onValueChange={(next) =>
+                  setViewOverride({
+                    dataset: activeDatasetName,
+                    view: next === 'ddl' ? 'ddl' : 'data',
+                  })
+                }
+                options={[
+                  {
+                    value: 'data',
+                    label: t('previewTabData'),
+                    testId: 'preview-view-data',
+                    accessory: (
+                      <span className='ml-1 font-mono text-[10px] opacity-75 tabular-nums'>
+                        {rows.length}
+                      </span>
+                    ),
+                  },
+                  {
+                    value: 'ddl',
+                    label: t('previewTabDdl'),
+                    testId: 'preview-view-ddl',
+                    accessory: (
+                      <span className='ml-1 font-mono text-[10px] opacity-75 tabular-nums'>
+                        {schemaChangeCount}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            ) : null}
+          </div>
+          <div className='flex shrink-0 items-center gap-1'>
+            {warnings.length > 0 ? (
+              <Button
+                size='sm'
+                variant='ghost'
+                aria-expanded={warningsExpanded}
+                className='h-7 gap-1 px-2 text-xs text-amber-700 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200'
+                onClick={() => setWarningsExpanded((prev) => !prev)}
+              >
+                <TriangleAlert className='h-3.5 w-3.5 shrink-0' />
+                <span>{t('previewWarningsButton', {count: warnings.length})}</span>
+              </Button>
+            ) : null}
+            {previewContent ? (
+              <Button
+                size='sm'
+                variant='ghost'
+                className='h-7 px-2 text-xs text-muted-foreground hover:text-foreground'
+                onClick={() => setPreviewScriptOpen(true)}
+              >
+                {t('injectedScript')}
+              </Button>
+            ) : null}
+          </div>
         </div>
+        {warningsExpanded && warnings.length > 0 ? (
+          <div className='shrink-0 space-y-1 border-b border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-300'>
+            {warnings.map((warning) => (
+              <div key={warning} className='flex items-start gap-1.5'>
+                <TriangleAlert className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+                <span className='min-w-0 break-words'>{warning}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <TableLoadingBar loading={Boolean(loading)} />
-        {columns.length > 0 || showSkeleton ? (
+        {resolvedView === 'ddl' ? (
+          schemaChanges.length > 0 ? (
+            <ScrollArea className='min-h-0 flex-1'>
+              <div className='divide-y divide-border/60'>
+                {schemaChanges.map((change) => {
+                  const diff = diffPreviewSchemaColumns(change);
+                  return (
+                    <div
+                      key={`${change.id}-${change.event_index}`}
+                      className='space-y-2 px-3 py-2.5'
+                    >
+                      <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <div className='flex flex-wrap items-center gap-1.5'>
+                          <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+                            #{change.event_index}
+                          </span>
+                          <Badge
+                            variant='outline'
+                            className='h-5 px-1.5 font-mono text-[11px] font-medium'
+                          >
+                            {change.event_type}
+                          </Badge>
+                          {change.is_restore ? (
+                            <Badge
+                              variant='secondary'
+                              className='h-5 px-1.5 text-[10px]'
+                            >
+                              {t('previewDdlRestoreBadge')}
+                            </Badge>
+                          ) : null}
+                          <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+                            {t('previewDdlSchemaVersion', {
+                              version: change.schema_version,
+                            })}
+                          </span>
+                          <span className='text-[11px] text-muted-foreground tabular-nums'>
+                            {change.after_row_index > 0
+                              ? t('previewDdlAfterRow', {
+                                  row: change.after_row_index,
+                                })
+                              : t('previewDdlBeforeFirstRow')}
+                          </span>
+                        </div>
+                        {change.occurred_at ? (
+                          <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+                            {formatDateTimeTz(change.occurred_at)}
+                          </span>
+                        ) : null}
+                      </div>
+                      {diff.added.length > 0 || diff.dropped.length > 0 ? (
+                        <div className='flex flex-wrap items-center gap-1.5'>
+                          {diff.added.map((col) => (
+                            <span
+                              key={`add-${col}`}
+                              aria-label={`${t('previewDdlAddedColumns')}: ${col}`}
+                              className='inline-flex items-center gap-1 rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] text-emerald-700 dark:text-emerald-300'
+                            >
+                              <Plus className='h-3 w-3 shrink-0' />
+                              <span>{col}</span>
+                            </span>
+                          ))}
+                          {diff.dropped.map((col) => (
+                            <span
+                              key={`drop-${col}`}
+                              aria-label={`${t('previewDdlDroppedColumns')}: ${col}`}
+                              className='inline-flex items-center gap-1 rounded border border-rose-500/20 bg-rose-500/10 px-1.5 py-0.5 font-mono text-[11px] text-rose-700 dark:text-rose-300'
+                            >
+                              <Minus className='h-3 w-3 shrink-0' />
+                              <span>{col}</span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      {change.statement ? (
+                        <div className='flex items-start justify-between gap-2 rounded-md border border-border/50 bg-muted/40 px-2.5 py-1.5'>
+                          <pre className='min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-foreground'>
+                            {change.statement}
+                          </pre>
+                          <CopyButton
+                            value={change.statement}
+                            iconOnly
+                            size='sm'
+                            variant='plain'
+                            label={t('previewDdlCopyStatement')}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </ScrollArea>
+          ) : (
+            <StudioTableEmpty>{t('previewNoSchemaChanges')}</StudioTableEmpty>
+          )
+        ) : columns.length > 0 || showSkeleton ? (
           <PreviewDataTable
             key={activeDataset?.name || ''}
             columns={columns}
@@ -348,9 +556,14 @@ export function PreviewWorkspacePanel({
           <StudioTableEmpty>{previewEmptyMessage}</StudioTableEmpty>
         )}
         <StudioTableFooter>
-          <span className='font-mono tabular-nums'>
-            {t('previewRowCount', {count: rows.length})}
-          </span>
+          <div className='flex flex-wrap items-center gap-3 font-mono tabular-nums'>
+            <span>{t('previewRowCount', {count: rows.length})}</span>
+            {schemaChangeCount > 0 ? (
+              <span className='text-muted-foreground'>
+                {t('previewSchemaChangeCount', {count: schemaChangeCount})}
+              </span>
+            ) : null}
+          </div>
           {previewSnapshot?.truncated ? (
             <span className='text-muted-foreground'>
               {t('previewRowLimitReached', {limit: previewSnapshot.row_limit})}

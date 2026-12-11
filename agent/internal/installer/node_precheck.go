@@ -219,12 +219,19 @@ type PathStatResult struct {
 	Path      string `json:"path"`
 }
 
-// StatPath returns path existence and recursive size information.
-// StatPath 返回路径存在性及递归大小信息。
 func StatPath(path string) (*PathStatResult, error) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
 		return nil, fmt.Errorf("path parameter is required")
+	}
+	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+			if trimmed == "~" {
+				trimmed = home
+			} else {
+				trimmed = filepath.Join(home, trimmed[2:])
+			}
+		}
 	}
 	info, err := os.Stat(trimmed)
 	if os.IsNotExist(err) {

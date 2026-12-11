@@ -13,9 +13,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 白名单构建上下文：镜像只消费 dist/releases/ 中的发版产物，源码与 node_modules 不进入上下文。
-# Allow-list build context: images only consume release artifacts in dist/releases/;
-# source trees and node_modules never enter the context.
 *
 !.github/docker/stage-release-artifacts.sh
 !dist/releases/stx-linux-amd64
@@ -24,6 +21,7 @@
 !dist/releases/stx-agent-linux-arm64
 !dist/releases/stx-java-proxy-v2.jar
 !dist/releases/stx-java-proxy-v3.jar
+!dist/releases/stx-preview-sink*.jar
 !config.example.yaml
 !scripts/stx-java-proxy.sh
 !dist/releases/frontend-standalone-linux-amd64.tar.gz

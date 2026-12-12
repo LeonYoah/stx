@@ -54,6 +54,8 @@ type EngineStorageProbeFields struct {
 	HdfsSitePath              string
 	DisableCache              *bool
 	S3CredentialsProvider     string
+	S3PathStyleAccess         *bool
+	S3SSLEnabled              *bool
 }
 
 // BuildEngineStorageProbeConfig 生成引擎原生小写键的探活 plugin-config。
@@ -121,11 +123,13 @@ func BuildEngineStorageProbeConfig(f *EngineStorageProbeFields) (map[string]stri
 		set("fs.oss.endpoint", f.Endpoint)
 		set("fs.oss.accessKeyId", f.AccessKey)
 		set("fs.oss.accessKeySecret", f.SecretKey)
-	default: // S3 及未知类型按 s3 契约下发（引擎侧不支持会给出明确错误）
+	default:
+		if _, _, err := seatunnel.S3AEndpointParts(f.Endpoint, f.S3SSLEnabled); err != nil {
+			return nil, fmt.Errorf("invalid s3 endpoint: %w", err)
+		}
 		cfg["storage.type"] = "s3"
 		set("namespace", namespace)
-		set("s3.bucket", f.Bucket)
-		set("fs.s3a.endpoint", f.Endpoint)
+		seatunnel.ApplyS3AStorageConfig(cfg, f.Endpoint, f.Bucket, f.S3PathStyleAccess, f.S3SSLEnabled)
 		set("fs.s3a.access.key", f.AccessKey)
 		set("fs.s3a.secret.key", f.SecretKey)
 		provider := strings.TrimSpace(f.S3CredentialsProvider)

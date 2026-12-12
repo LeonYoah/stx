@@ -229,6 +229,8 @@ export interface CheckpointConfig {
   storage_bucket?: string;
   /** S3 凭证提供方，对应 fs.s3a.aws.credentials.provider / S3 credentials provider */
   s3_credentials_provider?: string;
+  s3_path_style_access?: boolean;
+  s3_ssl_enabled?: boolean;
 }
 
 /**
@@ -255,6 +257,8 @@ export interface IMAPConfig {
   storage_secret_key?: string;
   storage_bucket?: string;
   s3_credentials_provider?: string;
+  s3_path_style_access?: boolean;
+  s3_ssl_enabled?: boolean;
 }
 
 /**

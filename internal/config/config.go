@@ -48,6 +48,9 @@ func init() {
 		}
 
 		secretbox.SetSecret(Config.App.SessionSecret)
+		if Config.App.SessionSecret == "123456" && os.Getenv("GO_TEST") != "1" && !isTestEnvironment() {
+			fmt.Fprintln(os.Stderr, "[Config] WARN: app.session_secret is using the insecure default value; set a random secret in config.yaml")
+		}
 	}
 }
 

@@ -92,8 +92,8 @@ type Host struct {
 
 	K8sAPIURL                string     `json:"k8s_api_url" gorm:"size:255"`
 	K8sNamespace             string     `json:"k8s_namespace" gorm:"size:100;default:default"`
-	K8sKubeconfig            string     `json:"k8s_kubeconfig" gorm:"type:text"`
-	K8sToken                 string     `json:"k8s_token" gorm:"type:text"`
+	K8sKubeconfig            string     `json:"-" gorm:"type:text"`
+	K8sToken                 string     `json:"-" gorm:"type:text"`
 	K8sVersion               string     `json:"k8s_version" gorm:"size:20"`
 	K8sAuthMode              string     `json:"k8s_auth_mode" gorm:"size:20;default:kubeconfig"`
 	K8sAccessMode            string     `json:"k8s_access_mode" gorm:"size:32;default:in_cluster"`

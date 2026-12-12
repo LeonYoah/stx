@@ -28,6 +28,7 @@ import {Switch} from '@/components/arc/switch/switch';
 import {toast} from '@/lib/toast';
 import {needsImapCheckpointMonitorWorkaround} from '@/lib/seatunnel-version';
 import services from '@/lib/services';
+import {S3PathStyleField, type S3PathStyleChoice} from '@/components/common/cluster/S3PathStyleField';
 import type {RuntimeStorageSpec} from '@/lib/services/cluster/types';
 
 interface RuntimeStorageEditorProps {
@@ -80,6 +81,8 @@ export function RuntimeStorageEditor({
     undefined,
   );
   const [s3Provider, setS3Provider] = useState(S3_SIMPLE);
+  const [s3PathStyle, setS3PathStyle] = useState<S3PathStyleChoice>('auto');
+  const [s3SSLEnabled, setS3SSLEnabled] = useState<boolean | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -135,6 +138,14 @@ export function RuntimeStorageEditor({
     setHdfsSitePath(spec?.hdfs_site_path || '');
     setDisableCache(spec?.disable_cache);
     setS3Provider(spec?.s3_credentials_provider || S3_SIMPLE);
+    setS3PathStyle(
+      spec?.s3_path_style_access === true
+        ? 'path'
+        : spec?.s3_path_style_access === false
+          ? 'virtual'
+          : 'auto',
+    );
+    setS3SSLEnabled(spec?.s3_ssl_enabled);
     if (preserveNoticeRef.current) {
       preserveNoticeRef.current = false;
     } else {
@@ -156,6 +167,12 @@ export function RuntimeStorageEditor({
     setSaving(true);
     setError('');
     setNotice('');
+    const endpointScheme = endpoint.trim().toLowerCase();
+    const effectiveS3SSLEnabled = endpointScheme.startsWith('http://')
+      ? false
+      : endpointScheme.startsWith('https://')
+        ? true
+        : s3SSLEnabled;
     const result = await services.cluster.applyRuntimeStorageSafe(
       clusterId,
       kind,
@@ -196,6 +213,11 @@ export function RuntimeStorageEditor({
         disable_cache: storageType === 'HDFS' ? disableCache : undefined,
         s3_credentials_provider:
           storageType === 'S3' ? s3Provider : undefined,
+        s3_path_style_access:
+          storageType === 'S3' && s3PathStyle !== 'auto'
+            ? s3PathStyle === 'path'
+            : undefined,
+        s3_ssl_enabled: storageType === 'S3' ? effectiveS3SSLEnabled : undefined,
       },
     );
     setSaving(false);
@@ -465,6 +487,13 @@ export function RuntimeStorageEditor({
                 onChange={setEndpoint}
                 placeholder='http://127.0.0.1:9000'
               />
+              <div className='md:col-span-2'>
+                <S3PathStyleField
+                  value={s3PathStyle}
+                  onChange={setS3PathStyle}
+                  testIdPrefix={`runtime-storage-${kind}-s3-path`}
+                />
+              </div>
               {s3Provider !== S3_INSTANCE ? (
                 <>
                   <Field

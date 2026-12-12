@@ -35,6 +35,8 @@ PARAM_KEYS = [
     "disable_cache",
     "storage_endpoint",
     "s3_credentials_provider",
+    "s3_path_style_access",
+    "s3_ssl_enabled",
     "storage_access_key",
     "storage_secret_key",
     "storage_bucket",
@@ -61,6 +63,8 @@ FRONTEND_SYNC_KEYS = [
     "hdfs_site_path",
     "disable_cache",
     "s3_credentials_provider",
+    "s3_path_style_access",
+    "s3_ssl_enabled",
 ]
 
 TMP_RUNTIME_DEFAULTS = ("/tmp/seatunnel/checkpoint/", "/tmp/seatunnel/imap/")
@@ -88,6 +92,8 @@ STRUCT_FIELDS = [
     "HdfsSitePath",
     "DisableCache",
     "S3CredentialsProvider",
+    "S3PathStyleAccess",
+    "S3SSLEnabled",
 ]
 
 

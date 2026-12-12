@@ -49,8 +49,11 @@ seatunnel:
 		t.Fatal(err)
 	}
 	spec := parseCheckpointStorageFromYAML(next)
-	if spec == nil || spec.StorageType != "S3" || spec.Bucket != "bucket" || spec.Endpoint != "http://127.0.0.1:9000" {
+	if spec == nil || spec.StorageType != "S3" || spec.Bucket != "s3a://bucket" || spec.Endpoint != "http://127.0.0.1:9000" {
 		t.Fatalf("unexpected checkpoint spec: %+v\n%s", spec, next)
+	}
+	if spec.S3SSLEnabled == nil || *spec.S3SSLEnabled || spec.S3PathStyleAccess == nil || !*spec.S3PathStyleAccess {
+		t.Fatalf("unexpected s3 effective settings: %+v", spec)
 	}
 	if !strings.Contains(next, "fs.s3a.aws.credentials.provider") {
 		t.Fatalf("missing s3 credentials provider:\n%s", next)

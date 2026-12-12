@@ -28,6 +28,7 @@ STX 控制台为 **Next.js 15**（App Router）应用，使用 **React 19**、**
 | [API 与 Services](./api-and-services.md) | API 客户端、BaseService 服务层、执行协议、错误拦截、类型与运行时兜底、作业拓扑契约 | 已填写 |
 | [E2E 测试](./e2e-testing.md) | Playwright 目录、夹具策略、功能流样例、CI 门禁过滤规则 | 已填写 |
 | [全局部署模式模型](../guides/deployment-mode-model.md) | Standalone / K8s Session / K8s Application / 规划 YARN 术语、集群架构命名、`@/lib/infra` 单一真源与 ESLint 防线 | 已填写 |
+| [Secret 交互契约](./secret-interaction.md) | 敏感凭据不回显、空值保留、显式清除、掩码还原与 `enc:v1:` 输入边界 | 已填写 |
 
 ---
 
@@ -58,7 +59,7 @@ STX 控制台为 **Next.js 15**（App Router）应用，使用 **React 19**、**
    - 技术标识符、路径、代码、URL 禁止 `break-all` 硬折；采用单行 `truncate` + Tooltip + 复制，或独立横向滚动容器。
    - 计数、版本号、端口、PID、内存、进度百分比与时间统一启用 `tabular-nums`，刷新时列宽不抖动。
 7. **凭证安全保密契约（Masked Secret Credentials）**
-   - 敏感凭据（Secret / Password / Token）列表与详情严禁明文回显；编辑框默认留空表示保留原值，防二次展示泄露。
+   - 敏感凭据（Secret / Password / Token）列表与详情严禁明文回显；编辑框默认留空表示保留原值，防二次展示泄露；结构化表单、文本掩码还原与 `enc:v1:` 输入边界统一遵守 [Secret 交互契约](./secret-interaction.md)。
 
 ---
 

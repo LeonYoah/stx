@@ -19,8 +19,6 @@ package monitoring
 
 import "time"
 
-// AlertRule represents persistent alert rule configuration.
-// AlertRule 表示持久化的告警规则配置。
 type AlertRule struct {
 	ID            uint          `json:"id" gorm:"primaryKey;autoIncrement"`
 	ClusterID     uint          `json:"cluster_id" gorm:"not null;index;uniqueIndex:ux_monitoring_cluster_rule"`
@@ -35,14 +33,10 @@ type AlertRule struct {
 	UpdatedAt     time.Time     `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for AlertRule.
-// TableName 指定 AlertRule 表名。
 func (AlertRule) TableName() string {
 	return "monitoring_alert_rules"
 }
 
-// AlertPolicy represents one unified alert policy resource skeleton.
-// AlertPolicy 表示统一告警策略资源骨架。
 type AlertPolicy struct {
 	ID                         uint                       `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name                       string                     `json:"name" gorm:"size:160;not null;index"`
@@ -65,24 +59,16 @@ type AlertPolicy struct {
 	LastDeliveredAt            *time.Time                 `json:"last_delivered_at"`
 	LastExecutionStatus        AlertPolicyExecutionStatus `json:"last_execution_status" gorm:"size:20;default:idle"`
 	LastExecutionError         string                     `json:"last_execution_error" gorm:"type:text"`
-	// TaskID 只用于 sync_job 策略：所属同步任务，0 表示不是任务策略。
-	// TaskID is only used by sync_job policies: the owning sync task; 0 means not a task policy.
-	TaskID uint `json:"task_id" gorm:"not null;default:0;index;index:idx_monitoring_policies_type_task,priority:2"`
-	// NotifyTaskOwner 只用于 sync_job 策略：邮件渠道是否同时发给任务创建人。
-	// NotifyTaskOwner is only used by sync_job policies: whether email channels also reach the task creator.
-	NotifyTaskOwner bool      `json:"notify_task_owner" gorm:"not null;default:false"`
-	CreatedAt       time.Time `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt       time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+	TaskID                     uint                       `json:"task_id" gorm:"not null;default:0;index;index:idx_monitoring_policies_type_task,priority:2"`
+	NotifyTaskOwner            bool                       `json:"notify_task_owner" gorm:"not null;default:false"`
+	CreatedAt                  time.Time                  `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt                  time.Time                  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for AlertPolicy.
-// TableName 指定 AlertPolicy 表名。
 func (AlertPolicy) TableName() string {
 	return "monitoring_alert_policies"
 }
 
-// AlertEventState records manual state operations for one process event.
-// AlertEventState 记录针对单条进程事件的人工操作状态。
 type AlertEventState struct {
 	ID             uint        `json:"id" gorm:"primaryKey;autoIncrement"`
 	EventID        uint        `json:"event_id" gorm:"not null;uniqueIndex"`
@@ -97,14 +83,10 @@ type AlertEventState struct {
 	UpdatedAt      time.Time   `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for AlertEventState.
-// TableName 指定 AlertEventState 表名。
 func (AlertEventState) TableName() string {
 	return "monitoring_alert_event_states"
 }
 
-// AlertState records unified manual handling state for one alert instance.
-// AlertState 记录统一告警实例的人工处理状态。
 type AlertState struct {
 	ID             uint                `json:"id" gorm:"primaryKey;autoIncrement"`
 	SourceType     AlertSourceType     `json:"source_type" gorm:"size:40;not null;index"`
@@ -122,60 +104,38 @@ type AlertState struct {
 	UpdatedAt      time.Time           `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for AlertState.
-// TableName 指定 AlertState 表名。
 func (AlertState) TableName() string {
 	return "monitoring_alert_states"
 }
 
-// NotificationChannelType represents notification channel type.
-// NotificationChannelType 表示通知渠道类型。
 type NotificationChannelType string
 
 const (
-	// NotificationChannelTypeWebhook indicates generic webhook.
-	// NotificationChannelTypeWebhook 表示通用 Webhook。
-	NotificationChannelTypeWebhook NotificationChannelType = "webhook"
-	// NotificationChannelTypeEmail indicates email notification channel.
-	// NotificationChannelTypeEmail 表示邮件通知渠道。
-	NotificationChannelTypeEmail NotificationChannelType = "email"
-	// NotificationChannelTypeWeCom indicates WeCom (企业微信) webhook channel.
-	// NotificationChannelTypeWeCom 表示企业微信渠道。
-	NotificationChannelTypeWeCom NotificationChannelType = "wecom"
-	// NotificationChannelTypeDingTalk indicates DingTalk webhook channel.
-	// NotificationChannelTypeDingTalk 表示钉钉渠道。
+	NotificationChannelTypeWebhook  NotificationChannelType = "webhook"
+	NotificationChannelTypeEmail    NotificationChannelType = "email"
+	NotificationChannelTypeWeCom    NotificationChannelType = "wecom"
 	NotificationChannelTypeDingTalk NotificationChannelType = "dingtalk"
-	// NotificationChannelTypeFeishu indicates Feishu webhook channel.
-	// NotificationChannelTypeFeishu 表示飞书渠道。
-	NotificationChannelTypeFeishu NotificationChannelType = "feishu"
+	NotificationChannelTypeFeishu   NotificationChannelType = "feishu"
 )
 
-// NotificationChannel represents one alert notification channel.
-// NotificationChannel 表示一条告警通知渠道配置。
 type NotificationChannel struct {
 	ID          uint                    `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name        string                  `json:"name" gorm:"size:120;not null;index"`
 	Type        NotificationChannelType `json:"type" gorm:"size:30;not null;index"`
 	Enabled     bool                    `json:"enabled"`
 	Endpoint    string                  `json:"endpoint" gorm:"size:500"`
-	Secret      string                  `json:"secret" gorm:"size:500"`
+	Secret      string                  `json:"-" gorm:"size:500"`
 	ConfigJSON  string                  `json:"config_json" gorm:"type:text"`
 	Description string                  `json:"description" gorm:"type:text"`
-	// DisabledAt 记录渠道被停用的时间（启用时为空），由 BeforeSave 维护。
-	// DisabledAt records when the channel was disabled (nil while enabled); maintained by BeforeSave.
-	DisabledAt *time.Time `json:"disabled_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt  time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	DisabledAt  *time.Time              `json:"disabled_at,omitempty"`
+	CreatedAt   time.Time               `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt   time.Time               `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for NotificationChannel.
-// TableName 指定 NotificationChannel 表名。
 func (NotificationChannel) TableName() string {
 	return "monitoring_notification_channels"
 }
 
-// NotificationRoute represents one route from alert match condition to channel.
-// NotificationRoute 表示一条从告警匹配条件到通知渠道的路由规则。
 type NotificationRoute struct {
 	ID                 uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name               string    `json:"name" gorm:"size:120;not null;index"`
@@ -192,14 +152,10 @@ type NotificationRoute struct {
 	UpdatedAt          time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies the table name for NotificationRoute.
-// TableName 指定 NotificationRoute 表名。
 func (NotificationRoute) TableName() string {
 	return "monitoring_notification_routes"
 }
 
-// NotificationDelivery represents one notification delivery record.
-// NotificationDelivery 表示一条通知投递记录。
 type NotificationDelivery struct {
 	ID                  uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	AlertID             string     `json:"alert_id" gorm:"size:255;index"`
@@ -223,14 +179,10 @@ type NotificationDelivery struct {
 	UpdatedAt           time.Time  `json:"updated_at" gorm:"autoUpdateTime;index"`
 }
 
-// TableName specifies the table name for NotificationDelivery.
-// TableName 指定 NotificationDelivery 表名。
 func (NotificationDelivery) TableName() string {
 	return "monitoring_notification_deliveries"
 }
 
-// RemoteAlertRecord stores one normalized alert record produced by the embedded metric evaluator.
-// RemoteAlertRecord 保存内嵌指标评估器产出的标准化告警记录。
 type RemoteAlertRecord struct {
 	ID uint `json:"id" gorm:"primaryKey;autoIncrement"`
 
@@ -259,8 +211,6 @@ type RemoteAlertRecord struct {
 	UpdatedAt      time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName specifies table name for RemoteAlertRecord.
-// TableName 指定 RemoteAlertRecord 表名。
 func (RemoteAlertRecord) TableName() string {
 	return "monitoring_remote_alerts"
 }

@@ -1044,6 +1044,8 @@ export class ClusterService extends BaseService {
       hdfs_site_path?: string;
       disable_cache?: boolean;
       s3_credentials_provider?: string;
+      s3_path_style_access?: boolean;
+      s3_ssl_enabled?: boolean;
     },
   ): Promise<{success: boolean; data?: ApplyRuntimeStorageResult; error?: string}> {
     try {

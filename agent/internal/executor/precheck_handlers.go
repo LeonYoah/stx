@@ -934,6 +934,8 @@ func checkpointConfigFromParams(params map[string]string) (*installer.Checkpoint
 		StorageSecretKey:          params["storage_secret_key"],
 		StorageBucket:             params["storage_bucket"],
 		S3CredentialsProvider:     params["s3_credentials_provider"],
+		S3PathStyleAccess:         parseOptionalParamBool(params["s3_path_style_access"]),
+		S3SSLEnabled:              parseOptionalParamBool(params["s3_ssl_enabled"]),
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -963,6 +965,8 @@ func imapConfigFromParams(params map[string]string) (*installer.IMAPConfig, erro
 		StorageSecretKey:          params["storage_secret_key"],
 		StorageBucket:             params["storage_bucket"],
 		S3CredentialsProvider:     params["s3_credentials_provider"],
+		S3PathStyleAccess:         parseOptionalParamBool(params["s3_path_style_access"]),
+		S3SSLEnabled:              parseOptionalParamBool(params["s3_ssl_enabled"]),
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

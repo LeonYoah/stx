@@ -68,6 +68,8 @@ type RuntimeStorageSpec struct {
 	// S3CredentialsProvider 对应 fs.s3a.aws.credentials.provider。
 	// S3CredentialsProvider maps to fs.s3a.aws.credentials.provider.
 	S3CredentialsProvider string                    `json:"s3_credentials_provider,omitempty"`
+	S3PathStyleAccess     *bool                     `json:"s3_path_style_access,omitempty"`
+	S3SSLEnabled          *bool                     `json:"s3_ssl_enabled,omitempty"`
 	SizeAvailable         bool                      `json:"size_available"`
 	TotalSizeBytes        int64                     `json:"total_size_bytes"`
 	CleanupSupported      bool                      `json:"cleanup_supported"`
@@ -481,6 +483,8 @@ func runtimeSpecFromPluginConfig(kind string, pluginConfig map[string]interface{
 		spec.Endpoint = asString(pluginConfig["fs.s3a.endpoint"])
 		spec.Bucket = runtimeStorageFirstNonEmpty(asString(pluginConfig["s3.bucket"]), asString(pluginConfig["fs.defaultFS"]))
 		spec.S3CredentialsProvider = asString(pluginConfig["fs.s3a.aws.credentials.provider"])
+		spec.S3PathStyleAccess = optionalBoolPtr(pluginConfig["fs.s3a.path.style.access"])
+		spec.S3SSLEnabled = optionalBoolPtr(pluginConfig["fs.s3a.connection.ssl.enabled"])
 	case "HDFS":
 		spec.Endpoint = asString(pluginConfig["fs.defaultFS"])
 		spec.KerberosPrincipal = asString(pluginConfig["kerberosPrincipal"])
@@ -560,6 +564,8 @@ func runtimeSpecFromClusterConfig(kind string, raw map[string]interface{}) *Runt
 	spec.HdfsSitePath = asString(raw["hdfs_site_path"])
 	spec.DisableCache = optionalBoolPtr(raw["disable_cache"])
 	spec.S3CredentialsProvider = asString(raw["s3_credentials_provider"])
+	spec.S3PathStyleAccess = optionalBoolPtr(raw["s3_path_style_access"])
+	spec.S3SSLEnabled = optionalBoolPtr(raw["s3_ssl_enabled"])
 	return spec
 }
 

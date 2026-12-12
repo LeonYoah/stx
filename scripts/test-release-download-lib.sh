@@ -52,8 +52,6 @@ check_eq() {
   fi
 }
 
-# tag=latest 必须走 releases/latest/download（releases/download/latest 会 404）。
-# tag=latest must use releases/latest/download (releases/download/latest 404s).
 check_eq "latest url" "$(stx_build_github_release_url latest SHA256SUMS "")" \
   "https://github.com/LeonYoah/stx/releases/latest/download/SHA256SUMS"
 check_eq "latest mirrored url" "$(stx_build_github_release_url latest SHA256SUMS "https://gh-proxy.org/")" \
@@ -61,7 +59,6 @@ check_eq "latest mirrored url" "$(stx_build_github_release_url latest SHA256SUMS
 check_eq "deps url" "$(stx_build_github_release_url deps MANIFEST.json "")" \
   "https://github.com/LeonYoah/stx/releases/download/deps/MANIFEST.json"
 
-# 无 python3 的 JSON 解析。/ python3-free JSON parsing.
 api_json='{
   "url": "https://api.github.com/repos/LeonYoah/stx/releases/1",
   "id": 1,
@@ -75,7 +72,6 @@ check_eq "json tag_name missing" "$(printf '{"message":"Not Found"}' | stx_json_
 for v in v18.18.0 v18.20.8 v20.0.0 v22.11.0 v100.1.1; do
   if stx_node_version_ok "$v"; then echo "OK node ok $v"; else echo "FAIL node should be ok: $v"; fail=1; fi
 done
-# 无小版本号按 minor=0：v18 => 18.0 < 18.18 拒绝，v20/v22 接受。/ No minor => minor=0.
 for v in v20 v22; do
   if stx_node_version_ok "$v"; then echo "OK node ok (no minor) $v"; else echo "FAIL node should be ok: $v"; fail=1; fi
 done
@@ -83,8 +79,6 @@ for v in v18.17.1 v16.20.2 v8.9.0 v18 v16 garbage ""; do
   if stx_node_version_ok "$v"; then echo "FAIL node should be rejected: $v"; fail=1; else echo "OK node rejected [$v]"; fi
 done
 
-# Node 变体自动选择：glibc < 2.27 => glibc217（仅 amd64）；arm64 总是 official。
-# Node variant auto-pick: glibc < 2.27 => glibc217 (amd64 only); arm64 always official.
 check_variant() {
   local glibc="$1" arch="$2" want="$3"
   check_eq "node variant glibc=${glibc:-none} arch=${arch:-unset}" \
@@ -105,9 +99,7 @@ if [[ "$ms" =~ ^[0-9]{13,}$ ]]; then echo "OK now_ms"; else echo "FAIL now_ms: $
 if stx_require_cmds bash tar 2>/dev/null; then echo "OK require_cmds present"; else echo "FAIL require_cmds present"; fail=1; fi
 if stx_require_cmds stx-definitely-missing-cmd 2>/dev/null; then echo "FAIL require_cmds missing"; fail=1; else echo "OK require_cmds missing"; fi
 
-# stx_yaml_set（纯 awk）在真实 config.example.yaml 上的行为。/ stx_yaml_set (pure awk) on the real config.example.yaml.
 yaml_get() {
-  # 打印 key 所在行（去掉缩进），用于断言。/ Print the matched key line (indent stripped) for assertions.
   awk -v path="$2" '
     BEGIN { n = split(path, k, "."); d = 1; ind = 0 }
     /^[[:space:]]*(#|$)/ { next }
@@ -140,15 +132,9 @@ check_eq "yaml observability.seatunnel_metrics.path" "$(yaml_get "$ycfg" observa
 check_eq "yaml auth.default_admin_password" "$(yaml_get "$ycfg" auth.default_admin_password)" 'default_admin_password: "p@ss w/ord&\1"'
 check_eq "yaml nested 3-level" "$(yaml_get "$ycfg" oauth_providers.github.enabled)" "enabled: false"
 check_eq "yaml pre-quoted value" "$(yaml_get "$ycfg" app.app_name)" "app_name: 'single'"
-# 同名子键不得被误改（grpc.port 改动不影响 database.port）。/ Same-named keys elsewhere stay untouched.
 check_eq "yaml database.port untouched" "$(yaml_get "$ycfg" database.port)" "port: 3306"
 check_eq "yaml line count kept" "$(wc -l <"$ycfg")" "$before_lines"
-# 逐行比较（行数不变），不依赖 diff/cmp（精简镜像可能没有 diffutils）。/ Line-by-line compare without diff/cmp.
 changed="$(awk 'NR == FNR { a[FNR] = $0; next } a[FNR] != $0 { n++ } END { print n + 0 }' "$ROOT_DIR/config.example.yaml" "$ycfg")"
-# 10 次写入中 3 次与原值相同（enabled/scrape_interval/metrics.path 默认值），retention 新默认为
-# 空串、写入 "31d" 也计一行，共 7 行实际变化（行尾注释按原实现被替换掉）。
-# 3 of the 10 writes equal the existing defaults; retention now defaults to "" so writing "31d"
-# also counts, leaving exactly 7 changed lines.
 check_eq "yaml only targeted lines changed" "$changed" "7"
 cp "$ycfg" "$ycfg.bak"
 if stx_yaml_set "$ycfg" "observability.storage.nope" "x" 2>/dev/null; then
@@ -165,6 +151,27 @@ if [[ "$(cksum <"$ycfg")" == "$(cksum <"$ycfg.bak")" ]]; then echo "OK yaml unto
 printf 'a:\n  b: 1\nz: 2' >"$ycfg"
 stx_yaml_set "$ycfg" "z" "3"
 check_eq "yaml keeps missing trailing newline" "$(od -An -c "$ycfg" | tr -d ' \n')" 'a:\nb:1\nz:3'
+cp "$ROOT_DIR/config.example.yaml" "$ycfg"
+if stx_randomize_session_secret "$ycfg"; then
+  secret="$(stx_yaml_get "$ycfg" app.session_secret)"
+  if [[ "$secret" =~ ^[0-9a-f]{64}$ && "$secret" != "123456" ]]; then echo "OK session secret randomized"; else echo "FAIL session secret randomized: $secret"; fail=1; fi
+  if stx_randomize_session_secret "$ycfg" && [[ "$(stx_yaml_get "$ycfg" app.session_secret)" == "$secret" ]]; then
+    echo "OK session secret stable once randomized"
+  else
+    echo "FAIL session secret stable once randomized"; fail=1
+  fi
+else
+  echo "FAIL randomize session secret"; fail=1
+fi
+stx_yaml_set "$ycfg" "app.session_secret" "$(stx_yaml_quote "custom-secret")"
+stx_randomize_session_secret "$ycfg"
+check_eq "session secret custom preserved" "$(stx_yaml_get "$ycfg" app.session_secret)" "custom-secret"
+cp "$ROOT_DIR/config.example.yaml" "$ycfg"
+stx_prepare_session_secret "$ycfg" "legacy-secret"
+check_eq "session secret previous preserved" "$(stx_yaml_get "$ycfg" app.session_secret)" "legacy-secret"
+cp "$ROOT_DIR/config.example.yaml" "$ycfg"
+stx_prepare_session_secret "$ycfg" ""
+if [[ "$(stx_yaml_get "$ycfg" app.session_secret)" =~ ^[0-9a-f]{64}$ ]]; then echo "OK session secret prepared randomly"; else echo "FAIL session secret prepared randomly"; fail=1; fi
 rm -f "$ycfg" "$ycfg.bak"
 
 tmpdir="$(mktemp -d)"
@@ -190,7 +197,6 @@ else
 fi
 rm -rf "$tmpdir"
 
-# Port helper smoke (may be flaky if ports busy; only checks function exists).
 if stx_find_free_port 65530 >/dev/null; then
   echo "OK port probe"
 else
@@ -198,8 +204,7 @@ else
   fail=1
 fi
 
-# ---------- 镜像线路解析 / mirror line resolution ----------
-expect_eq() { # <name> <want> <got>
+expect_eq() {
   if [[ "$2" == "$3" ]]; then echo "OK $1"; else echo "FAIL $1: want [$2] got [$3]"; fail=1; fi
 }
 expect_eq "mirror lines count" 6 "${#STX_MIRROR_LINES[@]}"
@@ -214,10 +219,9 @@ expect_eq "resolve custom url" "custom:https://my.proxy" "$(stx_mirror_resolve h
 if stx_mirror_resolve 9 >/dev/null 2>&1; then echo "FAIL resolve 9 must fail"; fail=1; else echo "OK resolve 9 rejected"; fi
 if stx_mirror_resolve bogus >/dev/null 2>&1; then echo "FAIL resolve bogus must fail"; fail=1; else echo "OK resolve bogus rejected"; fi
 
-# ---------- 测速选择（桩）/ probe + choose (stubbed) ----------
 export STX_NONINTERACTIVE=1
 unset STX_MIRROR STX_DOWNLOAD_MIRROR_PREFIX
-stx_mirror_probe_one() { # cdn fastest, v4 second, gh-proxy third, others down
+stx_mirror_probe_one() {
   case "$1" in
     https://cdn.gh-proxy.org/*) echo "1 80 9000" ;;
     https://v4.gh-proxy.org/*) echo "1 50 5000" ;;
@@ -247,11 +251,10 @@ expect_eq "custom STX_MIRROR first" "https://my.proxy" "${STX_MIRROR_ORDER[0]}"
 expect_eq "custom STX_MIRROR then all lines" 7 "${#STX_MIRROR_ORDER[@]}"
 rm -f "$tmpdir.probe"
 
-# ---------- 下载失败自动换线路（桩 curl）/ download fallback (stubbed curl) ----------
 mkdir -p "$tmpdir"
 CURL_CALLS="$tmpdir/calls"
 : >"$CURL_CALLS"
-curl() { # only the third line works
+curl() {
   local out="" url="" a
   while [[ $# -gt 0 ]]; do
     a="$1"; shift
@@ -279,7 +282,6 @@ fi
 unset -f curl
 rm -rf "$tmpdir"
 
-# ---------- 离线包命名与变体 / bundle naming and variant ----------
 expect_eq "glibc 2.17 < 2.28" yes "$(stx_glibc_lt_228 2.17 && echo yes || echo no)"
 expect_eq "glibc 2.28 not < 2.28" no "$(stx_glibc_lt_228 2.28 && echo yes || echo no)"
 expect_eq "glibc 2.35 not < 2.28" no "$(stx_glibc_lt_228 2.35 && echo yes || echo no)"
@@ -291,7 +293,6 @@ expect_eq "latest url uses alias" "https://github.com/LeonYoah/stx/releases/late
 expect_eq "tag url uses versioned name" "https://github.com/LeonYoah/stx/releases/download/v1.3.0/stx-v1.3.0-linux-amd64-offline.tar.gz" \
   "$(stx_bundle_release_url v1.3.0 amd64)"
 
-# ---------- 非交互判定 / non-interactive detection ----------
 if (unset STX_ASSUME_YES STX_NONINTERACTIVE; CI=true stx_is_interactive); then
   echo "FAIL CI=true must be non-interactive"; fail=1
 else
@@ -311,7 +312,6 @@ nosug="$(STX_NONINTERACTIVE=1 STX_PORT_PROBE_LIMIT=0 timeout 20 bash -c 'source 
 expect_eq "forced port without tty and no suggestion fails (no loop)" 1 "$nosug"
 expect_eq "confirm port without tty keeps current" "17880" "$(STX_NONINTERACTIVE=1 stx_ask_port_confirm "p" 17880 "" x "" 2>/dev/null)"
 
-# ---------- 数据库菜单解析 / database menu parsing ----------
 for c in "1:sqlite" "sqlite:sqlite" "SQLite:sqlite" "2:mysql" "MySQL:mysql" "3:postgres" "postgres:postgres" \
   "PostgreSQL:postgres" "postgresql:postgres" "pg:postgres" "PG:postgres"; do
   expect_eq "db choice ${c%%:*}" "${c#*:}" "$(stx_parse_db_type "${c%%:*}")"
@@ -326,7 +326,6 @@ case "$(stx_db_create_hint postgres app appuser)" in
   *) echo "FAIL postgres create hint with owner: $(stx_db_create_hint postgres app appuser)"; fail=1 ;;
 esac
 
-# ---------- sudo 重跑命令与非 root 条件 / sudo re-run command and non-root rule ----------
 expect_eq "sudo re-run quotes args and hides passwords" \
   "sudo ./install.sh -y --db-password ****** --admin-password=****** --install-dir /opt/my\ stx" \
   "$(stx_sudo_rerun_cmd "sudo ./install.sh" -y --db-password 'p w' --admin-password=secret --install-dir '/opt/my stx')"
@@ -341,7 +340,6 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 rm -rf "$nr"
 
-# ---------- 管理员数据库状态 / admin database state ----------
 kd="$(mktemp -d)"
 printf 'database:\n  type: "sqlite"\n  sqlite_path: ./data/stx.db\n' >"$kd/config.yaml"
 expect_eq "sqlite without db file => new" new "$(stx_admin_db_kind "$kd" "$kd/config.yaml")"

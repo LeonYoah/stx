@@ -67,6 +67,8 @@ type ApplyRuntimeStorageRequest struct {
 	// S3 凭证提供方，对应 fs.s3a.aws.credentials.provider。
 	// S3 credentials provider, mapped to fs.s3a.aws.credentials.provider.
 	S3CredentialsProvider string `json:"s3_credentials_provider"`
+	S3PathStyleAccess     *bool  `json:"s3_path_style_access,omitempty"`
+	S3SSLEnabled          *bool  `json:"s3_ssl_enabled,omitempty"`
 }
 
 // ApplyRuntimeStorageVersion 记录本次写回的配置版本。
@@ -254,6 +256,12 @@ func draftRuntimeStorageConfigs(kind installerapp.RuntimeStorageValidationKind, 
 			if secretKey == "" {
 				secretKey = current.StorageSecretKey
 			}
+			if req.S3PathStyleAccess == nil {
+				req.S3PathStyleAccess = current.S3PathStyleAccess
+			}
+			if req.S3SSLEnabled == nil {
+				req.S3SSLEnabled = current.S3SSLEnabled
+			}
 		}
 		return &installerapp.CheckpointConfig{
 			StorageType:               installerapp.CheckpointStorageType(req.StorageType),
@@ -275,6 +283,8 @@ func draftRuntimeStorageConfigs(kind installerapp.RuntimeStorageValidationKind, 
 			StorageAccessKey:          accessKey,
 			StorageSecretKey:          secretKey,
 			S3CredentialsProvider:     strings.TrimSpace(req.S3CredentialsProvider),
+			S3PathStyleAccess:         req.S3PathStyleAccess,
+			S3SSLEnabled:              req.S3SSLEnabled,
 		}, nil
 	}
 	if current := parseIMAPValidationConfigFromYAML(currentContent); current != nil {
@@ -283,6 +293,12 @@ func draftRuntimeStorageConfigs(kind installerapp.RuntimeStorageValidationKind, 
 		}
 		if secretKey == "" {
 			secretKey = current.StorageSecretKey
+		}
+		if req.S3PathStyleAccess == nil {
+			req.S3PathStyleAccess = current.S3PathStyleAccess
+		}
+		if req.S3SSLEnabled == nil {
+			req.S3SSLEnabled = current.S3SSLEnabled
 		}
 	}
 	return nil, &installerapp.IMAPConfig{
@@ -305,6 +321,8 @@ func draftRuntimeStorageConfigs(kind installerapp.RuntimeStorageValidationKind, 
 		StorageAccessKey:          accessKey,
 		StorageSecretKey:          secretKey,
 		S3CredentialsProvider:     strings.TrimSpace(req.S3CredentialsProvider),
+		S3PathStyleAccess:         req.S3PathStyleAccess,
+		S3SSLEnabled:              req.S3SSLEnabled,
 	}
 }
 
@@ -437,6 +455,8 @@ func runtimeStoragePluginValues(kind installerapp.RuntimeStorageValidationKind, 
 			StorageSecretKey:          imap.StorageSecretKey,
 			StorageBucket:             imap.StorageBucket,
 			S3CredentialsProvider:     imap.S3CredentialsProvider,
+			S3PathStyleAccess:         imap.S3PathStyleAccess,
+			S3SSLEnabled:              imap.S3SSLEnabled,
 		}
 	}
 	if cfg == nil {
@@ -497,12 +517,7 @@ func checkpointPluginValues(cfg *installerapp.CheckpointConfig) map[string]strin
 	switch string(cfg.StorageType) {
 	case string(installerapp.CheckpointStorageS3):
 		values["storage.type"] = "s3"
-		if bucket := strings.TrimSpace(cfg.StorageBucket); bucket != "" {
-			values["s3.bucket"] = bucket
-		}
-		if endpoint := strings.TrimSpace(cfg.StorageEndpoint); endpoint != "" {
-			values["fs.s3a.endpoint"] = endpoint
-		}
+		seatunnel.ApplyS3AStorageConfig(values, cfg.StorageEndpoint, cfg.StorageBucket, cfg.S3PathStyleAccess, cfg.S3SSLEnabled)
 		if key := strings.TrimSpace(cfg.StorageAccessKey); key != "" {
 			values["fs.s3a.access.key"] = key
 		}
@@ -661,6 +676,8 @@ func replaceMapping(parent *yaml.Node, values map[string]string) {
 		"fs.s3a.access.key",
 		"fs.s3a.secret.key",
 		"fs.s3a.aws.credentials.provider",
+		"fs.s3a.connection.ssl.enabled",
+		"fs.s3a.path.style.access",
 		"oss.bucket",
 		"fs.oss.endpoint",
 		"fs.oss.accessKeyId",

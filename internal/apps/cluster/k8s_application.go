@@ -34,6 +34,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
@@ -290,6 +291,11 @@ func appTemplateConfigFromRequest(req *K8sAppTemplateRequest, fallbackVersion st
 	version := resolveAppTemplateVersion(req.Version, image, fallbackVersion)
 	secretRef := strings.TrimSpace(req.SecretRef)
 	extraSecrets := preserveAppExtraSecretData(prevExtraSecrets, req.ExtraSecretData, secretRef)
+	for key, value := range extraSecrets {
+		if value == "******" && (prevExtraSecrets == nil || strings.TrimSpace(prevExtraSecrets[key]) == "") {
+			return nil, fmt.Errorf("%w: kubernetes_application.extra_secret_data.%s", audit.ErrMaskedSecretCannotBeRestored, key)
+		}
+	}
 	cfg := &k8s.ApplicationTemplateConfig{
 		HostID:                  req.HostID,
 		Namespace:               strings.TrimSpace(req.Namespace),
@@ -431,7 +437,7 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 	}
 	cfg, err := appTemplateConfigFromRequest(req, "", nil)
 	if err != nil {
-		return nil, err
+		return nil, localizeMaskedSecretRestoreError(ctx, err)
 	}
 	code := strings.TrimSpace(req.ClusterCode)
 	if code == "" {
@@ -505,7 +511,7 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 		cfg.ConfigSource.Files = sortedMapKeys(files)
 	}
 
-	appMap, err := structToJSONMap(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -568,7 +574,7 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	}
 	cfg, err := appTemplateConfigFromRequest(req, existing.Version, prevExtraSecrets)
 	if err != nil {
-		return nil, err
+		return nil, localizeMaskedSecretRestoreError(ctx, err)
 	}
 	if cfg.ConfigSource.Mode == k8s.ConfigSourceSTXManaged {
 		cfg.ConfigSource.ConfigMapName = k8s.ManagedAppConfigMapName(existing.EffectiveClusterCode())
@@ -640,7 +646,7 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	}
 	existing.K8sHostID = &cfg.HostID
 
-	appMap, err := structToJSONMap(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -1020,12 +1026,22 @@ func (s *Service) writeK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 		}
 		files = map[string]string{}
 	}
+	if strings.Contains(content, "******") {
+		restored, restoreErr := audit.RestoreMaskedYAML(files[trimmed], content)
+		if restoreErr != nil {
+			return localizeMaskedSecretRestoreError(ctx, restoreErr)
+		}
+		content = restored
+		if err := appconfig.ValidateConfigFileContent(trimmed, content); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalidK8sConfigMapContent, err.Error())
+		}
+	}
 	files[trimmed] = content
 	if err := appMgr.EnsureManagedAppConfigMap(ctx, cfg.HostID, cfg.Namespace, cmName, c.EffectiveClusterCode(), c.ID, files); err != nil {
 		return err
 	}
 	cfg.ConfigSource.Files = sortedMapKeys(files)
-	appMap, err := structToJSONMap(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -1114,7 +1130,7 @@ func (s *Service) ResetK8sAppTemplateConfigMapFile(ctx context.Context, c *Clust
 		cfg.ConfigSource.ConfigMapName = cmName
 		cfg.ConfigSource.Files = sortedMapKeys(files)
 	}
-	appMap, err := structToJSONMap(cfg)
+	appMap, err := applicationConfigJSONForStorage(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -1728,6 +1744,9 @@ func (h *Handler) CreateK8sApplicationTemplateHandler(c *gin.Context) {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
 		return
 	}
+	if result != nil {
+		result.Cluster = maskClusterEntityConfigForResponse(result.Cluster)
+	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
 }
 
@@ -1753,6 +1772,9 @@ func (h *Handler) UpdateK8sApplicationTemplateHandler(c *gin.Context) {
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
 		return
+	}
+	if result != nil {
+		result.Cluster = maskClusterEntityConfigForResponse(result.Cluster)
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
 }

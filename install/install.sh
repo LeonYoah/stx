@@ -16,7 +16,6 @@
 
 set -euo pipefail
 
-# 打印 STX 安装器的用法。/ Print STX installer usage.
 usage() {
   cat <<'USAGE'
 STX installer（离线包 / offline bundle）
@@ -132,7 +131,6 @@ if [[ -n "$ARG_DB_TYPE" ]]; then
   }
 fi
 
-# 先判断权限，再做任何检查或提问。/ Check privileges before any pre-flight check or prompt.
 _stx_self="$0"
 [[ "$_stx_self" == */* ]] || _stx_self="./$_stx_self"
 if [[ -x "$_stx_self" ]]; then _stx_self="$(printf '%q' "$_stx_self")"; else _stx_self="bash $(printf '%q' "$_stx_self")"; fi
@@ -157,9 +155,6 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# 安装目录在交互时可改；必须在安装前检查之前定下来：端口默认值、磁盘检查与已有安装探测都依赖它。
-# The install dir is changeable when interactive; it must settle before pre-flight checks since
-# port defaults, the disk check and the existing-install probe all depend on it.
 if [[ "$INSTALL_DIR_EXPLICIT" != "true" ]] && stx_is_interactive; then
   while true; do
     ans="$(stx_prompt "安装目录 / install directory [默认 ${INSTALL_DIR}]:" "$INSTALL_DIR")"
@@ -176,7 +171,6 @@ fi
 echo "${STX_C_BOLD}STX 安装程序 / installer${STX_C_RESET}  安装目录 / install dir: $INSTALL_DIR"
 [[ -n "${STX_INSTALL_LOG:-}" ]] && echo "安装日志 / install log: $STX_INSTALL_LOG"
 
-# 返回目录下第一个子目录（按名称排序，含隐藏目录；不跟随软链接）。/ Print the first subdirectory (sorted, incl. dot dirs; symlinks skipped).
 stx_first_subdir() {
   local parent="$1" d
   local -a cands=()
@@ -193,8 +187,6 @@ stx_first_subdir() {
   echo ""
 }
 
-# 把指向构建机 .../frontend/.next/standalone/<x> 的绝对软链接改写为相对链接。
-# Rewrite absolute symlinks pointing at the build host's .../frontend/.next/standalone/<x> into relative links.
 stx_normalize_standalone_symlinks() {
   local root="$1" link target suffix dir rel up
   local marker="/frontend/.next/standalone/"
@@ -214,16 +206,12 @@ stx_normalize_standalone_symlinks() {
   done < <(find "$root" -type l -print0 2>/dev/null)
 }
 
-# ---------------------------------------------------------------------------
 stx_step "安装前检查 / pre-flight checks"
-# 前置依赖检查：缺命令时直接给出清晰错误（不需要 python3）。/ Upfront dependency check (no python3 needed).
 stx_require_cmds tar gzip find awk sed grep mktemp cp mv || exit 1
 arch="$(stx_detect_arch)"
 host_glibc="$(stx_detect_glibc_version)"
 stx_info "CPU: $arch   glibc: ${host_glibc:-unknown}"
 
-# Resolve package root: classic layout, offline bundle, or bin/.
-# 解析安装包根：经典布局、离线 bundle、或 bin/。
 SOURCE_DIR=""
 PACKAGES_DIR=""
 if [[ -x "$SCRIPT_DIR/stx" ]]; then
@@ -251,8 +239,6 @@ if [[ "$OFFLINE" == "true" ]]; then
   fi
 fi
 
-# 离线包变体与本机 glibc 匹配：官方 Node 需要 glibc ≥ 2.28，CentOS 7 等老系统要用 centos7 包。
-# Bundle variant vs host glibc: official Node needs glibc >= 2.28; old hosts (CentOS 7) need the centos7 bundle.
 bundle_variant=""
 bundle_min_glibc=""
 if [[ -f "$SOURCE_DIR/MANIFEST.json" ]]; then
@@ -270,11 +256,13 @@ if [[ -n "$bundle_variant" && "$(stx_bundle_variant_arch "$bundle_variant" 2>/de
   exit 1
 fi
 
-# 已有安装：沿用其配置中的端口 / IP 作为默认值；若正在运行，其占用的端口不算冲突（复制前会先停止）。
-# Existing install: reuse its ports / IP as defaults; ports held by the running install are not conflicts.
 EXISTING_CONFIG=""
-if [[ -f "$INSTALL_DIR/config.yaml" && "$PRESERVE_CONFIG" == "true" ]]; then
-  EXISTING_CONFIG="$INSTALL_DIR/config.yaml"
+PREVIOUS_SESSION_SECRET=""
+if [[ -f "$INSTALL_DIR/config.yaml" ]]; then
+  PREVIOUS_SESSION_SECRET="$(stx_yaml_get "$INSTALL_DIR/config.yaml" app.session_secret 2>/dev/null)"
+  if [[ "$PRESERVE_CONFIG" == "true" ]]; then
+    EXISTING_CONFIG="$INSTALL_DIR/config.yaml"
+  fi
 fi
 stx_load_install_defaults "$INSTALL_DIR" "$EXISTING_CONFIG"
 OWN_PORTS=""
@@ -283,7 +271,6 @@ if stx_install_running "$INSTALL_DIR"; then
   stx_info "检测到 $INSTALL_DIR 中的 STX 正在运行，安装时会先停止它 / the running install will be stopped first"
 fi
 
-# 端口：参数 > 已有安装 > 默认。/ Ports: flag > existing install > default.
 PORT_KEYS=(frontend http grpc)
 declare -A PORT_LABEL=(
   [frontend]="Web 控制台端口 / web console port"
@@ -355,7 +342,6 @@ if [[ ${#PORT_CONFLICT[@]} -gt 0 ]] && ! stx_is_interactive; then
 fi
 stx_step_ok "$([[ ${#PORT_CONFLICT[@]} -gt 0 ]] && echo "有 ${#PORT_CONFLICT[@]} 个端口冲突，下一步需要重新指定" || echo "全部通过 / all passed")"
 
-# ---------------------------------------------------------------------------
 stx_step "安装配置 / settings"
 if [[ ! -d "$INSTALL_DIR" ]]; then
   mkdir -p "$INSTALL_DIR" 2>/dev/null || {
@@ -368,8 +354,6 @@ elif [[ ! -w "$INSTALL_DIR" ]]; then
 fi
 stx_is_interactive && stx_info "直接回车 = 使用 [ ] 中的默认值 / press Enter to accept the default in [ ]"
 
-# 1) 端口：Web / API / gRPC 每个都可回车确认，冲突时必须重新指定。
-#    Ports: web / API / gRPC can each be confirmed with Enter and must be re-entered on conflict.
 for k in "${PORT_KEYS[@]}"; do
   taken=""
   for o in "${PORT_KEYS[@]}"; do [[ "$o" != "$k" ]] && taken="$taken ${PORT_VAL[$o]}"; done
@@ -387,8 +371,6 @@ STX_HTTP_PORT="${PORT_VAL[http]}"
 STX_GRPC_PORT="${PORT_VAL[grpc]}"
 export STX_HTTP_PORT STX_FRONTEND_PORT STX_GRPC_PORT
 
-# 2) 对外访问 IP：写入 app.external_url（Agent 回连控制面）与 app.console_url（告警链接），也用于最后的访问地址。
-#    Advertised IP: app.external_url (Agent callback) and app.console_url (alert links), also the final access URL.
 def_ip="${ARG_EXTERNAL_IP:-$STX_PREV_EXTERNAL_IP}"
 [[ -z "$def_ip" ]] && def_ip="$(stx_guess_host_ip)"
 [[ -z "$def_ip" ]] && def_ip="127.0.0.1"
@@ -403,8 +385,6 @@ if [[ -z "$ARG_EXTERNAL_IP" ]] && stx_is_interactive; then
 fi
 export STX_EXTERNAL_HOST
 
-# 3) 数据库：SQLite（默认）/ MySQL / PostgreSQL；重装且保留配置时不改。
-#    Database: SQLite (default) / MySQL / PostgreSQL; kept on reinstall.
 DB_STATE="keep"
 if [[ -n "$EXISTING_CONFIG" && -z "$ARG_DB_TYPE" ]]; then
   DB_TYPE="$(stx_yaml_get "$EXISTING_CONFIG" database.type)"
@@ -447,16 +427,10 @@ else
     *) stx_err "unsupported --db-type: $DB_TYPE (sqlite|mysql|postgres)"; exit 1 ;;
   esac
 fi
-# 4) 管理员密码（放在数据库之后，按所选数据库判断是否已初始化）。
-# 4) Admin password (after the database choice, so initialization is judged against the chosen database).
 ADMIN_STATE="default"
 ADMIN_USER="admin"
 cfg_for_auth="${EXISTING_CONFIG:-$SOURCE_DIR/config.example.yaml}"
 v="$(stx_yaml_get "$cfg_for_auth" auth.default_admin_username)"; [[ -n "$v" ]] && ADMIN_USER="$v"
-# 出厂默认密码只取自包内 config.example.yaml；保留的旧 config.yaml 里可能是用户自己的密码，只用于比较与回滚，
-# 绝不打印、不写日志。
-# The factory default comes only from the bundled config.example.yaml. A preserved config.yaml may hold the user's
-# own password: it is used only for comparison / rollback and is never printed or logged.
 FACTORY_ADMIN_PASSWORD="$(stx_yaml_get "$SOURCE_DIR/config.example.yaml" auth.default_admin_password)"
 FACTORY_ADMIN_PASSWORD="${FACTORY_ADMIN_PASSWORD:-admin123}"
 CFG_ADMIN_PASSWORD="$(stx_yaml_get "$cfg_for_auth" auth.default_admin_password)"
@@ -466,14 +440,10 @@ if [[ "$CFG_ADMIN_PASSWORD" == "$FACTORY_ADMIN_PASSWORD" ]]; then
   SUMMARY_DEFAULT_PASSWORD="$FACTORY_ADMIN_PASSWORD"
 else
   ADMIN_KEEP_LABEL="回车保持原配置中的密码"
-  SUMMARY_DEFAULT_PASSWORD=""   # 非出厂值：摘要里不显示。/ Not the factory value: never shown.
+  SUMMARY_DEFAULT_PASSWORD=""
 fi
 ADMIN_DB_KIND="$(STX_DB_TYPE_OVERRIDE="$DB_TYPE" stx_admin_db_kind "$INSTALL_DIR" "$EXISTING_CONFIG")"
 if [[ "$ADMIN_DB_KIND" == external ]]; then
-  # 外部 MySQL/PostgreSQL：安装器看不到库里有没有管理员，统一写入配置；STX 只在用户表为空时采用它，
-  # 启动后再用登录结果判定是否生效（未生效则把配置恢复原值）。
-  # External MySQL/PostgreSQL: the installer cannot see whether the admin exists, so the password is written;
-  # STX only uses it when the users table is empty. After start a login decides; if unapplied the config is restored.
   if [[ -z "$ADMIN_PASSWORD" ]] && stx_is_interactive; then
     stx_info "外部数据库：新密码只在库中还没有管理员（首次初始化）时生效 / applies only if the database has no admin yet"
     ADMIN_PASSWORD="$(stx_ask_admin_password "$ADMIN_USER" "$ADMIN_KEEP_LABEL")"
@@ -488,8 +458,6 @@ elif [[ "$ADMIN_DB_KIND" == existing ]]; then
   ADMIN_STATE="existing"
   stx_info "检测到已有数据库，管理员账号沿用原密码（安装器不修改）/ existing database: admin password unchanged"
   if [[ -n "$ADMIN_PASSWORD" && "$ADMIN_PASSWORD" != "$CFG_ADMIN_PASSWORD" ]]; then
-    # 仍写入配置：若库里其实还没有管理员，STX 启动时会采用它；启动后用登录结果确认。
-    # Still written: if the database has no admin yet STX uses it on start; confirmed by logging in afterwards.
     stx_warn "--admin-password 只在库中还没有管理员时生效；已有管理员时请登录后在控制台修改密码"
     ADMIN_STATE="pending"
   else
@@ -503,7 +471,6 @@ else
     ADMIN_STATE="changed"
   else
     ADMIN_PASSWORD=""
-    # 沿用配置里的非出厂密码：摘要只说「沿用」。/ Keeping a non-factory config password: summary says "kept".
     [[ -z "$SUMMARY_DEFAULT_PASSWORD" ]] && ADMIN_STATE="kept"
   fi
 fi
@@ -511,7 +478,6 @@ fi
 stx_step_ok "web=$STX_FRONTEND_PORT api=$STX_HTTP_PORT grpc=$STX_GRPC_PORT ip=$STX_EXTERNAL_HOST db=$DB_TYPE admin=${ADMIN_STATE}"
 
 
-# ---------------------------------------------------------------------------
 stx_step "解压安装包 / unpacking packages"
 if [[ -n "$PACKAGES_DIR" ]]; then
   stx_info "从 $PACKAGES_DIR 组装安装文件"
@@ -536,7 +502,6 @@ if [[ -n "$PACKAGES_DIR" ]]; then
   fi
   mkdir -p "$STAGE_DIR/frontend"
   tar -xzf "$frontend_tar" -C "$STAGE_DIR/frontend"
-  # Support tarball with a single top-level directory. / 支持单层顶栏目录的 tar。
   if [[ ! -f "$STAGE_DIR/frontend/server.js" ]]; then
     nested="$(stx_first_subdir "$STAGE_DIR/frontend")"
     if [[ -n "$nested" && -f "$nested/server.js" ]]; then
@@ -546,8 +511,6 @@ if [[ -n "$PACKAGES_DIR" ]]; then
       rmdir "$nested" 2>/dev/null || true
     fi
   fi
-  # 规范化 pnpm/Next.js standalone 解压后可能包含的构建机绝对路径软链接（纯 shell，不依赖 python3）。
-  # Normalize potential build-machine absolute symlinks after extracting Next.js standalone (pure shell, no python3).
   stx_normalize_standalone_symlinks "$STAGE_DIR/frontend"
   stx_info "✔ 前端 / frontend ($(basename "$frontend_tar"))"
 
@@ -574,7 +537,6 @@ if [[ -n "$PACKAGES_DIR" ]]; then
     cp "$SCRIPT_DIR/../config.example.yaml" "$STAGE_DIR/config.example.yaml"
   fi
 
-  # Optional node / agent / java-proxy from packages.
   node_tar="$(ls "$PACKAGES_DIR"/node-*-linux-"${arch}".tar.gz 2>/dev/null | head -n1 || true)"
   if [[ "$WITHOUT_NODE" == "true" ]]; then
     node_tar=""
@@ -601,8 +563,6 @@ if [[ -n "$PACKAGES_DIR" ]]; then
     fi
     stx_info "✔ Node 运行时 / runtime $node_ver ($(basename "$node_tar"))"
   else
-    # 包内无 Node：仅当本机 Node ≥ 18.18 时复用（软链接，保证 systemd 等无 NVM 环境可用）；否则立即报错。
-    # No node package: reuse local Node only when it is >= 18.18 (symlinked for systemd); otherwise fail now.
     if ! stx_probe_system_node; then
       stx_system_node_error "no node-*-linux-${arch}.tar.gz in $PACKAGES_DIR" \
         "this package was likely built with --without-node. Either install Node >= 18.18 on this host" \
@@ -621,8 +581,6 @@ if [[ -n "$PACKAGES_DIR" ]]; then
     stx_info "✔ stx-agent"
   fi
 
-  # 同步全部代际 jar（v2/v3），供 2.x / 3.x 集群按版本选型；缺 jar 时从包根/lib 兜底，仍缺则失败。
-  # Stage every epoch jar (v2/v3). Fall back to bundle root/lib when packages/ omits them; still missing → fail.
   stx_stage_java_proxy_jars_into_lib "$PACKAGES_DIR" "$SOURCE_DIR" "$STAGE_DIR/lib" || exit 1
   stx_info "✔ stx-java-proxy (v2/v3)"
   if [[ -f "$SOURCE_DIR/scripts/stx-java-proxy.sh" ]]; then
@@ -637,7 +595,6 @@ if [[ -n "$PACKAGES_DIR" ]]; then
 
   SOURCE_DIR="$STAGE_DIR"
 else
-  # 非 packages 组装时校验经典包内容。/ Classic package validation.
   for f in stx bin/start.sh bin/stop.sh bin/status.sh config.example.yaml; do
     if [[ ! -e "$SOURCE_DIR/$f" ]]; then
       stx_err "package payload missing: $f"
@@ -658,7 +615,6 @@ else
 fi
 stx_step_ok
 
-# ---------------------------------------------------------------------------
 stx_step "复制文件到 $INSTALL_DIR / copying files"
 stx_stop_existing_install "$INSTALL_DIR"
 BACKUP_CONFIG=""
@@ -674,8 +630,6 @@ if [[ "$FORCE" == "true" && -d "$INSTALL_DIR" && "$(ls -A "$INSTALL_DIR" 2>/dev/
   mkdir -p "$INSTALL_DIR"
 fi
 
-# 复制源文件到安装目录，使用 --anchored 确保仅排除根目录下的临时文件/缓存包，避免误伤 frontend/.next/server/app/(main)/packages 等深层业务路由
-# Copy source files to install directory, use --anchored to ensure only root-level temporary files/cached packages are excluded, avoiding unintended exclusion of deep routes like frontend/.next/server/app/(main)/packages
 tar -C "$SOURCE_DIR" \
   --anchored \
   --exclude='./run/*' \
@@ -691,6 +645,10 @@ if [[ -n "$BACKUP_CONFIG" && -f "$BACKUP_CONFIG" ]]; then
   stx_info "保留已有 config.yaml / existing config.yaml restored"
 elif [[ ! -f "$INSTALL_DIR/config.yaml" || "$PRESERVE_CONFIG" != "true" ]]; then
   cp "$INSTALL_DIR/config.example.yaml" "$INSTALL_DIR/config.yaml"
+  if ! stx_prepare_session_secret "$INSTALL_DIR/config.yaml" "$PREVIOUS_SESSION_SECRET"; then
+    stx_err "随机化 app.session_secret 失败 / failed to randomize app.session_secret"
+    exit 1
+  fi
   stx_info "由 config.example.yaml 生成 config.yaml / generated config.yaml"
 fi
 
@@ -703,8 +661,6 @@ chmod +x \
 if [[ -f "$INSTALL_DIR/scripts/stx-java-proxy.sh" ]]; then
   chmod +x "$INSTALL_DIR/scripts/stx-java-proxy.sh"
 fi
-# 安装完成后再次确认 Agent 资产已落盘，避免控制面资产接口 404。
-# After install, re-check Agent assets are on disk so Control Plane asset APIs do not 404.
 if [[ ! -f "$INSTALL_DIR/scripts/stx-java-proxy.sh" ]]; then
   stx_err "install incomplete: $INSTALL_DIR/scripts/stx-java-proxy.sh missing"
   exit 1
@@ -719,15 +675,10 @@ unset _epoch
 mkdir -p "$INSTALL_DIR/run" "$INSTALL_DIR/logs" "$INSTALL_DIR/data"
 stx_step_ok "$(du -sh "$INSTALL_DIR" 2>/dev/null | awk '{print $1}')"
 
-# ---------------------------------------------------------------------------
 stx_step "写入配置 / writing config.yaml"
-# 内置监控默认开启；--without-observability 才写入关闭。
-# Built-in monitoring is on by default; only --without-observability writes it off.
 if [[ "$WITH_OBS" == "false" ]]; then
   stx_yaml_set "$INSTALL_DIR/config.yaml" "observability.enabled" "false" || true
 fi
-# 升级自旧版本：旧的外部监控组件目录保留不删，只提示一次。
-# Upgrading from an older release: the legacy external monitoring directory is kept and only noted.
 if [[ -d "$INSTALL_DIR/observability" ]]; then
   stx_info "监控已内置到 STX，旧版监控组件目录 $INSTALL_DIR/observability 不再使用（数据保留），确认不需要后可手动删除"
   stx_info "monitoring is built into STX now; the legacy directory $INSTALL_DIR/observability is no longer used (kept as is) and can be removed manually"
@@ -736,7 +687,6 @@ fi
 stx_configure_defaults "$INSTALL_DIR" "$STX_HTTP_PORT" "$STX_GRPC_PORT" "$STX_FRONTEND_PORT"
 ADMIN_PW_RAW_BEFORE=""
 if [[ -n "$ADMIN_PASSWORD" ]]; then
-  # 记下原值（原样），新密码未生效时恢复。/ Remember the verbatim old value to restore if the new one is unapplied.
   ADMIN_PW_RAW_BEFORE="$(stx_yaml_get_raw "$INSTALL_DIR/config.yaml" auth.default_admin_password)"
   stx_set_admin_password "$INSTALL_DIR/config.yaml" "$ADMIN_PASSWORD"
   stx_info "已写入新的初始管理员密码 / new initial admin password written"
@@ -751,7 +701,6 @@ if [[ -n "$SERVICE_USER" ]]; then
 fi
 stx_step_ok "$INSTALL_DIR/config.yaml"
 
-# ---------------------------------------------------------------------------
 stx_step "注册系统服务 / registering systemd service"
 STX_SYSTEMD_MODE=""
 if [[ "$SKIP_SYSTEMD" != "true" ]]; then
@@ -761,12 +710,9 @@ else
 fi
 stx_step_ok "${STX_SYSTEMD_MODE:-none}"
 
-# ---------------------------------------------------------------------------
 stx_step "启动服务 / starting services"
 STARTED=false
 if [[ "$AUTO_START" == "true" ]]; then
-  # 已安装 systemd unit 时经 systemctl 启动（并 enable）；unit 是 oneshot + RemainAfterExit，重装时用 restart。
-  # With a systemd unit start via systemctl (enabled); the unit is oneshot + RemainAfterExit, so use restart.
   if [[ -n "$STX_SYSTEMD_MODE" ]]; then
     sysctl_cmd=(systemctl)
     journal_hint="journalctl -u stx -n 200"
@@ -781,7 +727,6 @@ if [[ "$AUTO_START" == "true" ]]; then
       stx_err "${sysctl_cmd[*]} restart stx failed; inspect: ${sysctl_cmd[*]} status stx / $journal_hint"
       exit 1
     fi
-    # 先取完整输出再匹配：pipefail 下 `status.sh | grep -q` 可能因 SIGPIPE 误判失败。
     status_out="$(cd "$INSTALL_DIR" && ./bin/status.sh 2>/dev/null || true)"
     if grep -q 'backend: running' <<<"$status_out"; then
       stx_info "[OK] started via systemd: ${sysctl_cmd[*]} status stx"
@@ -806,7 +751,6 @@ if [[ "$AUTO_START" == "true" ]]; then
       ADMIN_STATE="changed"
     else
       ADMIN_STATE="existing"
-      # 未生效的密码不留在配置里：恢复原值。/ Do not leave an unapplied password in the config: restore it.
       if [[ -n "$ADMIN_PW_RAW_BEFORE" ]]; then
         stx_yaml_set "$INSTALL_DIR/config.yaml" "auth.default_admin_password" "$ADMIN_PW_RAW_BEFORE" || true
       else
@@ -816,8 +760,6 @@ if [[ "$AUTO_START" == "true" ]]; then
     fi
   fi
   if [[ "$ADMIN_STATE" == unknown ]]; then
-    # 只用出厂默认密码探测，且仅当配置里就是出厂值时才可能显示它。
-    # Probe with the factory default only; it can only be shown when the config holds the factory value.
     if [[ -n "$SUMMARY_DEFAULT_PASSWORD" ]] && stx_admin_login_ok "$STX_HTTP_PORT" "$ADMIN_USER" "$FACTORY_ADMIN_PASSWORD"; then
       ADMIN_STATE="default"
     else

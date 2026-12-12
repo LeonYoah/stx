@@ -41,8 +41,6 @@ const (
 	configClusterSyncAllImpact = "批量同步会更新所有节点的同类型配置，并逐台写入 SeaTunnel 安装目录。"
 )
 
-// beginConfigWrite 为 CLI 和直接 API 写请求执行确认与幂等检查，网页请求保持原有行为。
-// beginConfigWrite applies confirmation and idempotency checks to CLI and direct API writes while preserving web behavior.
 func (h *Handler) beginConfigWrite(c *gin.Context, operationID, moduleRef string, risk executionapp.RiskLevel, impact string, payload any) (*executionapp.Execution, bool, error) {
 	metadata := executionapp.MetadataFromGin(c)
 	if h == nil || h.executionService == nil || metadata.ClientType == "web" {
@@ -60,8 +58,6 @@ func (h *Handler) beginConfigWrite(c *gin.Context, operationID, moduleRef string
 	return h.executionService.BeginSynchronous(c.Request.Context(), actor, executionapp.SynchronousInput{OperationID: operationID, Module: configExecutionModule, ModuleRef: moduleRef, RequestID: metadata.RequestID, IdempotencyKey: metadata.IdempotencyKey, RequestHash: requestHash, RiskLevel: risk, Impact: impact, Confirmed: metadata.Confirmed, ConfirmationID: metadata.ConfirmationID, ClientType: metadata.ClientType})
 }
 
-// finishConfigWrite 在客户端断开后仍完成公共执行状态记录。
-// finishConfigWrite completes the shared execution record even after client cancellation.
 func (h *Handler) finishConfigWrite(c *gin.Context, item *executionapp.Execution, resultRef string, runErr error) {
 	if h == nil || h.executionService == nil || item == nil {
 		return
@@ -72,8 +68,6 @@ func (h *Handler) finishConfigWrite(c *gin.Context, item *executionapp.Execution
 	}
 }
 
-// writeExistingConfigWrite 返回第一次幂等请求产生的安全结果。
-// writeExistingConfigWrite returns the safe result produced by the first idempotent request.
 func (h *Handler) writeExistingConfigWrite(c *gin.Context, item *executionapp.Execution) {
 	if item == nil || item.Status != executionapp.StatusSucceeded {
 		status := executionapp.Status("")
@@ -96,7 +90,7 @@ func (h *Handler) writeExistingConfigWrite(c *gin.Context, item *executionapp.Ex
 			executionapp.WriteError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, Response{Data: item})
+		c.JSON(http.StatusOK, Response{Data: sanitizeConfigInfoForResponse(item)})
 	case "config.promote":
 		c.JSON(http.StatusOK, Response{Data: map[string]string{"message": "config promoted to cluster successfully"}})
 	case "config.push":

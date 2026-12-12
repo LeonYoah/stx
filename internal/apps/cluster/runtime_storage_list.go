@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	pathpkg "path"
 	"strconv"
 	"strings"
@@ -31,7 +30,6 @@ import (
 
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 type RuntimeStorageListItem struct {
@@ -206,25 +204,13 @@ func listS3RuntimeStorage(
 	if strings.TrimSpace(cfg.AccessKey) == "" || strings.TrimSpace(cfg.SecretKey) == "" {
 		return nil, "", fmt.Errorf("s3 credentials are unavailable")
 	}
-	parsed, err := url.Parse(strings.TrimSpace(cfg.Endpoint))
-	if err != nil {
-		return nil, "", err
-	}
-	host := parsed.Host
-	if host == "" {
-		host = strings.TrimSpace(cfg.Endpoint)
-	}
 	bucket := sanitizeObjectStoreBucket(cfg.Bucket)
 	prefixSource := cfg.Namespace
 	if strings.TrimSpace(path) != "" {
 		prefixSource = path
 	}
 	prefix := sanitizeObjectStorePrefix(prefixSource)
-	client, err := minio.New(host, &minio.Options{
-		Creds:        credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
-		Secure:       strings.EqualFold(parsed.Scheme, "https"),
-		BucketLookup: minio.BucketLookupPath,
-	})
+	client, err := newS3RuntimeStorageClient(cfg)
 	if err != nil {
 		return nil, "", err
 	}

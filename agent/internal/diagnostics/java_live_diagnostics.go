@@ -25,10 +25,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LeonYoah/stx/internal/jvmlive"
 )
 
 const (
@@ -36,6 +37,7 @@ const (
 	LiveDiagnosticStatusLimited             = "limited"
 	LiveDiagnosticReasonJDKToolMissing      = "JDK_TOOL_MISSING"
 	LiveDiagnosticReasonUnsupportedPlatform = "UNSUPPORTED_PLATFORM"
+	LiveDiagnosticReasonThreadDumpFailed    = "THREAD_DUMP_FAILED"
 )
 
 type ThreadCPUOptions struct {
@@ -45,84 +47,37 @@ type ThreadCPUOptions struct {
 	SortBy          string  `json:"sort_by"`
 }
 
-type ThreadCPURow struct {
-	TID             int     `json:"tid"`
-	NID             string  `json:"nid"`
-	Name            string  `json:"name"`
-	CPUPercent      float64 `json:"cpu_percent"`
-	TotalCPUSeconds float64 `json:"total_cpu_seconds"`
-	State           string  `json:"state"`
-	Stack           string  `json:"stack,omitempty"`
-}
-
 type ThreadCPUResult struct {
-	Status             string         `json:"status"`
-	ReasonCode         string         `json:"reason_code,omitempty"`
-	Message            string         `json:"message,omitempty"`
-	PID                int            `json:"pid"`
-	Role               string         `json:"role"`
-	InstallDir         string         `json:"install_dir"`
-	Tool               string         `json:"tool"`
-	DurationSeconds    float64        `json:"duration_seconds"`
-	Top                int            `json:"top"`
-	ThreadDumpIncluded bool           `json:"thread_dump_included"`
-	SortBy             string         `json:"sort_by"`
-	Rows               []ThreadCPURow `json:"rows"`
-	ThreadDumpPath     string         `json:"thread_dump_path,omitempty"`
-	CollectedAt        time.Time      `json:"collected_at"`
-}
-
-type GCStatSample struct {
-	Index int     `json:"index"`
-	S0    float64 `json:"s0"`
-	S1    float64 `json:"s1"`
-	E     float64 `json:"e"`
-	O     float64 `json:"o"`
-	M     float64 `json:"m"`
-	CCS   float64 `json:"ccs"`
-	YGC   int64   `json:"ygc"`
-	YGCT  float64 `json:"ygct"`
-	FGC   int64   `json:"fgc"`
-	FGCT  float64 `json:"fgct"`
-	LGCC  string  `json:"lgcc"`
-	GCC   string  `json:"gcc"`
-}
-
-type GCStatSummary struct {
-	S0          float64 `json:"s0"`
-	S1          float64 `json:"s1"`
-	E           float64 `json:"e"`
-	O           float64 `json:"o"`
-	M           float64 `json:"m"`
-	CCS         float64 `json:"ccs"`
-	PeakE       float64 `json:"peak_e"`
-	PeakO       float64 `json:"peak_o"`
-	PeakM       float64 `json:"peak_m"`
-	YGCDelta    int64   `json:"ygc_delta"`
-	YGCTDelta   float64 `json:"ygct_delta"`
-	FGCDelta    int64   `json:"fgc_delta"`
-	FGCTDelta   float64 `json:"fgct_delta"`
-	LastLGCC    string  `json:"last_lgcc"`
-	LastGCC     string  `json:"last_gcc"`
-	SampleCount int     `json:"sample_count"`
-	IntervalMS  int     `json:"interval_ms"`
-	DurationMS  int     `json:"duration_ms"`
+	Status             string                 `json:"status"`
+	ReasonCode         string                 `json:"reason_code,omitempty"`
+	Message            string                 `json:"message,omitempty"`
+	PID                int                    `json:"pid"`
+	Role               string                 `json:"role"`
+	InstallDir         string                 `json:"install_dir"`
+	Tool               string                 `json:"tool"`
+	DurationSeconds    float64                `json:"duration_seconds"`
+	Top                int                    `json:"top"`
+	ThreadDumpIncluded bool                   `json:"thread_dump_included"`
+	SortBy             string                 `json:"sort_by"`
+	Rows               []jvmlive.ThreadCPURow `json:"rows"`
+	ThreadDumpPath     string                 `json:"thread_dump_path,omitempty"`
+	CollectedAt        time.Time              `json:"collected_at"`
 }
 
 type GCStatResult struct {
-	Status      string         `json:"status"`
-	ReasonCode  string         `json:"reason_code,omitempty"`
-	Message     string         `json:"message,omitempty"`
-	PID         int            `json:"pid"`
-	Role        string         `json:"role"`
-	InstallDir  string         `json:"install_dir"`
-	Tool        string         `json:"tool"`
-	IntervalMS  int            `json:"interval_ms"`
-	Count       int            `json:"count"`
-	RawOutput   string         `json:"raw_output"`
-	Samples     []GCStatSample `json:"samples"`
-	Summary     GCStatSummary  `json:"summary"`
-	CollectedAt time.Time      `json:"collected_at"`
+	Status      string                 `json:"status"`
+	ReasonCode  string                 `json:"reason_code,omitempty"`
+	Message     string                 `json:"message,omitempty"`
+	PID         int                    `json:"pid"`
+	Role        string                 `json:"role"`
+	InstallDir  string                 `json:"install_dir"`
+	Tool        string                 `json:"tool"`
+	IntervalMS  int                    `json:"interval_ms"`
+	Count       int                    `json:"count"`
+	RawOutput   string                 `json:"raw_output"`
+	Samples     []jvmlive.GCStatSample `json:"samples"`
+	Summary     jvmlive.GCStatSummary  `json:"summary"`
+	CollectedAt time.Time              `json:"collected_at"`
 }
 
 type VMInfoResult struct {
@@ -141,13 +96,6 @@ type VMInfoResult struct {
 	SystemPropertiesNote string            `json:"system_properties_note,omitempty"`
 	Summary              map[string]string `json:"summary"`
 	CollectedAt          time.Time         `json:"collected_at"`
-}
-
-type procThreadStat struct {
-	tid          int
-	name         string
-	state        string
-	totalJiffies int64
 }
 
 var procRootPath = "/proc"
@@ -227,7 +175,7 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		DurationSeconds: options.DurationSeconds,
 		Top:             options.Top,
 		SortBy:          options.SortBy,
-		Rows:            []ThreadCPURow{},
+		Rows:            []jvmlive.ThreadCPURow{},
 		CollectedAt:     time.Now().UTC(),
 	}
 	if runtime.GOOS != "linux" {
@@ -236,11 +184,12 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		result.Message = "thread cpu sampling requires Linux /proc"
 		return result, nil
 	}
-	pid, err := findSeaTunnelPID(installDir, role)
+	pid, err := findSeaTunnelPID(ctx, installDir, role)
 	if err != nil {
 		return nil, err
 	}
 	result.PID = pid
+	sampleStart := time.Now()
 	before, err := readProcThreadStats(pid)
 	if err != nil {
 		return nil, err
@@ -256,7 +205,13 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]ThreadCPURow, 0, len(after))
+	elapsedSeconds := time.Since(sampleStart).Seconds()
+	if elapsedSeconds < 0.05 {
+		elapsedSeconds = options.DurationSeconds
+	}
+	result.DurationSeconds = jvmlive.RoundFloat(elapsedSeconds, 3)
+
+	rows := make([]jvmlive.ThreadCPURow, 0, len(after))
 	hz := procClockTicksPerSecond
 	if hz <= 0 {
 		hz = 100
@@ -266,21 +221,24 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		if !ok {
 			continue
 		}
-		delta := endStat.totalJiffies - startStat.totalJiffies
+		if startStat.HasStartTime && endStat.HasStartTime && startStat.StartTime != endStat.StartTime {
+			continue
+		}
+		delta := endStat.TotalJiffies - startStat.TotalJiffies
 		if delta < 0 {
 			delta = 0
 		}
-		cpuPercent := float64(delta) * 100 / (options.DurationSeconds * float64(hz))
-		rows = append(rows, ThreadCPURow{
+		cpuPercent := float64(delta) * 100 / (elapsedSeconds * float64(hz))
+		rows = append(rows, jvmlive.ThreadCPURow{
 			TID:             tid,
 			NID:             fmt.Sprintf("0x%x", tid),
-			Name:            endStat.name,
-			CPUPercent:      roundFloat(cpuPercent, 2),
-			TotalCPUSeconds: roundFloat(float64(endStat.totalJiffies)/float64(hz), 3),
-			State:           endStat.state,
+			Name:            endStat.Name,
+			CPUPercent:      jvmlive.RoundFloat(cpuPercent, 2),
+			TotalCPUSeconds: jvmlive.RoundFloat(float64(endStat.TotalJiffies)/float64(hz), 3),
+			State:           endStat.State,
 		})
 	}
-	sortThreadCPURows(rows, options.SortBy)
+	jvmlive.SortThreadCPURows(rows, options.SortBy)
 	if len(rows) > options.Top {
 		rows = rows[:options.Top]
 	}
@@ -296,7 +254,10 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		}
 		content, tool, dumpErr := runThreadDumpCommand(ctx, pid, javaHome)
 		if dumpErr != nil {
-			return nil, dumpErr
+			result.Status = LiveDiagnosticStatusLimited
+			result.ReasonCode = LiveDiagnosticReasonThreadDumpFailed
+			result.Message = dumpErr.Error()
+			return result, nil
 		}
 		result.ThreadDumpIncluded = true
 		result.Tool = "procfs+" + tool
@@ -304,7 +265,7 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		for _, row := range rows {
 			nids[row.NID] = true
 		}
-		stacks := extractThreadStacksByNID(string(content), nids)
+		stacks := jvmlive.ExtractThreadStacksByNID(string(content), nids)
 		for i := range result.Rows {
 			result.Rows[i].Stack = stacks[result.Rows[i].NID]
 		}
@@ -312,33 +273,12 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 	return result, nil
 }
 
-func sortThreadCPURows(rows []ThreadCPURow, sortBy string) {
-	sort.SliceStable(rows, func(i, j int) bool {
-		if sortBy == "cpu_time" {
-			if rows[i].TotalCPUSeconds != rows[j].TotalCPUSeconds {
-				return rows[i].TotalCPUSeconds > rows[j].TotalCPUSeconds
-			}
-			if rows[i].CPUPercent != rows[j].CPUPercent {
-				return rows[i].CPUPercent > rows[j].CPUPercent
-			}
-			return rows[i].TID < rows[j].TID
-		}
-		if rows[i].CPUPercent != rows[j].CPUPercent {
-			return rows[i].CPUPercent > rows[j].CPUPercent
-		}
-		if rows[i].TotalCPUSeconds != rows[j].TotalCPUSeconds {
-			return rows[i].TotalCPUSeconds > rows[j].TotalCPUSeconds
-		}
-		return rows[i].TID < rows[j].TID
-	})
-}
-
 func CollectGCStat(ctx context.Context, installDir, role, javaHome string, intervalMS, count int) (*GCStatResult, error) {
 	intervalMS, count, err := NormalizeGCStatOptions(intervalMS, count)
 	if err != nil {
 		return nil, err
 	}
-	pid, err := findSeaTunnelPID(installDir, role)
+	pid, err := findSeaTunnelPID(ctx, installDir, role)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +289,7 @@ func CollectGCStat(ctx context.Context, installDir, role, javaHome string, inter
 		InstallDir:  installDir,
 		IntervalMS:  intervalMS,
 		Count:       count,
-		Samples:     []GCStatSample{},
+		Samples:     []jvmlive.GCStatSample{},
 		CollectedAt: time.Now().UTC(),
 	}
 	toolPath, err := lookupJDKTool(javaHome, "jstat")
@@ -359,23 +299,29 @@ func CollectGCStat(ctx context.Context, installDir, role, javaHome string, inter
 		result.Message = jdkMissingToolMessage(javaHome, "jstat")
 		return result, nil
 	}
-	output, err := exec.CommandContext(ctx, toolPath, jstatGCStatArgs(pid, intervalMS, count)...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, toolPath, jstatGCStatArgs(pid, intervalMS, count)...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	output, err := cmd.CombinedOutput()
 	result.RawOutput = string(output)
 	if err != nil {
 		return nil, fmt.Errorf("failed to collect jstat gccause: %s", formatCommandFailure("jstat", err, output))
 	}
+	samples, parseErr := jvmlive.ParseGCStatSamples(result.RawOutput)
+	if parseErr != nil {
+		return nil, fmt.Errorf("failed to parse jstat gccause output: %w", parseErr)
+	}
 	result.Tool = "jstat"
-	result.Samples = ParseGCStatSamples(result.RawOutput)
-	result.Summary = SummarizeGCStatSamples(result.Samples, intervalMS)
+	result.Samples = samples
+	result.Summary = jvmlive.SummarizeGCStatSamples(samples, intervalMS)
 	return result, nil
 }
 
 func jstatGCStatArgs(pid, intervalMS, count int) []string {
-	return []string{"-gccause", strconv.Itoa(pid), strconv.Itoa(intervalMS), strconv.Itoa(count)}
+	return []string{"-J-Duser.language=en", "-J-Duser.country=US", "-gccause", strconv.Itoa(pid), strconv.Itoa(intervalMS), strconv.Itoa(count)}
 }
 
 func CollectVMInfo(ctx context.Context, installDir, role, javaHome string, includeSystemProperties bool) (*VMInfoResult, error) {
-	pid, err := findSeaTunnelPID(installDir, role)
+	pid, err := findSeaTunnelPID(ctx, installDir, role)
 	if err != nil {
 		return nil, err
 	}
@@ -396,42 +342,51 @@ func CollectVMInfo(ctx context.Context, installDir, role, javaHome string, inclu
 	}
 	result.Tool = "jcmd"
 	sections := []struct {
-		name   string
-		args   []string
-		assign func(string)
+		name     string
+		args     []string
+		optional bool
+		assign   func(string)
 	}{
 		{name: "VM.version", args: []string{strconv.Itoa(pid), "VM.version"}, assign: func(value string) { result.Version = value }},
-		{name: "VM.flags", args: []string{strconv.Itoa(pid), "VM.flags"}, assign: func(value string) { result.Flags = value }},
+		{name: "VM.flags", args: []string{strconv.Itoa(pid), "VM.flags"}, assign: func(value string) { result.Flags = jvmlive.RedactJVMText(value) }},
 		{name: "VM.uptime", args: []string{strconv.Itoa(pid), "VM.uptime"}, assign: func(value string) { result.Uptime = value }},
-		{name: "VM.command_line", args: []string{strconv.Itoa(pid), "VM.command_line"}, assign: func(value string) { result.CommandLine = value }},
+		{name: "VM.command_line", args: []string{strconv.Itoa(pid), "VM.command_line"}, assign: func(value string) { result.CommandLine = jvmlive.RedactJVMText(value) }},
 	}
 	if includeSystemProperties {
 		sections = append(sections, struct {
-			name   string
-			args   []string
-			assign func(string)
-		}{name: "VM.system_properties", args: []string{strconv.Itoa(pid), "VM.system_properties"}, assign: func(value string) {
-			result.SystemProperties = value
-		}})
+			name     string
+			args     []string
+			optional bool
+			assign   func(string)
+		}{
+			name:     "VM.system_properties",
+			args:     []string{strconv.Itoa(pid), "VM.system_properties"},
+			optional: true,
+			assign:   func(value string) { result.SystemProperties = jvmlive.RedactJVMText(value) },
+		})
 	}
 	for _, section := range sections {
 		output, cmdErr := exec.CommandContext(ctx, toolPath, section.args...).CombinedOutput()
 		if cmdErr != nil {
+			if section.optional {
+				result.SystemPropertiesNote = fmt.Sprintf("failed to collect %s: %s", section.name, formatCommandFailure("jcmd", cmdErr, output))
+				continue
+			}
 			return nil, fmt.Errorf("failed to collect %s: %s", section.name, formatCommandFailure("jcmd", cmdErr, output))
 		}
-		section.assign(stripJCmdPIDHeader(string(output)))
+		section.assign(jvmlive.StripJCmdPIDHeader(string(output)))
 	}
-	result.Summary = summarizeVMInfo(result)
+	result.Summary = jvmlive.SummarizeVMInfo(result.Version, result.Flags, result.Uptime, result.SystemProperties)
 	return result, nil
 }
 
-func readProcThreadStats(pid int) (map[int]procThreadStat, error) {
+func readProcThreadStats(pid int) (map[int]jvmlive.ProcThreadStat, error) {
 	taskDir := filepath.Join(procRootPath, strconv.Itoa(pid), "task")
 	entries, err := os.ReadDir(taskDir)
 	if err != nil {
 		return nil, fmt.Errorf("read proc task directory: %w", err)
 	}
-	result := make(map[int]procThreadStat, len(entries))
+	result := make(map[int]jvmlive.ProcThreadStat, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -444,7 +399,7 @@ func readProcThreadStats(pid int) (map[int]procThreadStat, error) {
 		if err != nil {
 			continue
 		}
-		stat, err := parseProcThreadStat(tid, string(content))
+		stat, err := jvmlive.ParseProcThreadStat(tid, string(content))
 		if err != nil {
 			continue
 		}
@@ -456,276 +411,11 @@ func readProcThreadStats(pid int) (map[int]procThreadStat, error) {
 	return result, nil
 }
 
-func parseProcThreadStat(tid int, content string) (procThreadStat, error) {
-	open := strings.IndexByte(content, '(')
-	closeIdx := strings.LastIndexByte(content, ')')
-	if open < 0 || closeIdx <= open {
-		return procThreadStat{}, fmt.Errorf("invalid proc stat format")
-	}
-	name := content[open+1 : closeIdx]
-	rest := strings.Fields(strings.TrimSpace(content[closeIdx+1:]))
-	if len(rest) < 13 {
-		return procThreadStat{}, fmt.Errorf("invalid proc stat field count")
-	}
-	utime, err := strconv.ParseInt(rest[11], 10, 64)
-	if err != nil {
-		return procThreadStat{}, err
-	}
-	stime, err := strconv.ParseInt(rest[12], 10, 64)
-	if err != nil {
-		return procThreadStat{}, err
-	}
-	return procThreadStat{tid: tid, name: name, state: rest[0], totalJiffies: utime + stime}, nil
-}
-
-func extractThreadStacksByNID(dump string, wanted map[string]bool) map[string]string {
-	result := map[string]string{}
-	if strings.TrimSpace(dump) == "" || len(wanted) == 0 {
-		return result
-	}
-	lines := strings.Split(dump, "\n")
-	currentNID := ""
-	var current []string
-	flush := func() {
-		if currentNID != "" && wanted[strings.ToLower(currentNID)] && len(current) > 0 {
-			result[currentNID] = strings.TrimSpace(strings.Join(current, "\n"))
-		}
-		currentNID = ""
-		current = nil
-	}
-	for _, line := range lines {
-		if strings.HasPrefix(line, "\"") {
-			flush()
-			nid := parseNIDFromThreadHeader(line)
-			if nid != "" {
-				currentNID = strings.ToLower(nid)
-				current = append(current, line)
-			}
-			continue
-		}
-		if currentNID != "" {
-			current = append(current, line)
-		}
-	}
-	flush()
-	return result
-}
-
-func parseNIDFromThreadHeader(line string) string {
-	idx := strings.Index(line, "nid=")
-	if idx < 0 {
-		return ""
-	}
-	value := line[idx+4:]
-	end := strings.IndexAny(value, " \t")
-	if end >= 0 {
-		value = value[:end]
-	}
-	return strings.TrimSpace(value)
-}
-
-func ParseGCStatSamples(raw string) []GCStatSample {
-	lines := strings.Split(raw, "\n")
-	samples := make([]GCStatSample, 0, len(lines))
-	lgccStart := -1
-	gccStart := -1
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "S0") && strings.Contains(line, "LGCC") {
-			lgccStart = strings.Index(line, "LGCC")
-			gccStart = strings.LastIndex(line, "GCC")
-			continue
-		}
-		if lgccStart < 0 || gccStart <= lgccStart {
-			continue
-		}
-		if len(line) <= lgccStart {
-			continue
-		}
-		numericFields := strings.Fields(line[:lgccStart])
-		if len(numericFields) < 10 {
-			continue
-		}
-		lgccEnd := gccStart
-		if len(line) < lgccEnd {
-			lgccEnd = len(line)
-		}
-		gccText := ""
-		if len(line) > gccStart {
-			gccText = strings.TrimSpace(line[gccStart:])
-		}
-		sample := GCStatSample{
-			Index: len(samples) + 1,
-			S0:    parseFloatField(numericFields[0]),
-			S1:    parseFloatField(numericFields[1]),
-			E:     parseFloatField(numericFields[2]),
-			O:     parseFloatField(numericFields[3]),
-			M:     parseFloatField(numericFields[4]),
-			CCS:   parseFloatField(numericFields[5]),
-			YGC:   parseIntField(numericFields[6]),
-			YGCT:  parseFloatField(numericFields[7]),
-			FGC:   parseIntField(numericFields[8]),
-			FGCT:  parseFloatField(numericFields[9]),
-			LGCC:  strings.TrimSpace(line[lgccStart:lgccEnd]),
-			GCC:   gccText,
-		}
-		samples = append(samples, sample)
-	}
-	return samples
-}
-
-func SummarizeGCStatSamples(samples []GCStatSample, intervalMS int) GCStatSummary {
-	summary := GCStatSummary{SampleCount: len(samples), IntervalMS: intervalMS}
-	if len(samples) == 0 {
-		return summary
-	}
-	latest := samples[len(samples)-1]
-	summary.S0 = latest.S0
-	summary.S1 = latest.S1
-	summary.E = latest.E
-	summary.O = latest.O
-	summary.M = latest.M
-	summary.CCS = latest.CCS
-	summary.LastLGCC = latest.LGCC
-	summary.LastGCC = latest.GCC
-	for _, sample := range samples {
-		summary.PeakE = maxFloat(summary.PeakE, sample.E)
-		summary.PeakO = maxFloat(summary.PeakO, sample.O)
-		summary.PeakM = maxFloat(summary.PeakM, sample.M)
-	}
-	first := samples[0]
-	summary.YGCDelta = latest.YGC - first.YGC
-	summary.YGCTDelta = roundFloat(latest.YGCT-first.YGCT, 3)
-	summary.FGCDelta = latest.FGC - first.FGC
-	summary.FGCTDelta = roundFloat(latest.FGCT-first.FGCT, 3)
-	summary.DurationMS = intervalMS * maxInt(len(samples)-1, 0)
-	return summary
-}
-
-func stripJCmdPIDHeader(output string) string {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if len(lines) > 0 {
-		first := strings.TrimSpace(lines[0])
-		if strings.HasSuffix(first, ":") {
-			if _, err := strconv.Atoi(strings.TrimSuffix(first, ":")); err == nil {
-				lines = lines[1:]
-			}
-		}
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
-}
-
-func summarizeJVMVersion(output string) string {
-	trimmed := strings.TrimSpace(output)
-	if index := strings.Index(trimmed, " version "); index >= 0 {
-		return strings.TrimSpace(trimmed[index+len(" version "):])
-	}
-	return trimmed
-}
-
-func summarizeVMInfo(result *VMInfoResult) map[string]string {
-	summary := map[string]string{}
-	if result == nil {
-		return summary
-	}
-	if version := summarizeJVMVersion(result.Version); version != "" {
-		summary["java_version"] = version
-	}
-	for _, line := range strings.Split(result.SystemProperties, "\n") {
-		if strings.HasPrefix(line, "java.version=") {
-			summary["java_version"] = strings.TrimPrefix(line, "java.version=")
-		}
-		if strings.HasPrefix(line, "java.home=") {
-			summary["java_home"] = strings.TrimPrefix(line, "java.home=")
-		}
-		if strings.HasPrefix(line, "java.vm.name=") {
-			summary["java_vm_name"] = strings.TrimPrefix(line, "java.vm.name=")
-		}
-	}
-	for _, token := range strings.Fields(result.Flags) {
-		switch {
-		case strings.HasPrefix(token, "-Xmx"):
-			summary["xmx"] = strings.TrimPrefix(token, "-Xmx")
-		case strings.HasPrefix(token, "-Xms"):
-			summary["xms"] = strings.TrimPrefix(token, "-Xms")
-		case strings.HasPrefix(token, "-XX:MaxHeapSize="):
-			if summary["xmx"] == "" {
-				summary["xmx"] = formatJVMHeapBytes(strings.TrimPrefix(token, "-XX:MaxHeapSize="))
-			}
-		case strings.HasPrefix(token, "-XX:InitialHeapSize="):
-			if summary["xms"] == "" {
-				summary["xms"] = formatJVMHeapBytes(strings.TrimPrefix(token, "-XX:InitialHeapSize="))
-			}
-		case strings.HasPrefix(token, "-XX:+Use") && strings.HasSuffix(token, "GC"):
-			summary["gc_algorithm"] = strings.TrimSuffix(strings.TrimPrefix(token, "-XX:+Use"), "GC")
-		}
-	}
-	if fields := strings.Fields(result.Uptime); len(fields) > 0 {
-		summary["uptime"] = strings.TrimSpace(strings.TrimSuffix(result.Uptime, "\n"))
-	}
-	return summary
-}
-
 func jdkMissingToolMessage(javaHome, tool string) string {
 	if strings.TrimSpace(javaHome) != "" {
 		return fmt.Sprintf("%s not found under the node JDK directory %s; use a full JDK image or configure a full JDK", tool, filepath.Join(javaHome, "bin"))
 	}
 	return fmt.Sprintf("%s not found; use a full JDK or install JDK tools", tool)
-}
-
-func parseFloatField(value string) float64 {
-	parsed, _ := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	return parsed
-}
-
-func parseIntField(value string) int64 {
-	parsed, _ := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-	return parsed
-}
-
-func formatJVMHeapBytes(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	bytes, err := strconv.ParseInt(trimmed, 10, 64)
-	if err != nil || bytes <= 0 {
-		return trimmed
-	}
-	const (
-		kib = int64(1024)
-		mib = 1024 * kib
-		gib = 1024 * mib
-	)
-	switch {
-	case bytes%gib == 0:
-		return fmt.Sprintf("%dg", bytes/gib)
-	case bytes%mib == 0:
-		return fmt.Sprintf("%dm", bytes/mib)
-	case bytes%kib == 0:
-		return fmt.Sprintf("%dk", bytes/kib)
-	default:
-		return trimmed
-	}
-}
-
-func roundFloat(value float64, places int) float64 {
-	factor := 1.0
-	for i := 0; i < places; i++ {
-		factor *= 10
-	}
-	return float64(int(value*factor+0.5)) / factor
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func maxFloat(a, b float64) float64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 func MarshalThreadCPUResult(result *ThreadCPUResult) (string, error) {

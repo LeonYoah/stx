@@ -166,7 +166,7 @@ func (h *Handler) GetClusterTriage(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
 		return
 	}
-	data, err := h.service.GetClusterTriageSnapshot(c.Request.Context(), clusterID)
+	data, err := h.service.GetClusterTriageSnapshotForActor(c.Request.Context(), currentDiagnosticActor(c), clusterID)
 	resultStatus := "succeeded"
 	nodeCount := 0
 	firingAlerts := 0
@@ -772,56 +772,66 @@ func (h *Handler) PreviewDiagnosticTaskFile(c *gin.Context) {
 		return
 	}
 	fileType := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	contentType, content, textual, readErr := readDiagnosticTextFilePreview(path)
-	if textual {
-		if readErr != nil {
-			h.recordDiagnosticResourceAccessFailure(c, task, "diagnostics.file.read", fileType, relativePath, readErr)
-			c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to read diagnostic bundle file"})
-			return
-		}
-		if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.read", fileType, relativePath); err != nil {
-			h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.file.read", err)
-			return
-		}
-		c.Data(http.StatusOK, contentType, []byte(audit.RedactText(string(content))))
+	contentType, content, textual, truncated, readErr := readDiagnosticTextFilePreview(path)
+	if textual && readErr != nil {
+		h.recordDiagnosticResourceAccessFailure(c, task, "diagnostics.file.read", fileType, relativePath, readErr)
+		c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to read diagnostic bundle file"})
 		return
 	}
 	if err := h.recordDiagnosticResourceAccess(c, task, "diagnostics.file.read", fileType, relativePath); err != nil {
 		h.failDiagnosticResourceAccessAudit(c, task, "diagnostics.file.read", err)
 		return
 	}
-	c.File(path)
+	sendDiagnosticFilePreview(c, path, contentType, content, textual, truncated)
 }
 
-func readDiagnosticTextFilePreview(path string) (string, []byte, bool, error) {
+const maxDiagnosticTextPreviewBytes = 1 << 20
+
+func readDiagnosticTextFilePreview(path string) (string, []byte, bool, bool, error) {
 	extension := strings.ToLower(filepath.Ext(path))
 	switch extension {
 	case ".html", ".log", ".txt", ".json", ".yaml", ".yml", ".properties":
-		content, err := os.ReadFile(path)
+		file, err := os.Open(path)
 		if err != nil {
-			return "", nil, true, err
+			return "", nil, true, false, err
+		}
+		defer file.Close()
+		raw, err := io.ReadAll(io.LimitReader(file, maxDiagnosticTextPreviewBytes+1))
+		if err != nil {
+			return "", nil, true, false, err
+		}
+		truncated := len(raw) > maxDiagnosticTextPreviewBytes
+		if truncated {
+			raw = raw[:maxDiagnosticTextPreviewBytes]
 		}
 		contentType := "text/plain; charset=utf-8"
 		if extension == ".html" {
 			contentType = "text/html; charset=utf-8"
 		}
-		return contentType, content, true, nil
+		return contentType, raw, true, truncated, nil
 	default:
-		return "", nil, false, nil
+		return "", nil, false, false, nil
 	}
 }
 
-func writeDiagnosticFilePreview(c *gin.Context, path string) {
-	contentType, content, textual, err := readDiagnosticTextFilePreview(path)
+func sendDiagnosticFilePreview(c *gin.Context, path, contentType string, content []byte, textual, truncated bool) {
 	if textual {
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to read diagnostic bundle file"})
-			return
+		if truncated {
+			c.Header("X-STX-Preview-Truncated", "true")
 		}
 		c.Data(http.StatusOK, contentType, []byte(audit.RedactText(string(content))))
 		return
 	}
 	c.File(path)
+}
+
+func writeDiagnosticFilePreview(c *gin.Context, path string) {
+	contentType, content, textual, truncated, err := readDiagnosticTextFilePreview(path)
+	if textual && err != nil {
+		c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "failed to read diagnostic bundle file"})
+		return
+	}
+	sendDiagnosticFilePreview(c, path, contentType, content, textual, truncated)
 }
 
 func (h *Handler) DownloadDiagnosticTaskBundle(c *gin.Context) {

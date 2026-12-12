@@ -222,10 +222,13 @@ func diagnosticTaskRiskLevel(req *CreateDiagnosticTaskRequest) executionapp.Risk
 
 func diagnosticTaskOptionsRiskLevel(options DiagnosticTaskOptions) executionapp.RiskLevel {
 	options = options.Normalize()
-	if options.IncludeJVMDump {
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectJVMDump, options); !skipped {
 		return executionapp.RiskLevelR3
 	}
-	if options.IncludeThreadDump || containsDiagnosticResource(options.SelectedResources, DiagnosticResourceThreadDump) || (containsDiagnosticResource(options.SelectedResources, DiagnosticResourceThreadCPU) && options.ResourceParams.WithThreadDump) {
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadDump, options); !skipped {
+		return executionapp.RiskLevelR1
+	}
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadCPU, options); !skipped && options.ResourceParams.WithThreadDump {
 		return executionapp.RiskLevelR1
 	}
 	return executionapp.RiskLevelR0
@@ -236,10 +239,12 @@ func diagnosticTaskImpact(req *CreateDiagnosticTaskRequest) string {
 		return "诊断任务会读取集群和节点信息。"
 	}
 	options := req.Options.Normalize()
-	if options.IncludeJVMDump {
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectJVMDump, options); !skipped {
 		return "JVM Dump 可能触发 Full GC、暂停目标 Java 进程并产生较大的文件，只允许管理员确认后执行。"
 	}
-	if options.IncludeThreadDump || containsDiagnosticResource(options.SelectedResources, DiagnosticResourceThreadCPU) && options.ResourceParams.WithThreadDump {
+	_, skipThreadDump := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadDump, options)
+	_, skipThreadCPU := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadCPU, options)
+	if !skipThreadDump || (!skipThreadCPU && options.ResourceParams.WithThreadDump) {
 		return "线程 CPU 关联栈或线程快照会执行 jcmd 或 jstack，可能短暂增加目标 JVM 和主机负载。"
 	}
 	return "诊断任务会读取集群、配置、日志或监控信息，不修改 SeaTunnel 运行状态。"

@@ -20,11 +20,14 @@ package diagnostics
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -98,5 +101,70 @@ func TestGetClusterTriageRecordsAuditWithoutRawContent(t *testing.T) {
 	}
 	if log.Details["result_status"] != "failed" {
 		t.Fatalf("unavailable dependencies should record failed status: %#v", log.Details)
+	}
+}
+
+func TestCollectTriageJobsRespectsActorScopeAndSeparateLimits(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.Exec(`CREATE TABLE sync_job_instances (
+		id INTEGER PRIMARY KEY,
+		task_id INTEGER,
+		cluster_id INTEGER,
+		platform_job_id TEXT,
+		engine_job_id TEXT,
+		status TEXT,
+		error_message TEXT,
+		started_at DATETIME,
+		finished_at DATETIME,
+		created_at DATETIME,
+		updated_at DATETIME,
+		created_by INTEGER
+	)`).Error; err != nil {
+		t.Fatalf("create sync_job_instances: %v", err)
+	}
+	now := time.Now().UTC()
+	for i := 1; i <= 6; i++ {
+		if err := database.Exec(
+			`INSERT INTO sync_job_instances (id, task_id, cluster_id, status, error_message, created_at, updated_at, created_by) VALUES (?, ?, 6, 'running', '', ?, ?, 11)`,
+			i, i, now, now.Add(time.Duration(i)*time.Second),
+		).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.Exec(
+		`INSERT INTO sync_job_instances (id, task_id, cluster_id, status, error_message, created_at, updated_at, created_by) VALUES (7, 7, 6, 'failed', 'password=secret', ?, ?, 11), (8, 8, 6, 'failed', 'other user', ?, ?, 22)`,
+		now, now, now, now,
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{repo: NewRepository(database)}
+	snapshot := &DiagnosticTriageSnapshot{Notes: []string{}}
+	jobs := collectTriageJobs(context.Background(), service, executionapp.Actor{UserID: 11, IsAdmin: false}, 6, snapshot)
+	if !jobs.Available || jobs.Running != 6 || len(jobs.RunningItems) != 5 || jobs.Failed != 1 || len(jobs.FailedItems) != 1 {
+		t.Fatalf("unexpected actor-scoped jobs summary: %+v", jobs)
+	}
+	if strings.Contains(jobs.FailedItems[0].ErrorMessage, "secret") {
+		t.Fatalf("expected error message redacted: %s", jobs.FailedItems[0].ErrorMessage)
+	}
+}
+
+func TestCollectK8sTriagePodEventsIncludesRecentOOMKilled(t *testing.T) {
+	now := time.Now().UTC()
+	events := collectK8sTriagePodEvents([]*k8s.PodInfo{
+		{
+			Name: "st-worker-0",
+			Role: "worker",
+			LastTerminated: &k8s.PodTerminationInfo{
+				Reason:     "OOMKilled",
+				ExitCode:   137,
+				FinishedAt: now.Add(-5 * time.Minute),
+			},
+		},
+	}, now)
+	if len(events) != 1 || events[0].EventType != "OOMKilled" || events[0].ProcessName != "st-worker-0" {
+		t.Fatalf("expected OOMKilled pod event, got %#v", events)
 	}
 }

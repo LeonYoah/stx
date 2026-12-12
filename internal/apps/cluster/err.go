@@ -45,6 +45,7 @@ var (
 	ErrK8sConfigMapReadOnly                    = errors.New("cluster: external_ref configmap is read-only; switch to stx_managed or edit in Kubernetes directly")
 	ErrInvalidK8sConfigMapFileName             = errors.New("cluster: invalid configmap file name")
 	ErrInvalidK8sConfigMapContent              = errors.New("cluster: invalid configmap file content")
+	ErrInvalidNodeLogRequest                   = errors.New("cluster: invalid node log request")
 
 	ErrClusterScaleInProgress         = errors.New("cluster: another scaling operation is running on this cluster")
 	ErrScaleRollingRestartUnavailable = errors.New("cluster: rolling restart is not available for this plan")

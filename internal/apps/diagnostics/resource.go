@@ -286,6 +286,9 @@ func validateDiagnosticResourceParams(code DiagnosticResourceCode, params Diagno
 }
 
 func validateDiagnosticResourceSelection(options DiagnosticTaskOptions) error {
+	if options.ResourceParams.SortBy != "" && options.ResourceParams.SortBy != "cpu_percent" && options.ResourceParams.SortBy != "cpu_time" {
+		return fmt.Errorf("%w: sort_by must be cpu_percent or cpu_time", ErrInvalidDiagnosticTaskRequest)
+	}
 	selectedResources := normalizeDiagnosticResourceCodes(options.SelectedResources)
 	for _, code := range selectedResources {
 		if _, err := GetDiagnosticResource(code); err != nil {

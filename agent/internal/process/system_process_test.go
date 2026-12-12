@@ -53,6 +53,17 @@ func TestMatchesManagedSeaTunnelProcessSeparatesRoles(t *testing.T) {
 	}
 }
 
+func TestMatchesManagedSeaTunnelProcessSkipsShellWrapper(t *testing.T) {
+	processes := parseUnixProcessList(`
+3089160 /bin/sh -c /opt/seatunnel/bin/seatunnel-cluster.sh -d -Dhazelcast.config=/opt/seatunnel/config/hazelcast.yaml org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer -d
+3089162 java -Dhazelcast.config=/opt/seatunnel/config/hazelcast.yaml -cp /opt/seatunnel/lib/* org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer -d
+`)
+	matched := matchingProcessIDs(processes, "/opt/seatunnel", "hybrid")
+	if len(matched) != 1 || matched[0] != 3089162 {
+		t.Fatalf("expected only java child PID 3089162, got %v", matched)
+	}
+}
+
 func matchingProcessIDs(processes []systemProcess, installDir, role string) []int {
 	pids := make([]int, 0)
 	for _, proc := range processes {

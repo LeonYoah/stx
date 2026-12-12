@@ -1450,8 +1450,10 @@ func (a *agentCommandSenderAdapter) SendCommand(ctx context.Context, agentID str
 
 	timeout := 30 * time.Second
 	switch commandType {
-	case "get_logs", "thread_dump", "thread_cpu", "gc_stat", "vm_info":
+	case "get_logs", "thread_dump":
 		timeout = 2 * time.Minute
+	case "thread_cpu", "gc_stat", "vm_info":
+		timeout = 3 * time.Minute
 	case "jvm_dump":
 		timeout = 10 * time.Minute
 	case "pull_config":

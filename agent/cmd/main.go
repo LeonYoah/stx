@@ -60,7 +60,7 @@ import (
 	stxversion "github.com/LeonYoah/stx/internal/version"
 )
 
-var agentLogTimestampPattern = regexp.MustCompile(`\b(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:,\d{3})?)\b`)
+var agentLogTimestampPattern = regexp.MustCompile(`(?:\[|^|\b)(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d{3,9})?(?:Z|[+-]\d{2}:?\d{2})?)`)
 
 type Agent struct {
 	config *config.Config
@@ -1497,8 +1497,18 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 	if statErr != nil {
 		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("Failed to stat file: %v", statErr)), nil
 	}
+	installDir := strings.TrimSpace(getParamString(cmd.Parameters, "install_dir", ""))
 	if mode != "list" {
 		if err := validateAgentLogTargetBoundary(logFile, actualLogFile); err != nil {
+			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), nil
+		}
+		if installDir != "" {
+			if err := validateAgentLogDirectoryBoundary(filepath.Join(installDir, "logs"), filepath.Dir(actualLogFile), installDir); err != nil {
+				return executor.CreateErrorResponse(cmd.CommandId, err.Error()), nil
+			}
+		}
+	} else {
+		if err := validateAgentLogDirectoryBoundary(logFile, actualLogFile, installDir); err != nil {
 			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), nil
 		}
 	}
@@ -1640,7 +1650,11 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 		reporter.Report(100, "Logs collected")
 		return executor.CreateSuccessResponse(cmd.CommandId, string(encoded)), nil
 	case "head", "all", "tail", "":
-		content, scanTruncated, readErr := readAgentLogScanWindow(actualLogFile, mode == "head")
+		normalizedMode := mode
+		if normalizedMode == "" {
+			normalizedMode = "tail"
+		}
+		content, scanTruncated, readErr := readAgentLogScanWindow(actualLogFile, normalizedMode == "head")
 		if readErr != nil {
 			err = readErr
 			break
@@ -1661,50 +1675,19 @@ func (a *Agent) handleCollectLogsCommand(ctx context.Context, cmd *pb.CommandReq
 		if filterErr != nil {
 			return executor.CreateErrorResponse(cmd.CommandId, filterErr.Error()), nil
 		}
-		if mode != "all" {
-			filteredLines = truncateAgentLogLines(filteredLines, mode, lines)
+		if normalizedMode != "all" {
+			filteredLines = truncateAgentLogLines(filteredLines, normalizedMode, lines)
 		}
-		if scanTruncated {
+		if scanTruncated && len(filteredLines) > 0 {
 			message := fmt.Sprintf("... [scan truncated: searched last %d MiB]", agentLogScanLimitBytes/1024/1024)
-			if mode == "head" {
+			if normalizedMode == "head" {
 				message = fmt.Sprintf("... [scan truncated: searched first %d MiB]", agentLogScanLimitBytes/1024/1024)
 			}
 			filteredLines = append([]string{message}, filteredLines...)
 		}
-		output = []byte(strings.Join(filteredLines, "\n"))
-		if mode == "all" && len(output) > 4*1024*1024 {
-			output = output[len(output)-4*1024*1024:]
-		}
+		output = capAgentLogTailUTF8([]byte(strings.Join(filteredLines, "\n")), agentLogOutputLimitBytes)
 	default:
-		content, scanTruncated, readErr := readAgentLogScanWindow(actualLogFile, false)
-		if readErr != nil {
-			err = readErr
-			break
-		}
-		startTime, endTime, parseErr := parseAgentLogTimeRange(startTimeRaw, endTimeRaw)
-		if parseErr != nil {
-			return executor.CreateErrorResponse(cmd.CommandId, "Failed to parse time window: "+parseErr.Error()), nil
-		}
-		if !startTime.IsZero() || !endTime.IsZero() {
-			content = filterAgentLogWindowContent(content, startTime, endTime)
-		}
-		filteredLines, filterErr := filterAgentLogContent(content, agentLogFilterOptions{
-			Filter:  filter,
-			Level:   getParamString(cmd.Parameters, "level", ""),
-			Regex:   getParamBool(cmd.Parameters, "regex", false),
-			Context: getParamInt(cmd.Parameters, "context", 0),
-		})
-		if filterErr != nil {
-			return executor.CreateErrorResponse(cmd.CommandId, filterErr.Error()), nil
-		}
-		filteredLines = truncateAgentLogLines(filteredLines, "tail", lines)
-		if scanTruncated {
-			filteredLines = append([]string{fmt.Sprintf("... [scan truncated: searched last %d MiB]", agentLogScanLimitBytes/1024/1024)}, filteredLines...)
-		}
-		output = []byte(strings.Join(filteredLines, "\n"))
-		if len(output) > 4*1024*1024 {
-			output = output[len(output)-4*1024*1024:]
-		}
+		return executor.CreateErrorResponse(cmd.CommandId, fmt.Sprintf("unsupported log mode %q", mode)), nil
 	}
 
 	if err != nil {
@@ -1838,9 +1821,11 @@ func filterAgentLogWindowContent(content string, start, end time.Time) string {
 	}
 
 	entries := make([]logEntry, 0, 256)
+	hasAnyTimestamp := false
 	currentIndex := -1
 	for _, line := range strings.Split(content, "\n") {
 		if ts, ok := parseAgentLogTimestamp(line); ok {
+			hasAnyTimestamp = true
 			entries = append(entries, logEntry{
 				ts:      ts,
 				hasTime: true,
@@ -1859,13 +1844,18 @@ func filterAgentLogWindowContent(content string, start, end time.Time) string {
 
 	filtered := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.hasTime {
-			if !start.IsZero() && entry.ts.Before(start) {
+		if !entry.hasTime {
+			if hasAnyTimestamp && (!start.IsZero() || !end.IsZero()) {
 				continue
 			}
-			if !end.IsZero() && entry.ts.After(end) {
-				continue
-			}
+			filtered = append(filtered, entry.lines...)
+			continue
+		}
+		if !start.IsZero() && entry.ts.Before(start) {
+			continue
+		}
+		if !end.IsZero() && entry.ts.After(end) {
+			continue
 		}
 		filtered = append(filtered, entry.lines...)
 	}
@@ -1878,7 +1868,19 @@ func parseAgentLogTimestamp(line string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	value := strings.TrimSpace(matches[1])
-	return logtime.Parse(value, "2006-01-02 15:04:05,000", "2006-01-02 15:04:05")
+	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return parsed.UTC(), true
+	}
+	return logtime.Parse(
+		value,
+		"2006-01-02T15:04:05.000-0700",
+		"2006-01-02T15:04:05-0700",
+		"2006-01-02T15:04:05.000",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05,000",
+		"2006-01-02 15:04:05.000",
+		"2006-01-02 15:04:05",
+	)
 }
 
 func (a *Agent) handleJVMDumpCommand(ctx context.Context, cmd *pb.CommandRequest, reporter executor.ProgressReporter) (*pb.CommandResponse, error) {
@@ -1904,31 +1906,6 @@ func (a *Agent) handleJVMDumpCommand(ctx context.Context, cmd *pb.CommandRequest
 		reporter.Report(100, "JVM dump created")
 	}
 	return executor.CreateSuccessResponse(cmd.CommandId, payload), nil
-}
-
-func readLastNLines(filename string, n int) ([]byte, error) {
-	content, err := os.ReadFile(filename)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(string(content), "\n")
-	startIdx := len(lines) - n
-	if startIdx < 0 {
-		startIdx = 0
-	}
-	return []byte(strings.Join(lines[startIdx:], "\n")), nil
-}
-
-func readFirstNLines(filename string, n int) ([]byte, error) {
-	content, err := os.ReadFile(filename)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(string(content), "\n")
-	if len(lines) > n {
-		lines = lines[:n]
-	}
-	return []byte(strings.Join(lines, "\n")), nil
 }
 
 func (a *Agent) Shutdown() {

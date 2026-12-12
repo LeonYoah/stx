@@ -194,3 +194,21 @@ func TestDiagnosticResourceBilingualTextHasSingleSeparator(t *testing.T) {
 		}
 	}
 }
+
+func TestShouldSkipDiagnosticPlanStepSkipsLiveJVMWhenUnselected(t *testing.T) {
+	options := (DiagnosticTaskOptions{}).Normalize()
+	for _, code := range []DiagnosticStepCode{DiagnosticStepCodeCollectThreadCPU, DiagnosticStepCodeCollectGCStat, DiagnosticStepCodeCollectVMInfo} {
+		if _, skipped := shouldSkipDiagnosticPlanStep(code, options); !skipped {
+			t.Fatalf("empty SelectedResources must skip live JVM step %s", code)
+		}
+	}
+}
+
+func TestValidateDiagnosticResourceSelectionRejectsInvalidSortByWhenEmptySelection(t *testing.T) {
+	err := validateDiagnosticResourceSelection(DiagnosticTaskOptions{
+		ResourceParams: DiagnosticResourceParams{SortBy: "invalid"},
+	})
+	if err == nil {
+		t.Fatal("expected invalid sort_by to be rejected even with empty SelectedResources")
+	}
+}

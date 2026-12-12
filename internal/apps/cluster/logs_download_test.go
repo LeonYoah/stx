@@ -454,9 +454,24 @@ func TestGetNodeLogsPassesPreciseSearchParamsAndRejectsTraversal(t *testing.T) {
 
 func TestFilterClusterLogLinesWithContext(t *testing.T) {
 	raw := "info before\nerror target\nstack line\ninfo after\n"
-	filtered := filterClusterLogLinesWithContext(raw, "target", 1)
+	filtered, err := filterClusterLogLinesWithContext(raw, "target", 1, false)
+	if err != nil {
+		t.Fatalf("filterClusterLogLinesWithContext: %v", err)
+	}
 	if !strings.Contains(filtered, "info before") || !strings.Contains(filtered, "error target") || !strings.Contains(filtered, "stack line") || strings.Contains(filtered, "info after") {
 		t.Fatalf("unexpected filtered logs: %q", filtered)
+	}
+
+	literalRaw := "2026-01-01 10:00:00 INFO ok\n2026-01-01 10:00:01 ERROR Outer$Inner failed\n\tat Frame.java:1\n"
+	literalFiltered, err := filterClusterLogLinesWithContext(literalRaw, "Outer$Inner", 0, false)
+	if err != nil {
+		t.Fatalf("literal filter failed: %v", err)
+	}
+	if !strings.Contains(literalFiltered, "Outer$Inner") || !strings.Contains(literalFiltered, "Frame.java:1") {
+		t.Fatalf("literal filter with $ must match and preserve stack: %q", literalFiltered)
+	}
+	if _, err := filterClusterLogLinesWithContext(literalRaw, "[", 0, true); err == nil {
+		t.Fatal("expected invalid regex to return error")
 	}
 }
 
@@ -530,8 +545,49 @@ func TestGetNodeLogsHandlerRecordsAuditWithoutRawLogDetails(t *testing.T) {
 
 func TestFilterClusterLogLinesWithContextSupportsRegularExpressions(t *testing.T) {
 	raw := "before\nWARN direct memory\nERROR OutOfDirectMemoryError\nafter\nother\nTerminated: Reason=OOMKilled\noutside\nfar\n"
-	filtered := filterClusterLogLinesWithContext(raw, "OutOfDirectMemoryError|OOM", 1)
+	filtered, err := filterClusterLogLinesWithContext(raw, "OutOfDirectMemoryError|OOM", 1, true)
+	if err != nil {
+		t.Fatalf("filterClusterLogLinesWithContext regex: %v", err)
+	}
 	if !strings.Contains(filtered, "WARN direct memory") || !strings.Contains(filtered, "Terminated: Reason=OOMKilled") || strings.Contains(filtered, "far") {
 		t.Fatalf("regex log filtering mismatch: %q", filtered)
+	}
+}
+
+func TestSearchClusterNodeLogsRejectsMissingAndK8sAndInvalidMode(t *testing.T) {
+	ctx := context.Background()
+	svc := setupK8sAppTestService(t, fake.NewSimpleClientset())
+	hostID := uint(1)
+	k8sCluster := &Cluster{
+		Name:      "k8s-search",
+		InfraType: string(infra.TypeK8sSession),
+		K8sHostID: &hostID,
+		Config:    ClusterConfig{"kubernetes": map[string]interface{}{"host_id": 1, "namespace": "ns"}},
+	}
+	if err := svc.repo.Create(ctx, k8sCluster); err != nil {
+		t.Fatalf("create k8s cluster: %v", err)
+	}
+	handler := NewHandler(svc, nil)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/api/v1/clusters/:id/logs/search", handler.SearchClusterNodeLogs)
+	router.GET("/api/v1/clusters/:id/nodes/:nodeId/logs", handler.GetNodeLogs)
+
+	recMissing := httptest.NewRecorder()
+	router.ServeHTTP(recMissing, httptest.NewRequest(http.MethodGet, "/api/v1/clusters/999/logs/search", nil))
+	if recMissing.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing cluster search, got %d body=%s", recMissing.Code, recMissing.Body.String())
+	}
+
+	recK8s := httptest.NewRecorder()
+	router.ServeHTTP(recK8s, httptest.NewRequest(http.MethodGet, "/api/v1/clusters/"+strconv.Itoa(int(k8sCluster.ID))+"/logs/search", nil))
+	if recK8s.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for k8s cluster search, got %d body=%s", recK8s.Code, recK8s.Body.String())
+	}
+
+	recList := httptest.NewRecorder()
+	router.ServeHTTP(recList, httptest.NewRequest(http.MethodGet, "/api/v1/clusters/1/nodes/1/logs?mode=list", nil))
+	if recList.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for disallowed mode=list, got %d body=%s", recList.Code, recList.Body.String())
 	}
 }

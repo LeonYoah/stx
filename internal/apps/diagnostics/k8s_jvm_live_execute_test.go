@@ -27,6 +27,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/jvmlive"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -76,8 +77,11 @@ SNAPSHOT end
 }
 
 func TestK8sGCStatShellUsesGCCause(t *testing.T) {
-	if !strings.Contains(k8sJStatScript, `"$tool" -gccause "$pid" "$1" "$2"`) {
+	if !strings.Contains(k8sJStatScript, `-gccause "$pid" "$1" "$2"`) {
 		t.Fatalf("K8s jstat 脚本缺少 -gccause / k8s jstat script misses -gccause")
+	}
+	if !strings.Contains(k8sJStatScript, `-J-Duser.language=en`) {
+		t.Fatalf("K8s jstat 脚本缺少英文区域参数 / k8s jstat script misses English locale flag")
 	}
 }
 
@@ -117,11 +121,11 @@ func TestParseK8sGCStatSamplesSupportsStandardGCCauseColumns(t *testing.T) {
 	if len(samples) != 2 {
 		t.Fatalf("GC 样本数量错误 / unexpected gc sample count: %d", len(samples))
 	}
-	if samples[1].YGC != 419 || samples[1].FGC != 7 || samples[1].GCC != "G1 Humongous Allocation" {
+	if samples[1].YGC == nil || *samples[1].YGC != 419 || samples[1].FGC == nil || *samples[1].FGC != 7 || samples[1].GCC != "G1 Humongous Allocation" {
 		t.Fatalf("GC 样本错误 / unexpected gc sample: %+v", samples[1])
 	}
-	summary := summarizeK8sGCStatSamples(samples, 1000)
-	if summary["ygc_delta"] != int64(1) || summary["fgc_delta"] != int64(1) || summary["last_gcc"] != "G1 Humongous Allocation" {
+	summary := jvmlive.SummarizeGCStatSamples(samples, 1000)
+	if summary.YGCDelta == nil || *summary.YGCDelta != 1 || summary.FGCDelta == nil || *summary.FGCDelta != 1 || summary.LastGCC != "G1 Humongous Allocation" {
 		t.Fatalf("GC 摘要错误 / unexpected gc summary: %#v", summary)
 	}
 }
@@ -257,5 +261,113 @@ func TestWriteLiveJVMResultArtifactRedactsNonAllowlistedSystemProperties(t *test
 	}
 	if !strings.Contains(text, "custom.db.cred=[REDACTED]") || !strings.Contains(text, "oss.ak=[REDACTED]") {
 		t.Fatalf("expected redacted property placeholders: %s", text)
+	}
+}
+
+type fakeK8sPodCommandExecutor struct {
+	handler func(ctx context.Context, c *cluster.Cluster, namespace, podName string, command []string) (string, string, error)
+}
+
+func (f *fakeK8sPodCommandExecutor) ExecuteK8sPodCommand(ctx context.Context, c *cluster.Cluster, namespace, podName string, command []string) (string, string, error) {
+	return f.handler(ctx, c, namespace, podName, command)
+}
+
+func TestParseK8sThreadCPUResultUsesUptimeAndSkipsTIDReuse(t *testing.T) {
+	raw := `PID 42
+HZ 100
+UPTIME start 100.00
+SNAPSHOT start
+10|10 (worker-a) R 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 500
+11|11 (reused-tid) S 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 100
+UPTIME end 104.00
+SNAPSHOT end
+10|10 (worker-a) R 1 1 1 1 1 1 1 1 1 1 200 0 0 0 0 0 0 0 500
+11|11 (reused-tid) R 1 1 1 1 1 1 1 1 1 1 100 0 0 0 0 0 0 0 999
+`
+	result, err := parseK8sThreadCPUResult(raw, DiagnosticResourceParams{DurationSeconds: 2, Top: 5})
+	if err != nil {
+		t.Fatalf("parseK8sThreadCPUResult: %v", err)
+	}
+	if result["elapsed_seconds"] != float64(4) {
+		t.Fatalf("expected uptime delta 4s, got %#v", result["elapsed_seconds"])
+	}
+	rows := decodeThreadCPURows(result["rows"])
+	if len(rows) != 1 || rows[0]["tid"] != 10 || rows[0]["cpu_percent"] != float64(50) {
+		t.Fatalf("expected TID reuse skipped and 50%% cpu over 4s, got %#v", rows)
+	}
+}
+
+func TestCollectK8sThreadCPUDegradesWhenThreadDumpFails(t *testing.T) {
+	service := &Service{}
+	exec := &fakeK8sPodCommandExecutor{
+		handler: func(_ context.Context, _ *cluster.Cluster, _, _ string, command []string) (string, string, error) {
+			script := strings.Join(command, " ")
+			if strings.Contains(script, "SNAPSHOT start") {
+				return `PID 42
+HZ 100
+UPTIME start 10.00
+SNAPSHOT start
+7|7 (hot) R 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 10
+UPTIME end 11.00
+SNAPSHOT end
+7|7 (hot) R 1 1 1 1 1 1 1 1 1 1 50 0 0 0 0 0 0 0 10
+`, "", nil
+			}
+			return "", "JDK_TOOL_MISSING jcmd/jstack", os.ErrNotExist
+		},
+	}
+	payload, err := service.collectK8sThreadCPU(context.Background(), exec, &cluster.Cluster{ID: 6}, "ns", "pod-0", DiagnosticResourceParams{
+		DurationSeconds: 1,
+		Top:             5,
+		WithThreadDump:  true,
+	})
+	if err != nil {
+		t.Fatalf("expected degraded limited payload instead of error, got %v", err)
+	}
+	if !strings.Contains(payload, `"status":"limited"`) || !strings.Contains(payload, `"tid":7`) || !strings.Contains(payload, `"thread_dump_included":false`) {
+		t.Fatalf("unexpected degraded thread_cpu payload: %s", payload)
+	}
+}
+
+func TestMarshalK8sExecutionLimitedResultHandlesMissingShell(t *testing.T) {
+	payload, limited, err := marshalK8sExecutionLimitedResult(DiagnosticResourceVMInfo, `exec: "sh": executable file not found in $PATH`, os.ErrNotExist)
+	if err != nil || !limited {
+		t.Fatalf("expected limited result for missing shell, limited=%v err=%v", limited, err)
+	}
+	if !strings.Contains(payload, k8sShellUnavailableReason) {
+		t.Fatalf("expected SHELL_UNAVAILABLE reason code, got %s", payload)
+	}
+}
+
+func TestLimitedK8sExecBufferCapsAtLimit(t *testing.T) {
+	buf := &limitedK8sExecBuffer{limit: 8}
+	if _, err := buf.Write([]byte("1234567890")); err != nil {
+		t.Fatalf("unexpected write error: %v", err)
+	}
+	if !buf.truncated || !strings.HasPrefix(buf.String(), "12345678\n") {
+		t.Fatalf("expected truncated buffer at 8 bytes, got %q", buf.String())
+	}
+}
+
+func TestWriteLiveJVMResultArtifactIncludesNodeIDAndClampsLargeOutput(t *testing.T) {
+	dir := t.TempDir()
+	bigProps := strings.Repeat("java.version=17.0.13\n", 20000)
+	artifact, _, err := writeLiveJVMResultArtifact(dir, `{"status":"created","pid":9,"system_properties":"`+strings.ReplaceAll(bigProps, "\n", `\n`)+`"}`, DiagnosticStepCodeCollectVMInfo, DiagnosticResourceVMInfo, DiagnosticTaskNodeTarget{
+		NodeID: 15,
+		HostID: 7,
+		Role:   "worker",
+	})
+	if err != nil {
+		t.Fatalf("writeLiveJVMResultArtifact: %v", err)
+	}
+	if filepath.Base(artifact.Path) != "vm-info-node-15-host-7-worker.json" {
+		t.Fatalf("unexpected artifact file name: %s", artifact.Path)
+	}
+	content, err := os.ReadFile(artifact.Path)
+	if err != nil {
+		t.Fatalf("read artifact: %v", err)
+	}
+	if !strings.Contains(string(content), `"truncated": true`) {
+		t.Fatalf("expected clamped artifact to mark truncated=true")
 	}
 }

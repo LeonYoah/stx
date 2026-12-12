@@ -140,22 +140,34 @@ func (s *Service) ReadK8sPodLogsWithMode(ctx context.Context, c *Cluster, podNam
 	return s.readK8sPodLogsBase(ctx, c, podName, lines, mode, since, false)
 }
 
-func (s *Service) ReadK8sPodLogsAdvanced(ctx context.Context, c *Cluster, podName string, lines int64, mode string, since *time.Time, previous bool, filter string, contextLines int) (string, error) {
+var k8sLogTimestampLinePattern = regexp.MustCompile(`^(?:\[?\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})`)
+
+func (s *Service) ReadK8sPodLogsAdvanced(ctx context.Context, c *Cluster, podName string, lines int64, mode string, since *time.Time, previous bool, filter string, contextLines int, isRegex bool) (string, error) {
 	fetchLines := lines
-	if filter != "" && strings.EqualFold(strings.TrimSpace(mode), "tail") {
-		fetchLines = lines * 10
-		if fetchLines < 1000 {
-			fetchLines = 1000
-		}
-		if fetchLines > 2000 {
+	trimmedFilter := strings.TrimSpace(filter)
+	scanCapped := false
+	if trimmedFilter != "" {
+		if lines <= 0 {
 			fetchLines = 2000
+		} else {
+			fetchLines = lines * 10
+			if fetchLines < 1000 {
+				fetchLines = 1000
+			}
+			if fetchLines > 2000 {
+				fetchLines = 2000
+				scanCapped = true
+			}
 		}
 	}
 	raw, err := s.readK8sPodLogsBase(ctx, c, podName, fetchLines, mode, since, previous)
 	if err != nil {
 		return "", err
 	}
-	filtered := filterClusterLogLinesWithContext(raw, filter, contextLines)
+	filtered, err := filterClusterLogLinesWithContext(raw, filter, contextLines, isRegex)
+	if err != nil {
+		return "", err
+	}
 	resultLines := strings.Split(strings.TrimSuffix(filtered, "\n"), "\n")
 	if filtered == "" {
 		resultLines = []string{}
@@ -171,37 +183,73 @@ func (s *Service) ReadK8sPodLogsAdvanced(ctx context.Context, c *Cluster, podNam
 			resultLines = resultLines[len(resultLines)-limit:]
 		}
 	}
+	if scanCapped && len(resultLines) > 0 {
+		resultLines = append([]string{"... [scan truncated: searched latest 2000 lines]"}, resultLines...)
+	}
 	return strings.Join(resultLines, "\n"), nil
 }
 
-func filterClusterLogLinesWithContext(raw, filter string, contextLines int) string {
+type k8sLogEntrySpan struct {
+	startLine int
+	endLine   int
+	hasTS     bool
+}
+
+func filterClusterLogLinesWithContext(raw, filter string, contextLines int, isRegex bool) (string, error) {
 	trimmedFilter := strings.TrimSpace(filter)
 	if trimmedFilter == "" {
-		return raw
+		return raw, nil
+	}
+	var compiled *regexp.Regexp
+	if isRegex {
+		if len(filter) > 512 {
+			return "", fmt.Errorf("%w: filter regex exceeds 512 characters", ErrInvalidNodeLogRequest)
+		}
+		var err error
+		compiled, err = regexp.Compile(filter)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid filter regex: %v", ErrInvalidNodeLogRequest, err)
+		}
 	}
 	matches := func(line string) bool {
-		return strings.Contains(line, trimmedFilter)
-	}
-	if expression, err := regexp.Compile(trimmedFilter); err == nil {
-		matches = expression.MatchString
+		if compiled != nil {
+			return compiled.MatchString(line)
+		}
+		return strings.Contains(line, filter)
 	}
 	lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+	entries := make([]k8sLogEntrySpan, 0, len(lines)/2+1)
+	for index, line := range lines {
+		hasTS := k8sLogTimestampLinePattern.MatchString(line)
+		if hasTS || len(entries) == 0 || !entries[len(entries)-1].hasTS {
+			entries = append(entries, k8sLogEntrySpan{startLine: index, endLine: index, hasTS: hasTS})
+			continue
+		}
+		entries[len(entries)-1].endLine = index
+	}
 	if contextLines < 0 {
 		contextLines = 0
 	}
-	if contextLines > 20 {
-		contextLines = 20
+	if contextLines > 50 {
+		contextLines = 50
 	}
 	included := make([]bool, len(lines))
-	for index, line := range lines {
-		if !matches(line) {
+	for _, entry := range entries {
+		matched := false
+		for idx := entry.startLine; idx <= entry.endLine; idx++ {
+			if matches(lines[idx]) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			continue
 		}
-		start := index - contextLines
+		start := entry.startLine - contextLines
 		if start < 0 {
 			start = 0
 		}
-		end := index + contextLines
+		end := entry.endLine + contextLines
 		if end >= len(lines) {
 			end = len(lines) - 1
 		}
@@ -210,12 +258,18 @@ func filterClusterLogLinesWithContext(raw, filter string, contextLines int) stri
 		}
 	}
 	filtered := make([]string, 0, len(lines))
+	prevIncluded := -1
 	for index, line := range lines {
-		if included[index] {
-			filtered = append(filtered, line)
+		if !included[index] {
+			continue
 		}
+		if prevIncluded >= 0 && index > prevIncluded+1 && contextLines > 0 {
+			filtered = append(filtered, "--")
+		}
+		filtered = append(filtered, line)
+		prevIncluded = index
 	}
-	return strings.Join(filtered, "\n")
+	return strings.Join(filtered, "\n"), nil
 }
 
 func (s *Service) readK8sPodLogsBase(ctx context.Context, c *Cluster, podName string, lines int64, mode string, since *time.Time, previous bool) (string, error) {

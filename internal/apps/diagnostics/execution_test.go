@@ -257,3 +257,24 @@ func TestThreadCPUWithDumpDiagnosticTaskRequiresExplicitConfirmation(t *testing.
 		t.Fatalf("关联线程栈的 thread_cpu 执行风险错误 / correlated thread_cpu execution risk is incorrect: %s", item.RiskLevel)
 	}
 }
+
+func TestDiagnosticTaskOptionsRiskLevelMatchesSkippedSteps(t *testing.T) {
+	if got := diagnosticTaskOptionsRiskLevel(DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceGCStat},
+		IncludeThreadDump: true,
+	}); got != executionapp.RiskLevelR0 {
+		t.Fatalf("expected R0 when thread_dump is excluded by SelectedResources, got %s", got)
+	}
+	if got := diagnosticTaskOptionsRiskLevel(DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU},
+		ResourceParams:    DiagnosticResourceParams{WithThreadDump: false},
+	}); got != executionapp.RiskLevelR0 {
+		t.Fatalf("expected R0 for plain thread_cpu, got %s", got)
+	}
+	if got := diagnosticTaskOptionsRiskLevel(DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU},
+		ResourceParams:    DiagnosticResourceParams{WithThreadDump: true},
+	}); got != executionapp.RiskLevelR1 {
+		t.Fatalf("expected R1 for thread_cpu with_thread_dump, got %s", got)
+	}
+}

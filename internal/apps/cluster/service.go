@@ -26,6 +26,7 @@ import (
 	"log"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -2858,14 +2859,11 @@ func (s *Service) resolveNodeLogTarget(ctx context.Context, clusterID uint, node
 	}
 
 	if req != nil {
-		if err := validateClusterLogDateSuffix(req.Date); err != nil {
+		if err := validateNodeLogRequest(req); err != nil {
 			return "", "", err
 		}
 		if strings.TrimSpace(req.File) != "" {
 			name := strings.TrimSpace(req.File)
-			if invalidClusterLogSiblingName(name) {
-				return "", "", fmt.Errorf("log file must be a sibling file name inside the node log directory")
-			}
 			logFile = path.Join(path.Dir(logFile), name)
 		}
 	}
@@ -2874,18 +2872,58 @@ func (s *Service) resolveNodeLogTarget(ctx context.Context, clusterID uint, node
 }
 
 func invalidClusterLogSiblingName(name string) bool {
-	return name == "." || name == ".." || strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "\x00")
+	return name == "." || name == ".." || strings.ContainsAny(name, `/\?*[]`+"\x00")
 }
 
 func validateClusterLogDateSuffix(date string) error {
 	trimmed := strings.TrimSpace(date)
 	if invalidClusterLogSiblingName(trimmed) {
-		return fmt.Errorf("log date must be a file suffix without path separators")
+		return fmt.Errorf("%w: log date must be a file suffix without path separators or wildcards", ErrInvalidNodeLogRequest)
+	}
+	return nil
+}
+
+func validateNodeLogRequest(req *GetNodeLogsRequest) error {
+	if req == nil {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	switch mode {
+	case "", "tail", "head", "all":
+	default:
+		return fmt.Errorf("%w: unsupported log mode %q", ErrInvalidNodeLogRequest, req.Mode)
+	}
+	if err := validateClusterLogDateSuffix(req.Date); err != nil {
+		return err
+	}
+	if file := strings.TrimSpace(req.File); file != "" && invalidClusterLogSiblingName(file) {
+		return fmt.Errorf("%w: log file must be a sibling file name inside the node log directory", ErrInvalidNodeLogRequest)
+	}
+	if startRaw := strings.TrimSpace(req.StartTime); startRaw != "" {
+		if _, err := time.Parse(time.RFC3339, startRaw); err != nil {
+			return fmt.Errorf("%w: start_time must be RFC3339", ErrInvalidNodeLogRequest)
+		}
+	}
+	if endRaw := strings.TrimSpace(req.EndTime); endRaw != "" {
+		if _, err := time.Parse(time.RFC3339, endRaw); err != nil {
+			return fmt.Errorf("%w: end_time must be RFC3339", ErrInvalidNodeLogRequest)
+		}
+	}
+	if req.Regex && strings.TrimSpace(req.Filter) != "" {
+		if len(req.Filter) > 512 {
+			return fmt.Errorf("%w: filter regex exceeds 512 characters", ErrInvalidNodeLogRequest)
+		}
+		if _, err := regexp.Compile(req.Filter); err != nil {
+			return fmt.Errorf("%w: invalid filter regex: %v", ErrInvalidNodeLogRequest, err)
+		}
 	}
 	return nil
 }
 
 func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, req *GetNodeLogsRequest) (string, error) {
+	if req == nil {
+		req = &GetNodeLogsRequest{}
+	}
 	agentID, logFile, err := s.resolveNodeLogTarget(ctx, clusterID, nodeID, req)
 	if err != nil {
 		return "", err
@@ -2895,15 +2933,17 @@ func (s *Service) GetNodeLogs(ctx context.Context, clusterID uint, nodeID uint, 
 	if lines <= 0 {
 		lines = 100
 	}
-	mode := req.Mode
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if mode == "" {
 		mode = "tail"
 	}
 
+	installDir := path.Dir(path.Dir(logFile))
 	params := map[string]string{
-		"log_file": logFile,
-		"lines":    fmt.Sprintf("%d", lines),
-		"mode":     mode,
+		"log_file":    logFile,
+		"install_dir": installDir,
+		"lines":       fmt.Sprintf("%d", lines),
+		"mode":        mode,
 	}
 	if req.Filter != "" {
 		params["filter"] = req.Filter

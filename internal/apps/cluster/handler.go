@@ -1215,7 +1215,8 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		errors.Is(err, ErrNotK8sAppTemplate),
 		errors.Is(err, ErrK8sConfigMapReadOnly),
 		errors.Is(err, ErrInvalidK8sConfigMapFileName),
-		errors.Is(err, ErrInvalidK8sConfigMapContent):
+		errors.Is(err, ErrInvalidK8sConfigMapContent),
+		errors.Is(err, ErrInvalidNodeLogRequest):
 		return http.StatusBadRequest
 	default:
 		return http.StatusInternalServerError
@@ -1367,6 +1368,48 @@ func (h *Handler) RestartNode(c *gin.Context) {
 }
 
 // @Tags clusters
+func parseNodeLogsQueryRequest(c *gin.Context) (*GetNodeLogsRequest, error) {
+	req := &GetNodeLogsRequest{
+		Mode:      strings.ToLower(strings.TrimSpace(c.Query("mode"))),
+		Filter:    c.Query("filter"),
+		Date:      c.Query("date"),
+		StartTime: c.Query("start_time"),
+		EndTime:   c.Query("end_time"),
+		Level:     c.Query("level"),
+		File:      c.Query("file"),
+	}
+	if linesStr := strings.TrimSpace(c.Query("lines")); linesStr != "" {
+		lines, err := strconv.Atoi(linesStr)
+		if err != nil || lines <= 0 {
+			return nil, fmt.Errorf("%w: lines must be a positive integer", ErrInvalidNodeLogRequest)
+		}
+		req.Lines = lines
+	}
+	if contextRaw := strings.TrimSpace(c.Query("context")); contextRaw != "" {
+		contextLines, err := strconv.Atoi(contextRaw)
+		if err != nil || contextLines < 0 {
+			return nil, fmt.Errorf("%w: context must be a non-negative integer", ErrInvalidNodeLogRequest)
+		}
+		req.Context = contextLines
+	}
+	if regexRaw := strings.TrimSpace(c.Query("regex")); regexRaw != "" {
+		switch strings.ToLower(regexRaw) {
+		case "true", "1":
+			req.Regex = true
+		case "false", "0":
+			req.Regex = false
+		default:
+			return nil, fmt.Errorf("%w: regex must be true or false", ErrInvalidNodeLogRequest)
+		}
+	}
+	if err := validateNodeLogRequest(req); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+// @Summary 跨节点搜索集群日志 / Search logs across cluster nodes
+// @Tags clusters
 // @Produce json
 // @Param id path int true "集群 ID"
 // @Param lines query int false "Log line count"
@@ -1387,24 +1430,10 @@ func (h *Handler) SearchClusterNodeLogs(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, GetNodeLogsResponse{ErrorMsg: locale.Pick(c.Request.Context(), "无效的集群 ID", "Invalid cluster ID")})
 		return
 	}
-	req := &GetNodeLogsRequest{}
-	if linesStr := c.Query("lines"); linesStr != "" {
-		if lines, parseErr := strconv.Atoi(linesStr); parseErr == nil {
-			req.Lines = lines
-		}
-	}
-	req.Mode = c.Query("mode")
-	req.Filter = c.Query("filter")
-	req.Date = c.Query("date")
-	req.StartTime = c.Query("start_time")
-	req.EndTime = c.Query("end_time")
-	req.Level = c.Query("level")
-	req.File = c.Query("file")
-	req.Regex = strings.EqualFold(c.Query("regex"), "true")
-	if contextRaw := c.Query("context"); contextRaw != "" {
-		if contextLines, parseErr := strconv.Atoi(contextRaw); parseErr == nil {
-			req.Context = contextLines
-		}
+	req, err := parseNodeLogsQueryRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, GetNodeLogsResponse{ErrorMsg: audit.RedactText(err.Error())})
+		return
 	}
 	data, err := h.service.SearchClusterNodeLogs(c.Request.Context(), uint(clusterID), req)
 	resultStatus := "succeeded"
@@ -1427,7 +1456,7 @@ func (h *Handler) SearchClusterNodeLogs(c *gin.Context) {
 			"has_filter":    req.Filter != "",
 		})
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), GetNodeLogsResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), GetNodeLogsResponse{ErrorMsg: audit.RedactText(err.Error())})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": data})
@@ -1440,6 +1469,7 @@ type GetNodeLogsResponse struct {
 	} `json:"data"`
 }
 
+// @Summary 查询节点日志 / Get node logs
 // @Tags clusters
 // @Produce json
 // @Param id path int true "集群 ID"
@@ -1469,24 +1499,10 @@ func (h *Handler) GetNodeLogs(c *gin.Context) {
 		return
 	}
 
-	req := &GetNodeLogsRequest{}
-	if linesStr := c.Query("lines"); linesStr != "" {
-		if lines, err := strconv.Atoi(linesStr); err == nil {
-			req.Lines = lines
-		}
-	}
-	req.Mode = c.Query("mode")
-	req.Filter = c.Query("filter")
-	req.Date = c.Query("date")
-	req.StartTime = c.Query("start_time")
-	req.EndTime = c.Query("end_time")
-	req.Level = c.Query("level")
-	req.File = c.Query("file")
-	req.Regex = strings.EqualFold(c.Query("regex"), "true")
-	if contextRaw := c.Query("context"); contextRaw != "" {
-		if contextLines, parseErr := strconv.Atoi(contextRaw); parseErr == nil {
-			req.Context = contextLines
-		}
+	req, err := parseNodeLogsQueryRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, GetNodeLogsResponse{ErrorMsg: audit.RedactText(err.Error())})
+		return
 	}
 
 	logs, err := h.service.GetNodeLogs(c.Request.Context(), uint(clusterID), uint(nodeID), req)
@@ -1513,7 +1529,7 @@ func (h *Handler) GetNodeLogs(c *gin.Context) {
 		})
 	if err != nil {
 		statusCode := h.getStatusCodeForError(err)
-		c.JSON(statusCode, GetNodeLogsResponse{ErrorMsg: err.Error()})
+		c.JSON(statusCode, GetNodeLogsResponse{ErrorMsg: audit.RedactText(err.Error())})
 		return
 	}
 

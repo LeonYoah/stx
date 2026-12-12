@@ -25,9 +25,15 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
-const agentLogScanLimitBytes = 8 * 1024 * 1024
+const (
+	agentLogScanLimitBytes   = 8 * 1024 * 1024
+	agentLogOutputLimitBytes = 4 * 1024 * 1024
+	maxAgentLogContextLines  = 50
+	maxAgentLogRegexLength   = 512
+)
 
 type agentLogFilterOptions struct {
 	Filter  string
@@ -41,7 +47,7 @@ func validateAgentLogDate(date string) error {
 	if trimmed == "" {
 		return nil
 	}
-	if trimmed == "." || trimmed == ".." || strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "\x00") {
+	if trimmed == "." || trimmed == ".." || strings.ContainsAny(trimmed, `/\?*[]`+"\x00") {
 		return fmt.Errorf("invalid log date suffix")
 	}
 	return nil
@@ -57,14 +63,45 @@ func validateAgentLogTargetBoundary(baseLogFile, targetLogFile string) error {
 	if err != nil {
 		return fmt.Errorf("resolve log file: %w", err)
 	}
-	rel, err := filepath.Rel(resolvedBaseDir, resolvedTarget)
-	if err != nil {
-		return fmt.Errorf("verify log file boundary: %w", err)
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if !isWithinResolvedDir(resolvedBaseDir, resolvedTarget) {
 		return fmt.Errorf("log file resolves outside the permitted log directory")
 	}
 	return nil
+}
+
+func validateAgentLogDirectoryBoundary(baseDir, targetDir, installDir string) error {
+	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(filepath.Clean(baseDir)))
+	if err != nil {
+		return fmt.Errorf("resolve parent directory: %w", err)
+	}
+	resolvedTarget, err := filepath.EvalSymlinks(targetDir)
+	if err != nil {
+		return fmt.Errorf("resolve target directory: %w", err)
+	}
+	if !isWithinResolvedDir(resolvedParent, resolvedTarget) {
+		return fmt.Errorf("directory resolves outside the permitted root")
+	}
+	if trimmedInstall := strings.TrimSpace(installDir); trimmedInstall != "" {
+		resolvedInstall, installErr := filepath.EvalSymlinks(trimmedInstall)
+		if installErr != nil {
+			return fmt.Errorf("resolve install directory: %w", installErr)
+		}
+		if !isWithinResolvedDir(resolvedInstall, resolvedTarget) {
+			return fmt.Errorf("directory resolves outside the SeaTunnel install directory")
+		}
+	}
+	return nil
+}
+
+func isWithinResolvedDir(resolvedBaseDir, resolvedTarget string) bool {
+	rel, err := filepath.Rel(resolvedBaseDir, resolvedTarget)
+	if err != nil {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
 }
 
 func readAgentLogScanWindow(path string, fromStart bool) (string, bool, error) {
@@ -77,21 +114,31 @@ func readAgentLogScanWindow(path string, fromStart bool) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
+	if !info.Mode().IsRegular() {
+		return "", false, fmt.Errorf("log target is not a regular file")
+	}
 	size := info.Size()
 	if size <= agentLogScanLimitBytes {
-		content, err := io.ReadAll(file)
-		return string(content), false, err
+		content, readErr := io.ReadAll(io.LimitReader(file, agentLogScanLimitBytes+1))
+		if readErr != nil {
+			return "", false, readErr
+		}
+		truncated := int64(len(content)) > agentLogScanLimitBytes
+		if truncated {
+			content = content[:agentLogScanLimitBytes]
+		}
+		return string(content), truncated, nil
 	}
 	if fromStart {
-		content, err := io.ReadAll(io.LimitReader(file, agentLogScanLimitBytes))
-		return string(content), true, err
+		content, readErr := io.ReadAll(io.LimitReader(file, agentLogScanLimitBytes))
+		return string(content), true, readErr
 	}
-	if _, err := file.Seek(size-agentLogScanLimitBytes, io.SeekStart); err != nil {
-		return "", false, err
+	if _, seekErr := file.Seek(size-agentLogScanLimitBytes, io.SeekStart); seekErr != nil {
+		return "", false, seekErr
 	}
-	content, err := io.ReadAll(file)
-	if err != nil {
-		return "", false, err
+	content, readErr := io.ReadAll(io.LimitReader(file, agentLogScanLimitBytes))
+	if readErr != nil {
+		return "", false, readErr
 	}
 	text := string(content)
 	if index := strings.IndexByte(text, '\n'); index >= 0 && index+1 < len(text) {
@@ -100,12 +147,22 @@ func readAgentLogScanWindow(path string, fromStart bool) (string, bool, error) {
 	return text, true, nil
 }
 
+type agentLogEntrySpan struct {
+	startLine int
+	endLine   int
+	hasTS     bool
+}
+
 func filterAgentLogContent(content string, options agentLogFilterOptions) ([]string, error) {
 	if strings.TrimSpace(content) == "" {
 		return []string{}, nil
 	}
+	trimmedFilter := strings.TrimSpace(options.Filter)
 	var matcher *regexp.Regexp
-	if options.Regex && strings.TrimSpace(options.Filter) != "" {
+	if options.Regex && trimmedFilter != "" {
+		if len(options.Filter) > maxAgentLogRegexLength {
+			return nil, fmt.Errorf("log filter regex exceeds %d characters", maxAgentLogRegexLength)
+		}
 		compiled, err := regexp.Compile(options.Filter)
 		if err != nil {
 			return nil, fmt.Errorf("invalid log filter regex: %w", err)
@@ -114,40 +171,63 @@ func filterAgentLogContent(content string, options agentLogFilterOptions) ([]str
 	}
 	level := strings.ToUpper(strings.TrimSpace(options.Level))
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
-	matched := make([]bool, len(lines))
-	for index, line := range lines {
-		if level != "" && !agentLogLineHasLevel(line, level) {
-			continue
-		}
-		if matcher != nil {
-			if !matcher.MatchString(line) {
-				continue
-			}
-		} else if strings.TrimSpace(options.Filter) != "" && !strings.Contains(line, options.Filter) {
-			continue
-		}
-		matched[index] = true
-	}
-	if level == "" && strings.TrimSpace(options.Filter) == "" {
+	if level == "" && options.Filter == "" {
 		return lines, nil
 	}
+
+	entries := make([]agentLogEntrySpan, 0, len(lines)/2+1)
+	for index, line := range lines {
+		_, hasTS := parseAgentLogTimestamp(line)
+		if hasTS || len(entries) == 0 || !entries[len(entries)-1].hasTS {
+			entries = append(entries, agentLogEntrySpan{startLine: index, endLine: index, hasTS: hasTS})
+			continue
+		}
+		entries[len(entries)-1].endLine = index
+	}
+
+	lineMatch := func(line string) bool {
+		if matcher != nil {
+			return matcher.MatchString(line)
+		}
+		if options.Filter == "" {
+			return true
+		}
+		return strings.Contains(line, options.Filter)
+	}
+
 	contextLines := options.Context
 	if contextLines < 0 {
 		contextLines = 0
 	}
-	if contextLines > 20 {
-		contextLines = 20
+	if contextLines > maxAgentLogContextLines {
+		contextLines = maxAgentLogContextLines
 	}
+
 	included := make([]bool, len(lines))
-	for index, hit := range matched {
-		if !hit {
+	for _, entry := range entries {
+		if level != "" && !agentLogLineHasLevel(lines[entry.startLine], level) {
 			continue
 		}
-		start := index - contextLines
+		entryMatched := false
+		if options.Filter == "" {
+			entryMatched = true
+		} else {
+			for idx := entry.startLine; idx <= entry.endLine; idx++ {
+				if lineMatch(lines[idx]) {
+					entryMatched = true
+					break
+				}
+			}
+		}
+		if !entryMatched {
+			continue
+		}
+
+		start := entry.startLine - contextLines
 		if start < 0 {
 			start = 0
 		}
-		end := index + contextLines
+		end := entry.endLine + contextLines
 		if end >= len(lines) {
 			end = len(lines) - 1
 		}
@@ -155,18 +235,31 @@ func filterAgentLogContent(content string, options agentLogFilterOptions) ([]str
 			included[current] = true
 		}
 	}
+
 	filtered := make([]string, 0, len(lines))
+	prevIncluded := -1
 	for index, line := range lines {
-		if included[index] {
-			filtered = append(filtered, line)
+		if !included[index] {
+			continue
 		}
+		if prevIncluded >= 0 && index > prevIncluded+1 && contextLines > 0 {
+			filtered = append(filtered, "--")
+		}
+		filtered = append(filtered, line)
+		prevIncluded = index
 	}
 	return filtered, nil
 }
 
 func agentLogLineHasLevel(line, level string) bool {
 	upper := strings.ToUpper(line)
-	return strings.Contains(upper, " "+level+" ") || strings.Contains(upper, " "+level+"\t") || strings.Contains(upper, "["+level+"]") || strings.Contains(upper, " "+level+"  ")
+	if idx := strings.Index(upper, " - "); idx > 0 {
+		upper = upper[:idx]
+	}
+	return strings.Contains(upper, " "+level+" ") ||
+		strings.Contains(upper, " "+level+"\t") ||
+		strings.Contains(upper, "["+level+"]") ||
+		strings.HasPrefix(strings.TrimSpace(upper), level+" ")
 }
 
 func truncateAgentLogLines(lines []string, mode string, count int) []string {
@@ -177,6 +270,17 @@ func truncateAgentLogLines(lines []string, mode string, count int) []string {
 		return append([]string(nil), lines[:count]...)
 	}
 	return append([]string(nil), lines[len(lines)-count:]...)
+}
+
+func capAgentLogTailUTF8(output []byte, maxBytes int) []byte {
+	if maxBytes <= 0 || len(output) <= maxBytes {
+		return output
+	}
+	trimmed := output[len(output)-maxBytes:]
+	for len(trimmed) > 0 && !utf8.RuneStart(trimmed[0]) {
+		trimmed = trimmed[1:]
+	}
+	return trimmed
 }
 
 func parseAgentLogTimeRange(startRaw, endRaw string) (time.Time, time.Time, error) {

@@ -1454,14 +1454,21 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 		rawLines = c.Query("lines")
 	}
 	if rawLines != "" {
-		var n int
-		if _, err := fmt.Sscanf(rawLines, "%d", &n); err == nil && n > 0 {
-			tail = n
+		n, parseErr := strconv.Atoi(strings.TrimSpace(rawLines))
+		if parseErr != nil || n <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": "tail_lines must be a positive integer"})
+			return
 		}
+		tail = n
 	}
 	mode := strings.ToLower(strings.TrimSpace(c.Query("mode")))
-	if mode != "head" {
+	switch mode {
+	case "", "tail":
 		mode = "tail"
+	case "head":
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": "mode must be tail or head"})
+		return
 	}
 	var since *time.Time
 	if sinceRaw := strings.TrimSpace(c.Query("since")); sinceRaw != "" {
@@ -1477,14 +1484,29 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 		since = &parsed
 	}
 	filter := c.Query("filter")
-	contextLines := 0
-	if contextRaw := c.Query("context"); contextRaw != "" {
-		if parsed, parseErr := strconv.Atoi(contextRaw); parseErr == nil {
-			contextLines = parsed
+	regex := false
+	if regexRaw := strings.TrimSpace(c.Query("regex")); regexRaw != "" {
+		switch strings.ToLower(regexRaw) {
+		case "true", "1":
+			regex = true
+		case "false", "0":
+			regex = false
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": "regex must be true or false"})
+			return
 		}
 	}
+	contextLines := 0
+	if contextRaw := strings.TrimSpace(c.Query("context")); contextRaw != "" {
+		parsed, parseErr := strconv.Atoi(contextRaw)
+		if parseErr != nil || parsed < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error_msg": "context must be a non-negative integer"})
+			return
+		}
+		contextLines = parsed
+	}
 	previous := strings.EqualFold(c.Query("previous"), "true")
-	logs, err := h.service.ReadK8sPodLogsAdvanced(c.Request.Context(), cluster, podName, int64(tail), mode, since, previous, filter, contextLines)
+	logs, err := h.service.ReadK8sPodLogsAdvanced(c.Request.Context(), cluster, podName, int64(tail), mode, since, previous, filter, contextLines, regex)
 	resultStatus := "succeeded"
 	if err != nil {
 		resultStatus = "failed"
@@ -1498,12 +1520,13 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 			"mode":               mode,
 			"previous":           previous,
 			"since":              c.Query("since"),
+			"regex":              regex,
 			"has_filter":         filter != "",
 			"context":            contextLines,
 			"log_bytes_returned": len(logs),
 		})
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
+		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": audit.RedactText(err.Error())})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"logs": audit.RedactText(logs)}})

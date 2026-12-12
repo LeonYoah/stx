@@ -43,7 +43,8 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 	if nodeScope == "" {
 		nodeScope = DiagnosticTaskNodeScopeRelated
 	}
-	requestedNodeIDs := normalizeDiagnosticSelectedNodeIDs(req.SelectedNodeIDs)
+	explicitNodeIDs := normalizeDiagnosticSelectedNodeIDs(req.SelectedNodeIDs)
+	var inferredNodeIDs []uint
 	clusterID := req.ClusterID
 
 	switch triggerSource {
@@ -63,8 +64,8 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 		if err != nil {
 			return nil, err
 		}
-		if nodeScope != DiagnosticTaskNodeScopeAll && len(requestedNodeIDs) == 0 && group.LastNodeID > 0 {
-			requestedNodeIDs = []uint{group.LastNodeID}
+		if nodeScope != DiagnosticTaskNodeScopeAll && len(explicitNodeIDs) == 0 && group.LastNodeID > 0 {
+			inferredNodeIDs = []uint{group.LastNodeID}
 		}
 	case DiagnosticTaskSourceInspectionFinding:
 		if sourceRef.InspectionFindingID == 0 && sourceRef.InspectionReportID == 0 {
@@ -82,8 +83,8 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 			if sourceRef.InspectionReportID == 0 {
 				sourceRef.InspectionReportID = finding.ReportID
 			}
-			if nodeScope != DiagnosticTaskNodeScopeAll && len(requestedNodeIDs) == 0 && finding.RelatedNodeID > 0 {
-				requestedNodeIDs = []uint{finding.RelatedNodeID}
+			if nodeScope != DiagnosticTaskNodeScopeAll && len(explicitNodeIDs) == 0 && finding.RelatedNodeID > 0 {
+				inferredNodeIDs = []uint{finding.RelatedNodeID}
 			}
 		} else {
 			report, err := s.repo.GetInspectionReportByID(ctx, sourceRef.InspectionReportID)
@@ -111,7 +112,7 @@ func (s *Service) CreateDiagnosticTask(ctx context.Context, req *CreateDiagnosti
 	}
 	options := req.Options.Normalize()
 
-	nodeTargets, err := s.buildDiagnosticTaskNodeTargets(ctx, clusterID, requestedNodeIDs, req.SelectedPodNames, options)
+	nodeTargets, err := s.buildDiagnosticTaskNodeTargets(ctx, clusterID, explicitNodeIDs, inferredNodeIDs, req.SelectedPodNames, options)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +296,7 @@ func (s *Service) UpdateDiagnosticNodeExecution(ctx context.Context, node *Diagn
 	return nil
 }
 
-func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID uint, selectedNodeIDs []uint, selectedPodNames []string, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
+func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID uint, explicitNodeIDs []uint, inferredNodeIDs []uint, selectedPodNames []string, options DiagnosticTaskOptions) (DiagnosticTaskNodeTargets, error) {
 	if s.clusterService == nil {
 		return nil, fmt.Errorf("%w: cluster service is unavailable", ErrInvalidDiagnosticTaskRequest)
 	}
@@ -304,7 +305,11 @@ func (s *Service) buildDiagnosticTaskNodeTargets(ctx context.Context, clusterID 
 		return nil, err
 	}
 	if clusterInfo.Capabilities().IsKubernetes {
-		return s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, selectedNodeIDs, selectedPodNames, options)
+		return s.buildK8sDiagnosticTaskTargets(ctx, clusterInfo, explicitNodeIDs, selectedPodNames, options)
+	}
+	selectedNodeIDs := explicitNodeIDs
+	if len(selectedNodeIDs) == 0 {
+		selectedNodeIDs = inferredNodeIDs
 	}
 	if len(clusterInfo.Nodes) == 0 {
 		if !diagnosticTaskRequiresNodeTargets(options) && len(selectedNodeIDs) == 0 {
@@ -438,6 +443,12 @@ func buildDiagnosticTaskSummary(triggerSource DiagnosticTaskSourceType, sourceRe
 }
 
 func shouldSkipDiagnosticPlanStep(code DiagnosticStepCode, options DiagnosticTaskOptions) (string, bool) {
+	switch code {
+	case DiagnosticStepCodeCollectThreadCPU, DiagnosticStepCodeCollectGCStat, DiagnosticStepCodeCollectVMInfo:
+		if resourceCode, public := diagnosticResourceForStep(code); public && !containsDiagnosticResource(options.SelectedResources, resourceCode) {
+			return bilingualText("任务未选择该实时 JVM 诊断资源。", "The live JVM diagnostics resource was not selected for this task."), true
+		}
+	}
 	if resourceCode, public := diagnosticResourceForStep(code); public && len(options.SelectedResources) > 0 && !containsDiagnosticResource(options.SelectedResources, resourceCode) {
 		return bilingualText("任务未选择该诊断资源。", "The diagnostics resource was not selected for this task."), true
 	}

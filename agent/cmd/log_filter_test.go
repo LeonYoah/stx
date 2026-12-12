@@ -18,15 +18,19 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	pb "github.com/LeonYoah/stx/agent"
+	"github.com/LeonYoah/stx/agent/internal/config"
 )
 
-func TestValidateAgentLogDateRejectsTraversal(t *testing.T) {
-	for _, value := range []string{"../x", "..", "a/b", `a\b`} {
+func TestValidateAgentLogDateRejectsTraversalAndGlobChars(t *testing.T) {
+	for _, value := range []string{"../x", "..", "a/b", `a\b`, "2026*", "2026?", "2026[1]"} {
 		if err := validateAgentLogDate(value); err == nil {
 			t.Fatalf("date %q should be rejected", value)
 		}
@@ -41,7 +45,7 @@ func TestFilterAgentLogContentAppliesFilterBeforeTailTruncation(t *testing.T) {
 	for index := 0; index < 50; index++ {
 		lines = append(lines, "2026-01-01 10:01:00 INFO noisy line")
 	}
-	filtered, err := filterAgentLogContent(strings.Join(lines, "\n"), agentLogFilterOptions{Filter: "target", Context: 1})
+	filtered, err := filterAgentLogContent(strings.Join(lines, "\n"), agentLogFilterOptions{Filter: "target", Context: 0})
 	if err != nil {
 		t.Fatalf("filterAgentLogContent: %v", err)
 	}
@@ -51,15 +55,35 @@ func TestFilterAgentLogContentAppliesFilterBeforeTailTruncation(t *testing.T) {
 	}
 }
 
-func TestFilterAgentLogContentSupportsRegexAndLevel(t *testing.T) {
-	content := "2026-01-01 10:00:00 INFO target ignored\n2026-01-01 10:00:01 INFO before context\n2026-01-01 10:00:02 ERROR OutOfMemoryError\n2026-01-01 10:00:03 INFO after"
-	filtered, err := filterAgentLogContent(content, agentLogFilterOptions{Filter: "OutOfMemory(Error)?", Level: "error", Regex: true, Context: 1})
+func TestFilterAgentLogContentPreservesMultiLineExceptionAcrossLevelAndFilter(t *testing.T) {
+	content := strings.Join([]string{
+		"2026-01-01 10:00:00 INFO [Worker] - error count is zero",
+		"2026-01-01 10:00:01 INFO [Worker] - before context",
+		"2026-01-01 10:00:02 ERROR [Worker] - task execution failed",
+		"java.lang.OutOfMemoryError: Java heap space",
+		"\tat org.apache.seatunnel.Worker.run(Worker.java:42)",
+		"Caused by: java.lang.IllegalStateException: buffer exhausted",
+		"\tat org.apache.seatunnel.Buffer.alloc(Buffer.java:18)",
+		"2026-01-01 10:00:03 INFO [Worker] - after",
+	}, "\n")
+
+	filtered, err := filterAgentLogContent(content, agentLogFilterOptions{
+		Filter:  "OutOfMemory(Error)?",
+		Level:   "error",
+		Regex:   true,
+		Context: 0,
+	})
 	if err != nil {
 		t.Fatalf("filterAgentLogContent: %v", err)
 	}
 	joined := strings.Join(filtered, "\n")
-	if !strings.Contains(joined, "OutOfMemoryError") || !strings.Contains(joined, "after") || strings.Contains(joined, "target ignored") || !strings.Contains(joined, "before context") {
-		t.Fatalf("unexpected regex/level result: %q", joined)
+	if strings.Contains(joined, "error count is zero") {
+		t.Fatalf("INFO line containing word error must not match level=ERROR: %q", joined)
+	}
+	for _, want := range []string{"task execution failed", "java.lang.OutOfMemoryError", "Worker.java:42", "Caused by:", "Buffer.java:18"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected full multi-line stack trace including %q, got:\n%s", want, joined)
+		}
 	}
 }
 
@@ -69,27 +93,36 @@ func TestFilterAgentLogContentRejectsInvalidRegex(t *testing.T) {
 	}
 }
 
-func TestFilterAgentLogWindowContentKeepsContinuationWithCorrectEntry(t *testing.T) {
-	var builder strings.Builder
-	builder.WriteString("2026-01-01 10:00:00,000 first\n")
-	for index := 0; index < 300; index++ {
-		builder.WriteString("2026-01-01 10:00:01,000 filler\n")
+func TestFilterAgentLogWindowContentSupportsGCLogISO8601AndDropsLeadingOrphans(t *testing.T) {
+	content := strings.Join([]string{
+		"orphan continuation from seek boundary",
+		"[2026-10-14T03:30:00.100+0000] GC(1) Pause Young",
+		"[2026-10-14T03:35:00.200+0000] GC(2) Pause Full (G1 Humongous Allocation)",
+		"  Eden regions: 100->0",
+		"[2026-10-14T03:45:00.300+0000] GC(3) Pause Young",
+	}, "\n")
+	start := time.Date(2026, 10, 14, 3, 33, 0, 0, time.UTC)
+	end := time.Date(2026, 10, 14, 3, 40, 0, 0, time.UTC)
+	got := filterAgentLogWindowContent(content, start, end)
+	if strings.Contains(got, "orphan continuation") || strings.Contains(got, "GC(1)") || strings.Contains(got, "GC(3)") {
+		t.Fatalf("out-of-window or orphan lines leaked: %q", got)
 	}
-	builder.WriteString("continuation-after-reallocation\n")
-	builder.WriteString("2026-01-01 11:00:00,000 last\n")
-	filtered := filterAgentLogWindowContent(builder.String(), time.Date(2026, 1, 1, 10, 30, 0, 0, time.Local), time.Time{})
-	if strings.Contains(filtered, "continuation-after-reallocation") || !strings.Contains(filtered, "last") {
-		t.Fatalf("continuation ownership changed across entries: %q", filtered)
+	if !strings.Contains(got, "GC(2)") || !strings.Contains(got, "Eden regions: 100->0") {
+		t.Fatalf("in-window GC entry missing: %q", got)
 	}
 }
 
-func TestValidateAgentLogTargetBoundaryRejectsExternalSymlink(t *testing.T) {
+func TestValidateAgentLogTargetBoundaryRejectsExternalSymlinkAndListMode(t *testing.T) {
 	root := t.TempDir()
 	logDir := filepath.Join(root, "logs")
+	outsideDir := filepath.Join(root, "etc")
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		t.Fatalf("mkdir logs: %v", err)
 	}
-	outsideFile := filepath.Join(root, "secret.txt")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatalf("mkdir outside: %v", err)
+	}
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
 	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
 		t.Fatalf("write outside file: %v", err)
 	}
@@ -101,14 +134,27 @@ func TestValidateAgentLogTargetBoundaryRejectsExternalSymlink(t *testing.T) {
 	if err := os.Symlink(outsideFile, escapeLink); err != nil {
 		t.Fatalf("create external symlink: %v", err)
 	}
-	internalLink := filepath.Join(logDir, "current-gc.log")
-	if err := os.Symlink(insideFile, internalLink); err != nil {
-		t.Fatalf("create internal symlink: %v", err)
+	escapeDirLink := filepath.Join(logDir, "escape-dir")
+	if err := os.Symlink(outsideDir, escapeDirLink); err != nil {
+		t.Fatalf("create external dir symlink: %v", err)
 	}
 	if err := validateAgentLogTargetBoundary(insideFile, escapeLink); err == nil {
 		t.Fatal("expected external symlink to be rejected")
 	}
-	if err := validateAgentLogTargetBoundary(insideFile, internalLink); err != nil {
-		t.Fatalf("expected internal symlink to be accepted: %v", err)
+
+	agent := NewAgent(&config.Config{})
+	resp, err := agent.handleCollectLogsCommand(context.Background(), &pb.CommandRequest{
+		CommandId: "list-escape",
+		Parameters: map[string]string{
+			"log_file":    escapeDirLink,
+			"install_dir": root,
+			"mode":        "list",
+		},
+	}, noopLogReporter{})
+	if err != nil {
+		t.Fatalf("handleCollectLogsCommand returned unexpected error: %v", err)
+	}
+	if resp.Status == pb.CommandStatus_SUCCESS {
+		t.Fatalf("expected symlink list outside install_dir to fail, got success: %s", resp.Output)
 	}
 }

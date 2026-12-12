@@ -25,9 +25,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
+)
+
+const (
+	maxLiveJVMFieldBytes = 256 << 10
+	maxLiveJVMJSONBytes  = 1 << 20
+	maxLiveJVMStackBytes = 8 << 10
 )
 
 type liveJVMResultMeta struct {
@@ -39,9 +47,13 @@ type liveJVMResultMeta struct {
 }
 
 func (s *Service) executeCollectLiveJVMStep(ctx context.Context, task *DiagnosticTask, step *DiagnosticTaskStep, nodeExecs *diagnosticNodeExecutionIndex, state *diagnosticBundleExecutionState, bundleDir string) error {
+	var clusterInfo *clusterapp.Cluster
 	if s.clusterService != nil {
-		if clusterInfo, err := s.resolveTaskCluster(ctx, task, state); err == nil && clusterInfo != nil && clusterInfo.IsKubernetes() {
-			return s.executeCollectK8sLiveJVMStep(ctx, task, step, nodeExecs, state, bundleDir)
+		if resolved, err := s.resolveTaskCluster(ctx, task, state); err == nil && resolved != nil {
+			clusterInfo = resolved
+			if resolved.IsKubernetes() {
+				return s.executeCollectK8sLiveJVMStep(ctx, task, step, nodeExecs, state, bundleDir)
+			}
 		}
 	}
 	if s.agentSender == nil {
@@ -51,18 +63,71 @@ func (s *Service) executeCollectLiveJVMStep(ctx context.Context, task *Diagnosti
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return err
 	}
+	nodeStatusByID := make(map[uint]clusterapp.NodeStatus)
+	if clusterInfo != nil {
+		for _, node := range clusterInfo.Nodes {
+			nodeStatusByID[node.ID] = node.Status
+		}
+	}
 	resourceCode, _ := diagnosticResourceForStep(step.Code)
 	command := string(resourceCode)
 	params := task.Options.ResourceParams.Normalize()
 	var successCount int
 	var errs []string
 	for _, selected := range sortedDiagnosticTaskTargets(task.SelectedNodes) {
+		if cancelled, cancelErr := s.cancelDiagnosticTaskAtBoundary(ctx, task.ID); cancelErr != nil || cancelled {
+			return cancelErr
+		}
 		node := nodeExecs.get(selected)
 		if node == nil {
 			continue
 		}
 		if err := s.beginDiagnosticNodeStep(ctx, step, node, liveJVMStartMessage(resourceCode)); err != nil {
 			return err
+		}
+		if skipReason, skipped := s.checkLiveJVMTargetRunnable(ctx, selected, nodeStatusByID); skipped {
+			limitedPayload, marshalErr := json.Marshal(map[string]any{
+				"status":       "limited",
+				"reason_code":  "NODE_NOT_RUNNING",
+				"message":      skipReason,
+				"tool":         "node_state",
+				"resource":     string(resourceCode),
+				"collected_at": time.Now().UTC(),
+			})
+			if marshalErr != nil {
+				return marshalErr
+			}
+			artifact, meta, artErr := writeLiveJVMResultArtifact(outputDir, string(limitedPayload), step.Code, resourceCode, selected)
+			if artErr != nil {
+				return artErr
+			}
+			state.Artifacts = append(state.Artifacts, artifact)
+			message := bilingualText(
+				fmt.Sprintf("%s 受限：%s", liveJVMResourceLabel(resourceCode, true), skipReason),
+				fmt.Sprintf("%s is limited: %s", liveJVMResourceLabel(resourceCode, false), skipReason),
+			)
+			if err := s.AppendDiagnosticStepLog(ctx, &DiagnosticStepLog{
+				TaskID:          task.ID,
+				TaskStepID:      uintPtr(step.ID),
+				NodeExecutionID: uintPtr(node.ID),
+				StepCode:        step.Code,
+				Level:           DiagnosticLogLevelWarn,
+				EventType:       DiagnosticLogEventTypeNote,
+				Message:         message,
+				CommandSummary:  "node_state",
+				CreatedAt:       timex.Now(),
+				Metadata: DiagnosticLogMetadata{
+					"local_path":  artifact.Path,
+					"reason_code": meta.ReasonCode,
+				},
+			}); err != nil {
+				return err
+			}
+			if err := s.finishDiagnosticNodeStep(ctx, step, node, DiagnosticTaskStatusSucceeded, message); err != nil {
+				return err
+			}
+			successCount++
+			continue
 		}
 		agentParams := map[string]string{
 			"install_dir": selected.InstallDir,
@@ -148,6 +213,24 @@ func (s *Service) executeCollectLiveJVMStep(ctx context.Context, task *Diagnosti
 	return nil
 }
 
+func (s *Service) checkLiveJVMTargetRunnable(ctx context.Context, selected DiagnosticTaskNodeTarget, nodeStatusByID map[uint]clusterapp.NodeStatus) (string, bool) {
+	if strings.TrimSpace(selected.AgentID) == "" {
+		return "Agent is unavailable on the selected host", true
+	}
+	if status, ok := nodeStatusByID[selected.NodeID]; ok && status != "" && status != clusterapp.NodeStatusRunning {
+		return fmt.Sprintf("SeaTunnel node status is %s", status), true
+	}
+	if s.hostService != nil && selected.HostID > 0 {
+		hostInfo, err := s.hostService.GetHostByID(ctx, selected.HostID)
+		if err == nil && hostInfo != nil {
+			if strings.EqualFold(strings.TrimSpace(hostInfo.AgentStatus), "offline") || (hostInfo.LastHeartbeat != nil && !hostInfo.IsOnline(3*time.Minute)) {
+				return "Host agent heartbeat is offline", true
+			}
+		}
+	}
+	return "", false
+}
+
 func writeLiveJVMResultArtifact(outputDir, raw string, stepCode DiagnosticStepCode, resourceCode DiagnosticResourceCode, selected DiagnosticTaskNodeTarget) (*diagnosticBundleArtifact, *liveJVMResultMeta, error) {
 	var decoded any
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
@@ -171,6 +254,7 @@ func writeLiveJVMResultArtifact(outputDir, raw string, stepCode DiagnosticStepCo
 				}
 			}
 		}
+		clampLiveJVMObjectFields(object, maxLiveJVMFieldBytes)
 	}
 	var meta liveJVMResultMeta
 	_ = json.Unmarshal([]byte(raw), &meta)
@@ -178,8 +262,25 @@ func writeLiveJVMResultArtifact(outputDir, raw string, stepCode DiagnosticStepCo
 	if err != nil {
 		return nil, nil, err
 	}
+	if object, ok := decoded.(map[string]any); ok && len(indented) > maxLiveJVMJSONBytes {
+		clampLiveJVMObjectFields(object, 32<<10)
+		if rows, ok := object["rows"].([]any); ok {
+			for _, item := range rows {
+				if rowMap, ok := item.(map[string]any); ok {
+					if stack, ok := rowMap["stack"].(string); ok && len(stack) > maxLiveJVMStackBytes {
+						rowMap["stack"] = truncateLiveJVMUTF8(stack, maxLiveJVMStackBytes) + "\n...[truncated]"
+					}
+				}
+			}
+		}
+		object["truncated"] = true
+		indented, err = json.MarshalIndent(decoded, "", "  ")
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	safe := []byte(audit.RedactText(string(indented)))
-	fileName := fmt.Sprintf("%s-host-%d-%s.json", strings.ReplaceAll(string(resourceCode), "_", "-"), selected.HostID, normalizeDiagnosticFileRole(selected.Role))
+	fileName := fmt.Sprintf("%s-node-%d-host-%d-%s.json", strings.ReplaceAll(string(resourceCode), "_", "-"), selected.NodeID, selected.HostID, normalizeDiagnosticFileRole(selected.Role))
 	if strings.TrimSpace(selected.PodName) != "" {
 		fileName = fmt.Sprintf("%s-%s.json", strings.ReplaceAll(string(resourceCode), "_", "-"), normalizeDiagnosticFileRole(strings.TrimSpace(selected.PodName)))
 	}
@@ -199,6 +300,36 @@ func writeLiveJVMResultArtifact(outputDir, raw string, stepCode DiagnosticStepCo
 		SizeBytes: int64(len(safe)),
 		Message:   firstNonEmptyString(meta.Message, meta.ReasonCode, meta.Tool),
 	}, &meta, nil
+}
+
+func clampLiveJVMObjectFields(object map[string]any, fieldLimit int) {
+	truncatedFields := make([]string, 0)
+	for _, field := range []string{"raw_output", "system_properties", "command_line", "flags", "version"} {
+		text, ok := object[field].(string)
+		if !ok || len(text) <= fieldLimit {
+			continue
+		}
+		object[field] = truncateLiveJVMUTF8(text, fieldLimit) + "\n...[truncated]"
+		object["truncated"] = true
+		truncatedFields = append(truncatedFields, field)
+	}
+	if len(truncatedFields) > 0 {
+		object["truncated_fields"] = truncatedFields
+	}
+}
+
+func truncateLiveJVMUTF8(value string, maxBytes int) string {
+	if maxBytes <= 0 || len(value) <= maxBytes {
+		return value
+	}
+	lastValid := 0
+	for idx := range value {
+		if idx > maxBytes {
+			break
+		}
+		lastValid = idx
+	}
+	return value[:lastValid]
 }
 
 func sanitizeVMSystemProperties(raw string) (string, int) {

@@ -19,12 +19,16 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 )
+
+const maxClusterLogSearchTotalBytes = 16 * 1024 * 1024
 
 type ClusterNodeLogSearchResult struct {
 	NodeID   uint   `json:"node_id"`
@@ -41,6 +45,16 @@ type ClusterNodeLogSearchData struct {
 }
 
 func (s *Service) SearchClusterNodeLogs(ctx context.Context, clusterID uint, req *GetNodeLogsRequest) (*ClusterNodeLogSearchData, error) {
+	if err := validateNodeLogRequest(req); err != nil {
+		return nil, err
+	}
+	clusterObj, err := s.repo.GetByID(ctx, clusterID, false)
+	if err != nil {
+		return nil, err
+	}
+	if clusterObj.IsKubernetes() {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidNodeLogRequest, locale.Pick(ctx, "Kubernetes 集群请使用 K8s Pod 日志接口", "Kubernetes clusters must use K8s pod logs"))
+	}
 	nodes, err := s.GetClusterNodesWithAgentInfo(ctx, clusterID)
 	if err != nil {
 		return nil, err
@@ -52,17 +66,24 @@ func (s *Service) SearchClusterNodeLogs(ctx context.Context, clusterID uint, req
 		if node == nil {
 			continue
 		}
+		select {
+		case <-ctx.Done():
+			break
+		case sem <- struct{}{}:
+		}
+		if ctx.Err() != nil {
+			break
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(index int, node *NodeInfo) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			result := ClusterNodeLogSearchResult{
 				NodeID: node.ID, HostID: node.HostID, HostName: node.HostName, HostIP: node.HostIP, Role: string(node.Role),
 			}
-			logs, err := s.GetNodeLogs(ctx, clusterID, node.ID, req)
-			if err != nil {
-				result.Error = audit.RedactText(err.Error())
+			logs, getErr := s.GetNodeLogs(ctx, clusterID, node.ID, req)
+			if getErr != nil {
+				result.Error = audit.RedactText(getErr.Error())
 			} else {
 				result.Logs = logs
 			}
@@ -70,6 +91,9 @@ func (s *Service) SearchClusterNodeLogs(ctx context.Context, clusterID uint, req
 		}(index, node)
 	}
 	wg.Wait()
+	if ctx.Err() != nil && len(nodes) > 0 {
+		return nil, ctx.Err()
+	}
 	filtered := make([]ClusterNodeLogSearchResult, 0, len(results))
 	for _, result := range results {
 		if result.NodeID == 0 && result.HostID == 0 {
@@ -83,5 +107,22 @@ func (s *Service) SearchClusterNodeLogs(ctx context.Context, clusterID uint, req
 		}
 		return strings.Compare(filtered[i].HostName, filtered[j].HostName) < 0
 	})
+	totalBytes := 0
+	for i := range filtered {
+		remaining := maxClusterLogSearchTotalBytes - totalBytes
+		if remaining <= 0 {
+			filtered[i].Logs = ""
+			if filtered[i].Error == "" {
+				filtered[i].Error = "truncated: total cluster log search response exceeded 16 MiB"
+			}
+			continue
+		}
+		if len(filtered[i].Logs) > remaining {
+			filtered[i].Logs = filtered[i].Logs[:remaining] + "\n... [truncated: response exceeded 16 MiB]"
+			totalBytes = maxClusterLogSearchTotalBytes
+		} else {
+			totalBytes += len(filtered[i].Logs)
+		}
+	}
 	return &ClusterNodeLogSearchData{Results: filtered}, nil
 }

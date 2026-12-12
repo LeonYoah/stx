@@ -34,9 +34,11 @@ type CompanionProxySpec struct {
 	Image             string          `json:"image,omitempty"`
 	ImagePullPolicy   string          `json:"image_pull_policy,omitempty"`
 	ImagePullStrategy string          `json:"image_pull_strategy,omitempty"`
-	ImagePullSecrets  []string        `json:"image_pull_secrets,omitempty"`
-	ServiceAccount    string          `json:"service_account,omitempty"`
-	JavaProxy         JavaProxyConfig `json:"java_proxy"`
+	ImagePullSecrets  []string          `json:"image_pull_secrets,omitempty"`
+	ServiceAccount    string            `json:"service_account,omitempty"`
+	NodeSelector      map[string]string `json:"node_selector,omitempty"`
+	Tolerations       []Toleration      `json:"tolerations,omitempty"`
+	JavaProxy         JavaProxyConfig   `json:"java_proxy"`
 
 	CloneWorkloads []ProxyCloneTarget `json:"-"`
 	Standalone     bool               `json:"-"`
@@ -75,6 +77,8 @@ func (s *CompanionProxySpec) Clone() *CompanionProxySpec {
 	if len(s.ImagePullSecrets) > 0 {
 		cp.ImagePullSecrets = append([]string(nil), s.ImagePullSecrets...)
 	}
+	cp.NodeSelector = cloneStringMap(s.NodeSelector)
+	cp.Tolerations = cloneTolerationSlice(s.Tolerations)
 	if len(s.CloneWorkloads) > 0 {
 		cp.CloneWorkloads = append([]ProxyCloneTarget(nil), s.CloneWorkloads...)
 	}
@@ -102,6 +106,10 @@ func (c *SessionConfig) CompanionProxySpec() *CompanionProxySpec {
 			targets = append(targets, ProxyCloneTarget{Kind: c.WorkerWorkloadKind, Name: c.WorkerWorkloadName})
 		}
 	}
+	proxyRole := "master"
+	if c.IsHybrid() {
+		proxyRole = "hybrid"
+	}
 	spec := &CompanionProxySpec{
 		HostID:            c.HostID,
 		Namespace:         c.Namespace,
@@ -114,6 +122,8 @@ func (c *SessionConfig) CompanionProxySpec() *CompanionProxySpec {
 		ImagePullStrategy: c.ImagePullStrategy,
 		ImagePullSecrets:  append([]string(nil), c.ImagePullSecrets...),
 		ServiceAccount:    c.ServiceAccount,
+		NodeSelector:      c.EffectiveNodeSelectorForRole(proxyRole),
+		Tolerations:       c.EffectiveTolerationSpecsForRole(proxyRole),
 		JavaProxy:         c.JavaProxy,
 		CloneWorkloads:    targets,
 		Standalone:        len(targets) == 0,
@@ -138,6 +148,8 @@ func (c *ApplicationTemplateConfig) CompanionProxySpec() *CompanionProxySpec {
 		ImagePullStrategy: c.ImagePullStrategy,
 		ImagePullSecrets:  append([]string(nil), c.ImagePullSecrets...),
 		ServiceAccount:    c.ServiceAccount,
+		NodeSelector:      cloneStringMap(NormalizeNodeSelector(c.MasterNodeSelector)),
+		Tolerations:       NormalizeTolerations(c.MasterTolerations),
 		JavaProxy:         c.JavaProxy,
 		Standalone:        true,
 	}

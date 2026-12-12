@@ -1008,6 +1008,8 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 	}
 
 	gracePeriod := int64(120)
+	nodeSelector := cfg.EffectiveNodeSelectorForRole(role)
+	tolerations := cfg.EffectiveTolerationsForRole(role)
 	podAnnotations := map[string]string{
 		"stx.seatunnel.apache.org/config-sha256": deployedSessionConfigHash(ctx, clientset, cfg, names, code),
 	}
@@ -1037,6 +1039,8 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 					AutomountServiceAccountToken:  automountSA,
 					TerminationGracePeriodSeconds: &gracePeriod,
 					ImagePullSecrets:              pullSecrets,
+					NodeSelector:                  nodeSelector,
+					Tolerations:                   tolerations,
 					Containers:                    []corev1.Container{container},
 					Volumes:                       volumes,
 				},

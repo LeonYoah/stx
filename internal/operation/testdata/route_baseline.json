@@ -2,11 +2,11 @@
   "version": 1,
   "baseline_date": "2026-12-11",
   "summary": {
-    "route_count": 374,
+    "route_count": 377,
     "swagger_path_count": 176,
     "swagger_operation_count": 203,
     "swagger_documented_routes": 203,
-    "registered_operations": 341,
+    "registered_operations": 344,
     "route_exceptions": 33,
     "historical_gaps": 0
   },
@@ -468,6 +468,24 @@
       "operation_id": "cluster.k8s-upgrade-image",
       "mode": "normal",
       "swagger": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/clusters/:id/k8s/workload-spec",
+      "source": "internal/router/router.go:425",
+      "status": "operation",
+      "operation_id": "cluster.k8s-workload-spec",
+      "mode": "normal",
+      "swagger": false
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/clusters/:id/k8s/workload-spec",
+      "source": "internal/router/router.go:426",
+      "status": "operation",
+      "operation_id": "cluster.k8s-workload-spec-update",
+      "mode": "normal",
+      "swagger": false
     },
     {
       "method": "POST",
@@ -1675,6 +1693,15 @@
       "operation_id": "host.k8s-namespace-objects",
       "mode": "normal",
       "swagger": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/:id/k8s/node-scheduling",
+      "source": "internal/router/router.go:315",
+      "status": "operation",
+      "operation_id": "host.k8s-node-scheduling",
+      "mode": "normal",
+      "swagger": false
     },
     {
       "method": "POST",

@@ -115,6 +115,12 @@ type K8sClusterCreateRequest struct {
 	Runtime            *k8s.SessionRuntimeConfig `json:"runtime,omitempty"`
 	Checkpoint         *k8s.SessionStorageSpec   `json:"checkpoint,omitempty"`
 	IMAP               *k8s.SessionStorageSpec   `json:"imap,omitempty"`
+	NodeSelector       map[string]string         `json:"node_selector,omitempty"`
+	MasterNodeSelector map[string]string         `json:"master_node_selector,omitempty"`
+	WorkerNodeSelector map[string]string         `json:"worker_node_selector,omitempty"`
+	Tolerations        []k8s.Toleration          `json:"tolerations,omitempty"`
+	MasterTolerations  []k8s.Toleration          `json:"master_tolerations,omitempty"`
+	WorkerTolerations  []k8s.Toleration          `json:"worker_tolerations,omitempty"`
 }
 
 func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig, error) {
@@ -183,10 +189,22 @@ func sessionConfigFromRequest(req *K8sClusterCreateRequest) (*k8s.SessionConfig,
 	cfg.Runtime = req.Runtime
 	cfg.Checkpoint = req.Checkpoint
 	cfg.IMAP = req.IMAP
+	cfg.NodeSelector = req.NodeSelector
+	cfg.MasterNodeSelector = req.MasterNodeSelector
+	cfg.WorkerNodeSelector = req.WorkerNodeSelector
+	cfg.Tolerations = req.Tolerations
+	cfg.MasterTolerations = req.MasterTolerations
+	cfg.WorkerTolerations = req.WorkerTolerations
 	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	cfg.NodeSelector = k8s.NormalizeNodeSelector(cfg.NodeSelector)
+	cfg.MasterNodeSelector = k8s.NormalizeNodeSelector(cfg.MasterNodeSelector)
+	cfg.WorkerNodeSelector = k8s.NormalizeNodeSelector(cfg.WorkerNodeSelector)
+	cfg.Tolerations = k8s.NormalizeTolerations(cfg.Tolerations)
+	cfg.MasterTolerations = k8s.NormalizeTolerations(cfg.MasterTolerations)
+	cfg.WorkerTolerations = k8s.NormalizeTolerations(cfg.WorkerTolerations)
 	return cfg, nil
 }
 
@@ -814,6 +832,162 @@ func (s *Service) RolloutRestartK8s(ctx context.Context, cluster *Cluster, compo
 	return ops.RolloutRestart(ctx, cfg, component)
 }
 
+func (s *Service) GetK8sWorkloadSpec(ctx context.Context, cluster *Cluster) (*k8s.SessionWorkloadSpec, error) {
+	if cluster == nil || !infra.IsK8sSession(cluster.InfraType) {
+		return nil, errors.New("cluster: workload spec is only supported for kubernetes session clusters")
+	}
+	cfg, err := s.requireK8sSession(cluster)
+	if err != nil {
+		return nil, err
+	}
+	ops := k8s.NewSessionManager(s.k8sManager)
+	return ops.GetWorkloadSpec(ctx, cfg)
+}
+
+func (s *Service) UpdateK8sWorkloadSpec(ctx context.Context, cluster *Cluster, req *k8s.SessionWorkloadSpecUpdate) (*k8s.SessionWorkloadSpec, error) {
+	if cluster == nil || !infra.IsK8sSession(cluster.InfraType) {
+		return nil, errors.New("cluster: workload spec update is only supported for kubernetes session clusters")
+	}
+	if req == nil {
+		return nil, errors.New("cluster: workload spec update payload is required")
+	}
+	cfg, err := s.requireK8sSession(cluster)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.IsHybrid() {
+		if req.Hybrid != nil && req.Hybrid.Replicas != nil {
+			if err := s.ensureNoHPAConflict(ctx, cfg, "hybrid"); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		if req.Master != nil && req.Master.Replicas != nil {
+			if err := s.ensureNoHPAConflict(ctx, cfg, "master"); err != nil {
+				return nil, err
+			}
+		}
+		if req.Worker != nil && req.Worker.Replicas != nil {
+			if err := s.ensureNoHPAConflict(ctx, cfg, "worker"); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	ops := k8s.NewSessionManager(s.k8sManager)
+	updated, err := ops.UpdateWorkloadSpec(ctx, cfg, req)
+	if err != nil {
+		return nil, err
+	}
+
+	isSTXDeployed := cfg.ManagementSource == k8s.ManagementSourceSTXDeployed
+	cfg.ServiceAccount = updated.ServiceAccount
+	if cfg.IsHybrid() {
+		if updated.Hybrid != nil {
+			cfg.HybridReplicas = updated.Hybrid.Replicas
+			cfg.Resources.Hybrid = &k8s.ResourceRequirement{
+				CPU:    updated.Hybrid.CPU,
+				Memory: updated.Hybrid.Memory,
+			}
+		}
+		if req.Hybrid != nil && req.Hybrid.HeapMB != nil {
+			if cfg.JVM == nil {
+				cfg.JVM = &k8s.SessionJVMConfig{}
+			}
+			cfg.JVM.HybridHeapMB = *req.Hybrid.HeapMB
+			if *req.Hybrid.HeapMB == 0 && isSTXDeployed && updated.Hybrid != nil {
+				updated.Hybrid.HeapMB = 0
+			}
+		}
+		cfg.NodeSelector = updated.NodeSelector
+		cfg.Tolerations = updated.Tolerations
+		cfg.MasterNodeSelector = nil
+		cfg.WorkerNodeSelector = nil
+		cfg.MasterTolerations = nil
+		cfg.WorkerTolerations = nil
+	} else {
+		if updated.Master != nil {
+			cfg.MasterReplicas = updated.Master.Replicas
+			cfg.Resources.Master = k8s.ResourceRequirement{
+				CPU:    updated.Master.CPU,
+				Memory: updated.Master.Memory,
+			}
+		}
+		if updated.Worker != nil {
+			cfg.WorkerReplicas = updated.Worker.Replicas
+			cfg.Resources.Worker = k8s.ResourceRequirement{
+				CPU:    updated.Worker.CPU,
+				Memory: updated.Worker.Memory,
+			}
+		}
+		if req.Master != nil && req.Master.HeapMB != nil {
+			if cfg.JVM == nil {
+				cfg.JVM = &k8s.SessionJVMConfig{}
+			}
+			cfg.JVM.MasterHeapMB = *req.Master.HeapMB
+			if *req.Master.HeapMB == 0 && isSTXDeployed && updated.Master != nil {
+				updated.Master.HeapMB = 0
+			}
+		}
+		if req.Worker != nil && req.Worker.HeapMB != nil {
+			if cfg.JVM == nil {
+				cfg.JVM = &k8s.SessionJVMConfig{}
+			}
+			cfg.JVM.WorkerHeapMB = *req.Worker.HeapMB
+			if *req.Worker.HeapMB == 0 && isSTXDeployed && updated.Worker != nil {
+				updated.Worker.HeapMB = 0
+			}
+		}
+		if updated.SplitNodeScheduling {
+			cfg.NodeSelector = nil
+			cfg.Tolerations = nil
+			cfg.MasterNodeSelector = updated.MasterNodeSelector
+			cfg.WorkerNodeSelector = updated.WorkerNodeSelector
+			cfg.MasterTolerations = updated.MasterTolerations
+			cfg.WorkerTolerations = updated.WorkerTolerations
+		} else {
+			cfg.NodeSelector = updated.NodeSelector
+			cfg.Tolerations = updated.Tolerations
+			cfg.MasterNodeSelector = nil
+			cfg.WorkerNodeSelector = nil
+			cfg.MasterTolerations = nil
+			cfg.WorkerTolerations = nil
+		}
+	}
+
+	if mode := cfg.JavaProxy.Mode; mode == "" || mode == k8s.JavaProxyModeManaged {
+		proxyDeployment, _, _ := k8s.ProxyResourceNames(cluster.EffectiveClusterCode())
+		if cfg.JavaProxy.DeploymentName != "" {
+			proxyDeployment = cfg.JavaProxy.DeploymentName
+		}
+		proxyRole := "master"
+		if cfg.IsHybrid() {
+			proxyRole = "hybrid"
+		}
+		if err := ops.PatchProxyScheduling(
+			ctx,
+			cfg,
+			proxyDeployment,
+			req.ServiceAccount,
+			cfg.EffectiveNodeSelectorForRole(proxyRole),
+			cfg.EffectiveTolerationSpecsForRole(proxyRole),
+		); err != nil {
+			return nil, err
+		}
+	}
+
+	k8sJSON, err := k8sConfigJSON(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cluster.Config["kubernetes"] = k8sJSON
+	if err := s.repo.Update(ctx, cluster); err != nil {
+		return nil, err
+	}
+	s.beginMemberGrace(cluster.ID)
+	return updated, nil
+}
+
 func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image string, targetVersion ...string) error {
 	if cluster == nil || !cluster.Capabilities().SupportsImageUpgrade {
 		return errors.New("cluster: immutable image upgrade is not supported for this deployment mode")
@@ -1382,6 +1556,50 @@ func (h *Handler) UpdateK8sConfigMapFile(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": gin.H{"success": true}})
+}
+
+// @Summary 读取 K8s Session 集群工作负载规格与调度配置 / Read live Kubernetes session workload spec and scheduling
+// @Tags clusters
+// @Produce json
+// @Param id path int true "集群 ID / Cluster ID"
+// @Success 200 {object} map[string]interface{}
+// @Router /api/v1/clusters/{id}/k8s/workload-spec [get]
+func (h *Handler) GetK8sWorkloadSpecHandler(c *gin.Context) {
+	cluster, ok := h.loadK8sCluster(c)
+	if !ok {
+		return
+	}
+	spec, err := h.service.GetK8sWorkloadSpec(c.Request.Context(), cluster)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": spec})
+}
+
+// @Summary 更新 K8s Session 集群工作负载规格与调度配置 / Update live Kubernetes session workload spec and scheduling
+// @Tags clusters
+// @Produce json
+// @Param id path int true "集群 ID / Cluster ID"
+// @Param body body k8s.SessionWorkloadSpecUpdate true "工作负载规格更新 / Workload spec update"
+// @Success 200 {object} map[string]interface{}
+// @Router /api/v1/clusters/{id}/k8s/workload-spec [put]
+func (h *Handler) UpdateK8sWorkloadSpecHandler(c *gin.Context) {
+	cluster, ok := h.loadK8sCluster(c)
+	if !ok {
+		return
+	}
+	var req k8s.SessionWorkloadSpecUpdate
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	updated, err := h.service.UpdateK8sWorkloadSpec(c.Request.Context(), cluster, &req)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": updated})
 }
 
 func (s *Service) ListK8sImageConnectors(ctx context.Context, clusterID uint) ([]*pluginapp.ImageConnector, error) {

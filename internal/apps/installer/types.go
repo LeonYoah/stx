@@ -221,6 +221,8 @@ type CheckpointConfig struct {
 	// S3CredentialsProvider 对应 fs.s3a.aws.credentials.provider；空则使用 SimpleAWSCredentialsProvider。
 	// S3CredentialsProvider maps to fs.s3a.aws.credentials.provider; empty uses SimpleAWSCredentialsProvider.
 	S3CredentialsProvider string `json:"s3_credentials_provider,omitempty"`
+	S3PathStyleAccess     *bool  `json:"s3_path_style_access,omitempty"`
+	S3SSLEnabled          *bool  `json:"s3_ssl_enabled,omitempty"`
 }
 
 // IMAPConfig contains IMAP persistence configuration.
@@ -255,6 +257,8 @@ type IMAPConfig struct {
 	// S3CredentialsProvider 对应 fs.s3a.aws.credentials.provider；空则使用 SimpleAWSCredentialsProvider。
 	// S3CredentialsProvider maps to fs.s3a.aws.credentials.provider; empty uses SimpleAWSCredentialsProvider.
 	S3CredentialsProvider string `json:"s3_credentials_provider,omitempty"`
+	S3PathStyleAccess     *bool  `json:"s3_path_style_access,omitempty"`
+	S3SSLEnabled          *bool  `json:"s3_ssl_enabled,omitempty"`
 }
 
 // ConnectorConfig contains connector installation configuration

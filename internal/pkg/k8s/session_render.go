@@ -166,58 +166,79 @@ func renderStoragePluginConfig(spec *SessionStorageSpec, defaultNamespace string
 		namespace = defaultNamespace
 	}
 	storageType := strings.ToUpper(strings.TrimSpace(spec.StorageType))
-	lines := []string{"          namespace: " + namespace}
+	values := map[string]string{"namespace": namespace}
 	switch storageType {
 	case "", "LOCAL_FILE":
-		lines = append(lines,
-			"          storage.type: hdfs",
-			"          fs.defaultFS: file:///tmp/")
+		values["storage.type"] = "hdfs"
+		values["fs.defaultFS"] = "file:///tmp/"
 	case "S3":
-		lines = append(lines,
-			"          storage.type: s3",
-			"          fs.s3a.endpoint: "+strings.TrimSpace(spec.Endpoint))
-		if spec.Bucket != "" {
-			lines = append(lines, "          s3.bucket: "+strings.TrimSpace(spec.Bucket))
-		}
+		values["storage.type"] = "s3"
+		seatunnel.ApplyS3AStorageConfig(values, spec.Endpoint, spec.Bucket, nil, nil)
 		if spec.AccessKey != "" {
-			lines = append(lines, "          fs.s3a.access.key: '${"+envPrefix+"_ACCESS_KEY}'")
+			values["fs.s3a.access.key"] = "'${" + envPrefix + "_ACCESS_KEY}'"
 		}
 		if spec.SecretKey != "" {
-			lines = append(lines, "          fs.s3a.secret.key: '${"+envPrefix+"_SECRET_KEY}'")
+			values["fs.s3a.secret.key"] = "'${" + envPrefix + "_SECRET_KEY}'"
 		}
 	case "OSS":
-		lines = append(lines,
-			"          storage.type: oss",
-			"          fs.oss.endpoint: "+strings.TrimSpace(spec.Endpoint))
+		values["storage.type"] = "oss"
+		values["fs.oss.endpoint"] = strings.TrimSpace(spec.Endpoint)
 		if spec.Bucket != "" {
-			lines = append(lines, "          oss.bucket: "+strings.TrimSpace(spec.Bucket))
+			values["oss.bucket"] = strings.TrimSpace(spec.Bucket)
 		}
 		if spec.AccessKey != "" {
-			lines = append(lines, "          fs.oss.accessKeyId: '${"+envPrefix+"_ACCESS_KEY}'")
+			values["fs.oss.accessKeyId"] = "'${" + envPrefix + "_ACCESS_KEY}'"
 		}
 		if spec.SecretKey != "" {
-			lines = append(lines, "          fs.oss.accessKeySecret: '${"+envPrefix+"_SECRET_KEY}'")
+			values["fs.oss.accessKeySecret"] = "'${" + envPrefix + "_SECRET_KEY}'"
 		}
 	case "HDFS":
-		lines = append(lines,
-			"          storage.type: hdfs",
-			"          fs.defaultFS: "+strings.TrimSpace(spec.Endpoint))
+		values["storage.type"] = "hdfs"
+		values["fs.defaultFS"] = strings.TrimSpace(spec.Endpoint)
 	default:
-		lines = append(lines,
-			"          storage.type: hdfs",
-			"          fs.defaultFS: file:///tmp/")
+		values["storage.type"] = "hdfs"
+		values["fs.defaultFS"] = "file:///tmp/"
 	}
-	if len(spec.Extra) > 0 {
-		keys := make([]string, 0, len(spec.Extra))
-		for key := range spec.Extra {
+	for key, value := range spec.Extra {
+		if val := strings.TrimSpace(value); val != "" {
+			values[key] = val
+		}
+	}
+	preferred := []string{
+		"namespace",
+		"storage.type",
+		"fs.defaultFS",
+		"fs.s3a.endpoint",
+		"s3.bucket",
+		"fs.s3a.access.key",
+		"fs.s3a.secret.key",
+		"fs.s3a.aws.credentials.provider",
+		"fs.s3a.connection.ssl.enabled",
+		"fs.s3a.path.style.access",
+		"fs.oss.endpoint",
+		"oss.bucket",
+		"fs.oss.accessKeyId",
+		"fs.oss.accessKeySecret",
+	}
+	seen := make(map[string]struct{}, len(preferred))
+	keys := make([]string, 0, len(values))
+	for _, key := range preferred {
+		if _, ok := values[key]; ok {
 			keys = append(keys, key)
+			seen[key] = struct{}{}
 		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if val := strings.TrimSpace(spec.Extra[key]); val != "" {
-				lines = append(lines, "          "+key+": "+val)
-			}
+	}
+	extraKeys := make([]string, 0)
+	for key := range values {
+		if _, ok := seen[key]; !ok {
+			extraKeys = append(extraKeys, key)
 		}
+	}
+	sort.Strings(extraKeys)
+	keys = append(keys, extraKeys...)
+	lines := make([]string, 0, len(keys))
+	for _, key := range keys {
+		lines = append(lines, "          "+key+": "+values[key])
 	}
 	return strings.Join(lines, "\n")
 }

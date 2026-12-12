@@ -514,6 +514,8 @@ func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, cli
 	pullSecrets := []corev1.LocalObjectReference{}
 	var env []corev1.EnvVar
 	var envFrom []corev1.EnvFromSource
+	var nodeSelector map[string]string
+	var tolerations []corev1.Toleration
 	serviceAccount := spec.ServiceAccount
 	disableAutomount := false
 	automountSA := &disableAutomount
@@ -538,6 +540,18 @@ func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, cli
 		if !standalone && template.ServiceAccountName != "" {
 			serviceAccount = template.ServiceAccountName
 		}
+		if len(template.NodeSelector) > 0 {
+			nodeSelector = cloneStringMap(template.NodeSelector)
+		}
+		if len(template.Tolerations) > 0 {
+			tolerations = append([]corev1.Toleration(nil), template.Tolerations...)
+		}
+	}
+	if len(nodeSelector) == 0 && len(spec.NodeSelector) > 0 {
+		nodeSelector = cloneStringMap(NormalizeNodeSelector(spec.NodeSelector))
+	}
+	if len(tolerations) == 0 && len(spec.Tolerations) > 0 {
+		tolerations = ToCoreTolerations(spec.Tolerations)
 	}
 
 	javaArgs := splitJVMOpts(spec.JavaProxy.JVMOpts)
@@ -604,6 +618,8 @@ func (p *JavaProxyManager) ensureProxyDeploymentForSpec(ctx context.Context, cli
 					ServiceAccountName:           serviceAccount,
 					AutomountServiceAccountToken: automountSA,
 					ImagePullSecrets:             pullSecrets,
+					NodeSelector:                 nodeSelector,
+					Tolerations:                  tolerations,
 					InitContainers:               initContainers,
 					Containers:                   []corev1.Container{container},
 					Volumes:                      volumes,

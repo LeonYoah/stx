@@ -68,6 +68,7 @@ import type {
 import {ClusterConfigs} from './ClusterConfigs';
 import {ClusterPlugins} from './ClusterPlugins';
 import {ClusterStatusChip} from './ClusterStatusChip';
+import {ClusterEmbeddedMonitoring} from './detail/ClusterEmbeddedMonitoring';
 import {K8sAppRunsPanel} from './K8sAppRunsPanel';
 import {StxJavaProxyPanel} from './StxJavaProxyPanel';
 
@@ -560,6 +561,12 @@ export function K8sAppTemplateDrawer({
                 >
                   {t('cluster.k8s.appNoRestartNotice')}
                 </Alert>
+
+                <ClusterEmbeddedMonitoring
+                  cluster={cluster}
+                  nodes={[]}
+                  variant='section'
+                />
 
                 <section className='space-y-3 border-b-[0.5px] border-border/80 pb-5'>
                   <h4 className='text-xs font-medium text-muted-foreground'>

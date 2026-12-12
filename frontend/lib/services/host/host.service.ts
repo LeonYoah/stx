@@ -35,6 +35,7 @@ import {
   K8sDraftTestRequest,
   K8sKubeconfigInspectResult,
   K8sNamespaceObjectKind,
+  K8sNodeSchedulingCatalog,
   K8sTestConnectionResult,
   GetInstallCommandResponse,
   InstallCommandData,
@@ -433,6 +434,55 @@ export class HostService extends BaseService {
       return Array.isArray(list) ? list : [];
     } catch {
       return [];
+    }
+  }
+
+  static async getK8sNodeScheduling(
+    hostId: number,
+    options?: {signal?: AbortSignal},
+  ): Promise<K8sNodeSchedulingCatalog> {
+    const response = await apiClient.get<{
+      error_msg: string;
+      data?: K8sNodeSchedulingCatalog | null;
+    }>(
+      `${this.basePath}/${hostId}/k8s/node-scheduling`,
+      options?.signal ? {signal: options.signal} : undefined,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    const raw = response.data.data;
+    return {
+      available: Boolean(raw?.available),
+      reason: raw?.reason,
+      node_count: typeof raw?.node_count === 'number' ? raw.node_count : 0,
+      labels: Array.isArray(raw?.labels) ? raw.labels : [],
+      taints: Array.isArray(raw?.taints) ? raw.taints : [],
+      nodes: Array.isArray(raw?.nodes)
+        ? raw.nodes.map((node) => ({
+            ...node,
+            labels: node?.labels && typeof node.labels === 'object' ? node.labels : {},
+            taints: Array.isArray(node?.taints) ? node.taints : [],
+          }))
+        : [],
+    };
+  }
+
+  static async getK8sNodeSchedulingSafe(
+    hostId: number,
+    options?: {signal?: AbortSignal},
+  ): Promise<K8sNodeSchedulingCatalog> {
+    try {
+      return await this.getK8sNodeScheduling(hostId, options);
+    } catch {
+      return {
+        available: false,
+        reason: 'error',
+        node_count: 0,
+        labels: [],
+        taints: [],
+        nodes: [],
+      };
     }
   }
 

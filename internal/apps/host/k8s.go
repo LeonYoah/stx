@@ -482,6 +482,40 @@ func (h *Handler) ListK8sNamespaceObjects(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": names})
 }
 
+// @Summary 查询 K8s 节点标签与污点 / Inspect Kubernetes node labels and taints
+// @Tags hosts
+// @Produce json
+// @Param id path int true "主机 ID / Host ID"
+// @Success 200 {object} map[string]interface{}
+// @Router /api/v1/hosts/{id}/k8s/node-scheduling [get]
+func (h *Handler) GetK8sNodeScheduling(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": "invalid host id"})
+		return
+	}
+	mgr, err := h.buildK8sManager()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error_msg": err.Error()})
+		return
+	}
+	catalog, err := mgr.InspectNodeScheduling(c.Request.Context(), uint(id))
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error_msg": err.Error(),
+			"data": &k8s.NodeSchedulingCatalog{
+				Available: false,
+				Reason:    "error",
+				Labels:    []k8s.NodeLabelOption{},
+				Taints:    []k8s.NodeTaintOption{},
+				Nodes:     []k8s.NodeSchedulingSummary{},
+			},
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": catalog})
+}
+
 // @Summary 本集群运行时信息与登记状态 / Local in-cluster runtime and registration state
 // @Tags hosts
 // @Produce json

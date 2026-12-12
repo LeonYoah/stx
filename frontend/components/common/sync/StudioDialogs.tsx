@@ -56,6 +56,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
+import {formatTimeTz} from '@/lib/timezone';
 import {ExpandableTextPanel, HelpPopover} from '@/components/common/layout';
 import type {SyncJobInstance} from '@/lib/services/sync';
 import {
@@ -767,9 +768,7 @@ export function MetricsDialogContent({
             <Sparkline
               className='mb-0.5 w-32 shrink-0 text-foreground/80'
               data={sparklinePoints.map((point) => point[1])}
-              labels={sparklinePoints.map((point) =>
-                new Date(point[0]).toLocaleTimeString(),
-              )}
+              labels={sparklinePoints.map((point) => formatTimeTz(point[0]))}
               label={isBytes ? t('metricFlowKpiWriteThroughput') : t('pipelineWriteRate')}
               variant='area'
               color='var(--series-2)'

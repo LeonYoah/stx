@@ -55,6 +55,12 @@ func k8sOperationSpecs() []OperationSpec {
 			"stx host k8s-namespace-objects 1 seatunnel --kind secrets",
 		),
 		k8sReadOperation(
+			"host.k8s-node-scheduling", []string{"host", "k8s-node-scheduling"}, "Inspect Kubernetes cluster node labels and taints for pod scheduling",
+			"GET", "/api/v1/hosts/:id/k8s/node-scheduling",
+			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Host ID"}},
+			"stx host k8s-node-scheduling 1",
+		),
+		k8sReadOperation(
 			"host.k8s-discover", []string{"host", "k8s-discover"}, "Discover adoptable SeaTunnel clusters in a namespace",
 			"GET", "/api/v1/hosts/:id/k8s/discover",
 			[]InputSpec{
@@ -104,6 +110,12 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "namespace", Location: InputBody, Required: true, Description: "Target namespace"},
 				{Name: "deployment_mode", Flag: "deployment-mode", Location: InputBody, Required: false, Description: "Deployment mode (separated or hybrid)"},
 				{Name: "hybrid_workload_name", Flag: "hybrid-workload-name", Location: InputBody, Required: false, Description: "Hybrid StatefulSet or Deployment workload name"},
+				{Name: "node_selector", Flag: "node-selector", Location: InputBody, Required: false, Description: "Shared Kubernetes nodeSelector label map"},
+				{Name: "master_node_selector", Flag: "master-node-selector", Location: InputBody, Required: false, Description: "Master-only Kubernetes nodeSelector label map"},
+				{Name: "worker_node_selector", Flag: "worker-node-selector", Location: InputBody, Required: false, Description: "Worker-only Kubernetes nodeSelector label map"},
+				{Name: "tolerations", Location: InputBody, Required: false, Description: "Shared Kubernetes pod tolerations"},
+				{Name: "master_tolerations", Flag: "master-tolerations", Location: InputBody, Required: false, Description: "Master-only Kubernetes pod tolerations"},
+				{Name: "worker_tolerations", Flag: "worker-tolerations", Location: InputBody, Required: false, Description: "Worker-only Kubernetes pod tolerations"},
 			},
 			"stx cluster kubernetes-create --request-file cluster.json --confirm",
 		),
@@ -147,6 +159,22 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "image", Location: InputBody, Required: true, Description: "New image tag"},
 				{Name: "target_version", Flag: "target-version", Location: InputBody, Required: false, Description: "Optional target SeaTunnel version"},
 			},
+		),
+		k8sClusterReadOperation(
+			"cluster.k8s-workload-spec", []string{"cluster", "k8s-workload-spec"}, "Read live kubernetes session workload sizing, scheduling, and ServiceAccount spec",
+			"GET", "/api/v1/clusters/:id/k8s/workload-spec",
+			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}},
+			"stx cluster k8s-workload-spec 1",
+		),
+		clusterBodyOperation(
+			"cluster.k8s-workload-spec-update", []string{"cluster", "k8s-workload-spec-update"}, "Partially update live kubernetes session workload sizing, scheduling, and ServiceAccount",
+			"PUT", "/api/v1/clusters/:id/k8s/workload-spec", RiskR1,
+			"修改工作负载规格、节点调度或 ServiceAccount 会触发 Pod 滚动重建，托管 STX Java Proxy 会同步继承主节点调度配置。",
+			[]InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
+				{Name: "request", Location: InputBody, Required: true, Description: "Partial workload spec update payload"},
+			},
+			"stx cluster k8s-workload-spec-update 1 --request-file workload-spec.json --confirm",
 		),
 		clusterGeneratedOperation(
 			"cluster.k8s-java-proxy-retry", []string{"cluster", "k8s-java-proxy-retry"}, "Retry STX Java Proxy provisioning",

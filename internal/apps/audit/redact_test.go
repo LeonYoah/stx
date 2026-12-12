@@ -189,8 +189,6 @@ func TestRepositoryRedactsSecretsBeforePersistence(t *testing.T) {
 	}
 }
 
-// TestRedactTextMasksConnectionCredentials 验证连接地址和多行密钥不会写进诊断资料。
-// TestRedactTextMasksConnectionCredentials ensures URL and multiline secrets cannot reach diagnostic artifacts.
 func TestRedactTextMasksConnectionCredentials(t *testing.T) {
 	input := `ck:
   url: "jdbc:clickhouse://reader:ck-secret@db:8123/events?password=query-secret"
@@ -217,8 +215,6 @@ imap:
 	}
 }
 
-// 非敏感键的值里嵌着的赋值也要脱敏，例如错误信息 "failed: password=xxx"。
-// Assignments embedded in a non-sensitive value must be masked too, e.g. the error text "failed: password=xxx".
 func TestRedactTextMasksAssignmentsInsideOrdinaryValues(t *testing.T) {
 	got := RedactText(`connect failed: password=secret123, user=reader; error: token:abc-token`)
 	for _, secret := range []string{"secret123", "abc-token"} {
@@ -229,6 +225,32 @@ func TestRedactTextMasksAssignmentsInsideOrdinaryValues(t *testing.T) {
 	for _, ordinary := range []string{"connect failed: password=******", "user=reader"} {
 		if !strings.Contains(got, ordinary) {
 			t.Fatalf("expected ordinary text %q to remain, got %q", ordinary, got)
+		}
+	}
+}
+
+func TestRedactTextPreservesQuoteAfterURLQuerySecret(t *testing.T) {
+	input := `url = "jdbc:mysql://h:3306/db?user=u&password=query-secret"`
+	expected := `url = "jdbc:mysql://h:3306/db?user=u&password=******"`
+	if got := RedactText(input); got != expected {
+		t.Fatalf("expected %q, got %q", expected, got)
+	}
+}
+
+func TestRedactTextMasksTripleQuotedHOCONValues(t *testing.T) {
+	input := "password = \"\"\"triple-secret\"\"\"\nusername = root"
+	expected := "password = ******\nusername = root"
+	if got := RedactText(input); got != expected {
+		t.Fatalf("expected %q, got %q", expected, got)
+	}
+}
+
+func TestRedactTextMasksAdditionalCredentialKeyAliases(t *testing.T) {
+	input := "credentials = credentials-secret\napikey = api-key-secret\naccesskey = access-key-secret\nsecretkey = secret-key-secret\npassphrase = passphrase-secret"
+	got := RedactText(input)
+	for _, secret := range []string{"credentials-secret", "api-key-secret", "access-key-secret", "secret-key-secret", "passphrase-secret"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("credential %q remained in redacted text: %q", secret, got)
 		}
 	}
 }

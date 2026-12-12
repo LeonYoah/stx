@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 343)
+	require.Len(t, Registry(), 346)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -153,10 +153,11 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"sync.scheduler.connection.list": {}, "sync.scheduler.connection.projects": {},
 		"sync.scheduler.connection.workflows": {}, "sync.scheduler.connection.workflow.get": {},
 		"audit.command.list": {}, "audit.command.get": {}, "audit.log.list": {}, "audit.log.get": {},
-		"host.test-connection": {}, "host.k8s-namespaces": {}, "host.k8s-namespace-objects": {}, "host.k8s-discover": {},
+		"host.test-connection": {}, "host.k8s-namespaces": {}, "host.k8s-namespace-objects": {}, "host.k8s-node-scheduling": {}, "host.k8s-discover": {},
 		"host.k8s-local": {}, "host.k8s-local-register": {},
 		"cluster.k8s-scale": {}, "cluster.k8s-rollout-restart": {}, "cluster.k8s-upgrade-image": {},
 		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-configmap": {},
+		"cluster.k8s-workload-spec": {},
 		"cluster.k8s-config-defaults": {}, "cluster.k8s-applications": {},
 	}
 	actual := make(map[string]struct{})
@@ -513,11 +514,14 @@ func TestK8sOperationsRegistered(t *testing.T) {
 		"host.k8s-inspect-kubeconfig":     {"POST", "/api/v1/hosts/k8s/inspect-kubeconfig", RiskR0},
 		"host.k8s-namespaces":             {"GET", "/api/v1/hosts/:id/k8s/namespaces", RiskR0},
 		"host.k8s-namespace-objects":      {"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects", RiskR0},
+		"host.k8s-node-scheduling":        {"GET", "/api/v1/hosts/:id/k8s/node-scheduling", RiskR0},
 		"host.k8s-discover":               {"GET", "/api/v1/hosts/:id/k8s/discover", RiskR0},
 		"cluster.kubernetes-create":       {"POST", "/api/v1/clusters/kubernetes", RiskR1},
 		"cluster.k8s-scale":               {"POST", "/api/v1/clusters/:id/k8s/scale", RiskR1},
 		"cluster.k8s-rollout-restart":     {"POST", "/api/v1/clusters/:id/k8s/rollout-restart", RiskR1},
-		"cluster.k8s-upgrade-image":       {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
+		"cluster.k8s-upgrade-image":        {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
+		"cluster.k8s-workload-spec":        {"GET", "/api/v1/clusters/:id/k8s/workload-spec", RiskR0},
+		"cluster.k8s-workload-spec-update": {"PUT", "/api/v1/clusters/:id/k8s/workload-spec", RiskR1},
 		"cluster.k8s-pods":                {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
 		"cluster.k8s-pod-logs":            {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
 		"cluster.k8s-pod-logs-download":   {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs/download", RiskR0},

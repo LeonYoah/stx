@@ -25,7 +25,7 @@ import {
   PlayCircle,
   PartyPopper,
 } from 'lucide-react';
-import {HostInfo} from '@/lib/services/host/types';
+import {HostInfo, type K8sTolerationSpec} from '@/lib/services/host/types';
 import {DeploymentMode, NodeRole} from '@/lib/services/cluster/types';
 import type {
   MirrorSource,
@@ -231,6 +231,13 @@ export interface K8sWizardFormState {
   stx_callback_url: string;
   checkpoint: CheckpointConfig;
   imap: IMAPConfig;
+  split_node_scheduling: boolean;
+  node_selector_pairs: string[];
+  master_node_selector_pairs: string[];
+  worker_node_selector_pairs: string[];
+  tolerations: K8sTolerationSpec[];
+  master_tolerations: K8sTolerationSpec[];
+  worker_tolerations: K8sTolerationSpec[];
 }
 
 export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
@@ -288,6 +295,13 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
     storage_type: 'DISABLED',
     namespace: '/opt/seatunnel/imap/',
   },
+  split_node_scheduling: false,
+  node_selector_pairs: [],
+  master_node_selector_pairs: [],
+  worker_node_selector_pairs: [],
+  tolerations: [],
+  master_tolerations: [],
+  worker_tolerations: [],
 };
 
 export const K8S_WIZARD_STEPS: StepConfig[] = WIZARD_STEPS.filter(

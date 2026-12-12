@@ -394,6 +394,80 @@ func TestListK8sNamespaceObjectsAllSecretsAndForbiddenFallback(t *testing.T) {
 	})
 }
 
+func TestGetK8sNodeScheduling(t *testing.T) {
+	t.Run("returns aggregated node labels and taints", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset(
+			&corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "worker-1",
+					Labels: map[string]string{"workload": "seatunnel", "kubernetes.io/hostname": "worker-1"},
+				},
+				Spec: corev1.NodeSpec{
+					Taints: []corev1.Taint{{Key: "dedicated", Value: "seatunnel", Effect: corev1.TaintEffectNoSchedule}},
+				},
+				Status: corev1.NodeStatus{
+					Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+				},
+			},
+		)
+		handler, _, hostID := setupK8sHostHandlerForTest(t, clientset)
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/hosts/%d/k8s/node-scheduling", hostID), nil)
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprintf("%d", hostID)}}
+		handler.GetK8sNodeScheduling(c)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d body=%s, want 200", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			ErrorMsg string                     `json:"error_msg"`
+			Data     *k8s.NodeSchedulingCatalog `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if payload.Data == nil || !payload.Data.Available || payload.Data.NodeCount != 1 {
+			t.Fatalf("unexpected catalog: %+v", payload.Data)
+		}
+		if len(payload.Data.Labels) == 0 || payload.Data.Labels[0].Pair != "workload=seatunnel" {
+			t.Fatalf("unexpected labels: %+v", payload.Data.Labels)
+		}
+		if len(payload.Data.Taints) != 1 || payload.Data.Taints[0].Key != "dedicated" {
+			t.Fatalf("unexpected taints: %+v", payload.Data.Taints)
+		}
+	})
+
+	t.Run("forbidden nodes list falls back to available=false 200", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset()
+		clientset.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, "", nil)
+		})
+		handler, _, hostID := setupK8sHostHandlerForTest(t, clientset)
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/hosts/%d/k8s/node-scheduling", hostID), nil)
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprintf("%d", hostID)}}
+		handler.GetK8sNodeScheduling(c)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d body=%s, want 200", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			ErrorMsg string                     `json:"error_msg"`
+			Data     *k8s.NodeSchedulingCatalog `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if payload.Data == nil || payload.Data.Available || payload.Data.Reason != "forbidden" {
+			t.Fatalf("expected forbidden fallback, got %+v", payload.Data)
+		}
+	})
+}
+
 func TestProbeK8sHostsUpdatesConnectionStatusAndLastCheck(t *testing.T) {
 	clientset := fake.NewSimpleClientset()
 	_, svc, hostID := setupK8sHostHandlerForTest(t, clientset)

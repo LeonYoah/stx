@@ -16,23 +16,33 @@
  */
 
 import '@testing-library/jest-dom';
+import {cleanup} from '@testing-library/react';
+import {afterAll} from 'vitest';
 
+const realSetTimeout = globalThis.setTimeout;
 const nativeDispatchEvent = window.EventTarget.prototype.dispatchEvent;
+
+function cancelStaleEvent(event: Event): boolean {
+  if (event.cancelable) {
+    event.preventDefault();
+  }
+  return false;
+}
 
 window.EventTarget.prototype.dispatchEvent = function dispatchEvent(
   this: EventTarget,
   event: Event,
 ) {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
-    return true;
+    return cancelStaleEvent(event);
   }
   const ownerDocument = (this as Partial<Node>).ownerDocument;
   if (ownerDocument && ownerDocument !== document) {
-    return true;
+    return cancelStaleEvent(event);
   }
   const targetWindow = ownerDocument ? ownerDocument.defaultView : window;
   if (!targetWindow) {
-    return true;
+    return cancelStaleEvent(event);
   }
   const sourceEvent = event;
   const eventForTarget =
@@ -46,6 +56,13 @@ window.EventTarget.prototype.dispatchEvent = function dispatchEvent(
         });
   return nativeDispatchEvent.call(this, eventForTarget);
 };
+
+afterAll(async () => {
+  cleanup();
+  await new Promise<void>((resolve) => {
+    realSetTimeout(resolve, 0);
+  });
+});
 
 class ObserverStub {
   observe() {}

@@ -26,6 +26,7 @@ import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {S3PathStyleField, type S3PathStyleChoice} from '@/components/common/cluster/S3PathStyleField';
 import {HelpPopover, NeutralChip, SoftChip} from '@/components/common/layout';
 import {needsImapCheckpointMonitorWorkaround} from '@/lib/seatunnel-version';
 import type {
@@ -107,6 +108,12 @@ export function toK8sSessionStoragePayload(
       store.s3_credentials_provider ||
       'org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider';
     extra['fs.s3a.aws.credentials.provider'] = provider;
+    if (store.s3_path_style_access !== undefined) {
+      extra['fs.s3a.path.style.access'] = String(store.s3_path_style_access);
+    }
+    if (store.s3_ssl_enabled !== undefined) {
+      extra['fs.s3a.connection.ssl.enabled'] = String(store.s3_ssl_enabled);
+    }
     if (provider === 'org.apache.hadoop.fs.s3a.InstanceProfileCredentialsProvider') {
       accessKey = '';
       secretKey = '';
@@ -366,6 +373,22 @@ function RemoteStorageFields({
             className='font-mono text-xs'
           />
         </div>
+        <S3PathStyleField
+          value={
+            store.s3_path_style_access === true
+              ? 'path'
+              : store.s3_path_style_access === false
+                ? 'virtual'
+                : 'auto'
+          }
+          onChange={(value: S3PathStyleChoice) =>
+            onPatch({
+              s3_path_style_access:
+                value === 'auto' ? undefined : value === 'path',
+            })
+          }
+          testIdPrefix={`${testIdPrefix}-s3-path`}
+        />
         {!instanceProfile ? (
           <div className='grid grid-cols-2 gap-2.5'>
             <Input

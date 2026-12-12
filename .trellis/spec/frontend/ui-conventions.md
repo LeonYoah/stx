@@ -81,7 +81,7 @@
 2. **同一字段二选一，禁止重复表达**：底部行内说明与 `?` 问号不讲同一件事；只要底部已有实时生效摘要或规则说明，即去掉 `?`；仅当「底部 1 句结果摘要 + `?` 里深层机制/边界细节」明确互补时才允许共存。
 3. **影响填写的规则不藏进 `?`**：魔法值（如 `0` 表示不限制）、取值范围、生效条件，优先通过控件形态消灭（开关 / 预设下拉枚举），其次写进常驻底部 1 句说明，不得只藏在悬停提示里。
 4. **`placeholder` 只放格式示例，不放规则**：用户输入后 placeholder 会消失，校验规则与含义不得只依赖 placeholder。
-5. **长短提示硬切边界**：单行纯文本 ≤35 字走 `HelpHint` / `Tooltip`；多句、含换行、带标题或需复制一律走 `HelpPopover`（`frontend/eslint.config.mjs` 静态拦截 `Tooltip delayDuration={0}` 及 `HelpHint` 多行/超长字面量）。
+5. **长短提示硬切边界**：单行纯文本 ≤35 字走 `HelpHint` / `DisabledReasonTooltip` / `Tooltip`；多句、含换行、带标题或需复制一律走 `HelpPopover`（`frontend/eslint.config.mjs` 静态拦截 `Tooltip delayDuration={0}` 及 `HelpHint` / `DisabledReasonTooltip` 多行/超长字面量，`scripts/check_copy_conventions.py` 按中文 locale 静态拦截超 35 字与多行文案）。
 
 ---
 
@@ -146,7 +146,7 @@
   ```bash
   cd frontend && pnpm exec vitest run lib/i18n/__tests__/translation-coverage.test.ts
   ```
-- **时间显示**：时间格式化一律使用 `lib/timezone`（`formatDateTimeMinuteTz` / `formatDateTimeTz` / `formatTimeTz`），不直接调用 `next-intl` 的 `format.dateTime`。
+- **时间显示**：时间格式化一律使用 `lib/timezone`（`formatDateTimeMinuteTz` / `formatDateTimeTz` / `formatTimeTz`），不直接调用 `next-intl` 的 `format.dateTime`，也禁止调用 `new Date(...).toLocale*String()` / `.toLocaleDateString()` / `.toLocaleTimeString()`（已由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 静态拦截）。
 - **产品语言（不暴露底层实现名）**：界面、提示与错误文案禁止出现 `Prometheus` / `Alertmanager` / `Grafana` / `PromQL`（SeaTunnel 配置键如 `metrics.prometheus.enabled` 除外）；接口实现枚举（`source:"prometheus"`、`reason:"prometheus_unavailable"`）只在代码内映射文案。监控中心面向用户只分 **集群级 / 作业级**（`scope=cluster|job`），底层及诊断自动策略仍保留 `source_type`（`platform_health` / `metric` / `job`）；判断 sync 告警阶段一律看 `alert_id` 的 `sync:` 前缀。
 
 ---

@@ -325,6 +325,7 @@ func Serve() {
 				hostRouter.POST("/:id/test-connection", hostHandler.TestK8sConnection)
 				hostRouter.GET("/:id/k8s/namespaces", hostHandler.ListK8sNamespaces)
 				hostRouter.GET("/:id/k8s/namespaces/:namespace/objects", hostHandler.ListK8sNamespaceObjects)
+				hostRouter.GET("/:id/k8s/node-scheduling", hostHandler.GetK8sNodeScheduling)
 				hostRouter.GET("/:id/k8s/discover", hostHandler.DiscoverK8sSeaTunnelClusters)
 			}
 
@@ -421,6 +422,8 @@ func Serve() {
 				clusterRouter.POST("/:id/k8s/scale", clusterHandler.ScaleK8s)
 				clusterRouter.POST("/:id/k8s/rollout-restart", clusterHandler.RolloutRestartK8s)
 				clusterRouter.POST("/:id/k8s/upgrade-image", clusterHandler.UpgradeK8sImage)
+				clusterRouter.GET("/:id/k8s/workload-spec", clusterHandler.GetK8sWorkloadSpecHandler)
+				clusterRouter.PUT("/:id/k8s/workload-spec", clusterHandler.UpdateK8sWorkloadSpecHandler)
 				clusterRouter.GET("/:id/k8s/pods", clusterHandler.GetK8sPodsHandler)
 				clusterRouter.GET("/:id/k8s/pods/:pod/logs", clusterHandler.GetK8sPodLogsHandler)
 				clusterRouter.GET("/:id/k8s/pods/:pod/logs/download", clusterHandler.DownloadK8sPodLogsHandler)

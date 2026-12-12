@@ -19,12 +19,9 @@
 
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
-import {
-  TriangleAlert,
-  FlaskConical,
-  ShieldCheck,
-} from 'lucide-react';
+import {FlaskConical, ShieldCheck, TriangleAlert} from 'lucide-react';
 import {AnimatedCircleArrowUpIcon as CircleArrowUp} from '@/components/icons/animated';
+import {Button} from '@/components/arc/button/button';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,7 +32,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import {Button} from '@/components/ui/button';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {
   countUpgradeNodes,
@@ -44,13 +40,13 @@ import {
   type ExecutionMode,
   type RestartPlanInfo,
 } from '@/lib/services/self-upgrade';
+import type {SelfUpgradeAction} from './shared';
 
 export interface ExecuteActionsProps {
   targetVersion?: string;
   canUpgrade: boolean;
-
   disabledReason?: string | null;
-  busy: boolean;
+  activeAction: SelfUpgradeAction;
   restartPlan?: RestartPlanInfo | null;
   agents?: AgentVersionInfo[];
   onExecute: (mode: ExecutionMode) => void | Promise<void>;
@@ -60,7 +56,7 @@ export function ExecuteActions({
   targetVersion,
   canUpgrade,
   disabledReason,
-  busy,
+  activeAction,
   restartPlan,
   agents,
   onExecute,
@@ -87,18 +83,23 @@ export function ExecuteActions({
     }
   };
 
+  const dryRunLoading = activeAction === 'dry_run';
+  const applyLoading = activeAction === 'apply';
+  const otherBusy = activeAction !== null && !dryRunLoading && !applyLoading;
   const blockedReason = !canUpgrade && disabledReason ? disabledReason : null;
-  const nativeDisabled = blockedReason ? false : !canUpgrade || busy;
+  const dryRunDisabled = blockedReason ? false : !canUpgrade || otherBusy || applyLoading;
+  const applyDisabled = blockedReason ? false : !canUpgrade || otherBusy || dryRunLoading;
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
       <DisabledReasonTooltip reason={blockedReason}>
         <Button
+          type='button'
           size='sm'
-          variant='outline'
-          className='active:scale-[0.98]'
+          variant='secondary'
+          loading={dryRunLoading}
           aria-disabled={blockedReason ? 'true' : undefined}
-          disabled={nativeDisabled}
+          disabled={dryRunDisabled}
           onClick={() => {
             if (blockedReason) {
               return;
@@ -107,16 +108,18 @@ export function ExecuteActions({
           }}
           data-testid='self-upgrade-dry-run'
         >
-          <FlaskConical className='h-4 w-4 mr-1.5' />
+          <FlaskConical className='size-3.5' aria-hidden />
           {t('dryRunButton')}
         </Button>
       </DisabledReasonTooltip>
       <DisabledReasonTooltip reason={blockedReason}>
         <Button
+          type='button'
           size='sm'
-          className='active:scale-[0.98]'
+          variant='primary'
+          loading={applyLoading}
           aria-disabled={blockedReason ? 'true' : undefined}
-          disabled={nativeDisabled}
+          disabled={applyDisabled}
           onClick={() => {
             if (blockedReason) {
               return;
@@ -125,22 +128,25 @@ export function ExecuteActions({
           }}
           data-testid='self-upgrade-start'
         >
-          <CircleArrowUp className='h-4 w-4 mr-1.5' />
+          <CircleArrowUp className='size-3.5' />
           {t('startUpgrade')}
         </Button>
       </DisabledReasonTooltip>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent data-testid='self-upgrade-confirm'>
+        <AlertDialogContent
+          className='arc-compact'
+          data-testid='self-upgrade-confirm'
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{t('confirmTitle', {version})}</AlertDialogTitle>
             <AlertDialogDescription>{t('confirmDesc')}</AlertDialogDescription>
           </AlertDialogHeader>
 
-          <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm'>
+          <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t-[0.5px] border-border/80 pt-3 text-sm'>
             <dt className='text-muted-foreground'>{t('confirmTarget')}</dt>
             <dd
-              className='font-mono font-semibold'
+              className='font-mono font-semibold tabular-nums'
               data-testid='confirm-target'
             >
               v{version}
@@ -157,7 +163,7 @@ export function ExecuteActions({
               ].join(' · ')}
             </dd>
             <dt className='text-muted-foreground'>{t('confirmNodes')}</dt>
-            <dd data-testid='confirm-nodes'>
+            <dd className='tabular-nums' data-testid='confirm-nodes'>
               {t('confirmNodesValue', {
                 total: counts.total,
                 toUpgrade: counts.toUpgrade,
@@ -165,7 +171,7 @@ export function ExecuteActions({
                 offline: counts.offline,
               })}
               {counts.offlineToUpgrade > 0 ? (
-                <div className='text-xs text-amber-700 dark:text-amber-300'>
+                <div className='mt-0.5 text-xs text-amber-700 dark:text-amber-300'>
                   {t('confirmOfflineNote', {count: counts.offlineToUpgrade})}
                 </div>
               ) : null}
@@ -183,16 +189,18 @@ export function ExecuteActions({
             </dd>
           </dl>
 
-          <div className='rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs flex gap-2'>
-            <TriangleAlert className='h-4 w-4 text-amber-600 shrink-0' />
-            <span>{t('confirmRestartWarning')}</span>
-          </div>
-          <div
-            className='rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs flex gap-2'
-            data-testid='confirm-seatunnel-safe'
-          >
-            <ShieldCheck className='h-4 w-4 text-emerald-600 shrink-0' />
-            <span>{t('confirmSeaTunnelSafe')}</span>
+          <div className='space-y-2 border-t-[0.5px] border-border/80 pt-3'>
+            <div className='rounded-lg bg-amber-500/10 px-3 py-2 text-xs flex gap-2 text-amber-900 dark:text-amber-200'>
+              <TriangleAlert className='size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5' aria-hidden />
+              <span>{t('confirmRestartWarning')}</span>
+            </div>
+            <div
+              className='rounded-lg bg-emerald-500/10 px-3 py-2 text-xs flex gap-2 text-emerald-900 dark:text-emerald-200'
+              data-testid='confirm-seatunnel-safe'
+            >
+              <ShieldCheck className='size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5' aria-hidden />
+              <span>{t('confirmSeaTunnelSafe')}</span>
+            </div>
           </div>
 
           <AlertDialogFooter>

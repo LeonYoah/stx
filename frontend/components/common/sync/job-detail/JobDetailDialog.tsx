@@ -20,7 +20,11 @@
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
 import {useRouter} from 'next/navigation';
-import {TriangleAlert} from 'lucide-react';
+import {ArrowUpRight, TriangleAlert} from 'lucide-react';
+import {
+  buildClusterDashboardHref,
+  buildJobTimeWindow,
+} from '@/lib/observability-links';
 import {
   AnimatedExternalLinkIcon as ExternalLink,
   AnimatedRefreshCwIcon as RefreshCw,
@@ -160,6 +164,7 @@ export function JobDetailDialog({
   const tCommon = useTranslations('common');
   const tMetrics = useTranslations('workbenchStudio.jobDetail.metricsView');
   const tStudio = useTranslations('workbenchStudio');
+  const tObs = useTranslations('observability');
   const router = useRouter();
   const [errorExpanded, setErrorExpanded] = useState(false);
   const [metricsView, setMetricsView] = useState<'snapshot' | 'trend'>('snapshot');
@@ -436,6 +441,29 @@ export function JobDetailDialog({
           </div>
           {tab === 'metrics' ? (
             <div className='ml-auto flex max-w-full flex-wrap items-center gap-1.5'>
+              {clusterId && !local ? (
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  data-testid='job-detail-open-cluster-dashboard'
+                  onClick={() => {
+                    onOpenChange(false);
+                    router.push(
+                      buildClusterDashboardHref({
+                        clusterId:
+                          isK8sAppJob && ephemeralClusterId > 0
+                            ? ephemeralClusterId
+                            : clusterId,
+                        ...buildJobTimeWindow(job.started_at, job.finished_at),
+                      }),
+                    );
+                  }}
+                >
+                  <ArrowUpRight className='size-3.5' aria-hidden />
+                  {tObs('clusterDashboard')}
+                </Button>
+              ) : null}
               {canSwitchMetricsUnit ? (
                 <SegmentedControl
                   label={tMetrics('unitMode')}

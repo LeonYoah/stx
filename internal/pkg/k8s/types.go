@@ -21,7 +21,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	corev1 "k8s.io/api/core/v1"
 )
+
+type Toleration = ApplicationToleration
 
 type ManagementSource string
 
@@ -185,6 +189,13 @@ type SessionConfig struct {
 	Checkpoint *SessionStorageSpec   `json:"checkpoint,omitempty"`
 	IMAP       *SessionStorageSpec   `json:"imap,omitempty"`
 
+	NodeSelector       map[string]string `json:"node_selector,omitempty"`
+	MasterNodeSelector map[string]string `json:"master_node_selector,omitempty"`
+	WorkerNodeSelector map[string]string `json:"worker_node_selector,omitempty"`
+	Tolerations        []Toleration      `json:"tolerations,omitempty"`
+	MasterTolerations  []Toleration      `json:"master_tolerations,omitempty"`
+	WorkerTolerations  []Toleration      `json:"worker_tolerations,omitempty"`
+
 	ExtraMounts []ExtraMount `json:"extra_mounts,omitempty"`
 }
 
@@ -303,6 +314,49 @@ func (c *SessionConfig) EffectiveMetricsPortForRole(role string) int {
 	return c.EffectiveMetricsPort()
 }
 
+func (c *SessionConfig) EffectiveNodeSelectorForRole(role string) map[string]string {
+	if c == nil {
+		return nil
+	}
+	merged := map[string]string{}
+	for k, v := range NormalizeNodeSelector(c.NodeSelector) {
+		merged[k] = v
+	}
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "master":
+		for k, v := range NormalizeNodeSelector(c.MasterNodeSelector) {
+			merged[k] = v
+		}
+	case "worker":
+		for k, v := range NormalizeNodeSelector(c.WorkerNodeSelector) {
+			merged[k] = v
+		}
+	}
+	if len(merged) == 0 {
+		return nil
+	}
+	return merged
+}
+
+func (c *SessionConfig) EffectiveTolerationSpecsForRole(role string) []Toleration {
+	if c == nil {
+		return nil
+	}
+	combined := make([]Toleration, 0, len(c.Tolerations)+len(c.MasterTolerations)+len(c.WorkerTolerations))
+	combined = append(combined, c.Tolerations...)
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "master":
+		combined = append(combined, c.MasterTolerations...)
+	case "worker":
+		combined = append(combined, c.WorkerTolerations...)
+	}
+	return NormalizeTolerations(combined)
+}
+
+func (c *SessionConfig) EffectiveTolerationsForRole(role string) []corev1.Toleration {
+	return ToCoreTolerations(c.EffectiveTolerationSpecsForRole(role))
+}
+
 func (c *SessionConfig) Validate() error {
 	for _, port := range []struct {
 		name  string
@@ -358,6 +412,30 @@ func (c *SessionConfig) Validate() error {
 	}
 	if c.JavaProxy.NodePort != 0 && (c.JavaProxy.NodePort < 30000 || c.JavaProxy.NodePort > 32767) {
 		return fmt.Errorf("k8s: java_proxy.node_port must be 0 (auto) or in range 30000-32767, got %d", c.JavaProxy.NodePort)
+	}
+	if err := ValidateNodeSelectorMap(c.NodeSelector, "node_selector"); err != nil {
+		return err
+	}
+	if err := ValidateNodeSelectorMap(c.MasterNodeSelector, "master_node_selector"); err != nil {
+		return err
+	}
+	if err := ValidateNodeSelectorMap(c.WorkerNodeSelector, "worker_node_selector"); err != nil {
+		return err
+	}
+	for _, tol := range c.Tolerations {
+		if err := ValidateTolerationSpec(tol, "tolerations"); err != nil {
+			return err
+		}
+	}
+	for _, tol := range c.MasterTolerations {
+		if err := ValidateTolerationSpec(tol, "master_tolerations"); err != nil {
+			return err
+		}
+	}
+	for _, tol := range c.WorkerTolerations {
+		if err := ValidateTolerationSpec(tol, "worker_tolerations"); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -18,7 +18,9 @@
 'use client';
 
 import {useMemo} from 'react';
+import Link from 'next/link';
 import {useTranslations} from 'next-intl';
+import {ArrowUpRight, X} from 'lucide-react';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
 import {Sparkline} from '@/components/charts/sparkline';
 import {SoftChip, TruncatedText, type ChipTone} from '@/components/common/layout';
@@ -41,8 +43,17 @@ import {
   type HomeHostDashboard,
 } from '@/lib/services/dashboard';
 import {HostType} from '@/lib/services/host/types';
+import {
+  buildHostDetailHref,
+  type DashboardFocusMetric,
+} from '@/lib/observability-links';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {cn} from '@/lib/utils';
 import {DashboardPanel} from './DashboardPanel';
+import {
+  FOCUS_HIGHLIGHT_CLASS,
+  useFocusPanelHighlight,
+} from './use-focus-highlight';
 import type {DashboardQuery} from './use-dashboard-query';
 import {usePolledResource} from './use-polled-resource';
 import {TrendEmptyState} from './TrendEmptyState';
@@ -112,8 +123,41 @@ function k8sStatusTone(status: K8sHostStatusKey): ChipTone {
   }
 }
 
-export function HostsTab({query}: {query: DashboardQuery}) {
+function filterHostsByParam(
+  hosts: HomeHostEntry[],
+  hostFilter: string,
+): HomeHostEntry[] {
+  const normalized = hostFilter.trim().toLowerCase();
+  if (!normalized) {
+    return hosts;
+  }
+  if (/^\d+$/.test(normalized)) {
+    return hosts.filter((item) => String(item.id) === normalized);
+  }
+  const exact = hosts.filter(
+    (item) =>
+      item.name.trim().toLowerCase() === normalized ||
+      item.ip.trim().toLowerCase() === normalized,
+  );
+  if (exact.length > 0) {
+    return exact;
+  }
+  return hosts.filter((item) =>
+    item.name.trim().toLowerCase().includes(normalized),
+  );
+}
+
+export function HostsTab({
+  query,
+  update,
+}: {
+  query: DashboardQuery;
+  update?: (
+    patch: Partial<Record<keyof DashboardQuery, string | number | undefined>>,
+  ) => void;
+}) {
   const t = useTranslations('dashboard.home.hostsTab');
+  const tObs = useTranslations('observability');
 
   const resource = usePolledResource<HomeHostDashboard>(
     JSON.stringify([
@@ -133,15 +177,50 @@ export function HostsTab({query}: {query: DashboardQuery}) {
     query.start ? 0 : HOSTS_POLL_MS,
   );
   const data = resource.data;
-  const hosts = useMemo(() => data?.hosts ?? [], [data?.hosts]);
+  const allHosts = useMemo(() => data?.hosts ?? [], [data?.hosts]);
+  const hostFilter = (query.host ?? '').trim();
+  const hosts = useMemo(
+    () => filterHostsByParam(allHosts, hostFilter),
+    [allHosts, hostFilter],
+  );
+  const hasMatchedHostFilter = Boolean(hostFilter) && hosts.length > 0;
+
+  const activeFocus = useFocusPanelHighlight(
+    query.focus ?? '',
+    Boolean(data) && hosts.length > 0,
+    `hosts:${query.clusterId ?? 'all'}:${hostFilter}`,
+  );
 
   const panelTitle = (item: HomeDetailPanel) =>
     t.has(`panels.${item.key}`) ? t(`panels.${item.key}`) : item.key;
 
-  const metricsOff = data?.source === 'none' && hosts.length > 0;
+  const metricsOff = data?.source === 'none' && allHosts.length > 0;
 
   return (
     <section className='flex flex-col gap-3' data-testid='home-hosts'>
+      {hostFilter ? (
+        <div
+          className='flex flex-wrap items-center gap-2 text-xs'
+          data-testid='hosts-active-filter'
+        >
+          <span className='inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 text-foreground'>
+            <span>{tObs('hostFilter', {host: hostFilter})}</span>
+            {update ? (
+              <button
+                type='button'
+                onClick={() => update({host: undefined})}
+                className='inline-flex items-center gap-0.5 text-muted-foreground transition-colors hover:text-foreground'
+                aria-label={tObs('clearFilter')}
+              >
+                <X className='size-3' aria-hidden />
+              </button>
+            ) : null}
+          </span>
+          {!hasMatchedHostFilter && data ? (
+            <span className='text-muted-foreground'>{tObs('clearFilter')}</span>
+          ) : null}
+        </div>
+      ) : null}
       {metricsOff && data ? (
         <DashboardPanel>
           <TrendEmptyState reason={data.reason} />
@@ -169,13 +248,15 @@ export function HostsTab({query}: {query: DashboardQuery}) {
           </p>
         </DashboardPanel>
       ) : (
-        hosts.map((item) => (
+        hosts.map((item, idx) => (
           <HostCard
             key={item.id}
             host={item}
             endMs={data.end_ms}
             panelTitle={panelTitle}
             metricsOff={metricsOff}
+            focusAnchor={idx === 0}
+            activeFocus={idx === 0 ? activeFocus : ''}
           />
         ))
       )}
@@ -197,11 +278,15 @@ function HostCard({
   endMs,
   panelTitle,
   metricsOff,
+  focusAnchor,
+  activeFocus,
 }: {
   host: HomeHostEntry;
   endMs: number;
   panelTitle: (item: HomeDetailPanel) => string;
   metricsOff?: boolean;
+  focusAnchor?: boolean;
+  activeFocus?: DashboardFocusMetric | '';
 }) {
   const t = useTranslations('dashboard.home.hostsTab');
   const durationUnits = {d: t('units.d'), h: t('units.h'), m: t('units.m')};
@@ -312,7 +397,16 @@ function HostCard({
   return (
     <DashboardPanel>
       <div className='mb-3 flex flex-wrap items-center gap-x-3 gap-y-1'>
-        <h3 className='text-sm font-medium'>{host.name}</h3>
+        <h3 className='text-sm font-medium text-balance'>
+          <Link
+            href={buildHostDetailHref(host.id)}
+            data-testid={`host-card-link-${host.id}`}
+            className='inline-flex items-center gap-1 transition-colors hover:text-primary'
+          >
+            <span>{host.name}</span>
+            <ArrowUpRight className='size-3.5 opacity-60' aria-hidden />
+          </Link>
+        </h3>
         {isK8sHost ? (
           <>
             {k8sAddress ? (
@@ -347,17 +441,17 @@ function HostCard({
           </>
         )}
         {!isK8sHost || host.cpu_cores > 0 || host.total_memory_bytes > 0 ? (
-          <span className='text-xs text-muted-foreground'>
+          <span className='text-xs text-muted-foreground tabular-nums'>
             {t('spec', {cores: host.cpu_cores || 0, memory})}
           </span>
         ) : null}
         {uptime ? (
-          <span className='text-xs text-muted-foreground'>
+          <span className='text-xs text-muted-foreground tabular-nums'>
             {t('uptime', {d: uptime})}
           </span>
         ) : null}
         {host.last_heartbeat_ms ? (
-          <span className='text-xs text-muted-foreground'>
+          <span className='text-xs text-muted-foreground tabular-nums'>
             {t('heartbeat', {at: formatDateTimeMinuteTz(host.last_heartbeat_ms)})}
           </span>
         ) : null}
@@ -380,11 +474,16 @@ function HostCard({
             if (key === 'fs_used') {
               const hasInodes = panelsByKey.has('fs_inodes');
               const isK8sPvc = isK8sHost && !hasInodes;
+              const isDiskFocused = focusAnchor && activeFocus === 'disk';
               return (
                 <div
                   key='fs'
-                  className='rounded-lg border border-border/50 p-3 xl:col-span-2'
+                  className={cn(
+                    'rounded-lg border border-border/50 p-3 xl:col-span-2',
+                    isDiskFocused && FOCUS_HIGHLIGHT_CLASS,
+                  )}
                   data-testid={`host-panel-${host.id}-fs`}
+                  data-focus-metric={focusAnchor ? 'disk' : undefined}
                 >
                   <div className='mb-2 flex items-baseline gap-2'>
                     <h4 className='text-xs font-medium'>
@@ -421,7 +520,7 @@ function HostCard({
                             indicatorClassName={usageTone(row.capacity)}
                             aria-label={`${row.mount} ${t('fsCapacity')}`}
                           />
-                          <span className='text-right font-mono text-[11px]'>
+                          <span className='text-right font-mono text-[11px] tabular-nums'>
                             {Math.round(row.capacity)}%
                           </span>
                           {isK8sPvc ? null : (
@@ -432,7 +531,7 @@ function HostCard({
                                 indicatorClassName={usageTone(row.inodes)}
                                 aria-label={`${row.mount} ${t('fsInodes')}`}
                               />
-                              <span className='text-right font-mono text-[11px]'>
+                              <span className='text-right font-mono text-[11px] tabular-nums'>
                                 {Math.round(row.inodes)}%
                               </span>
                             </>
@@ -494,11 +593,27 @@ function HostCard({
             }
             const suffix = unitSuffix(item.unit);
             const chart = charts.get(item.key);
+            const panelFocusMetric: DashboardFocusMetric | undefined =
+              item.key === 'cpu'
+                ? 'cpu'
+                : item.key === 'memory' || item.key === 'mem'
+                  ? 'mem'
+                  : item.key === 'disk_util'
+                    ? 'disk'
+                    : undefined;
+            const isPanelFocused =
+              focusAnchor &&
+              Boolean(panelFocusMetric) &&
+              activeFocus === panelFocusMetric;
             return (
               <div
                 key={item.key}
-                className='rounded-lg border border-border/50 p-3'
+                className={cn(
+                  'rounded-lg border border-border/50 p-3',
+                  isPanelFocused && FOCUS_HIGHLIGHT_CLASS,
+                )}
                 data-testid={`host-panel-${host.id}-${item.key}`}
+                data-focus-metric={focusAnchor ? panelFocusMetric : undefined}
               >
                 <div className='mb-2 flex items-baseline gap-2'>
                   <h4 className='text-xs font-medium'>{panelTitle(item)}</h4>

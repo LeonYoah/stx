@@ -75,6 +75,8 @@ import {
   K8sAppRunInfo,
   K8sAppEphemeralCleanupResult,
   ResetK8sAppConfigMapFileResult,
+  K8sSessionWorkloadSpec,
+  K8sSessionWorkloadSpecUpdate,
 } from './types';
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1042,6 +1044,8 @@ export class ClusterService extends BaseService {
       hdfs_site_path?: string;
       disable_cache?: boolean;
       s3_credentials_provider?: string;
+      s3_path_style_access?: boolean;
+      s3_ssl_enabled?: boolean;
     },
   ): Promise<{success: boolean; data?: ApplyRuntimeStorageResult; error?: string}> {
     try {
@@ -1418,6 +1422,59 @@ export class ClusterService extends BaseService {
     );
     if (response.data.error_msg) {
       throw new Error(response.data.error_msg);
+    }
+  }
+
+  static async getK8sWorkloadSpec(clusterId: number): Promise<K8sSessionWorkloadSpec> {
+    const response = await apiClient.get<{error_msg: string; data: K8sSessionWorkloadSpec}>(
+      `${this.basePath}/${clusterId}/k8s/workload-spec`,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async getK8sWorkloadSpecSafe(
+    clusterId: number,
+  ): Promise<{success: boolean; data?: K8sSessionWorkloadSpec; error?: string}> {
+    try {
+      const data = await this.getK8sWorkloadSpec(clusterId);
+      return {success: true, data};
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to load workload spec',
+      };
+    }
+  }
+
+  static async updateK8sWorkloadSpec(
+    clusterId: number,
+    payload: K8sSessionWorkloadSpecUpdate,
+  ): Promise<K8sSessionWorkloadSpec> {
+    const response = await apiClient.put<{error_msg: string; data: K8sSessionWorkloadSpec}>(
+      `${this.basePath}/${clusterId}/k8s/workload-spec`,
+      payload,
+    );
+    if (response.data.error_msg) {
+      throw new Error(response.data.error_msg);
+    }
+    return response.data.data;
+  }
+
+  static async updateK8sWorkloadSpecSafe(
+    clusterId: number,
+    payload: K8sSessionWorkloadSpecUpdate,
+  ): Promise<{success: boolean; data?: K8sSessionWorkloadSpec; error?: string}> {
+    try {
+      const data = await this.updateK8sWorkloadSpec(clusterId, payload);
+      return {success: true, data};
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update workload spec',
+      };
     }
   }
 

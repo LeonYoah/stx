@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {ChevronDown} from 'lucide-react';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
@@ -58,6 +58,10 @@ import {
 } from '@/lib/services/dashboard';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {DashboardPanel} from './DashboardPanel';
+import {
+  FOCUS_HIGHLIGHT_CLASS,
+  useFocusPanelHighlight,
+} from './use-focus-highlight';
 import type {DashboardQuery} from './use-dashboard-query';
 import {usePolledResource} from './use-polled-resource';
 
@@ -148,8 +152,16 @@ export function ClusterDetailGroups({
   nodeColors: Map<string, string>;
 }) {
   const t = useTranslations('dashboard.home.clusterTab.detail');
-  const [group, setGroup] = useState<DetailGroup>('jvm');
+  const [group, setGroup] = useState<DetailGroup>(
+    query.focus === 'disk' ? 'store' : 'jvm',
+  );
   const [selectedInstance, setSelectedInstance] = useState<string>('');
+
+  useEffect(() => {
+    if (query.focus === 'disk') {
+      setGroup('store');
+    }
+  }, [query.focus]);
 
   const resource = usePolledResource<HomeClusterDetail>(
     JSON.stringify([
@@ -175,6 +187,11 @@ export function ClusterDetailGroups({
       ? resource.data
       : null;
   const isGroupLoading = resource.loading || (resource.data !== null && !data);
+  const activeFocus = useFocusPanelHighlight(
+    query.focus === 'disk' ? 'disk' : '',
+    Boolean(data) && group === 'store',
+    `cluster-detail:${query.clusterId ?? 'all'}:${group}`,
+  );
 
   const instances = useMemo(() => {
     const set = new Set<string>();
@@ -191,6 +208,18 @@ export function ClusterDetailGroups({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [data]);
 
+  const matchedQueryInstance = useMemo(() => {
+    const target = (query.node ?? '').trim().toLowerCase();
+    if (!target) {
+      return '';
+    }
+    return (
+      instances.find((item) => item.toLowerCase() === target) ??
+      instances.find((item) => item.toLowerCase().includes(target)) ??
+      ''
+    );
+  }, [instances, query.node]);
+
   const effectiveInstance =
     instances.length <= 1
       ? (instances[0] ?? ALL_INSTANCES)
@@ -198,7 +227,7 @@ export function ClusterDetailGroups({
         ? ALL_INSTANCES
         : selectedInstance && instances.includes(selectedInstance)
           ? selectedInstance
-          : instances[0];
+          : matchedQueryInstance || instances[0];
 
   const panelsByKey = useMemo(() => {
     const map = new Map<string, HomeDetailPanel>();
@@ -452,6 +481,8 @@ export function ClusterDetailGroups({
   return (
     <DashboardPanel
       title={t('title')}
+      focusMetric={group === 'store' ? 'disk' : undefined}
+      className={cn(activeFocus === 'disk' && FOCUS_HIGHLIGHT_CLASS)}
       actions={
         <div className='flex flex-wrap items-center gap-2'>
           {instances.length >= 2 ? (

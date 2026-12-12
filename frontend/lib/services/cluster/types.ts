@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+import type {K8sTolerationSpec} from '../host/types';
+
 export enum DeploymentMode {
   HYBRID = 'hybrid',
   SEPARATED = 'separated',
@@ -208,6 +210,8 @@ export interface RuntimeStorageSpec {
   hdfs_site_path?: string;
   disable_cache?: boolean;
   s3_credentials_provider?: string;
+  s3_path_style_access?: boolean;
+  s3_ssl_enabled?: boolean;
   size_available: boolean;
   total_size_bytes: number;
   cleanup_supported: boolean;
@@ -1050,4 +1054,52 @@ export interface K8sAppJobOverrides {
   master_memory_mb?: number;
   active_deadline_seconds?: number;
   node_selector?: Record<string, string>;
+}
+
+export interface K8sSessionRoleWorkloadSpec {
+  workload_kind: string;
+  workload_name: string;
+  replicas: number;
+  cpu: string;
+  memory: string;
+  heap_mb?: number;
+}
+
+export interface K8sSessionWorkloadSpec {
+  host_id: number;
+  namespace: string;
+  deployment_mode: 'separated' | 'hybrid' | string;
+  management_source: 'stx_deployed' | 'adopted' | string;
+  service_account: string;
+  jvm_editable: boolean;
+  master?: K8sSessionRoleWorkloadSpec;
+  worker?: K8sSessionRoleWorkloadSpec;
+  hybrid?: K8sSessionRoleWorkloadSpec;
+  split_node_scheduling: boolean;
+  node_selector?: Record<string, string>;
+  master_node_selector?: Record<string, string>;
+  worker_node_selector?: Record<string, string>;
+  tolerations?: K8sTolerationSpec[];
+  master_tolerations?: K8sTolerationSpec[];
+  worker_tolerations?: K8sTolerationSpec[];
+}
+
+export interface K8sSessionRoleWorkloadUpdate {
+  replicas?: number;
+  cpu?: string;
+  memory?: string;
+  heap_mb?: number;
+}
+
+export interface K8sSessionWorkloadSpecUpdate {
+  service_account?: string;
+  master?: K8sSessionRoleWorkloadUpdate;
+  worker?: K8sSessionRoleWorkloadUpdate;
+  hybrid?: K8sSessionRoleWorkloadUpdate;
+  node_selector?: Record<string, string>;
+  master_node_selector?: Record<string, string>;
+  worker_node_selector?: Record<string, string>;
+  tolerations?: K8sTolerationSpec[];
+  master_tolerations?: K8sTolerationSpec[];
+  worker_tolerations?: K8sTolerationSpec[];
 }

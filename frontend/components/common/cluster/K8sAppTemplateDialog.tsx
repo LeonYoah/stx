@@ -56,6 +56,14 @@ import {
   K8sMemoryMBField,
   K8sRoleMemoryFeedback,
 } from '@/components/common/k8s/K8sMemorySizing';
+import type {K8sNodeSchedulingValue} from '@/components/common/k8s/K8sNodeSchedulingSection';
+import {
+  areNodeSelectorMapsEqual,
+  areTolerationListsEqual,
+  nodeSelectorMapToPairs,
+  normalizeTolerationSpecs,
+  parseNodeSelectorPairs,
+} from '@/components/common/k8s/k8s-node-scheduling-utils';
 import {
   DEFAULT_SEATUNNEL_APP_SA,
   DEFAULT_STX_MANAGER_SA,
@@ -85,6 +93,7 @@ import type {
 import {
   HostType,
   type HostInfo,
+  type K8sTolerationSpec,
   type LocalClusterInfo,
 } from '@/lib/services/host/types';
 import {toast} from '@/lib/toast';
@@ -101,16 +110,58 @@ import {
   serializeAppEnvVars,
   serializeEnvFrom,
   serializeExtraConfigMaps,
-  serializeTolerations,
   toAppEnvVarDrafts,
   toConfigMapEntryDrafts,
-  toTolerationDrafts,
   type AppConfigMapEntryDraft,
   type AppEnvVarDraft,
   type AppMountOverridesState,
   type AppSecretMountMode,
-  type AppTolerationDraft,
 } from './K8sAppTemplateAdvancedSection';
+
+const EMPTY_APP_NODE_SCHEDULING: K8sNodeSchedulingValue = {
+  split_node_scheduling: false,
+  node_selector_pairs: [],
+  master_node_selector_pairs: [],
+  worker_node_selector_pairs: [],
+  tolerations: [],
+  master_tolerations: [],
+  worker_tolerations: [],
+};
+
+function toTolerationSpecs(list: unknown): K8sTolerationSpec[] {
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  const out: K8sTolerationSpec[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const key = String(rec['key'] || '').trim();
+    if (!key) {
+      continue;
+    }
+    const opRaw = String(rec['operator'] || 'Equal').trim();
+    const operator: 'Equal' | 'Exists' = opRaw === 'Exists' ? 'Exists' : 'Equal';
+    const effectRaw = String(rec['effect'] || '').trim();
+    const effect: K8sTolerationSpec['effect'] =
+      effectRaw === 'NoSchedule' ||
+      effectRaw === 'PreferNoSchedule' ||
+      effectRaw === 'NoExecute'
+        ? effectRaw
+        : '';
+    out.push({
+      key,
+      operator,
+      ...(operator !== 'Exists' && String(rec['value'] || '').trim()
+        ? {value: String(rec['value'] || '').trim()}
+        : {}),
+      ...(effect ? {effect} : {}),
+    });
+  }
+  return normalizeTolerationSpecs(out);
+}
 
 function parseProxyHeap(jvmOpts: unknown): string {
   const raw = String(jvmOpts || '');
@@ -231,16 +282,9 @@ export function K8sAppTemplateDialog({
   const [startupTimeoutMillis, setStartupTimeoutMillis] = useState('120000');
   const [imagePullPolicy, setImagePullPolicy] = useState('IfNotPresent');
   const [extraPullSecretsText, setExtraPullSecretsText] = useState('');
-  const [splitNodeSelector, setSplitNodeSelector] = useState(false);
-  const [nodeSelectorText, setNodeSelectorText] = useState('');
-  const [masterNodeSelectorText, setMasterNodeSelectorText] = useState('');
-  const [workerNodeSelectorText, setWorkerNodeSelectorText] = useState('');
-  const [masterTolerations, setMasterTolerations] = useState<
-    AppTolerationDraft[]
-  >([]);
-  const [workerTolerations, setWorkerTolerations] = useState<
-    AppTolerationDraft[]
-  >([]);
+  const [nodeScheduling, setNodeScheduling] = useState<K8sNodeSchedulingValue>(
+    EMPTY_APP_NODE_SCHEDULING,
+  );
   const [masterLabelsText, setMasterLabelsText] = useState('');
   const [workerLabelsText, setWorkerLabelsText] = useState('');
   const [masterAnnotationsText, setMasterAnnotationsText] = useState('');
@@ -325,12 +369,7 @@ export function K8sAppTemplateDialog({
         enableHazelcastRestV1,
         exposeMasterNodePort,
         startupTimeoutMillis,
-        splitNodeSelector,
-        nodeSelectorText,
-        masterNodeSelectorText,
-        workerNodeSelectorText,
-        masterTolerations: serializeTolerations(masterTolerations),
-        workerTolerations: serializeTolerations(workerTolerations),
+        nodeScheduling,
         masterLabelsText,
         workerLabelsText,
         masterAnnotationsText,
@@ -381,18 +420,15 @@ export function K8sAppTemplateDialog({
       masterHttpPort,
       masterLabelsText,
       masterMem,
-      masterNodeSelectorText,
       masterPort,
-      masterTolerations,
       mountOverrides,
       name,
       namespace,
-      nodeSelectorText,
+      nodeScheduling,
       retentionSec,
       secretMountMode,
       secretRef,
       serviceAccount,
-      splitNodeSelector,
       startupTimeoutMillis,
       stxCallbackUrl,
       version,
@@ -401,9 +437,7 @@ export function K8sAppTemplateDialog({
       workerCpu,
       workerLabelsText,
       workerMem,
-      workerNodeSelectorText,
       workerSlots,
-      workerTolerations,
     ],
   );
 
@@ -502,16 +536,33 @@ export function K8sAppTemplateDialog({
       const masterSelMap = appCfg['master_node_selector'] as Record<string, string> | undefined;
       const workerSelMap = appCfg['worker_node_selector'] as Record<string, string> | undefined;
       const fallbackSelMap = appCfg['node_selector'] as Record<string, string> | undefined;
-      const initMasterSelText = formatKeyValueLines(masterSelMap);
-      const initWorkerSelText = formatKeyValueLines(workerSelMap);
-      const initSplitSel =
-        Boolean(initMasterSelText || initWorkerSelText) &&
-        initMasterSelText !== initWorkerSelText;
-      const initNodeSel = initSplitSel
-        ? ''
-        : initMasterSelText || initWorkerSelText || formatKeyValueLines(fallbackSelMap);
-      const initMasterTols = toTolerationDrafts(appCfg['master_tolerations']);
-      const initWorkerTols = toTolerationDrafts(appCfg['worker_tolerations']);
+      const initMasterTols = toTolerationSpecs(appCfg['master_tolerations']);
+      const initWorkerTols = toTolerationSpecs(appCfg['worker_tolerations']);
+      const sameSel = areNodeSelectorMapsEqual(masterSelMap, workerSelMap);
+      const sameTols = areTolerationListsEqual(initMasterTols, initWorkerTols);
+      const initSplitScheduling = !(sameSel && sameTols);
+      const initNodeScheduling: K8sNodeSchedulingValue = initSplitScheduling
+        ? {
+            split_node_scheduling: true,
+            node_selector_pairs: [],
+            master_node_selector_pairs: nodeSelectorMapToPairs(masterSelMap),
+            worker_node_selector_pairs: nodeSelectorMapToPairs(workerSelMap),
+            tolerations: [],
+            master_tolerations: initMasterTols,
+            worker_tolerations: initWorkerTols,
+          }
+        : {
+            split_node_scheduling: false,
+            node_selector_pairs: nodeSelectorMapToPairs(
+              masterSelMap || workerSelMap || fallbackSelMap,
+            ),
+            master_node_selector_pairs: [],
+            worker_node_selector_pairs: [],
+            tolerations:
+              initMasterTols.length > 0 ? initMasterTols : initWorkerTols,
+            master_tolerations: [],
+            worker_tolerations: [],
+          };
       const initMasterLabelsText = formatKeyValueLines(
         appCfg['master_labels'] as Record<string, string> | undefined,
       );
@@ -590,12 +641,7 @@ export function K8sAppTemplateDialog({
       setEnableHazelcastRestV1(initEnableRestV1);
       setExposeMasterNodePort(initExposeMasterNodePort);
       setStartupTimeoutMillis(initStartupTimeoutMillis);
-      setSplitNodeSelector(initSplitSel);
-      setNodeSelectorText(initNodeSel);
-      setMasterNodeSelectorText(initSplitSel ? initMasterSelText : '');
-      setWorkerNodeSelectorText(initSplitSel ? initWorkerSelText : '');
-      setMasterTolerations(initMasterTols);
-      setWorkerTolerations(initWorkerTols);
+      setNodeScheduling(initNodeScheduling);
       setMasterLabelsText(initMasterLabelsText);
       setWorkerLabelsText(initWorkerLabelsText);
       setMasterAnnotationsText(initMasterAnnText);
@@ -644,12 +690,7 @@ export function K8sAppTemplateDialog({
         enableHazelcastRestV1: initEnableRestV1,
         exposeMasterNodePort: initExposeMasterNodePort,
         startupTimeoutMillis: initStartupTimeoutMillis,
-        splitNodeSelector: initSplitSel,
-        nodeSelectorText: initNodeSel,
-        masterNodeSelectorText: initSplitSel ? initMasterSelText : '',
-        workerNodeSelectorText: initSplitSel ? initWorkerSelText : '',
-        masterTolerations: serializeTolerations(initMasterTols),
-        workerTolerations: serializeTolerations(initWorkerTols),
+        nodeScheduling: initNodeScheduling,
         masterLabelsText: initMasterLabelsText,
         workerLabelsText: initWorkerLabelsText,
         masterAnnotationsText: initMasterAnnText,
@@ -703,12 +744,7 @@ export function K8sAppTemplateDialog({
     setEnableHazelcastRestV1(true);
     setExposeMasterNodePort(false);
     setStartupTimeoutMillis('120000');
-    setSplitNodeSelector(false);
-    setNodeSelectorText('');
-    setMasterNodeSelectorText('');
-    setWorkerNodeSelectorText('');
-    setMasterTolerations([]);
-    setWorkerTolerations([]);
+    setNodeScheduling(EMPTY_APP_NODE_SCHEDULING);
     setMasterLabelsText('');
     setWorkerLabelsText('');
     setMasterAnnotationsText('');
@@ -757,12 +793,7 @@ export function K8sAppTemplateDialog({
       enableHazelcastRestV1: true,
       exposeMasterNodePort: false,
       startupTimeoutMillis: '120000',
-      splitNodeSelector: false,
-      nodeSelectorText: '',
-      masterNodeSelectorText: '',
-      workerNodeSelectorText: '',
-      masterTolerations: [],
-      workerTolerations: [],
+      nodeScheduling: EMPTY_APP_NODE_SCHEDULING,
       masterLabelsText: '',
       workerLabelsText: '',
       masterAnnotationsText: '',
@@ -1216,15 +1247,22 @@ export function K8sAppTemplateDialog({
     const env = serializeAppEnvVars(envRows);
     const envFrom = serializeEnvFrom(envFromConfigMap, envFromSecret);
     const serializedExtraCms = serializeExtraConfigMaps(extraConfigMaps);
-    const unifiedNodeSelector = parseKeyValueLines(nodeSelectorText);
-    const masterNodeSelector = splitNodeSelector
-      ? parseKeyValueLines(masterNodeSelectorText)
+    const unifiedNodeSelector = parseNodeSelectorPairs(
+      nodeScheduling.node_selector_pairs,
+    ).map;
+    const masterNodeSelector = nodeScheduling.split_node_scheduling
+      ? parseNodeSelectorPairs(nodeScheduling.master_node_selector_pairs).map
       : unifiedNodeSelector;
-    const workerNodeSelector = splitNodeSelector
-      ? parseKeyValueLines(workerNodeSelectorText)
+    const workerNodeSelector = nodeScheduling.split_node_scheduling
+      ? parseNodeSelectorPairs(nodeScheduling.worker_node_selector_pairs).map
       : unifiedNodeSelector;
-    const serializedMasterTols = serializeTolerations(masterTolerations);
-    const serializedWorkerTols = serializeTolerations(workerTolerations);
+    const unifiedTols = normalizeTolerationSpecs(nodeScheduling.tolerations);
+    const serializedMasterTols = nodeScheduling.split_node_scheduling
+      ? normalizeTolerationSpecs(nodeScheduling.master_tolerations)
+      : unifiedTols;
+    const serializedWorkerTols = nodeScheduling.split_node_scheduling
+      ? normalizeTolerationSpecs(nodeScheduling.worker_tolerations)
+      : unifiedTols;
     const masterLabels = parseKeyValueLines(masterLabelsText);
     const workerLabels = parseKeyValueLines(workerLabelsText);
     const masterAnnotations = parseKeyValueLines(masterAnnotationsText);
@@ -1395,6 +1433,23 @@ export function K8sAppTemplateDialog({
     setSubmitError(null);
     if (!canSubmit) {
       return;
+    }
+    const selectorGroups = nodeScheduling.split_node_scheduling
+      ? [
+          nodeScheduling.master_node_selector_pairs,
+          nodeScheduling.worker_node_selector_pairs,
+        ]
+      : [nodeScheduling.node_selector_pairs];
+    for (const pairs of selectorGroups) {
+      const parsed = parseNodeSelectorPairs(pairs);
+      if (parsed.invalid.length > 0) {
+        setSubmitError(
+          t('cluster.k8s.nodeSelectorInvalidFormat', {
+            values: parsed.invalid.join(', '),
+          }),
+        );
+        return;
+      }
     }
     setSubmitting(true);
     try {
@@ -2355,6 +2410,7 @@ export function K8sAppTemplateDialog({
                         </div>
 
                         <K8sAppTemplateAdvancedSection
+                          hostId={hostId}
                           version={version}
                           checkpointPvc={checkpointPvc}
                           onChangeCheckpointPvc={setCheckpointPvc}
@@ -2377,18 +2433,10 @@ export function K8sAppTemplateDialog({
                           onChangeImagePullPolicy={setImagePullPolicy}
                           extraPullSecretsText={extraPullSecretsText}
                           onChangeExtraPullSecretsText={setExtraPullSecretsText}
-                          splitNodeSelector={splitNodeSelector}
-                          onChangeSplitNodeSelector={setSplitNodeSelector}
-                          nodeSelectorText={nodeSelectorText}
-                          onChangeNodeSelectorText={setNodeSelectorText}
-                          masterNodeSelectorText={masterNodeSelectorText}
-                          onChangeMasterNodeSelectorText={setMasterNodeSelectorText}
-                          workerNodeSelectorText={workerNodeSelectorText}
-                          onChangeWorkerNodeSelectorText={setWorkerNodeSelectorText}
-                          masterTolerations={masterTolerations}
-                          onChangeMasterTolerations={setMasterTolerations}
-                          workerTolerations={workerTolerations}
-                          onChangeWorkerTolerations={setWorkerTolerations}
+                          nodeScheduling={nodeScheduling}
+                          onChangeNodeScheduling={(patch) =>
+                            setNodeScheduling((prev) => ({...prev, ...patch}))
+                          }
                           masterLabelsText={masterLabelsText}
                           onChangeMasterLabelsText={setMasterLabelsText}
                           workerLabelsText={workerLabelsText}

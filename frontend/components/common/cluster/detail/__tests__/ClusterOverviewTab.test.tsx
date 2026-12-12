@@ -31,6 +31,26 @@ import {
 } from '@/lib/services/cluster/types';
 import {ClusterOverviewTab} from '../ClusterOverviewTab';
 
+vi.mock('@/lib/services/dashboard', () => ({
+  HomeService: {
+    getClusters: vi.fn().mockResolvedValue({nodes: [], series: []}),
+  },
+}));
+
+vi.mock('@/lib/services', () => ({
+  default: {
+    cluster: {
+      listK8sApplications: vi.fn().mockResolvedValue([]),
+    },
+    monitoring: {
+      getClusterK8sResources: vi.fn().mockResolvedValue(null),
+    },
+    sync: {
+      getJob: vi.fn().mockResolvedValue(null),
+    },
+  },
+}));
+
 const baseCluster: ClusterInfo = {
   id: 12,
   name: 'stx22',

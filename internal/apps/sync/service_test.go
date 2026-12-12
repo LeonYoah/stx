@@ -33,6 +33,7 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
+	"github.com/LeonYoah/stx/internal/utils/secretbox"
 )
 
 type stubConfigToolClient struct {
@@ -182,8 +183,6 @@ func newTestSyncService(t *testing.T) *Service {
 	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
 		t.Fatalf("failed to migrate sync models: %v", err)
 	}
-	// 每个 :memory: 连接都是独立的空库；对账在后台协程并发访问时必须共用同一个连接。
-	// Every :memory: connection is a separate empty database; background reconciles must share one connection.
 	if sqlDB, err := database.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(1)
 	}
@@ -1003,8 +1002,6 @@ func TestCreateGlobalVariableRejectsReservedBuiltinVariableKey(t *testing.T) {
 }
 
 func TestIsReservedBuiltinVariableKey(t *testing.T) {
-	// 剔除日期占位符后仍含英文字母的 key 是普通变量名，不得误判为保留字
-	// Keys with ASCII letters left after removing date tokens are ordinary variable names, not reserved keys
 	cases := []struct {
 		key      string
 		reserved bool
@@ -1039,8 +1036,6 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
 
-	// 1. 创建保密凭据类型变量，验证返回脱敏为 ******
-	// 1. Create secret variable, verify response is masked as ******
 	created, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:       "db_password",
 		Value:     "SuperSecret123!",
@@ -1055,9 +1050,14 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 	if created.ValueType != GlobalVariableTypeSecret {
 		t.Fatalf("expected created value_type to be secret, got %q", created.ValueType)
 	}
+	storedSecret, err := service.repo.GetGlobalVariableByID(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("reload secret global variable failed: %v", err)
+	}
+	if !strings.HasPrefix(storedSecret.Value, secretbox.EncryptedPrefix) || strings.Contains(storedSecret.Value, "SuperSecret123!") {
+		t.Fatalf("secret global variable was not encrypted at rest: %q", storedSecret.Value)
+	}
 
-	// 2. 分页查询，验证返回脱敏
-	// 2. List paginated, verify returned value is masked
 	items, total, err := service.ListGlobalVariablesPaginated(ctx, 1, 10)
 	if err != nil {
 		t.Fatalf("list global variables paginated failed: %v", err)
@@ -1069,8 +1069,6 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected listed value to be masked as ******, got %q", items[0].Value)
 	}
 
-	// 3. 验证任务解析运行时获取到真实密码（而非 ******）
-	// 3. Verify task runtime variable resolution gets the real password (not ******)
 	task := &Task{
 		Name:          "secret-task",
 		ContentFormat: ContentFormatHOCON,
@@ -1086,11 +1084,9 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected task content to contain real password, got:\n%s", resolved)
 	}
 
-	// 4. 更新变量时传空或掩码，验证数据库中原密码不被覆盖
-	// 4. Update variable with empty or mask, verify original password in DB is retained
 	updated, err := service.UpdateGlobalVariable(ctx, created.ID, &UpdateGlobalVariableRequest{
 		Key:         "db_password",
-		Value:       "", // 空值保留原密码 / Empty keeps existing secret
+		Value:       "",
 		ValueType:   GlobalVariableTypeSecret,
 		Description: "updated description",
 	})
@@ -1101,8 +1097,6 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected updated value to be masked as ******, got %q", updated.Value)
 	}
 
-	// 再次验证任务解析，依然是原真实密码
-	// Verify task resolution again, should still be the original real password
 	resolvedAfterEmptyUpdate, err := service.resolveTaskContent(ctx, task, &taskVariableRuntime{
 		ReferenceTime: time.Now(),
 	})
@@ -1113,8 +1107,6 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected retained original password, got:\n%s", resolvedAfterEmptyUpdate)
 	}
 
-	// 5. 传新密码，验证密码成功更新
-	// 5. Provide new password, verify password is successfully updated
 	_, err = service.UpdateGlobalVariable(ctx, created.ID, &UpdateGlobalVariableRequest{
 		Key:       "db_password",
 		Value:     "BrandNewPassword456#",
@@ -1142,7 +1134,6 @@ func TestGlobalVariablePermissions(t *testing.T) {
 	user2Actor := executionapp.Actor{UserID: 102, IsAdmin: false}
 	adminActor := executionapp.Actor{UserID: 1, IsAdmin: true}
 
-	// 1. 普通用户 101 创建变量
 	created, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:         "user101_var",
 		Value:       "val101",
@@ -1153,7 +1144,6 @@ func TestGlobalVariablePermissions(t *testing.T) {
 		t.Fatalf("user 101 create global variable failed: %v", err)
 	}
 
-	// 2. 普通用户 102 尝试修改用户 101 的变量，应拒绝 ErrGlobalVariablePermissionDenied
 	_, err = service.UpdateGlobalVariableForActor(ctx, user2Actor, created.ID, &UpdateGlobalVariableRequest{
 		Key:   "user101_var",
 		Value: "hacked",
@@ -1162,13 +1152,11 @@ func TestGlobalVariablePermissions(t *testing.T) {
 		t.Fatalf("expected ErrGlobalVariablePermissionDenied for other user, got: %v", err)
 	}
 
-	// 3. 普通用户 102 尝试删除用户 101 的变量，应拒绝 ErrGlobalVariablePermissionDenied
 	err = service.DeleteGlobalVariableForActor(ctx, user2Actor, created.ID)
 	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
 		t.Fatalf("expected ErrGlobalVariablePermissionDenied for delete by other user, got: %v", err)
 	}
 
-	// 4. 创建者 101 修改自己的变量，应成功
 	updated, err := service.UpdateGlobalVariableForActor(ctx, user1Actor, created.ID, &UpdateGlobalVariableRequest{
 		Key:   "user101_var",
 		Value: "val101_updated",
@@ -1180,7 +1168,6 @@ func TestGlobalVariablePermissions(t *testing.T) {
 		t.Fatalf("expected updated value val101_updated, got %s", updated.Value)
 	}
 
-	// 5. 管理员可以修改任何人的变量
 	adminUpdated, err := service.UpdateGlobalVariableForActor(ctx, adminActor, created.ID, &UpdateGlobalVariableRequest{
 		Key:   "user101_var",
 		Value: "val101_admin_override",
@@ -1192,7 +1179,6 @@ func TestGlobalVariablePermissions(t *testing.T) {
 		t.Fatalf("expected admin override value, got %s", adminUpdated.Value)
 	}
 
-	// 6. 管理员删除变量
 	if err := service.DeleteGlobalVariableForActor(ctx, adminActor, created.ID); err != nil {
 		t.Fatalf("admin delete variable failed: %v", err)
 	}
@@ -2505,7 +2491,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 	ctx := context.Background()
 	service := newTestSyncService(t)
 
-	// 1. Create a parent folder and a public task created by admin (userID 1)
 	folder, err := service.CreateTask(ctx, &CreateTaskRequest{
 		NodeType: string(TaskNodeTypeFolder),
 		Name:     "data_pipelines",
@@ -2527,8 +2512,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("创建公开任务失败: %v", err)
 	}
 
-	// 使用独立任务验证共享权限接口，避免改变后续角色权限场景的前置数据。
-	// Use a separate task for permission API coverage so later role assertions keep their fixture state.
 	permissionTask, err := service.CreateTask(ctx, &CreateTaskRequest{
 		ParentID:      &folder.ID,
 		NodeType:      string(TaskNodeTypeFile),
@@ -2563,7 +2546,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("共享权限修改前后结果错误: before=%+v after=%+v", beforePermissions, afterPermissions)
 	}
 
-	// 2. Test permission decoration for admin vs ordinary user
 	adminActor := executionapp.Actor{UserID: 1, IsAdmin: true}
 	regularActor := executionapp.Actor{UserID: 4, IsAdmin: false}
 
@@ -2583,7 +2565,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("普通用户对他人公开任务应为只读锁定状态: %+v", regularTask)
 	}
 
-	// 3. Regular user attempting to edit or delete should be rejected
 	_, err = service.UpdateTaskForActor(ctx, regularActor, publicTask.ID, &UpdateTaskRequest{
 		Name:    "public_sync.env",
 		Content: "env { parallelism = 2 }",
@@ -2597,7 +2578,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("普通用户删除他人任务应返回 ErrTaskPermissionDenied, got: %v", err)
 	}
 
-	// 4. Create an admin job for this task, regular user should see it when querying by task_id
 	adminJob := &JobInstance{
 		TaskID:        publicTask.ID,
 		TaskVersion:   1,
@@ -2610,7 +2590,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("创建 admin 作业失败: %v", err)
 	}
 
-	// Regular user queries jobs with task_id -> should see admin's job
 	jobs, total, err := service.ListJobsForActor(ctx, regularActor, &JobFilter{TaskID: publicTask.ID, Page: 1, Size: 10})
 	if err != nil {
 		t.Fatalf("普通用户查询任务运行历史失败: %v", err)
@@ -2619,14 +2598,11 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("普通用户应能查看该任务下的历史作业: total=%d, jobs=%+v", total, jobs)
 	}
 
-	// Regular user trying to cancel admin's job should be denied
 	_, err = service.CancelJobForActor(ctx, regularActor, adminJob.ID, false)
 	if !errors.Is(err, ErrTaskPermissionDenied) {
 		t.Fatalf("普通用户取消他人作业应返回 ErrTaskPermissionDenied, got: %v", err)
 	}
 
-	// 5. Test Collaborator functionality
-	// Add user 4 as collaborator
 	publicTaskValue := true
 	_, _, err = service.UpdateTaskPermissionsForActor(ctx, adminActor, publicTask.ID, &UpdateTaskPermissionsRequest{
 		IsPublic:        &publicTaskValue,
@@ -2635,8 +2611,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("添加共建者失败: %v", err)
 	}
-	// 即使管理员也必须通过权限接口修改共享字段。
-	// Even an administrator must use the permission endpoint for sharing changes.
 	adminContentTask, err := service.UpdateTaskForActor(ctx, adminActor, publicTask.ID, &UpdateTaskRequest{
 		ParentID:   &folder.ID,
 		Name:       "public_sync.env",
@@ -2658,12 +2632,11 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("共建者应具有编辑与运行权限，但不是所有者: %+v", collabTask)
 	}
 
-	// Collaborator can update content
 	updatedTask, err := service.UpdateTaskForActor(ctx, regularActor, publicTask.ID, &UpdateTaskRequest{
 		ParentID:   &folder.ID,
 		Name:       "public_sync.env",
 		Content:    "env { parallelism = 4 }",
-		Definition: JSONMap{"is_public": false, "collaborators": []interface{}{}}, // Try to tamper permissions
+		Definition: JSONMap{"is_public": false, "collaborators": []interface{}{}},
 	})
 	if err != nil {
 		t.Fatalf("共建者更新任务内容失败: %v", err)
@@ -2671,12 +2644,10 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 	if updatedTask.Content != "env { parallelism = 4 }" {
 		t.Fatalf("共建者更新内容未生效")
 	}
-	// Verify collaborator cannot tamper with is_public or collaborators
 	if updatedTask.Definition["is_public"] != true || len(updatedTask.CollaboratorIDs()) != 1 {
 		t.Fatalf("共建者篡改权限配置应该被忽略: %+v", updatedTask.Definition)
 	}
 
-	// 6. Test Private Task visibility
 	privateTask, err := service.CreateTask(ctx, &CreateTaskRequest{
 		ParentID:      &folder.ID,
 		NodeType:      string(TaskNodeTypeFile),
@@ -2690,14 +2661,12 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 		t.Fatalf("创建私有任务失败: %v", err)
 	}
 
-	// User 4 has no permission on privateTask
 	otherUserActor := executionapp.Actor{UserID: 8, IsAdmin: false}
 	_, err = service.GetTaskForActor(ctx, otherUserActor, privateTask.ID)
 	if !errors.Is(err, ErrTaskPermissionDenied) {
 		t.Fatalf("非所有者/非共建者访问私有任务应被拒绝: %v", err)
 	}
 
-	// Check tree filtering for otherUserActor
 	tree, err := service.GetTaskTreeForActor(ctx, otherUserActor)
 	if err != nil {
 		t.Fatalf("获取任务树失败: %v", err)
@@ -2719,13 +2688,6 @@ func TestTaskPermissionsAndRoles(t *testing.T) {
 	}
 }
 
-// TestTaskAccessLevelPermissions 覆盖三态共享模型的服务级行为：
-// public_editable 放开编辑/运行但收紧删除与权限管理；access_level 写入校验、兼容与防降级；
-// 正文接口无法伪造共享字段；树节点对外输出 access_level。
-// TestTaskAccessLevelPermissions covers service-level behavior of the three-state sharing model:
-// public_editable opens edit/run while delete and permission management stay owner/admin-only;
-// access_level writes are validated, backward compatible and downgrade-safe; content updates cannot
-// forge sharing fields; tree nodes expose access_level.
 func TestTaskAccessLevelPermissions(t *testing.T) {
 	ctx := context.Background()
 	service := newTestSyncService(t)
@@ -2758,8 +2720,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 	boolPtr := func(v bool) *bool { return &v }
 	strPtr := func(v string) *string { return &v }
 
-	// 1. access_level 非法枚举在创建路径即被拒绝。
-	// 1. Invalid access_level values are rejected on the create path.
 	if _, err := service.CreateTask(ctx, &CreateTaskRequest{
 		ParentID:      &folder.ID,
 		NodeType:      string(TaskNodeTypeFile),
@@ -2772,8 +2732,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 		t.Fatalf("非法 access_level 创建任务应返回 ErrInvalidTaskAccessLevel, got: %v", err)
 	}
 
-	// 2. public_editable 任务：普通用户可编辑可运行，但不可删除、不可改权限。
-	// 2. public_editable task: a regular user may edit and run, but not delete or manage permissions.
 	editableTask := newFile("editable.env", JSONMap{"access_level": "public_editable"})
 	loaded, err := service.GetTaskForActor(ctx, regularActor, editableTask.ID)
 	if err != nil {
@@ -2797,16 +2755,12 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 	}); !errors.Is(err, ErrTaskPermissionDenied) {
 		t.Fatalf("普通用户修改共享权限应返回 ErrTaskPermissionDenied, got: %v", err)
 	}
-	// 2b. 公开可协作任务下，非提交人可恢复作业但仍不能停止他人作业。
-	// 2b. On a public-editable task a non-submitter may recover jobs but still cannot stop others' jobs.
 	otherJob := &JobInstance{TaskID: editableTask.ID, TaskVersion: 1, RunType: RunTypeRun, Status: JobStatusRunning, PlatformJobID: "pj-1", CreatedBy: 1}
 	perms := EvaluateJobPermissions(otherJob, editableTask, regularActor)
 	if !perms.CanRecover || perms.CanStop {
 		t.Fatalf("public_editable 非提交人应可恢复不可停止: %+v", perms)
 	}
 
-	// 3. access_level 写入：双写 access_level 与 is_public，切换三态不丢 collaborator_ids。
-	// 3. access_level writes dual-write both keys and switching states keeps collaborator_ids.
 	sharedTask := newFile("shared.env", JSONMap{"is_public": true})
 	before, after, err := service.UpdateTaskPermissionsForActor(ctx, ownerActor, sharedTask.ID, &UpdateTaskPermissionsRequest{
 		AccessLevel:     strPtr("public_editable"),
@@ -2826,8 +2780,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 		t.Fatalf("access_level 与 is_public 未双写: %+v", stored.Definition)
 	}
 
-	// 3b. public_editable → private 仍保留 collaborator_ids。
-	// 3b. Switching public_editable down to private keeps collaborator_ids.
 	_, after, err = service.UpdateTaskPermissionsForActor(ctx, ownerActor, sharedTask.ID, &UpdateTaskPermissionsRequest{
 		AccessLevel: strPtr("private"),
 	})
@@ -2838,8 +2790,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 		t.Fatalf("切换 private 后权限错误: %+v", after)
 	}
 
-	// 4. 非法值与同传冲突都返回 ErrInvalidTaskAccessLevel。
-	// 4. Invalid values and contradictory payloads both return ErrInvalidTaskAccessLevel.
 	if _, _, err := service.UpdateTaskPermissionsForActor(ctx, ownerActor, sharedTask.ID, &UpdateTaskPermissionsRequest{
 		AccessLevel: strPtr("everyone"),
 	}); !errors.Is(err, ErrInvalidTaskAccessLevel) {
@@ -2851,8 +2801,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 	}); !errors.Is(err, ErrInvalidTaskAccessLevel) {
 		t.Fatalf("access_level 与 is_public 冲突应返回 ErrInvalidTaskAccessLevel, got: %v", err)
 	}
-	// 4b. 一致组合（public_editable + true）被接受。
-	// 4b. A consistent pair (public_editable + true) is accepted.
 	if _, _, err := service.UpdateTaskPermissionsForActor(ctx, ownerActor, sharedTask.ID, &UpdateTaskPermissionsRequest{
 		AccessLevel: strPtr("public_editable"),
 		IsPublic:    boolPtr(true),
@@ -2860,8 +2808,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 		t.Fatalf("一致的 access_level/is_public 组合应成功: %v", err)
 	}
 
-	// 5. 兼容只传 is_public=true 的旧客户端：public_editable 不降级，private 升为 public_readonly。
-	// 5. Legacy is_public=true clients: public_editable is not downgraded, private upgrades to public_readonly.
 	_, after, err = service.UpdateTaskPermissionsForActor(ctx, ownerActor, sharedTask.ID, &UpdateTaskPermissionsRequest{
 		IsPublic: boolPtr(true),
 	})
@@ -2891,8 +2837,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 		t.Fatalf("is_public=false 应映射为 private: %+v", after)
 	}
 
-	// 6. 正文更新不能伪造 access_level。
-	// 6. Content updates cannot forge access_level.
 	forged, err := service.UpdateTaskForActor(ctx, ownerActor, sharedTask.ID, &UpdateTaskRequest{
 		ParentID:   &folder.ID,
 		Name:       "shared.env",
@@ -2906,8 +2850,6 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 		t.Fatalf("正文更新不应篡改共享字段: %+v", forged.Definition)
 	}
 
-	// 7. 树节点输出 access_level。
-	// 7. Tree nodes expose access_level.
 	tree, err := service.GetTaskTreeForActor(ctx, regularActor)
 	if err != nil {
 		t.Fatalf("获取任务树失败: %v", err)
@@ -2930,5 +2872,49 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 	}
 	if node.AccessLevel != TaskAccessLevelPublicEditable || !node.IsPublicTask || !node.CanEdit {
 		t.Fatalf("树节点 access_level/权限装饰错误: %+v", node)
+	}
+}
+
+func TestLegacyPlaintextGlobalVariableStillResolves(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	if err := service.repo.CreateGlobalVariable(ctx, &GlobalVariable{
+		Key:       "legacy_password",
+		Value:     "legacy-plain-secret",
+		ValueType: GlobalVariableTypeSecret,
+	}); err != nil {
+		t.Fatalf("create legacy plaintext global variable failed: %v", err)
+	}
+	resolved, err := service.resolveTaskVariables(ctx, &Task{}, nil)
+	if err != nil {
+		t.Fatalf("resolveTaskVariables failed: %v", err)
+	}
+	if resolved["legacy_password"] != "legacy-plain-secret" {
+		t.Fatalf("legacy plaintext secret was not resolved, got %q", resolved["legacy_password"])
+	}
+}
+func TestInvalidCiphertextGlobalVariableDoesNotBlockUnrelatedTasks(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	if err := service.repo.CreateGlobalVariable(ctx, &GlobalVariable{
+		Key:       "broken_password",
+		Value:     secretbox.EncryptedPrefix + "invalid",
+		ValueType: GlobalVariableTypeSecret,
+	}); err != nil {
+		t.Fatalf("create corrupt ciphertext global variable failed: %v", err)
+	}
+	resolved, err := service.resolveTaskContent(ctx, &Task{Content: "user = reader"}, nil)
+	if err != nil {
+		t.Fatalf("unrelated task was blocked by corrupt global secret: %v", err)
+	}
+	if resolved != "user = reader" {
+		t.Fatalf("unexpected unrelated task content: %q", resolved)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
+		Key:       "ciphertext_password",
+		Value:     secretbox.EncryptedPrefix + "invalid",
+		ValueType: GlobalVariableTypeSecret,
+	}, 1); !errors.Is(err, ErrGlobalVariableValueInvalid) {
+		t.Fatalf("expected ErrGlobalVariableValueInvalid, got %v", err)
 	}
 }

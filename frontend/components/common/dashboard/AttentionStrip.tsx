@@ -21,6 +21,7 @@ import Link from 'next/link';
 import {useFormatter, useTranslations} from 'next-intl';
 import {TriangleAlert, CircleAlert} from 'lucide-react';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {buildAlertsHref} from '@/lib/observability-links';
 import type {HomeAttentionItem} from '@/lib/services/dashboard';
 import {cn} from '@/lib/utils';
 
@@ -29,9 +30,11 @@ const MAX_ITEMS = 10;
 export function AttentionStrip({
   items,
   jobHref,
+  clusterId,
 }: {
   items: HomeAttentionItem[];
   jobHref: (item: HomeAttentionItem) => string;
+  clusterId?: number;
 }) {
   const t = useTranslations('dashboard.home.attention');
   const format = useFormatter();
@@ -109,7 +112,14 @@ export function AttentionStrip({
         return (
           <Link
             key={key}
-            href={item.kind === 'alert' ? '/monitoring' : jobHref(item)}
+            href={
+              item.kind === 'alert'
+                ? buildAlertsHref({
+                    clusterId: item.cluster_id || clusterId,
+                    status: 'firing',
+                  })
+                : jobHref(item)
+            }
             className={cn(
               chipClass,
               'transition-colors hover:border-border hover:bg-muted/40',

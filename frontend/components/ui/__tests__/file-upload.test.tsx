@@ -57,7 +57,7 @@ describe('FileUpload', () => {
 
     const input = screen.getByTestId('fu-input') as HTMLInputElement;
     expect(input).toHaveAttribute('type', 'file');
-    expect(input).toHaveAttribute('accept', '.tar.gz');
+    expect(input).toHaveAttribute('accept', '.tar.gz,.gz,application/gzip');
 
     const file = makeFile();
     fireEvent.change(input, {target: {files: [file]}});
@@ -238,5 +238,28 @@ describe('FileUpload', () => {
     // Escape / outside click can close once the ref points at a real DOM node
     fireEvent.keyDown(document, {key: 'Escape'});
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('dropzone 拖拽与点击共用 accept 校验并兼容 .tar.gz', () => {
+    const onFileChange = vi.fn();
+    renderUpload(
+      <FileUpload
+        variant='dropzone'
+        accept='.tar.gz,.tgz,.zip'
+        data-testid='fu-drop-accept'
+        onFileChange={onFileChange}
+      />,
+    );
+
+    const dropzone = screen.getByRole('button');
+    const badFile = new File(['hello'], 'notes.txt', {type: 'text/plain'});
+    fireEvent.drop(dropzone, {dataTransfer: {files: [badFile]}});
+    expect(onFileChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('fu-drop-accept-error')).toBeInTheDocument();
+
+    const tarGzFile = new File(['gzip'], 'stx-upgrade-1.6.1.tar.gz', {type: ''});
+    fireEvent.drop(dropzone, {dataTransfer: {files: [tarGzFile]}});
+    expect(onFileChange).toHaveBeenCalledWith(tarGzFile);
+    expect(screen.queryByTestId('fu-drop-accept-error')).not.toBeInTheDocument();
   });
 });

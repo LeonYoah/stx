@@ -133,6 +133,10 @@ import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {StxJavaProxyPanel} from './StxJavaProxyPanel';
 import {ClusterNodeLogDialog} from './ClusterNodeLogDialog';
 import {
+  ObjectObservabilitySheet,
+  type ObservabilitySheetTarget,
+} from '@/components/common/observability/ObjectObservabilitySheet';
+import {
   baselinePidsFromNodes,
   isRestartLifecycleOperation,
   LIFECYCLE_POLL_TIMEOUT_MS,
@@ -247,6 +251,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
 
   const [cluster, setCluster] = useState<ClusterInfo | null>(null);
   const [nodes, setNodes] = useState<NodeInfo[]>([]);
+  const [obsSheetTarget, setObsSheetTarget] =
+    useState<ObservabilitySheetTarget | null>(null);
   const [clusterStatus, setClusterStatus] = useState<ClusterStatusInfo | null>(
     null,
   );
@@ -1799,6 +1805,26 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 v{cluster.version}
               </NeutralChip>
             ) : null}
+            {(monitoringOverview?.stats.active_alerts_1h ?? 0) > 0 ? (
+              <button
+                type='button'
+                data-testid='cluster-header-alerts-badge'
+                onClick={() =>
+                  setObsSheetTarget({
+                    view: 'alerts',
+                    clusterId,
+                    clusterName: cluster.name,
+                  })
+                }
+                className='transition-opacity hover:opacity-85'
+              >
+                <SoftChip tone='rose' className='tabular-nums'>
+                  {t('observability.alertBadge', {
+                    count: monitoringOverview!.stats.active_alerts_1h,
+                  })}
+                </SoftChip>
+              </button>
+            ) : null}
           </div>
         }
         actions={
@@ -1981,8 +2007,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               onGoRuntime={(view) => requestRouteChange('runtime', view)}
               onGoOps={() => requestRouteChange('ops')}
               onOpenMonitoring={() =>
-                router.push(`/monitoring?tab=alerts&cluster_id=${clusterId}`)
+                router.push(
+                  `/monitoring?tab=alerts&cluster_id=${clusterId}&status=firing`,
+                )
               }
+              onOpenObservabilitySheet={setObsSheetTarget}
               onOpenDiagnostics={() =>
                 router.push(`/diagnostics?tab=errors&cluster_id=${clusterId}`)
               }
@@ -2005,12 +2034,14 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                 readOnly={isTerminalAppInstance}
                 refreshTrigger={lifecyclePollEpoch}
                 onAfterMutate={() => void loadClusterData({silent: true})}
+                onOpenObservabilitySheet={setObsSheetTarget}
               />
             </div>
           ) : null}
           {activeTab === 'nodes' && clusterCaps.isBareMetal ? (
             <ClusterNodesTab
               clusterId={clusterId}
+              clusterName={cluster.name}
               nodes={nodes}
               refreshing={refreshing}
               isOperating={isOperating}
@@ -2030,6 +2061,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               onRemoveNode={(node) => setNodeToRemove(node)}
               onMainStatusRefresh={refreshMainStatusFromEvents}
               lifecyclePollEpoch={lifecyclePollEpoch}
+              onOpenObservabilitySheet={setObsSheetTarget}
             />
           ) : null}
         </ArcTabsContent>
@@ -2763,6 +2795,16 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         onOpenChange={setIsLogDialogOpen}
         node={logNodeInfo}
         clusterId={clusterId}
+      />
+
+      <ObjectObservabilitySheet
+        open={obsSheetTarget !== null}
+        target={obsSheetTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setObsSheetTarget(null);
+          }
+        }}
       />
     </div>
   );

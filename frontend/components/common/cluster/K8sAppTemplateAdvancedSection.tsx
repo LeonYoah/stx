@@ -25,8 +25,11 @@ import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {Select} from '@/components/arc/select/select';
 import {HelpPopover, NeutralChip} from '@/components/common/layout';
+import {
+  K8sNodeSchedulingSection,
+  type K8sNodeSchedulingValue,
+} from '@/components/common/k8s/K8sNodeSchedulingSection';
 import {K8sResourceCombobox} from '@/components/common/k8s/K8sResourceCombobox';
 import {Textarea} from '@/components/ui/textarea';
 import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
@@ -34,7 +37,6 @@ import type {
   K8sAppConfigMapEntry,
   K8sAppEnvFrom,
   K8sAppEnvVar,
-  K8sAppToleration,
 } from '@/lib/services/cluster/types';
 
 export type AppEnvVarSourceType = 'literal' | 'secret' | 'configmap';
@@ -48,14 +50,6 @@ export interface AppEnvVarDraft {
   value: string;
   refName: string;
   refKey: string;
-}
-
-export interface AppTolerationDraft {
-  id: string;
-  key: string;
-  operator: 'Equal' | 'Exists';
-  value: string;
-  effect: '' | 'NoSchedule' | 'PreferNoSchedule' | 'NoExecute';
 }
 
 export interface AppConfigMapEntryDraft {
@@ -241,62 +235,6 @@ export function serializeAppEnvVars(rows: AppEnvVarDraft[]): K8sAppEnvVar[] {
   return out;
 }
 
-export function toTolerationDrafts(list: unknown): AppTolerationDraft[] {
-  if (!Array.isArray(list)) {
-    return [];
-  }
-  const out: AppTolerationDraft[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const rec = item as Record<string, unknown>;
-    const key = String(rec['key'] || '').trim();
-    if (!key) {
-      continue;
-    }
-    const opRaw = String(rec['operator'] || 'Equal').trim();
-    const operator: AppTolerationDraft['operator'] =
-      opRaw === 'Exists' ? 'Exists' : 'Equal';
-    const effectRaw = String(rec['effect'] || '').trim();
-    const effect: AppTolerationDraft['effect'] =
-      effectRaw === 'NoSchedule' ||
-      effectRaw === 'PreferNoSchedule' ||
-      effectRaw === 'NoExecute'
-        ? effectRaw
-        : '';
-    out.push({
-      id: nextDraftId('tol'),
-      key,
-      operator,
-      value: operator === 'Exists' ? '' : String(rec['value'] || ''),
-      effect,
-    });
-  }
-  return out;
-}
-
-export function serializeTolerations(
-  rows: AppTolerationDraft[],
-): K8sAppToleration[] {
-  const out: K8sAppToleration[] = [];
-  for (const row of rows) {
-    const key = row.key.trim();
-    if (!key) {
-      continue;
-    }
-    out.push({
-      key,
-      operator: row.operator,
-      ...(row.operator !== 'Exists' && row.value.trim()
-        ? {value: row.value.trim()}
-        : {}),
-      ...(row.effect ? {effect: row.effect} : {}),
-    });
-  }
-  return out;
-}
-
 export function toConfigMapEntryDrafts(list: unknown): AppConfigMapEntryDraft[] {
   if (!Array.isArray(list)) {
     return [];
@@ -457,137 +395,8 @@ function CollapsibleSubGroup({
   );
 }
 
-function TolerationRowsEditor({
-  title,
-  rows,
-  onChange,
-  testIdPrefix,
-}: {
-  title: string;
-  rows: AppTolerationDraft[];
-  onChange: (next: AppTolerationDraft[]) => void;
-  testIdPrefix: string;
-}) {
-  const t = useTranslations();
-  return (
-    <div className='space-y-2' data-testid={testIdPrefix}>
-      <div className='flex items-center justify-between gap-2'>
-        <span className='text-xs font-medium text-muted-foreground'>{title}</span>
-        <Button
-          type='button'
-          size='sm'
-          variant='ghost'
-          data-testid={`${testIdPrefix}-add`}
-          onClick={() =>
-            onChange([
-              ...rows,
-              {
-                id: nextDraftId('tol'),
-                key: '',
-                operator: 'Equal',
-                value: '',
-                effect: 'NoSchedule',
-              },
-            ])
-          }
-        >
-          <Plus className='size-3.5' aria-hidden />
-          {t('cluster.k8s.appAddToleration')}
-        </Button>
-      </div>
-      {rows.map((row, idx) => (
-        <div
-          key={row.id}
-          className='grid grid-cols-1 gap-2 rounded-md border border-border/60 bg-background/60 p-2 sm:grid-cols-[1fr_110px_1fr_130px_auto] sm:items-center'
-        >
-          <Input
-            aria-label='toleration-key'
-            value={row.key}
-            placeholder='dedicated'
-            data-testid={`${testIdPrefix}-key-${idx}`}
-            onChange={(e) =>
-              onChange(
-                rows.map((r) => (r.id === row.id ? {...r, key: e.target.value} : r)),
-              )
-            }
-          />
-          <Select
-            aria-label='toleration-operator'
-            value={row.operator}
-            onValueChange={(v) =>
-              onChange(
-                rows.map((r) =>
-                  r.id === row.id
-                    ? {
-                        ...r,
-                        operator: v === 'Exists' ? 'Exists' : 'Equal',
-                        value: v === 'Exists' ? '' : r.value,
-                      }
-                    : r,
-                ),
-              )
-            }
-            options={[
-              {value: 'Equal', label: 'Equal'},
-              {value: 'Exists', label: 'Exists'},
-            ]}
-          />
-          <Input
-            aria-label='toleration-value'
-            value={row.value}
-            disabled={row.operator === 'Exists'}
-            placeholder='seatunnel'
-            data-testid={`${testIdPrefix}-value-${idx}`}
-            onChange={(e) =>
-              onChange(
-                rows.map((r) =>
-                  r.id === row.id ? {...r, value: e.target.value} : r,
-                ),
-              )
-            }
-          />
-          <Select
-            aria-label='toleration-effect'
-            value={row.effect || '__any__'}
-            onValueChange={(v) =>
-              onChange(
-                rows.map((r) =>
-                  r.id === row.id
-                    ? {
-                        ...r,
-                        effect:
-                          v === '__any__'
-                            ? ''
-                            : (v as AppTolerationDraft['effect']),
-                      }
-                    : r,
-                ),
-              )
-            }
-            options={[
-              {value: '__any__', label: t('cluster.k8s.appTolerationAnyEffect')},
-              {value: 'NoSchedule', label: 'NoSchedule'},
-              {value: 'PreferNoSchedule', label: 'PreferNoSchedule'},
-              {value: 'NoExecute', label: 'NoExecute'},
-            ]}
-          />
-          <Button
-            type='button'
-            size='md'
-            variant='ghost'
-            iconOnly
-            aria-label={t('common.delete')}
-            onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
-          >
-            <Trash2 className='size-3.5 text-muted-foreground' aria-hidden />
-          </Button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export interface K8sAppTemplateAdvancedSectionProps {
+  hostId: number;
   version: string;
   checkpointPvc: string;
   onChangeCheckpointPvc: (v: string) => void;
@@ -607,18 +416,8 @@ export interface K8sAppTemplateAdvancedSectionProps {
   onChangeImagePullPolicy: (v: string) => void;
   extraPullSecretsText: string;
   onChangeExtraPullSecretsText: (v: string) => void;
-  splitNodeSelector: boolean;
-  onChangeSplitNodeSelector: (checked: boolean) => void;
-  nodeSelectorText: string;
-  onChangeNodeSelectorText: (v: string) => void;
-  masterNodeSelectorText: string;
-  onChangeMasterNodeSelectorText: (v: string) => void;
-  workerNodeSelectorText: string;
-  onChangeWorkerNodeSelectorText: (v: string) => void;
-  masterTolerations: AppTolerationDraft[];
-  onChangeMasterTolerations: (next: AppTolerationDraft[]) => void;
-  workerTolerations: AppTolerationDraft[];
-  onChangeWorkerTolerations: (next: AppTolerationDraft[]) => void;
+  nodeScheduling: K8sNodeSchedulingValue;
+  onChangeNodeScheduling: (patch: Partial<K8sNodeSchedulingValue>) => void;
   masterLabelsText: string;
   onChangeMasterLabelsText: (v: string) => void;
   workerLabelsText: string;
@@ -825,79 +624,12 @@ export function K8sAppTemplateAdvancedSection(
           />
         </div>
 
-        <div className='space-y-2 border-t-[0.5px] border-border/80 pt-2.5'>
-          <Checkbox
-            label={t('cluster.k8s.appSplitNodeSelectorLabel')}
-            checked={props.splitNodeSelector}
-            onCheckedChange={(checked) =>
-              props.onChangeSplitNodeSelector(checked === true)
-            }
-            data-testid='k8s-app-split-node-selector-toggle'
-          />
-          {props.splitNodeSelector ? (
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-              <div className='space-y-1'>
-                <label className='text-xs text-muted-foreground'>
-                  {t('cluster.k8s.appMasterNodeSelectorLabel')}
-                </label>
-                <Textarea
-                  value={props.masterNodeSelectorText}
-                  onChange={(e) =>
-                    props.onChangeMasterNodeSelectorText(e.target.value)
-                  }
-                  rows={2}
-                  className='rounded-[var(--radius-control)] font-mono text-xs'
-                  placeholder='workload=seatunnel-master'
-                  data-testid='k8s-app-master-node-selector'
-                />
-              </div>
-              <div className='space-y-1'>
-                <label className='text-xs text-muted-foreground'>
-                  {t('cluster.k8s.appWorkerNodeSelectorLabel')}
-                </label>
-                <Textarea
-                  value={props.workerNodeSelectorText}
-                  onChange={(e) =>
-                    props.onChangeWorkerNodeSelectorText(e.target.value)
-                  }
-                  rows={2}
-                  className='rounded-[var(--radius-control)] font-mono text-xs'
-                  placeholder='workload=seatunnel-worker'
-                  data-testid='k8s-app-worker-node-selector'
-                />
-              </div>
-            </div>
-          ) : (
-            <div className='space-y-1'>
-              <label className='text-xs text-muted-foreground'>
-                {t('cluster.k8s.appNodeSelector')}
-              </label>
-              <Textarea
-                value={props.nodeSelectorText}
-                onChange={(e) => props.onChangeNodeSelectorText(e.target.value)}
-                rows={2}
-                className='rounded-[var(--radius-control)] font-mono text-xs'
-                placeholder='workload=seatunnel'
-                data-testid='k8s-app-node-selector-input'
-              />
-            </div>
-          )}
-        </div>
-
-        <div className='space-y-3 border-t-[0.5px] border-border/80 pt-2.5'>
-          <TolerationRowsEditor
-            title={t('cluster.k8s.appMasterTolerationsLabel')}
-            rows={props.masterTolerations}
-            onChange={props.onChangeMasterTolerations}
-            testIdPrefix='k8s-app-master-tolerations'
-          />
-          <TolerationRowsEditor
-            title={t('cluster.k8s.appWorkerTolerationsLabel')}
-            rows={props.workerTolerations}
-            onChange={props.onChangeWorkerTolerations}
-            testIdPrefix='k8s-app-worker-tolerations'
-          />
-        </div>
+        <K8sNodeSchedulingSection
+          hostId={props.hostId}
+          separated
+          value={props.nodeScheduling}
+          onChange={props.onChangeNodeScheduling}
+        />
 
         <div className='grid grid-cols-1 gap-3 border-t-[0.5px] border-border/80 pt-2.5 sm:grid-cols-2'>
           <div className='space-y-1'>

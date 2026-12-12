@@ -14,8 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Shared install-core: ports, config, systemd, finish tips.
-# 共享安装核心：端口探测、配置写入、systemd、收尾提示。
 # shellcheck shell=bash
 
 : "${STX_DEFAULT_HTTP_PORT:=17800}"
@@ -23,7 +21,6 @@
 : "${STX_DEFAULT_GRPC_PORT:=17890}"
 : "${STX_PORT_PROBE_LIMIT:=20}"
 
-# 判断 TCP 端口是否已被占用。/ Return 0 when TCP port is already in use.
 stx_port_in_use() {
   local port="$1"
   if command -v ss >/dev/null 2>&1; then
@@ -34,11 +31,9 @@ stx_port_in_use() {
     lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
     return $?
   fi
-  # Best-effort fallback via bash /dev/tcp. / 退化：用 bash /dev/tcp 探测。
   (echo >/dev/tcp/127.0.0.1/"$port") >/dev/null 2>&1
 }
 
-# 从 preferred 起找空闲端口，最多偏移 limit。/ Find free port from preferred with max offset.
 stx_find_free_port() {
   local preferred="$1"
   local limit="${2:-$STX_PORT_PROBE_LIMIT}"
@@ -53,7 +48,6 @@ stx_find_free_port() {
   return 1
 }
 
-# 猜测本机对外可达 IP（非回环）。/ Guess a non-loopback host IP for external_url.
 stx_guess_host_ip() {
   if command -v ip >/dev/null 2>&1; then
     ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}'
@@ -66,18 +60,15 @@ stx_guess_host_ip() {
   echo "127.0.0.1"
 }
 
-# 就地改写 yaml 简单键值（仅匹配顶层/缩进键）。/ Rewrite simple YAML keys in-place (indent-aware).
 stx_yaml_set() {
   local file="$1"
-  local key_path="$2" # e.g. app.addr or grpc.port
+  local key_path="$2"
   local value="$3"
   local tmp noeol=0 rc=0
   if [[ ! -f "$file" ]]; then
     echo "yaml file not found: $file" >&2
     return 1
   fi
-  # 纯 awk 实现（不依赖 python3）：按缩进逐级定位 key，仅替换命中行，其余行原样保留。
-  # Pure awk (no python3): walk keys level by level by indent, rewrite only the matched line, keep the rest.
   if [[ -s "$file" && -n "$(tail -c1 "$file")" ]]; then
     noeol=1
   fi
@@ -114,7 +105,6 @@ stx_yaml_set() {
                 && substr(line, indent + length(key) + 1) ~ /^[ \t\r\f\v]*:/) {
               found = 1
               if (depth == depth_n) {
-                # 保留原行的 CRLF 行尾。/ Keep CRLF line ending of the original line.
                 lines[idx] = render(key) (line ~ /\r$/ ? "\r" : "")
                 done = 1
               } else {
@@ -142,12 +132,10 @@ stx_yaml_set() {
     rm -f "$tmp"
     return "$rc"
   fi
-  # 原地覆盖（保留权限/属主）。/ Overwrite in place to keep mode/owner.
   cat "$tmp" >"$file"
   rm -f "$tmp"
 }
 
-# 写入/更新安装目录的默认配置端口与 external_url。/ Write default ports and external_url into install config.
 stx_configure_defaults() {
   local install_dir="$1"
   local http_port="$2"
@@ -174,7 +162,6 @@ stx_configure_defaults() {
   stx_yaml_set "$config" "grpc.port" "${grpc_port}"
   stx_set_console_url "$config" "http://${host_ip}:${frontend_port}"
 
-  # Export for callers / start.sh. / 导出供调用方与 start.sh 使用。
   export FRONTEND_PORT="$frontend_port"
   export BACKEND_BASE_URL="http://127.0.0.1:${http_port}"
   export NEXT_PUBLIC_BACKEND_BASE_URL="$BACKEND_BASE_URL"
@@ -184,11 +171,8 @@ stx_configure_defaults() {
   export STX_EXTERNAL_URL="http://${host_ip}:${http_port}"
 }
 
-# 安装 systemd unit（root system / 非 root user）。/ Install systemd unit (system or user).
 stx_install_systemd() {
   local install_dir="$1"
-  # 安装成功后回写 system|user，供 install.sh 决定用 systemctl 还是 start.sh 启动。
-  # Set to system|user on success so install.sh can start via systemctl instead of start.sh.
   STX_SYSTEMD_MODE=""
   if [[ "${STX_SKIP_SYSTEMD:-false}" == "true" ]]; then
     echo "[INFO] skip systemd (STX_SKIP_SYSTEMD=true)"
@@ -201,8 +185,6 @@ stx_install_systemd() {
 
   local unit_path service_user_lines wanted_by use_user=0
   if [[ "$(id -u)" -eq 0 ]]; then
-    # 有 systemctl 但 systemd 未运行（容器、chroot 等）时跳过，避免 daemon-reload 失败中断安装。
-    # systemctl present but systemd not running (containers, chroot): skip so daemon-reload does not abort install.
     if [[ ! -d /run/systemd/system ]]; then
       echo "[WARN] systemd is not running (no /run/systemd/system); skip systemd"
       return 0
@@ -274,7 +256,6 @@ EOF
   fi
 }
 
-# 探测默认端口集合。/ Probe default HTTP/frontend/gRPC ports.
 stx_probe_default_ports() {
   STX_HTTP_PORT="$(stx_find_free_port "$STX_DEFAULT_HTTP_PORT")"
   STX_FRONTEND_PORT="$(stx_find_free_port "$STX_DEFAULT_FRONTEND_PORT")"
@@ -283,7 +264,6 @@ stx_probe_default_ports() {
   echo "[INFO] ports: http=$STX_HTTP_PORT frontend=$STX_FRONTEND_PORT grpc=$STX_GRPC_PORT"
 }
 
-# 读取 yaml 简单键值（缩进感知，去引号与行尾注释）。/ Read a simple YAML key (indent-aware; strips quotes/comments).
 stx_yaml_get() {
   local file="$1" key_path="$2"
   [[ -f "$file" ]] || return 0
@@ -301,7 +281,6 @@ stx_yaml_get() {
           sub(/^[ \t]+/, "", v)
           if (ENVIRON["STX_YAML_RAW"] == "1") { sub(/[ \t\r]+$/, "", v); print v; exit }
           if (v ~ /^"/) {
-            # 双引号：处理 \" 与 \\ 转义。/ Double-quoted: honor \" and \\ escapes.
             out = ""; i = 2
             while (i <= length(v)) {
               c = substr(v, i, 1)
@@ -322,7 +301,6 @@ stx_yaml_get() {
   ' "$file"
 }
 
-# 重装前停止已在运行的 STX，释放端口。/ Stop a running STX before reinstalling so its ports are free.
 stx_stop_existing_install() {
   local dir="$1"
   if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] \
@@ -336,8 +314,6 @@ stx_stop_existing_install() {
   fi
 }
 
-# 管理员数据库状态：existing（SQLite 文件已存在）、new（SQLite 尚未创建）、external（MySQL/PostgreSQL，安装器无法判断）。
-# Admin database state: existing (SQLite file present), new (no SQLite file yet), external (MySQL/PostgreSQL; unknown).
 stx_admin_db_kind() {
   local dir="$1" cfg="${2:-}" dbtype path
   [[ -n "$cfg" && -f "$cfg" ]] || cfg="$dir/config.example.yaml"
@@ -353,27 +329,58 @@ stx_admin_db_kind() {
   esac
 }
 
-# 兼容旧调用：数据库里是否已有管理员（外部库视为未知 => 否）。/ Back-compat helper: SQLite with data => true.
 stx_existing_admin_db() {
   [[ "$(stx_admin_db_kind "$@")" == existing ]]
 }
 
-# 原样读取 YAML 值（含引号与转义），用于恢复。/ Read a YAML value verbatim (quotes/escapes kept) for restoring.
 stx_yaml_get_raw() { STX_YAML_RAW=1 stx_yaml_get "$@"; }
 
-# 用给定账号密码登录，判断初始密码是否生效。/ Log in with the given credentials to see whether the password applied.
+stx_yaml_quote() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  printf '"%s"' "$value"
+}
+
+stx_generate_session_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32 2>/dev/null && return 0
+  fi
+  head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+stx_randomize_session_secret() {
+  local file="$1" current secret
+  current="$(stx_yaml_get "$file" app.session_secret 2>/dev/null)"
+  if [[ -n "$current" && "$current" != "123456" ]]; then
+    return 0
+  fi
+  secret="$(stx_generate_session_secret)"
+  if [[ ! "$secret" =~ ^[0-9a-f]{64}$ ]]; then
+    return 1
+  fi
+  stx_yaml_set "$file" "app.session_secret" "$(stx_yaml_quote "$secret")"
+}
+
+stx_prepare_session_secret() {
+  local file="$1" previous="${2:-}"
+  if [[ -n "$previous" ]]; then
+    stx_yaml_set "$file" "app.session_secret" "$(stx_yaml_quote "$previous")"
+    return 0
+  fi
+  stx_randomize_session_secret "$file"
+}
+
 stx_admin_login_ok() {
   local port="$1" user="$2" pw="$3" body esc_u esc_p
   esc_u="${user//\\/\\\\}"; esc_u="${esc_u//\"/\\\"}"
   esc_p="${pw//\\/\\\\}"; esc_p="${esc_p//\"/\\\"}"
-  # 请求体经 stdin 传给 curl，密码不出现在进程参数里。/ Body goes via stdin so the password is not in argv.
   body="$(printf '{"username":"%s","password":"%s"}' "$esc_u" "$esc_p" \
     | curl -s -m 10 -H "Content-Type: application/json" --data-binary @- \
       "http://127.0.0.1:${port}/api/v1/auth/login" 2>/dev/null || true)"
   grep -q "\"username\":\"${esc_u}\"" <<<"$body"
 }
 
-# 端口合法且空闲。/ Port is valid and free.
 stx_port_valid_free() {
   local port="$1" taken="${2:-}" t
   [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 1 && port <= 65535 )) || { echo "端口必须是 1-65535 的数字 / invalid port: $port"; return 1; }
@@ -386,8 +393,6 @@ stx_port_valid_free() {
   fi
 }
 
-# 已有安装的默认值（端口 / 对外 IP），没有时用内置默认。写入 STX_PREV_*。
-# Defaults from an existing install (ports / advertised IP), falling back to built-ins. Sets STX_PREV_*.
 stx_load_install_defaults() {
   local dir="$1" cfg="${2:-}" v
   STX_PREV_HTTP_PORT="$STX_DEFAULT_HTTP_PORT"; STX_PREV_GRPC_PORT="$STX_DEFAULT_GRPC_PORT"
@@ -405,7 +410,6 @@ stx_load_install_defaults() {
   STX_PREV_PORTS="$STX_PREV_HTTP_PORT $STX_PREV_GRPC_PORT $STX_PREV_FRONTEND_PORT"
 }
 
-# 安装目录中的 STX 是否在运行。/ Is the STX in this install dir running?
 stx_install_running() {
   local dir="$1" f pid
   if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] \
@@ -420,8 +424,6 @@ stx_install_running() {
   return 1
 }
 
-# 冲突端口：必须输入一个可用的新端口（建议值为最近的空闲端口）。
-# Conflicting port: the user must enter a usable port (suggests the nearest free one).
 stx_ask_port_forced() {
   local label="$1" cur="$2" taken="$3" p suggest="" ans msg
   for ((p = cur + 1; p <= cur + STX_PORT_PROBE_LIMIT; p++)); do
@@ -441,8 +443,6 @@ stx_ask_port_forced() {
   done
 }
 
-# 确认端口：回车保持当前值，输入新值时校验是否空闲（当前安装自己的端口视为可用）。
-# Confirm a port: Enter keeps it; a new value must be free (ports of the current install count as free).
 stx_ask_port_confirm() {
   local label="$1" cur="$2" taken="$3" own_ports="${5:-}" ans msg
   while true; do
@@ -467,7 +467,6 @@ stx_ask_port_confirm() {
   done
 }
 
-# TCP 可达性（bash /dev/tcp，3 秒超时）。/ TCP reachability via bash /dev/tcp (3s timeout).
 stx_tcp_reachable() {
   local host="$1" port="$2"
   if command -v timeout >/dev/null 2>&1; then
@@ -477,16 +476,6 @@ stx_tcp_reachable() {
   fi
 }
 
-# YAML 双引号字符串（转义 \ 与 "）。/ YAML double-quoted string (escapes \ and ").
-stx_yaml_quote() {
-  local v="$1"
-  v="${v//\\/\\\\}"
-  v="${v//\"/\\\"}"
-  printf '"%s"' "$v"
-}
-
-# 数据库选择（菜单编号或名称，不区分大小写）规范化为 sqlite|mysql|postgres；无法识别返回 1。
-# Normalize a database choice (menu number or name, case-insensitive) to sqlite|mysql|postgres; 1 if unknown.
 stx_parse_db_type() {
   local v
   v="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
@@ -498,8 +487,6 @@ stx_parse_db_type() {
   esac
 }
 
-# 建库示例 SQL（按数据库类型）。/ Example CREATE DATABASE statement for the database type.
-# 用法 / Usage: stx_db_create_hint <mysql|postgres> <db-name> [db-user]
 stx_db_create_hint() {
   local type="$1" name="$2" user="${3:-}"
   case "$type" in
@@ -514,7 +501,6 @@ stx_db_create_hint() {
   esac
 }
 
-# 写入数据库配置。/ Write database settings.
 stx_set_database() {
   local file="$1" type="$2" host="$3" port="$4" user="$5" pw="$6" name="$7"
   stx_yaml_set "$file" "database.type" "$type"
@@ -526,7 +512,6 @@ stx_set_database() {
   stx_yaml_set "$file" "database.database" "$(stx_yaml_quote "$name")"
 }
 
-# 设置 app.console_url（模板中是注释行，必要时取消注释）。/ Set app.console_url (commented in the template).
 stx_set_console_url() {
   local file="$1" url="$2"
   if stx_yaml_set "$file" "app.console_url" "$url" 2>/dev/null; then
@@ -537,8 +522,6 @@ stx_set_console_url() {
   fi
 }
 
-# 交互设置初始管理员密码；回车=保持默认（输出空串）。/ Interactive initial admin password; Enter keeps the default.
-# 用法 / Usage: stx_ask_admin_password <user> <keep-label，如「回车保持默认 admin123」；不得包含用户自己的密码>
 stx_ask_admin_password() {
   local user="$1" keep_label="$2" p1 p2 tries=0
   while (( tries < 3 )); do
@@ -567,7 +550,6 @@ stx_ask_admin_password() {
   stx_warn "多次输入无效，保持原密码 / keeping the current password"
 }
 
-# 写入 auth.default_admin_password（首次初始化数据库时生效）。/ Write auth.default_admin_password (used on first DB init).
 stx_set_admin_password() {
   local file="$1" pw="$2" esc
   if [[ "$pw" == *$'\n'* ]]; then
@@ -579,11 +561,9 @@ stx_set_admin_password() {
   stx_yaml_set "$file" "auth.default_admin_password" "\"${esc}\""
 }
 
-# 持久化前端端口等启动参数，start.sh 手动启动时也能读到。/ Persist frontend launch settings for start.sh.
 stx_write_env_file() {
   local dir="$1"
   cat >"$dir/stx.env" <<EOF
-# 由 install.sh 生成；start.sh 在对应环境变量未设置时读取。/ Generated by install.sh; read by start.sh when unset.
 FRONTEND_PORT=${STX_FRONTEND_PORT:-17880}
 BACKEND_BASE_URL=http://127.0.0.1:${STX_HTTP_PORT:-17800}
 NEXT_PUBLIC_BACKEND_BASE_URL=http://127.0.0.1:${STX_HTTP_PORT:-17800}
@@ -592,7 +572,6 @@ STX_GRPC_PORT=${STX_GRPC_PORT:-17890}
 EOF
 }
 
-# HTTP 探测，返回状态码（无 curl 时用 /dev/tcp 只测端口）。/ HTTP probe returning the status code.
 stx_http_code() {
   local url="$1" hostport
   if command -v curl >/dev/null 2>&1; then
@@ -603,7 +582,6 @@ stx_http_code() {
   if (echo >"/dev/tcp/${hostport%%:*}/${hostport##*:}") >/dev/null 2>&1; then echo 200; else echo 000; fi
 }
 
-# 等待后端与前端就绪。/ Wait for backend and frontend readiness.
 stx_wait_ready() {
   local http="$1" fe="$2" dir="$3" limit="${STX_READY_TIMEOUT:-120}" waited=0 api="" web="" code
   stx_info "等待服务就绪（最多 ${limit}s）/ waiting for services"
@@ -630,11 +608,6 @@ stx_wait_ready() {
   return 1
 }
 
-# 安装完成摘要与后续步骤。/ Final summary and next steps.
-# 用法 / Usage: stx_print_summary <install_dir> <admin_user> <default|changed|existing|pending|unknown|kept>
-#                <factory_default_password_or_empty> <started:true|false>
-# 第 4 个参数只能传出厂默认密码（config.example.yaml），非出厂值传空串，摘要永不显示用户自己的密码。
-# Argument 4 may only be the factory default (config.example.yaml); pass "" otherwise so user passwords never show.
 stx_print_summary() {
   local dir="$1" user="$2" state="$3" defpw="$4" started="${5:-true}" ip pw_line svc_start svc_stop svc_restart svc_status obs_line=""
   ip="${STX_EXTERNAL_HOST:-$(stx_guess_host_ip)}"

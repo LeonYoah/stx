@@ -118,6 +118,10 @@ const CONFIG_TYPE_I18N_KEY: Record<string, string> = {
 
 const CONFIGMAP_KEY_RE = /^[A-Za-z0-9._-]+$/;
 
+function countMaskedSecrets(content: string): number {
+  return (content.match(/\*\*\*\*\*\*/g) ?? []).length;
+}
+
 function validateCustomConfigFileName(
   raw: string,
   existingFiles: string[],
@@ -634,9 +638,12 @@ export function ClusterConfigs({
     });
   }, [nodeConfigs, nodeFilter, nodeSearch]);
 
+  const editBaseline = editingConfig
+    ? editingConfig.pending_content || editingConfig.content
+    : '';
   const editDirty = Boolean(
     editingConfig &&
-      (editContent !== editingConfig.content || editComment.trim().length > 0),
+      (editContent !== editBaseline || editComment.trim().length > 0),
   );
 
   const handleSelectFile = (type: string) => {
@@ -678,7 +685,7 @@ export function ClusterConfigs({
       return;
     }
     setEditingConfig(config);
-    setEditContent(config.content);
+    setEditContent(config.pending_content || config.content);
     setEditComment('');
     setEditDialogOpen(true);
   };
@@ -857,6 +864,10 @@ export function ClusterConfigs({
         config_type: editingConfig.config_type,
         content: editContent,
       });
+      if (countMaskedSecrets(normalized) > countMaskedSecrets(editContent)) {
+        toast.warning(t('config.smartRepairMaskedSecretSkipped'));
+        return;
+      }
       setEditContent(normalized);
       toast.success(t('config.smartRepairSuccess'));
     } catch (err) {

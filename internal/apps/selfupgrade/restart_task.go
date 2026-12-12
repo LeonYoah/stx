@@ -332,6 +332,7 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 	s.stage.Message = "upgrade failed and was rolled back"
 	s.recordHistoryLocked(s.historyRecordLocked(plan.FromVersion, status, StepRestart, reason, CodeVerifyFail))
 	target := plan.TargetVersion
+	s.agentRollbackRunning = true
 	s.taskWg.Add(1)
 	s.mu.Unlock()
 
@@ -364,6 +365,7 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 			}
 			s.saveHistoryLocked(list)
 		}
+		s.agentRollbackRunning = false
 		s.mu.Unlock()
 	}()
 }
@@ -374,11 +376,11 @@ func (s *Service) historyRecordLocked(from, status, failureStep, reason, code st
 	if s.task.StartedAt != nil {
 		started = *s.task.StartedAt
 	}
-	depType := "host"
-	if IsRunningInDocker() {
-		depType = "docker"
+	depType := currentDeploymentType()
+	mode := s.task.StageMode
+	if mode == "" {
+		mode = s.stage.Mode
 	}
-	mode := s.stage.Mode
 	if mode == "" {
 		mode = ModeOnline
 	}

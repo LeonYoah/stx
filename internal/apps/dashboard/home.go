@@ -155,7 +155,7 @@ func (s *HomeService) GetHomeSummary(ctx context.Context, actor executionapp.Act
 				}
 				out.Attention = append(out.Attention, syncapp.HomeAttentionItem{
 					Kind: "alert", Severity: severity, Title: alert.AlertName, Detail: alert.ClusterName,
-					AlertID: alert.AlertID, At: alert.FiringAt, Viewable: true,
+					ClusterID: alert.ClusterID, AlertID: alert.AlertID, At: alert.FiringAt, Viewable: true,
 				})
 			}
 		}

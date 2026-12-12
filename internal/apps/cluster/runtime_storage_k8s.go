@@ -244,6 +244,25 @@ func (s *Service) k8sProxyHTTPProbe(ctx context.Context, clusterObj *Cluster, ki
 	return parsed.OK || parsed.Success, parsed.Message, nil
 }
 
+const k8sRuntimeProbeBusinessName = "imap-probe"
+
+func decorateK8sRuntimeProbeConfig(clusterObj *Cluster, kind installerapp.RuntimeStorageValidationKind, probeConfig map[string]string) map[string]string {
+	if kind != installerapp.RuntimeStorageValidationIMAP || probeConfig == nil {
+		return probeConfig
+	}
+	probeConfig["type"] = "hdfs"
+	probeConfig["businessName"] = k8sRuntimeProbeBusinessName
+	clusterName := ""
+	if clusterObj != nil {
+		clusterName = strings.TrimSpace(clusterObj.EffectiveClusterCode())
+	}
+	if clusterName == "" {
+		clusterName = "seatunnel"
+	}
+	probeConfig["clusterName"] = clusterName
+	return probeConfig
+}
+
 func (s *Service) validateK8sRuntimeStorage(ctx context.Context, clusterObj *Cluster, kind installerapp.RuntimeStorageValidationKind) (*installerapp.RuntimeStorageValidationResult, error) {
 	result := &installerapp.RuntimeStorageValidationResult{
 		Kind:  kind,
@@ -270,12 +289,14 @@ func (s *Service) validateK8sRuntimeStorage(ctx context.Context, clusterObj *Clu
 		result.Success = true
 	default:
 		probeConfig, buildErr := installerapp.BuildEngineStorageProbeConfig(&installerapp.EngineStorageProbeFields{
-			StorageType: storageType,
-			Namespace:   resolved.Namespace,
-			Endpoint:    resolved.Endpoint,
-			Bucket:      resolved.Bucket,
-			AccessKey:   resolved.AccessKey,
-			SecretKey:   resolved.SecretKey,
+			StorageType:       storageType,
+			Namespace:         resolved.Namespace,
+			Endpoint:          resolved.Endpoint,
+			Bucket:            resolved.Bucket,
+			AccessKey:         resolved.AccessKey,
+			SecretKey:         resolved.SecretKey,
+			S3PathStyleAccess: resolved.S3PathStyleAccess,
+			S3SSLEnabled:      resolved.S3SSLEnabled,
 		})
 		if buildErr != nil {
 			host.Success = false
@@ -284,7 +305,7 @@ func (s *Service) validateK8sRuntimeStorage(ctx context.Context, clusterObj *Clu
 			result.Hosts = append(result.Hosts, host)
 			return result, nil
 		}
-		success, message, probeErr := s.k8sProxyHTTPProbe(ctx, clusterObj, string(kind), probeConfig)
+		success, message, probeErr := s.k8sProxyHTTPProbe(ctx, clusterObj, string(kind), decorateK8sRuntimeProbeConfig(clusterObj, kind, probeConfig))
 		if probeErr != nil {
 			host.Success = false
 			host.Message = probeErr.Error()
@@ -323,24 +344,34 @@ func (s *Service) applyK8sRuntimeStorage(ctx context.Context, clusterObj *Cluste
 		}
 	}
 
-	if strings.TrimSpace(req.AccessKey) == "" || strings.TrimSpace(req.SecretKey) == "" {
-		if kind == installerapp.RuntimeStorageValidationCheckpoint {
-			if current := parseCheckpointValidationConfigFromYAML(content); current != nil {
-				if strings.TrimSpace(req.AccessKey) == "" {
-					req.AccessKey = current.StorageAccessKey
-				}
-				if strings.TrimSpace(req.SecretKey) == "" {
-					req.SecretKey = current.StorageSecretKey
-				}
+	if kind == installerapp.RuntimeStorageValidationCheckpoint {
+		if current := parseCheckpointValidationConfigFromYAML(content); current != nil {
+			if strings.TrimSpace(req.AccessKey) == "" {
+				req.AccessKey = current.StorageAccessKey
 			}
-		} else if kind == installerapp.RuntimeStorageValidationIMAP {
-			if current := parseIMAPValidationConfigFromYAML(content); current != nil {
-				if strings.TrimSpace(req.AccessKey) == "" {
-					req.AccessKey = current.StorageAccessKey
-				}
-				if strings.TrimSpace(req.SecretKey) == "" {
-					req.SecretKey = current.StorageSecretKey
-				}
+			if strings.TrimSpace(req.SecretKey) == "" {
+				req.SecretKey = current.StorageSecretKey
+			}
+			if req.S3PathStyleAccess == nil {
+				req.S3PathStyleAccess = current.S3PathStyleAccess
+			}
+			if req.S3SSLEnabled == nil {
+				req.S3SSLEnabled = current.S3SSLEnabled
+			}
+		}
+	} else if kind == installerapp.RuntimeStorageValidationIMAP {
+		if current := parseIMAPValidationConfigFromYAML(content); current != nil {
+			if strings.TrimSpace(req.AccessKey) == "" {
+				req.AccessKey = current.StorageAccessKey
+			}
+			if strings.TrimSpace(req.SecretKey) == "" {
+				req.SecretKey = current.StorageSecretKey
+			}
+			if req.S3PathStyleAccess == nil {
+				req.S3PathStyleAccess = current.S3PathStyleAccess
+			}
+			if req.S3SSLEnabled == nil {
+				req.S3SSLEnabled = current.S3SSLEnabled
 			}
 		}
 	}
@@ -367,11 +398,13 @@ func (s *Service) applyK8sRuntimeStorage(ctx context.Context, clusterObj *Cluste
 			HdfsSitePath:              req.HdfsSitePath,
 			DisableCache:              req.DisableCache,
 			S3CredentialsProvider:     req.S3CredentialsProvider,
+			S3PathStyleAccess:         req.S3PathStyleAccess,
+			S3SSLEnabled:              req.S3SSLEnabled,
 		})
 		if buildErr != nil {
 			return nil, buildErr
 		}
-		success, message, probeErr := s.k8sProxyHTTPProbe(ctx, clusterObj, string(kind), probeConfig)
+		success, message, probeErr := s.k8sProxyHTTPProbe(ctx, clusterObj, string(kind), decorateK8sRuntimeProbeConfig(clusterObj, kind, probeConfig))
 		if probeErr != nil {
 			return nil, probeErr
 		}

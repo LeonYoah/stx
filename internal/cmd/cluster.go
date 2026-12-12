@@ -47,6 +47,7 @@ func addClusterWriteCommands(root *cobra.Command, storeProvider authStoreProvide
 		newClusterK8sAppTemplateUpdateCommand(storeProvider),
 		newClusterK8sAppPrecheckCommand(storeProvider),
 		newClusterK8sEphemeralCleanupCommand(storeProvider),
+		newClusterK8sWorkloadSpecUpdateCommand(storeProvider),
 	)
 
 	logModeCommand := &cobra.Command{
@@ -514,6 +515,31 @@ func newClusterK8sConfigmapUpdateCommand(storeProvider authStoreProvider) *cobra
 	command.Flags().StringVar(&contentFile, "content-file", "", "File whose content replaces the configmap entry")
 	command.Flags().BoolVar(&restart, "restart", false, "Roll restart master/worker after the update")
 	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the complete request body")
+	return command
+}
+
+func newClusterK8sWorkloadSpecUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var requestFile string
+	command := &cobra.Command{
+		Use:     "k8s-workload-spec-update <cluster-id>",
+		Short:   "Partially update live kubernetes session workload sizing, scheduling, and ServiceAccount",
+		Example: "stx cluster k8s-workload-spec-update 1 --request-file workload-spec.json --confirm",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(command *cobra.Command, args []string) error {
+			body, err := requestBodyFromFile(requestFile)
+			if err != nil {
+				return err
+			}
+			if body == nil {
+				return clioutput.NewError(clioutput.CodeUsage, "--request-file is required", clioutput.ExitUsage, false)
+			}
+			route := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/k8s/workload-spec"
+			return executeClusterWrite(command, storeProvider, "cluster.k8s-workload-spec-update", &options, http.MethodPut, route, body)
+		},
+	}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&requestFile, "request-file", "", "JSON file containing the partial workload spec update body")
 	return command
 }
 

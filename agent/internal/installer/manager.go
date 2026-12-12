@@ -228,6 +228,8 @@ type CheckpointConfig struct {
 	StorageSecretKey      string `json:"storage_secret_key,omitempty"`
 	StorageBucket         string `json:"storage_bucket,omitempty"`
 	S3CredentialsProvider string `json:"s3_credentials_provider,omitempty"`
+	S3PathStyleAccess     *bool  `json:"s3_path_style_access,omitempty"`
+	S3SSLEnabled          *bool  `json:"s3_ssl_enabled,omitempty"`
 }
 
 type IMAPConfig struct {
@@ -254,6 +256,8 @@ type IMAPConfig struct {
 	StorageSecretKey      string `json:"storage_secret_key,omitempty"`
 	StorageBucket         string `json:"storage_bucket,omitempty"`
 	S3CredentialsProvider string `json:"s3_credentials_provider,omitempty"`
+	S3PathStyleAccess     *bool  `json:"s3_path_style_access,omitempty"`
+	S3SSLEnabled          *bool  `json:"s3_ssl_enabled,omitempty"`
 }
 
 type JVMConfig struct {
@@ -699,6 +703,11 @@ func (c *CheckpointConfig) Validate() error {
 		if c.StorageEndpoint == "" {
 			return errors.New("storage_endpoint is required for OSS/S3 storage")
 		}
+		if c.StorageType == CheckpointStorageS3 {
+			if _, _, err := seatunnelmeta.S3AEndpointParts(c.StorageEndpoint, c.S3SSLEnabled); err != nil {
+				return fmt.Errorf("invalid s3 storage_endpoint: %w", err)
+			}
+		}
 		if c.StorageAccessKey == "" {
 			return errors.New("storage_access_key is required for OSS/S3 storage")
 		}
@@ -742,6 +751,11 @@ func (c *IMAPConfig) Validate() error {
 		}
 		if c.StorageEndpoint == "" {
 			return errors.New("storage_endpoint is required for OSS/S3 storage")
+		}
+		if c.StorageType == IMAPStorageS3 {
+			if _, _, err := seatunnelmeta.S3AEndpointParts(c.StorageEndpoint, c.S3SSLEnabled); err != nil {
+				return fmt.Errorf("invalid s3 storage_endpoint: %w", err)
+			}
 		}
 		if c.StorageAccessKey == "" {
 			return errors.New("storage_access_key is required for OSS/S3 storage")
@@ -1712,12 +1726,9 @@ func buildIMAPProperties(cfg *IMAPConfig, namespace string, clusterName string) 
 		}
 	case IMAPStorageS3:
 		properties["storage.type"] = "s3"
-		if cfg.StorageBucket != "" {
-			properties["s3.bucket"] = cfg.StorageBucket
-			properties["fs.defaultFS"] = cfg.StorageBucket
-		}
-		if cfg.StorageEndpoint != "" {
-			properties["fs.s3a.endpoint"] = cfg.StorageEndpoint
+		seatunnelmeta.ApplyS3AStorageConfig(properties, cfg.StorageEndpoint, cfg.StorageBucket, cfg.S3PathStyleAccess, cfg.S3SSLEnabled)
+		if bucket := seatunnelmeta.NormalizeS3ABucket(cfg.StorageBucket); bucket != "" {
+			properties["fs.defaultFS"] = bucket
 		}
 		if cfg.StorageAccessKey != "" {
 			properties["fs.s3a.access.key"] = cfg.StorageAccessKey

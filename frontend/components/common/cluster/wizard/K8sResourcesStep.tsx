@@ -27,6 +27,7 @@ import {
   K8sRoleMemoryFeedback,
   MIN_K8S_MEMORY_MB,
 } from '@/components/common/k8s/K8sMemorySizing';
+import {K8sNodeSchedulingSection} from '@/components/common/k8s/K8sNodeSchedulingSection';
 import {DEFAULT_STX_MANAGER_SA} from '@/lib/k8s-rbac-templates';
 import services from '@/lib/services';
 import type {K8sWizardFormState} from './types';
@@ -260,6 +261,21 @@ export function K8sResourcesStep({form, onChange}: K8sResourcesStepProps) {
           />
         </div>
       )}
+
+      <K8sNodeSchedulingSection
+        hostId={form.host_id}
+        separated={separated}
+        value={{
+          split_node_scheduling: form.split_node_scheduling,
+          node_selector_pairs: form.node_selector_pairs,
+          master_node_selector_pairs: form.master_node_selector_pairs,
+          worker_node_selector_pairs: form.worker_node_selector_pairs,
+          tolerations: form.tolerations,
+          master_tolerations: form.master_tolerations,
+          worker_tolerations: form.worker_tolerations,
+        }}
+        onChange={patch}
+      />
 
       <div className='border-t-[0.5px] border-border/80 pt-3'>
         <button

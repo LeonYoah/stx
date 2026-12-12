@@ -57,7 +57,7 @@ describe('AgentNodeList', () => {
     expect(screen.getByText('1.0.0 → 1.0.1')).toBeTruthy();
     expect(screen.getByText('nodeSucceeded')).toBeTruthy();
     expect(screen.getByText('nodeOffline')).toBeTruthy();
-    expect(screen.getByText('Proxy proxyUpdated')).toBeTruthy();
+    expect(screen.getByText('proxyStatusBadge:{"status":"proxyUpdated"}')).toBeTruthy();
     expect(screen.getByText('agent offline')).toBeTruthy();
     expect(
       screen.getByText(

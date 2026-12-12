@@ -3733,6 +3733,12 @@ func buildInstallParams(req *InstallationRequest) map[string]string {
 		if req.Checkpoint.S3CredentialsProvider != "" {
 			params["checkpoint_s3_credentials_provider"] = req.Checkpoint.S3CredentialsProvider
 		}
+		if req.Checkpoint.S3PathStyleAccess != nil {
+			params["checkpoint_s3_path_style_access"] = fmt.Sprintf("%t", *req.Checkpoint.S3PathStyleAccess)
+		}
+		if req.Checkpoint.S3SSLEnabled != nil {
+			params["checkpoint_s3_ssl_enabled"] = fmt.Sprintf("%t", *req.Checkpoint.S3SSLEnabled)
+		}
 	}
 
 	if req.IMAP != nil {
@@ -3777,6 +3783,12 @@ func buildInstallParams(req *InstallationRequest) map[string]string {
 		}
 		if req.IMAP.S3CredentialsProvider != "" {
 			params["imap_s3_credentials_provider"] = req.IMAP.S3CredentialsProvider
+		}
+		if req.IMAP.S3PathStyleAccess != nil {
+			params["imap_s3_path_style_access"] = fmt.Sprintf("%t", *req.IMAP.S3PathStyleAccess)
+		}
+		if req.IMAP.S3SSLEnabled != nil {
+			params["imap_s3_ssl_enabled"] = fmt.Sprintf("%t", *req.IMAP.S3SSLEnabled)
 		}
 	}
 

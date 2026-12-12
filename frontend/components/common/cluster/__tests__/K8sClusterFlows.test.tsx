@@ -40,6 +40,16 @@ const getHostsSafe = vi.hoisted(() => vi.fn());
 const getAllHostsByTypeSafe = vi.hoisted(() => vi.fn());
 const listK8sNamespaces = vi.hoisted(() => vi.fn());
 const listK8sNamespaceObjects = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const getK8sNodeSchedulingSafe = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({
+    available: false,
+    reason: 'forbidden',
+    node_count: 0,
+    labels: [],
+    taints: [],
+    nodes: [],
+  }),
+);
 const discoverK8sClusters = vi.hoisted(() => vi.fn());
 const createKubernetesCluster = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -63,6 +73,7 @@ vi.mock('@/lib/services', () => ({
       getAllHostsByTypeSafe,
       listK8sNamespaces,
       listK8sNamespaceObjects,
+      getK8sNodeSchedulingSafe,
       discoverK8sClusters,
     },
     cluster: {

@@ -271,6 +271,8 @@ export function ConfigStep({
       storage_secret_key: config.checkpoint.storage_secret_key,
       storage_bucket: config.checkpoint.storage_bucket,
       s3_credentials_provider: config.checkpoint.s3_credentials_provider,
+      s3_path_style_access: config.checkpoint.s3_path_style_access,
+      s3_ssl_enabled: config.checkpoint.s3_ssl_enabled,
     };
     onConfigChange({imap: nextImap});
     setStorageValidation((prev) => ({...prev, imap: undefined}));
@@ -355,6 +357,8 @@ export function ConfigStep({
       storage_secret_key: config.imap.storage_secret_key,
       storage_bucket: config.imap.storage_bucket,
       s3_credentials_provider: config.imap.s3_credentials_provider,
+      s3_path_style_access: config.imap.s3_path_style_access,
+      s3_ssl_enabled: config.imap.s3_ssl_enabled,
     };
     onConfigChange({checkpoint: nextCheckpoint});
     setStorageValidation((prev) => ({...prev, checkpoint: undefined}));

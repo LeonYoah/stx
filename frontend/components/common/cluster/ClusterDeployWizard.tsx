@@ -81,6 +81,7 @@ import {
   buildK8sCreatePayload,
 } from './wizard/K8sWizardSteps';
 import {K8sResourcesStep} from './wizard/K8sResourcesStep';
+import {parseNodeSelectorPairs} from '@/components/common/k8s/k8s-node-scheduling-utils';
 import {
   bareMetalPrecheckSignature,
   buildDeployMemberAddresses,
@@ -627,10 +628,26 @@ export function ClusterDeployWizard({
             k8sForm.image.trim().length > 0
             ? null
             : t('cluster.k8s.nextDisabledK8s');
-        case 'hosts':
-          return k8sForm.host_id > 0 && k8sForm.namespace.trim().length > 0
-            ? null
-            : t('cluster.k8s.nextDisabledK8s');
+        case 'hosts': {
+          if (!(k8sForm.host_id > 0 && k8sForm.namespace.trim().length > 0)) {
+            return t('cluster.k8s.nextDisabledK8s');
+          }
+          const splitScheduling =
+            k8sForm.deployment_mode !== 'hybrid' &&
+            k8sForm.split_node_scheduling;
+          const invalidPairs = splitScheduling
+            ? [
+                ...parseNodeSelectorPairs(k8sForm.master_node_selector_pairs)
+                  .invalid,
+                ...parseNodeSelectorPairs(k8sForm.worker_node_selector_pairs)
+                  .invalid,
+              ]
+            : parseNodeSelectorPairs(k8sForm.node_selector_pairs).invalid;
+          if (invalidPairs.length > 0) {
+            return t('cluster.k8s.nextDisabledNodeScheduling');
+          }
+          return null;
+        }
         case 'config':
           if (
             k8sForm.event_report_enabled &&

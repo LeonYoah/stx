@@ -25,6 +25,7 @@ export interface HomeAttentionItem {
   value?: number;
   job_id?: number;
   task_id?: number;
+  cluster_id?: string;
   alert_id?: string;
   at: string;
   viewable: boolean;

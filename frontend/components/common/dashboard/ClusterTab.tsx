@@ -18,7 +18,9 @@
 'use client';
 
 import {useCallback, useEffect, useMemo, useRef} from 'react';
+import Link from 'next/link';
 import {useFormatter, useTranslations} from 'next-intl';
+import {ArrowUpRight, X} from 'lucide-react';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
 import {TruncatedText} from '@/components/common/layout';
 import {
@@ -47,6 +49,7 @@ import {
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {Badge} from '@/components/ui/badge';
 import {getClusterCapabilities} from '@/lib/cluster-capabilities';
+import {buildClusterDetailHref} from '@/lib/observability-links';
 import {
   HomeService,
   type HomeClusterDashboard,
@@ -63,6 +66,10 @@ import {
 } from './ClusterScopeStrip';
 import {DashboardPanel} from './DashboardPanel';
 import {TrendEmptyState} from './TrendEmptyState';
+import {
+  FOCUS_HIGHLIGHT_CLASS,
+  useFocusPanelHighlight,
+} from './use-focus-highlight';
 import type {DashboardQuery} from './use-dashboard-query';
 import {usePolledResource} from './use-polled-resource';
 
@@ -93,6 +100,30 @@ const HEALTH_TONE: Record<string, string> = {
   unhealthy: 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400',
 };
 
+function filterByNodeQuery<T>(
+  items: T[],
+  nodeFilter: string,
+  getLabel: (item: T) => string,
+): T[] {
+  const lower = nodeFilter.trim().toLowerCase();
+  if (!lower) {
+    return items;
+  }
+  const exact = items.filter(
+    (item) => getLabel(item).trim().toLowerCase() === lower,
+  );
+  if (exact.length > 0) {
+    return exact;
+  }
+  return items.filter((item) => {
+    const candidate = getLabel(item).trim().toLowerCase();
+    return (
+      Boolean(candidate) &&
+      (candidate.includes(lower) || lower.includes(candidate))
+    );
+  });
+}
+
 export function ClusterTab({
   query,
   update,
@@ -103,6 +134,7 @@ export function ClusterTab({
   ) => void;
 }) {
   const t = useTranslations('dashboard.home.clusterTab');
+  const tObs = useTranslations('observability');
   const format = useFormatter();
   const resource = usePolledResource<HomeClusterDashboard>(
     JSON.stringify([
@@ -171,8 +203,13 @@ export function ClusterTab({
     },
     [clusterNames, nodeColors],
   );
+  const nodeFilter = (query.node ?? '').trim();
   const lineFor = (key: string, reference?: {label: string; value: number}) => {
-    const items = byKey.get(key) ?? [];
+    const items = filterByNodeQuery(
+      byKey.get(key) ?? [],
+      nodeFilter,
+      (item) => item.label,
+    );
     const named = disambiguate(items);
     const chart = toLineChartData(named, formatLabel, formatAxis);
     if (reference && chart.data.length > 0) {
@@ -367,6 +404,16 @@ export function ClusterTab({
   const allGood =
     signalItems.length > 0 && signalItems.every((item) => item.ok);
 
+  const activeFocus = useFocusPanelHighlight(
+    query.focus === 'mem' || query.focus === 'cpu' ? query.focus : '',
+    Boolean(data && hasMetrics),
+    `cluster-tab:${query.clusterId ?? 'all'}:${nodeFilter}`,
+  );
+  const displayedNodes = useMemo(
+    () => filterByNodeQuery(visibleNodes, nodeFilter, (node) => node.instance),
+    [visibleNodes, nodeFilter],
+  );
+
   return (
     <div className='flex flex-col gap-3' data-testid='home-cluster-tab'>
       {resource.loading && !data && lastItems.current.length === 0 ? (
@@ -381,6 +428,36 @@ export function ClusterTab({
           items={stripItems}
         />
       )}
+      {query.clusterId || nodeFilter ? (
+        <div className='flex flex-wrap items-center gap-2 text-xs'>
+          {nodeFilter ? (
+            <span
+              className='inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 text-foreground'
+              data-testid='cluster-tab-node-filter'
+            >
+              <span>{tObs('nodeFilter', {node: nodeFilter})}</span>
+              <button
+                type='button'
+                onClick={() => update({node: undefined})}
+                className='inline-flex items-center text-muted-foreground transition-colors hover:text-foreground'
+                aria-label={tObs('clearFilter')}
+              >
+                <X className='size-3' aria-hidden />
+              </button>
+            </span>
+          ) : null}
+          {query.clusterId ? (
+            <Link
+              href={buildClusterDetailHref(query.clusterId, 'nodes')}
+              data-testid='cluster-tab-open-cluster-detail'
+              className='ml-auto inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground'
+            >
+              <span>{tObs('clusterNodes')}</span>
+              <ArrowUpRight className='size-3.5' aria-hidden />
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
       {data?.partial_errors?.length ? (
         <p className='text-xs text-amber-600 dark:text-amber-400' role='status'>
           {t('partial', {keys: data.partial_errors.join(', ')})}
@@ -469,6 +546,7 @@ export function ClusterTab({
             {[
               {
                 key: 'heap',
+                focusMetric: 'mem' as const,
                 title: t('charts.heap'),
                 unit: t('charts.heapUnit'),
                 suffix: '%',
@@ -476,23 +554,29 @@ export function ClusterTab({
               },
               {
                 key: 'cpu',
+                focusMetric: 'cpu' as const,
                 title: t('charts.cpu'),
                 unit: t('charts.cpuUnit'),
                 suffix: '',
               },
               {
                 key: 'gc',
+                focusMetric: undefined,
                 title: t('charts.gc'),
                 unit: t('charts.gcUnit'),
                 suffix: '%',
               },
             ].map((chart) => {
               const line = lineFor(chart.key, chart.reference);
+              const isFocused =
+                Boolean(chart.focusMetric) && activeFocus === chart.focusMetric;
               return (
                 <DashboardPanel
                   key={chart.key}
                   title={chart.title}
                   hint={chart.unit}
+                  focusMetric={chart.focusMetric}
+                  className={cn(isFocused && FOCUS_HIGHLIGHT_CLASS)}
                 >
                   <LineChart
                     label={chart.title}
@@ -538,7 +622,7 @@ export function ClusterTab({
         <div className='grid gap-3 xl:grid-cols-[minmax(0,1fr)_20rem]'>
           <DashboardPanel
             title={t('nodes.title')}
-            hint={t('nodes.count', {count: visibleNodes.length})}
+            hint={t('nodes.count', {count: displayedNodes.length})}
             flush
             className='overflow-hidden'
             testId='home-node-table'
@@ -564,12 +648,12 @@ export function ClusterTab({
                     <StudioTableColumn>{t('nodes.uptime')}</StudioTableColumn>
                   </StudioTableHeader>
                   <StudioTableBody dimmed={resource.refreshing}>
-                    {visibleNodes.length === 0 ? (
+                    {displayedNodes.length === 0 ? (
                       <StudioTableEmptyRow colSpan={9}>
                         {t('nodes.empty')}
                       </StudioTableEmptyRow>
                     ) : (
-                      visibleNodes.map((node) => {
+                      displayedNodes.map((node) => {
                         const problem = !node.agent_online
                           ? t('nodes.agentOffline')
                           : node.scrape_up === false
@@ -577,10 +661,24 @@ export function ClusterTab({
                             : node.node_active === false
                               ? t('nodes.nodeDown')
                               : null;
+                        const isNodeMatch =
+                          Boolean(nodeFilter) &&
+                          node.instance
+                            .toLowerCase()
+                            .includes(nodeFilter.toLowerCase());
                         return (
-                          <StudioTableRow key={node.node_id}>
+                          <StudioTableRow
+                            key={node.node_id}
+                            className={cn(isNodeMatch && 'bg-primary/[0.04]')}
+                          >
                             <StudioTableCell className='font-mono'>
-                              <span className='inline-flex items-center gap-1.5'>
+                              <Link
+                                href={buildClusterDetailHref(
+                                  node.cluster_id,
+                                  'nodes',
+                                )}
+                                className='inline-flex items-center gap-1.5 transition-colors hover:text-primary'
+                              >
                                 <span
                                   className='size-2 shrink-0 rounded-full'
                                   style={{
@@ -591,10 +689,23 @@ export function ClusterTab({
                                   aria-hidden='true'
                                 />
                                 {node.instance || '-'}
-                              </span>
+                              </Link>
                             </StudioTableCell>
                             <StudioTableCell className='text-muted-foreground'>
-                              {node.cluster_name}
+                              <Link
+                                href={buildClusterDetailHref(
+                                  node.cluster_id,
+                                  'nodes',
+                                )}
+                                data-testid={`cluster-node-link-${node.cluster_id}`}
+                                className='inline-flex items-center gap-1 transition-colors hover:text-foreground'
+                              >
+                                <span>{node.cluster_name}</span>
+                                <ArrowUpRight
+                                  className='size-3 shrink-0 opacity-60'
+                                  aria-hidden
+                                />
+                              </Link>
                             </StudioTableCell>
                             <StudioTableCell className='text-muted-foreground'>
                               {node.role}

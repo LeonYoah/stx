@@ -33,6 +33,7 @@ import (
 	"github.com/prometheus/common/model"
 	"golang.org/x/sync/singleflight"
 	authorizationv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
@@ -1101,15 +1102,22 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 			Transport:   rt,
 		})
 	}
-	if externalMode && !canProxyK8sPods(ctx, s.k8sManager, cfg.HostID, cfg.Namespace) {
-		masterServiceFallback()
-		return out
+	if externalMode {
+		allowed, permErr := canProxyK8sPods(ctx, s.k8sManager, cfg.HostID, cfg.Namespace)
+		if permErr != nil {
+			logger.WarnF(ctx, "k8s metrics targets: pod proxy permission check failed for cluster %d, skipping scrape cycle: %v", c.ID, permErr)
+			return out
+		}
+		if !allowed {
+			masterServiceFallback()
+			return out
+		}
 	}
 	ops := k8s.NewSessionManager(s.k8sManager)
 	pods, err := ops.SessionPods(ctx, cfg, c.EffectiveClusterCode())
 	if err != nil {
 		logger.WarnF(ctx, "k8s metrics targets: list pods failed for cluster %d: %v", c.ID, err)
-		if externalMode {
+		if externalMode && apierrors.IsForbidden(err) {
 			masterServiceFallback()
 		}
 		return out
@@ -1151,10 +1159,6 @@ func (s *Service) collectK8sMetricsTargets(ctx context.Context, c *cluster.Clust
 			Transport:   podRT,
 		})
 	}
-	if len(out) == 0 && externalMode {
-		logger.WarnF(ctx, "k8s metrics targets: no pod endpoints resolved for cluster %d, falling back to master service", c.ID)
-		masterServiceFallback()
-	}
 	return out
 }
 
@@ -1168,9 +1172,9 @@ var (
 	k8sPodProxyPermCache = map[string]k8sPodProxyPermEntry{}
 )
 
-func canProxyK8sPods(ctx context.Context, mgr *k8s.ClientManager, hostID uint, namespace string) bool {
+func canProxyK8sPods(ctx context.Context, mgr *k8s.ClientManager, hostID uint, namespace string) (bool, error) {
 	if mgr == nil || hostID == 0 {
-		return false
+		return false, nil
 	}
 	ns := strings.TrimSpace(namespace)
 	if ns == "" {
@@ -1181,13 +1185,13 @@ func canProxyK8sPods(ctx context.Context, mgr *k8s.ClientManager, hostID uint, n
 	k8sPodProxyPermMu.Lock()
 	if entry, ok := k8sPodProxyPermCache[key]; ok && now.Before(entry.expiresAt) {
 		k8sPodProxyPermMu.Unlock()
-		return entry.allowed
+		return entry.allowed, nil
 	}
 	k8sPodProxyPermMu.Unlock()
 
 	clientset, err := mgr.Clientset(ctx, hostID)
 	if err != nil {
-		return false
+		return false, err
 	}
 	ssarCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -1201,12 +1205,27 @@ func canProxyK8sPods(ctx context.Context, mgr *k8s.ClientManager, hostID uint, n
 			},
 		},
 	}, metav1.CreateOptions{})
-	allowed := err == nil && resp != nil && resp.Status.Allowed
+	if err != nil {
+		if apierrors.IsForbidden(err) || apierrors.IsMethodNotSupported(err) || apierrors.IsNotFound(err) {
+			k8sPodProxyPermMu.Lock()
+			k8sPodProxyPermCache[key] = k8sPodProxyPermEntry{
+				allowed:   false,
+				expiresAt: time.Now().Add(5 * time.Minute),
+			}
+			k8sPodProxyPermMu.Unlock()
+			return false, nil
+		}
+		return false, err
+	}
+	if resp == nil {
+		return false, fmt.Errorf("k8s: empty self subject access review response")
+	}
+	allowed := resp.Status.Allowed
 	k8sPodProxyPermMu.Lock()
 	k8sPodProxyPermCache[key] = k8sPodProxyPermEntry{
 		allowed:   allowed,
 		expiresAt: time.Now().Add(5 * time.Minute),
 	}
 	k8sPodProxyPermMu.Unlock()
-	return allowed
+	return allowed, nil
 }

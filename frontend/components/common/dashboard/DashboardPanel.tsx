@@ -20,13 +20,6 @@
 import type {CSSProperties, ReactNode} from 'react';
 import {cn} from '@/lib/utils';
 
-/**
- * 首页大盘图表面板：主 / 次两档外壳统一视觉层级，`empty` 时收成一行矮条
- * （标题 + 空态文案），不再让无数据面板顶着一个大空框。
- * Home dashboard chart panel: primary / secondary shells keep one visual
- * hierarchy; `empty` collapses it into a one-line strip (title + empty text)
- * instead of a tall empty frame.
- */
 export function DashboardPanel({
   title,
   hint,
@@ -36,6 +29,7 @@ export function DashboardPanel({
   empty = false,
   emptyLabel,
   testId,
+  focusMetric,
   className,
   style,
   children,
@@ -43,16 +37,13 @@ export function DashboardPanel({
   title?: string;
   hint?: string;
   actions?: ReactNode;
-  /** 主面板是全实底卡，次要面板淡底淡边。/ Primary is a solid card; secondary is lighter. */
   variant?: 'primary' | 'secondary';
-  /** 去掉内边距（指标页签行、表格面板自带边距）。/ Drop the padding — tab rows and tables pad themselves. */
   flush?: boolean;
-  /** 数据已加载且为空时渲染矮条，不渲染 actions / children。/ Loaded-but-empty renders a strip without actions or children. */
   empty?: boolean;
   emptyLabel?: string;
   testId?: string;
+  focusMetric?: string;
   className?: string;
-  /** 面板级 CSS 变量覆盖（如图表主题色）。/ Panel-level CSS variable overrides (e.g. chart accent). */
   style?: CSSProperties;
   children?: ReactNode;
 }) {
@@ -65,6 +56,7 @@ export function DashboardPanel({
         )}
         style={style}
         data-testid={testId}
+        data-focus-metric={focusMetric}
       >
         {title ? <h3 className='text-foreground/80'>{title}</h3> : null}
         {emptyLabel ? (
@@ -86,6 +78,7 @@ export function DashboardPanel({
       )}
       style={style}
       data-testid={testId}
+      data-focus-metric={focusMetric}
     >
       {title || hint || actions ? (
         <div
@@ -94,12 +87,10 @@ export function DashboardPanel({
             flush ? 'px-4 pt-3 pb-2' : 'mb-2',
           )}
         >
-          {title ? <h3 className='text-sm font-medium'>{title}</h3> : null}
+          {title ? <h3 className='text-sm font-medium text-balance'>{title}</h3> : null}
           {hint ? (
             <span className='text-xs text-muted-foreground'>{hint}</span>
           ) : null}
-          {/* 窄屏时控件换到下一行，并在容器内横向滚动，不撑破页面。
-              On narrow screens controls wrap and scroll inside. */}
           {actions ? (
             <div className='w-full max-w-full overflow-x-auto sm:ml-auto sm:w-auto'>
               {actions}

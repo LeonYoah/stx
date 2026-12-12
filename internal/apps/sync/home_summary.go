@@ -46,11 +46,12 @@ type HomeAttentionItem struct {
 	Title    string    `json:"title"`
 	Detail   string    `json:"detail,omitempty"`
 	Value    *float64  `json:"value,omitempty"`
-	JobID    uint      `json:"job_id,omitempty"`
-	TaskID   uint      `json:"task_id,omitempty"`
-	AlertID  string    `json:"alert_id,omitempty"`
-	At       time.Time `json:"at"`
-	Viewable bool      `json:"viewable"`
+	JobID     uint      `json:"job_id,omitempty"`
+	TaskID    uint      `json:"task_id,omitempty"`
+	ClusterID string    `json:"cluster_id,omitempty"`
+	AlertID   string    `json:"alert_id,omitempty"`
+	At        time.Time `json:"at"`
+	Viewable  bool      `json:"viewable"`
 }
 
 // HomeJobSummary 是首页作业类汇总：计数与速率为全局口径（所有登录用户一致），趋势来自 Prometheus。

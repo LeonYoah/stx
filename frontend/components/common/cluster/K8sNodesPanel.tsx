@@ -57,6 +57,13 @@ import {
 import services from '@/lib/services';
 import type {K8sPodInfo, ClusterInfo} from '@/lib/services/cluster/types';
 import type {K8sContainerResource, K8sResourceSnapshot} from '@/lib/services/monitoring/types';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import type {ObservabilitySheetTarget} from '@/components/common/observability/ObjectObservabilitySheet';
 import {formatBytes} from '@/components/common/dashboard/dashboard-format';
 
 interface K8sNodesPanelProps {
@@ -65,9 +72,17 @@ interface K8sNodesPanelProps {
   readOnly?: boolean;
   refreshTrigger?: number;
   onAfterMutate?: () => void;
+  onOpenObservabilitySheet?: (target: ObservabilitySheetTarget) => void;
 }
 
-export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrigger, onAfterMutate}: K8sNodesPanelProps) {
+export function K8sNodesPanel({
+  clusterId,
+  cluster,
+  readOnly = false,
+  refreshTrigger,
+  onAfterMutate,
+  onOpenObservabilitySheet,
+}: K8sNodesPanelProps) {
   const t = useTranslations();
   const [pods, setPods] = useState<K8sPodInfo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -469,6 +484,7 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
           />
         }
       >
+        <TooltipProvider delayDuration={350} skipDelayDuration={300}>
         <div className='overflow-x-auto'>
           <Table className='[&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
             <TableHeader>
@@ -486,7 +502,22 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
               </TableRow>
             </TableHeader>
             <TableBody>
-            {filtered.map((pod) => (
+            {filtered.map((pod) => {
+              const podRes = podResources.get(pod.name) ?? null;
+              const openPodSheet = (metric: 'mem' | 'cpu') => {
+                onOpenObservabilitySheet?.({
+                  view: 'node',
+                  clusterId,
+                  clusterName: cluster?.name,
+                  node: pod.name,
+                  isKubernetes: true,
+                  podName: pod.name,
+                  restarts: pod.restarts,
+                  k8sResource: podRes,
+                  metric,
+                });
+              };
+              return (
               <TableRow key={pod.name} data-testid={`k8s-pod-row-${pod.name}`}>
                 <TableCell className='pl-4 font-mono text-xs'>{pod.name}</TableCell>
                 <TableCell>
@@ -516,26 +547,72 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
                     {isK8sPodReadyHealthy(pod) ? t('cluster.k8s.filterReady') : pod.phase || t('cluster.k8s.filterAbnormal')}
                   </SoftChip>
                 </TableCell>
-                <TableCell className='text-xs tabular-nums'>{pod.restarts}</TableCell>
+                <TableCell className='text-xs tabular-nums'>
+                  {pod.restarts > 0 ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type='button'
+                          data-testid={`k8s-pod-restarts-trigger-${pod.name}`}
+                          onClick={() => openPodLogs(pod.name)}
+                          className='font-mono font-medium text-amber-600 underline decoration-amber-500/40 underline-offset-2 transition-colors hover:text-amber-500 dark:text-amber-400'
+                        >
+                          {pod.restarts}
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent>{t('observability.inspectLogsTooltip')}</TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    pod.restarts
+                  )}
+                </TableCell>
                 {l1Available ? (
-                  <TableCell>
-                    {(() => {
-                      const res = podResources.get(pod.name);
-                      if (!res) {return <span className='text-xs text-muted-foreground'>—</span>;}
-                      return renderUsage(res.cpu_usage_cores, res.cpu_limit_cores, (v) => `${v.toFixed(2)}c`);
-                    })()}
+                  <TableCell className='tabular-nums'>
+                    {!podRes ? (
+                      <span className='text-xs text-muted-foreground'>—</span>
+                    ) : onOpenObservabilitySheet ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type='button'
+                            data-testid={`k8s-pod-cpu-trigger-${pod.name}`}
+                            onClick={() => openPodSheet('cpu')}
+                            className='rounded-sm transition-opacity hover:opacity-80'
+                          >
+                            {renderUsage(podRes.cpu_usage_cores, podRes.cpu_limit_cores, (v) => `${v.toFixed(2)}c`)}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('observability.inspectCpuTooltip')}</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      renderUsage(podRes.cpu_usage_cores, podRes.cpu_limit_cores, (v) => `${v.toFixed(2)}c`)
+                    )}
                   </TableCell>
                 ) : null}
                 {l1Available ? (
-                  <TableCell>
-                    {(() => {
-                      const res = podResources.get(pod.name);
-                      if (!res) {return <span className='text-xs text-muted-foreground'>—</span>;}
-                      return renderUsage(res.memory_working_set_bytes, res.memory_limit_bytes, formatBytes);
-                    })()}
+                  <TableCell className='tabular-nums'>
+                    {!podRes ? (
+                      <span className='text-xs text-muted-foreground'>—</span>
+                    ) : onOpenObservabilitySheet ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type='button'
+                            data-testid={`k8s-pod-mem-trigger-${pod.name}`}
+                            onClick={() => openPodSheet('mem')}
+                            className='rounded-sm transition-opacity hover:opacity-80'
+                          >
+                            {renderUsage(podRes.memory_working_set_bytes, podRes.memory_limit_bytes, formatBytes)}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('observability.inspectMemTooltip')}</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      renderUsage(podRes.memory_working_set_bytes, podRes.memory_limit_bytes, formatBytes)
+                    )}
                   </TableCell>
                 ) : null}
-                {l2Available ? <TableCell>{renderPvcUsage(pod.name)}</TableCell> : null}
+                {l2Available ? <TableCell className='tabular-nums'>{renderPvcUsage(pod.name)}</TableCell> : null}
                 <TableCell className='pr-4'>
                   <div className='flex justify-end gap-1'>
                     <Button
@@ -566,10 +643,12 @@ export function K8sNodesPanel({clusterId, cluster, readOnly = false, refreshTrig
                   </div>
                 </TableCell>
               </TableRow>
-            ))}
+              );
+            })}
             </TableBody>
           </Table>
         </div>
+        </TooltipProvider>
       </TableCard>
 
       {scaleOpen ? (

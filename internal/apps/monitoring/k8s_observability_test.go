@@ -27,9 +27,12 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
@@ -240,6 +243,157 @@ func TestCollectK8sMetricsTargets_inClusterScrapesAllPods(t *testing.T) {
 			t.Fatalf("expected 2 hybrid pod targets, got %d: %+v", len(targets), targets)
 		}
 	})
+}
+
+func resetK8sPodProxyPermCacheForTest(t *testing.T) {
+	t.Helper()
+	clearCache := func() {
+		k8sPodProxyPermMu.Lock()
+		k8sPodProxyPermCache = map[string]k8sPodProxyPermEntry{}
+		k8sPodProxyPermMu.Unlock()
+	}
+	clearCache()
+	t.Cleanup(clearCache)
+}
+
+func TestCanProxyK8sPods_doesNotCacheTransientError(t *testing.T) {
+	resetK8sPodProxyPermCacheForTest(t)
+
+	clientset := fake.NewSimpleClientset()
+	calls := 0
+	clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls == 1 {
+			return true, nil, errors.New("connection refused")
+		}
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+		}, nil
+	})
+
+	mgr := newFakeK8sManagerForMonitoring(clientset)
+	ctx := context.Background()
+
+	allowed, permErr := canProxyK8sPods(ctx, mgr, 77, "st-ns")
+	if allowed || permErr == nil {
+		t.Fatalf("expected transient error to return false with non-nil error, got allowed=%v err=%v", allowed, permErr)
+	}
+	allowed, permErr = canProxyK8sPods(ctx, mgr, 77, "st-ns")
+	if !allowed || permErr != nil {
+		t.Fatalf("expected subsequent allowed check not to be poisoned by cached transient error, got allowed=%v err=%v", allowed, permErr)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 SSAR calls when first failed, got %d", calls)
+	}
+}
+
+func TestCollectK8sMetricsTargets_externalTransientSSARErrorDoesNotFallback(t *testing.T) {
+	resetK8sPodProxyPermCacheForTest(t)
+
+	service, _, ctx := setupIntegrationStatusService(t, nil)
+	clientset := fake.NewSimpleClientset(
+		makeK8sPod("st-ns", "e2esess", "e2esess-master-hybrid-0", "hybrid", "10.244.0.10", true, corev1.PodRunning, ""),
+	)
+	calls := 0
+	clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls == 1 {
+			return true, nil, context.DeadlineExceeded
+		}
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+		}, nil
+	})
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+	seedK8sSessionCluster(t, service, ctx, k8s.AccessModeExternal, "http://127.0.0.1:31398", true)
+
+	targets, err := service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets first cycle: %v", err)
+	}
+	if len(targets) != 0 {
+		t.Fatalf("expected 0 targets on transient SSAR error instead of master_service fallback, got %+v", targets)
+	}
+
+	targets, err = service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets second cycle: %v", err)
+	}
+	if len(targets) != 1 || targets[0].Target != "e2esess-master-hybrid-0" || targets[0].Scope != metricsTargetScopePod {
+		t.Fatalf("expected pod target after recovery without poisoned cache, got %+v", targets)
+	}
+}
+
+func TestCollectK8sMetricsTargets_externalTransientListPodsErrorDoesNotFallback(t *testing.T) {
+	resetK8sPodProxyPermCacheForTest(t)
+
+	service, _, ctx := setupIntegrationStatusService(t, nil)
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+		}, nil
+	})
+	clientset.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.DeadlineExceeded
+	})
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+	seedK8sSessionCluster(t, service, ctx, k8s.AccessModeExternal, "http://127.0.0.1:31398", true)
+
+	targets, err := service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets: %v", err)
+	}
+	if len(targets) != 0 {
+		t.Fatalf("expected 0 targets on transient pods list error, got %+v", targets)
+	}
+}
+
+func TestCollectK8sMetricsTargets_externalForbiddenListPodsFallsBackToMasterService(t *testing.T) {
+	resetK8sPodProxyPermCacheForTest(t)
+
+	service, _, ctx := setupIntegrationStatusService(t, nil)
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+		}, nil
+	})
+	clientset.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", errors.New("forbidden"))
+	})
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+	c := seedK8sSessionCluster(t, service, ctx, k8s.AccessModeExternal, "http://127.0.0.1:31398", true)
+
+	targets, err := service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets: %v", err)
+	}
+	if len(targets) != 1 || targets[0].ClusterID != c.ID || targets[0].Target != "e2esess" || targets[0].Scope != metricsTargetScopeMasterService {
+		t.Fatalf("expected master_service fallback on forbidden pods list, got %+v", targets)
+	}
+}
+
+func TestCollectK8sMetricsTargets_externalWithPodProxyAndZeroPodsDoesNotFallback(t *testing.T) {
+	resetK8sPodProxyPermCacheForTest(t)
+
+	service, _, ctx := setupIntegrationStatusService(t, nil)
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+		}, nil
+	})
+	service.SetK8sClientManager(newFakeK8sManagerForMonitoring(clientset))
+	seedK8sSessionCluster(t, service, ctx, k8s.AccessModeExternal, "http://127.0.0.1:31398", true)
+
+	targets, err := service.collectManagedMetricsTargets(ctx)
+	if err != nil {
+		t.Fatalf("collectManagedMetricsTargets: %v", err)
+	}
+	if len(targets) != 0 {
+		t.Fatalf("expected 0 targets when pod proxy is allowed and 0 pods exist, got %+v", targets)
+	}
 }
 
 func TestSeatunnelMetricsComponent_exposesPerTargetStatuses(t *testing.T) {

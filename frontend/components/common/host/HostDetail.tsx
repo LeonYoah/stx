@@ -72,6 +72,7 @@ import {
   isLocalK8sHost,
 } from './host-status';
 import {LocalClusterGrantSection} from './LocalClusterGrantSection';
+import {HostEmbeddedMonitoring} from './HostEmbeddedMonitoring';
 
 interface HostDetailProps {
   host: HostInfo | null;
@@ -922,6 +923,8 @@ export function HostDetail({
                   </div>
                 </section>
               ) : null}
+
+              <HostEmbeddedMonitoring host={host} />
 
               <section className={layout.detailSection}>
                 <h3 className={layout.sectionTitle}>{t('host.basicInfo')}</h3>

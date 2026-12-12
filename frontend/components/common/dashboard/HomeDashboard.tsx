@@ -280,6 +280,7 @@ export function HomeDashboard() {
       />
       <AttentionStrip
         items={summary.data?.attention ?? []}
+        clusterId={query.clusterId}
         jobHref={(item: HomeAttentionItem) =>
           jobWorkbenchHref({task_id: item.task_id, job_id: item.job_id})
         }
@@ -306,7 +307,7 @@ export function HomeDashboard() {
           <JobsTab query={query} />
         </TabsContent>
         <TabsContent value='hosts'>
-          <HostsTab query={query} />
+          <HostsTab query={query} update={update} />
         </TabsContent>
         <TabsContent value='platform'>
           <PlatformTab />

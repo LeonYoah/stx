@@ -104,6 +104,7 @@ vi.mock('@/lib/services', () => ({
   default: {
     cluster: {
       getClusterSafe,
+      listK8sApplications: vi.fn().mockResolvedValue([]),
       getStxJavaProxyStatusSafe,
       startStxJavaProxySafe: vi.fn(),
       stopStxJavaProxySafe: vi.fn(),

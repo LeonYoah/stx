@@ -67,6 +67,8 @@ import {
 } from '@/lib/k8s-pod-status';
 import type {RuntimeSubView} from './cluster-detail-tabs';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import type {ObservabilitySheetTarget} from '@/components/common/observability/ObjectObservabilitySheet';
+import {ClusterEmbeddedMonitoring} from './ClusterEmbeddedMonitoring';
 
 export interface ClusterOverviewTabProps {
   cluster: ClusterInfo;
@@ -93,6 +95,7 @@ export interface ClusterOverviewTabProps {
   onGoRuntime: (view: RuntimeSubView) => void;
   onGoOps?: () => void;
   onOpenMonitoring?: () => void;
+  onOpenObservabilitySheet?: (target: ObservabilitySheetTarget) => void;
   onOpenDiagnostics?: () => void;
   onStartInspection?: () => void;
 }
@@ -167,6 +170,7 @@ export function ClusterOverviewTab({
   onGoRuntime,
   onGoOps,
   onOpenMonitoring,
+  onOpenObservabilitySheet,
   onOpenDiagnostics,
   onStartInspection,
 }: ClusterOverviewTabProps) {
@@ -733,6 +737,13 @@ export function ClusterOverviewTab({
           )}
         </section>
       </div>
+
+      <ClusterEmbeddedMonitoring
+        cluster={cluster}
+        nodes={nodes}
+        k8sPods={k8sPods}
+        onOpenSheet={onOpenObservabilitySheet}
+      />
 
       <div className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-5'>
         <section className='space-y-3 pb-5'>

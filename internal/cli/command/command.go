@@ -27,6 +27,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,6 +65,7 @@ type ClientFactory func(namespace string) (Client, error)
 type queryFlagValue struct {
 	single   *string
 	repeated *[]string
+	boolVal  *bool
 }
 
 type bodyFlagValue struct {
@@ -173,6 +175,12 @@ func configureLeaf(command *cobra.Command, spec operation.OperationSpec, clientF
 			value := new([]string)
 			queryValues[input.Name] = queryFlagValue{repeated: value}
 			registerStringArrayFlag(command, value, flagName, input.Aliases, input.Description)
+			continue
+		}
+		if strings.TrimSpace(input.Type) == "bool" {
+			value := new(bool)
+			queryValues[input.Name] = queryFlagValue{boolVal: value}
+			registerBoolFlag(command, value, flagName, input.Aliases, input.Description)
 			continue
 		}
 		value := new(string)
@@ -575,6 +583,12 @@ func buildRequestPath(command *cobra.Command, spec operation.OperationSpec, path
 				for _, value := range values {
 					query.Add(input.Name, value)
 				}
+			}
+			continue
+		}
+		if strings.TrimSpace(input.Type) == "bool" && flagValue.boolVal != nil {
+			if changed {
+				query.Set(input.Name, strconv.FormatBool(*flagValue.boolVal))
 			}
 			continue
 		}

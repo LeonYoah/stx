@@ -443,7 +443,20 @@ func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, res
 		}
 	}
 	if command.Flags().Changed("resource") {
-		taskOptions["selected_resources"] = resources
+		deduped := make([]string, 0, len(resources))
+		seen := make(map[string]struct{}, len(resources))
+		for _, item := range resources {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			deduped = append(deduped, trimmed)
+		}
+		taskOptions["selected_resources"] = deduped
 		delete(taskOptions, "include_thread_dump")
 		delete(taskOptions, "include_jvm_dump")
 	}

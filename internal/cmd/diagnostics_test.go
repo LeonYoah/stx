@@ -745,3 +745,68 @@ func TestDiagnosticsAutoPolicyUpdateWithResourceDoesNotInheritOldDumpFlags(t *te
 		t.Fatalf("explicit --resource update must not inherit include_thread_dump: %#v", taskOptions)
 	}
 }
+
+func TestDiagnosticResourceConfirmationRequiredFailClosedAllowlist(t *testing.T) {
+	if diagnosticResourceConfirmationRequired("vm_info", nil) {
+		t.Fatal("vm_info should be safe without explicit confirmation")
+	}
+	if !diagnosticResourceConfirmationRequired("unknown_future_probe", nil) {
+		t.Fatal("unknown resource must fail closed and require confirmation")
+	}
+	if !diagnosticResourceConfirmationRequired("thread_cpu", map[string]any{"with_thread_dump": true}) {
+		t.Fatal("thread_cpu with thread dump must require confirmation")
+	}
+}
+
+func TestValidatePreviewableDiagnosticArtifactBlocksBinaryAndLargeFiles(t *testing.T) {
+	if err := validatePreviewableDiagnosticArtifact("9", diagnosticArtifactListItem{Path: "jvm-dumps/heap.hprof", Size: 128}); err == nil {
+		t.Fatal("expected .hprof artifact to be blocked from stdout")
+	}
+	if err := validatePreviewableDiagnosticArtifact("9", diagnosticArtifactListItem{Path: "logs/huge.log", MediaType: "text/plain", Size: maxDiagnosticCLIArtifactBytes + 1}); err == nil {
+		t.Fatal("expected >1MiB artifact to be blocked from stdout")
+	}
+	if err := validatePreviewableDiagnosticArtifact("9", diagnosticArtifactListItem{Path: "jvm-live/vm-info-node-1-host-2-worker.json", MediaType: "application/json", Size: 512}); err != nil {
+		t.Fatalf("expected small json artifact to be allowed, got: %v", err)
+	}
+}
+
+func TestWriteDiagnosticVMInfoRawAndMultiTargetThreadCPU(t *testing.T) {
+	var vmBuf bytes.Buffer
+	err := writeDiagnosticVMInfoRaw(&vmBuf, map[string]any{
+		"summary":                map[string]any{"java_version": "17.0.13", "java_home": "/opt/jdk"},
+		"system_properties_note": "Redacted 1 property",
+		"system_properties":      "java.version=17.0.13\x1b[31m",
+	})
+	if err != nil {
+		t.Fatalf("writeDiagnosticVMInfoRaw: %v", err)
+	}
+	vmOut := vmBuf.String()
+	if !strings.Contains(vmOut, "PROPS    Redacted 1 property") || !strings.Contains(vmOut, "java.version=17.0.13\\x1b[31m") {
+		t.Fatalf("unexpected vm_info raw output: %q", vmOut)
+	}
+
+	var cpuBuf bytes.Buffer
+	err = writeDiagnosticThreadCPUTable(&cpuBuf, []diagnosticResourceCollectedResult{
+		{Path: "jvm-live/a.json", Result: map[string]any{"host_name": "node-a", "rows": []any{map[string]any{"tid": 1, "nid": "0x1", "cpu_percent": 90.0, "total_cpu_seconds": 1.2, "state": "RUNNABLE", "name": "worker", "stack": "at Foo.bar()"}}}},
+		{Path: "jvm-live/b.json", Result: map[string]any{"host_name": "node-b", "rows": []any{map[string]any{"tid": 2, "nid": "0x2", "cpu_percent": 10.0, "total_cpu_seconds": 0.2, "state": "WAITING", "name": "idle"}}}},
+	}, true)
+	if err != nil {
+		t.Fatalf("writeDiagnosticThreadCPUTable: %v", err)
+	}
+	cpuOut := cpuBuf.String()
+	if !strings.Contains(cpuOut, "TARGET") || !strings.Contains(cpuOut, "node-a") || !strings.Contains(cpuOut, "Matched Stack for Top #1 (node-a") {
+		t.Fatalf("expected multi-target TARGET column and stack label, got: %q", cpuOut)
+	}
+}
+
+func TestClusterK8sPodLogsRejectsNegativeFlagsAndInvalidTriageID(t *testing.T) {
+	store := newExecutionTestStore(t, "http://127.0.0.1:1", "test-token")
+	_, _, exitCode := runClusterCommand(t, store, "cluster", "k8s-pod-logs", "9", "pod-0", "--tail-lines", "-1")
+	if exitCode == int(clioutput.ExitSuccess) {
+		t.Fatal("expected negative --tail-lines to fail")
+	}
+	_, _, triageCode := runDiagnosticsCommand(t, store, "diagnostics", "triage", "0")
+	if triageCode == int(clioutput.ExitSuccess) {
+		t.Fatal("expected invalid cluster id 0 to fail in diagnostics triage")
+	}
+}

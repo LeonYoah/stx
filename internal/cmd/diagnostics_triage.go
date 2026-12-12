@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 
 	clioutput "github.com/LeonYoah/stx/internal/cli/output"
@@ -108,12 +107,16 @@ func newDiagnosticsTriageCommandWithUse(storeProvider authStoreProvider, use, sh
 		Example: "stx diagnostics triage 6",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
+			clusterID, err := parseTaskID(args[0])
+			if err != nil {
+				return err
+			}
 			client, err := clientForNamespace(storeProvider, namespace)
 			if err != nil {
 				return err
 			}
 			var data diagnosticsTriageCLISnapshot
-			requestID, err := client.Request(command.Context(), http.MethodGet, "/api/v1/diagnostics/triage/"+url.PathEscape(strings.TrimSpace(args[0])), nil, &data)
+			requestID, err := client.Request(command.Context(), http.MethodGet, fmt.Sprintf("/api/v1/diagnostics/triage/%d", clusterID), nil, &data)
 			if err != nil {
 				return err
 			}
@@ -135,8 +138,8 @@ func writeDiagnosticsTriageText(writer io.Writer, data *diagnosticsTriageCLISnap
 	if data == nil {
 		return nil
 	}
-	clusterMode := firstNonEmptyCLIString(data.Cluster.DeploymentMode, data.Cluster.InfraType, "unknown")
-	if _, err := fmt.Fprintf(writer, "CLUSTER  %s (%s · %s · %d/%d nodes)\n", data.Cluster.Name, clusterMode, data.Cluster.Status, data.Cluster.OnlineNodes, data.Cluster.TotalNodes); err != nil {
+	clusterMode := sanitizeTerminalRawText(firstNonEmptyCLIString(data.Cluster.DeploymentMode, data.Cluster.InfraType, "unknown"))
+	if _, err := fmt.Fprintf(writer, "CLUSTER  %s (%s · %s · %d/%d nodes)\n", sanitizeTerminalRawText(data.Cluster.Name), clusterMode, sanitizeTerminalRawText(data.Cluster.Status), data.Cluster.OnlineNodes, data.Cluster.TotalNodes); err != nil {
 		return err
 	}
 	offline := []string{}
@@ -144,7 +147,7 @@ func writeDiagnosticsTriageText(writer io.Writer, data *diagnosticsTriageCLISnap
 	for _, node := range data.Nodes {
 		totalRestarts += node.Restarts
 		if !node.IsOnline || (node.Status != "running" && node.Status != "") {
-			offline = append(offline, fmt.Sprintf("%s(%s/%s, restarts=%d)", firstNonEmptyCLIString(node.HostName, "unknown"), node.Role, node.Status, node.Restarts))
+			offline = append(offline, fmt.Sprintf("%s(%s/%s, restarts=%d)", sanitizeTerminalRawText(firstNonEmptyCLIString(node.HostName, "unknown")), sanitizeTerminalRawText(node.Role), sanitizeTerminalRawText(node.Status), node.Restarts))
 		}
 	}
 	if len(offline) > 0 {
@@ -163,7 +166,7 @@ func writeDiagnosticsTriageText(writer io.Writer, data *diagnosticsTriageCLISnap
 	} else {
 		first := ""
 		if len(data.Alerts.Items) > 0 {
-			first = ": " + firstNonEmptyCLIString(data.Alerts.Items[0].Name, data.Alerts.Items[0].Summary)
+			first = ": " + sanitizeTerminalRawText(firstNonEmptyCLIString(data.Alerts.Items[0].Name, data.Alerts.Items[0].Summary))
 		}
 		if _, err := fmt.Fprintf(writer, "ALERTS   %d firing%s\n", data.Alerts.Firing, first); err != nil {
 			return err
@@ -182,7 +185,7 @@ func writeDiagnosticsTriageText(writer io.Writer, data *diagnosticsTriageCLISnap
 			return err
 		}
 	} else {
-		if _, err := fmt.Fprintf(writer, "EVENTS   %d recent restart/exit events; latest: %s %s%s\n", len(data.Events), data.Events[0].EventType, data.Events[0].Role, restartNote); err != nil {
+		if _, err := fmt.Fprintf(writer, "EVENTS   %d recent restart/exit events; latest: %s %s%s\n", len(data.Events), sanitizeTerminalRawText(data.Events[0].EventType), sanitizeTerminalRawText(data.Events[0].Role), restartNote); err != nil {
 			return err
 		}
 	}
@@ -193,7 +196,7 @@ func writeDiagnosticsTriageText(writer io.Writer, data *diagnosticsTriageCLISnap
 	} else {
 		parts := make([]string, 0, len(data.ErrorGroups))
 		for _, item := range data.ErrorGroups {
-			label := firstNonEmptyCLIString(item.ExceptionClass, item.Title, "error")
+			label := sanitizeTerminalRawText(firstNonEmptyCLIString(item.ExceptionClass, item.Title, "error"))
 			parts = append(parts, fmt.Sprintf("#%d %s (%dx)", item.ID, label, item.OccurrenceCount))
 		}
 		if _, err := fmt.Fprintf(writer, "ERRORS   %s\n", strings.Join(parts, " · ")); err != nil {
@@ -204,18 +207,22 @@ func writeDiagnosticsTriageText(writer io.Writer, data *diagnosticsTriageCLISnap
 		return err
 	}
 	if !data.Resources.PrometheusAvailable {
-		if _, err := fmt.Fprintf(writer, "METRICS  degraded: %s\n", firstNonEmptyCLIString(data.Resources.DegradedReason, "prometheus unavailable")); err != nil {
+		if _, err := fmt.Fprintf(writer, "METRICS  degraded: %s\n", sanitizeTerminalRawText(firstNonEmptyCLIString(data.Resources.DegradedReason, "prometheus unavailable"))); err != nil {
 			return err
 		}
 	} else {
 		for _, signal := range data.Resources.Signals {
-			if _, err := fmt.Fprintf(writer, "METRICS  %s %s last=%.2f max=%.2f instance=%s\n", signal.Title, signal.Status, signal.LastValue, signal.MaxValue, signal.Instance); err != nil {
+			if _, err := fmt.Fprintf(writer, "METRICS  %s %s last=%.2f max=%.2f instance=%s\n", sanitizeTerminalRawText(signal.Title), sanitizeTerminalRawText(signal.Status), signal.LastValue, signal.MaxValue, sanitizeTerminalRawText(signal.Instance)); err != nil {
 				return err
 			}
 		}
 	}
 	if data.Degraded && len(data.Notes) > 0 {
-		if _, err := fmt.Fprintf(writer, "NOTES    %s\n", strings.Join(data.Notes, " · ")); err != nil {
+		sanitizedNotes := make([]string, 0, len(data.Notes))
+		for _, note := range data.Notes {
+			sanitizedNotes = append(sanitizedNotes, sanitizeTerminalRawText(note))
+		}
+		if _, err := fmt.Fprintf(writer, "NOTES    %s\n", strings.Join(sanitizedNotes, " · ")); err != nil {
 			return err
 		}
 	}

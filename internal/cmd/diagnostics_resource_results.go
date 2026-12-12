@@ -21,10 +21,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,20 +43,23 @@ type diagnosticResourceCollectedResult struct {
 	Result any    `json:"result"`
 }
 
+const maxDiagnosticCLIArtifactBytes = 1 << 20
+
 type diagnosticArtifactListItem struct {
 	Path      string `json:"path"`
 	Name      string `json:"name"`
+	Size      int64  `json:"size"`
 	MediaType string `json:"media_type"`
 }
 
 func diagnosticResourceConfirmationRequired(code string, body map[string]any) bool {
 	switch strings.TrimSpace(code) {
-	case "thread_dump", "jvm_dump":
-		return true
+	case "error_context", "process_events", "alert_snapshot", "config_snapshot", "log_sample", "gc_stat", "vm_info":
+		return false
 	case "thread_cpu":
 		return cliBoolValue(body["with_thread_dump"])
 	default:
-		return false
+		return true
 	}
 }
 
@@ -83,6 +88,7 @@ func cliBoolValue(value any) bool {
 func waitForDiagnosticResourceResults(command *cobra.Command, client *cliClient.Client, executionID, code string, initialData any, timeout time.Duration) ([]diagnosticResourceCollectedResult, string, error) {
 	ctx, cancel := context.WithTimeout(command.Context(), timeout)
 	defer cancel()
+	taskID := diagnosticTaskIDFromValue(initialData)
 	events := clioutput.NewEventWriter(command.ErrOrStderr())
 	lastStatus := ""
 	lastProgress := -1
@@ -91,6 +97,13 @@ func waitForDiagnosticResourceResults(command *cobra.Command, client *cliClient.
 	for {
 		currentRequestID, data, err := client.WaitExecution(ctx, executionID, executionWaitChunkSeconds)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				hint := "stx execution wait " + executionID
+				if taskID != "" {
+					hint = "stx diagnostics task get " + taskID
+				}
+				return nil, requestID, clioutput.WrapError(err, clioutput.CodeTimeout, fmt.Sprintf("timed out waiting for %s; check status with: %s", code, hint), clioutput.ExitTimeout, true)
+			}
 			return nil, requestID, err
 		}
 		requestID = currentRequestID
@@ -120,7 +133,6 @@ func waitForDiagnosticResourceResults(command *cobra.Command, client *cliClient.
 		}
 		return nil, requestID, clioutput.NewError(clioutput.CodeExecution, message, clioutput.ExitExecution, false)
 	}
-	taskID := diagnosticTaskIDFromValue(initialData)
 	if taskID == "" {
 		taskID = strings.TrimSpace(execution.ModuleRef)
 	}
@@ -140,14 +152,20 @@ func waitForDiagnosticResourceResults(command *cobra.Command, client *cliClient.
 		if !diagnosticArtifactMatchesResource(code, artifact.Path) {
 			continue
 		}
+		if err := validatePreviewableDiagnosticArtifact(taskID, artifact); err != nil {
+			return nil, requestID, err
+		}
 		var content bytes.Buffer
 		downloadRequestID, err := client.Download(command.Context(), "/api/v1/diagnostics/tasks/"+url.PathEscape(taskID)+"/files/"+escapeArtifactPath(artifact.Path), &content)
 		if err != nil {
 			return nil, downloadRequestID, err
 		}
 		requestID = downloadRequestID
-		var decoded any
 		raw := content.Bytes()
+		if len(raw) > maxDiagnosticCLIArtifactBytes {
+			return nil, requestID, clioutput.NewError(clioutput.CodeConflict, fmt.Sprintf("artifact %s exceeds 1MiB stdout limit; download with: stx diagnostics task file %s %s --file %s", artifact.Path, taskID, artifact.Path, filepath.Base(artifact.Path)), clioutput.ExitConflict, false)
+		}
+		var decoded any
 		if err := json.Unmarshal(raw, &decoded); err != nil {
 			decoded = string(raw)
 		}
@@ -158,6 +176,18 @@ func waitForDiagnosticResourceResults(command *cobra.Command, client *cliClient.
 	}
 	sort.SliceStable(results, func(i, j int) bool { return results[i].Path < results[j].Path })
 	return results, requestID, nil
+}
+
+func validatePreviewableDiagnosticArtifact(taskID string, artifact diagnosticArtifactListItem) error {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(artifact.Path)))
+	media := strings.ToLower(strings.TrimSpace(artifact.MediaType))
+	if ext == ".hprof" || (media == "application/octet-stream" && ext != ".json" && ext != ".log" && ext != ".txt" && ext != ".yaml" && ext != ".yml" && ext != ".properties" && ext != ".html") {
+		return clioutput.NewError(clioutput.CodeConflict, fmt.Sprintf("binary artifact %s cannot be printed to stdout; download with: stx diagnostics task file %s %s --file %s", artifact.Path, taskID, artifact.Path, filepath.Base(artifact.Path)), clioutput.ExitConflict, false)
+	}
+	if artifact.Size > maxDiagnosticCLIArtifactBytes {
+		return clioutput.NewError(clioutput.CodeConflict, fmt.Sprintf("artifact %s exceeds 1MiB stdout limit; download with: stx diagnostics task file %s %s --file %s", artifact.Path, taskID, artifact.Path, filepath.Base(artifact.Path)), clioutput.ExitConflict, false)
+	}
+	return nil
 }
 
 func diagnosticTaskIDFromValue(data any) string {
@@ -199,8 +229,8 @@ func explicitStructuredOutputRequested(command *cobra.Command) bool {
 	if command == nil {
 		return false
 	}
-	outputFlag := command.Flags().Lookup("output")
-	formatFlag := command.Flags().Lookup("format")
+	outputFlag := command.Flag("output")
+	formatFlag := command.Flag("format")
 	return (outputFlag != nil && outputFlag.Changed) || (formatFlag != nil && formatFlag.Changed)
 }
 
@@ -230,19 +260,24 @@ func writeDiagnosticResourceRaw(writer io.Writer, code string, results []diagnos
 					return err
 				}
 			}
-			if _, err := fmt.Fprintf(writer, "== %s ==\n", item.Path); err != nil {
+			if _, err := fmt.Fprintf(writer, "== %s ==\n", sanitizeTerminalRawText(item.Path)); err != nil {
 				return err
 			}
 		}
 		object := diagnosticResultObject(item.Result)
 		writeDiagnosticCollectionHeader(writer, code, object)
 		if status := diagnosticStringValue(object["status"]); status == "limited" {
-			if _, err := fmt.Fprintf(writer, "[restricted] code=%s\nmessage: %s\n", diagnosticStringValue(object["reason_code"]), diagnosticStringValue(object["message"])); err != nil {
+			if _, err := fmt.Fprintf(writer, "[restricted] code=%s\nmessage: %s\n", sanitizeTerminalRawText(diagnosticStringValue(object["reason_code"])), sanitizeTerminalRawText(diagnosticStringValue(object["message"]))); err != nil {
 				return err
 			}
 			if code != "thread_cpu" || len(objectRows(object["rows"])) == 0 {
 				continue
 			}
+		} else if status == "failed" {
+			if _, err := fmt.Fprintf(writer, "[failed] code=%s\nmessage: %s\n", sanitizeTerminalRawText(diagnosticStringValue(object["reason_code"])), sanitizeTerminalRawText(diagnosticStringValue(object["message"]))); err != nil {
+				return err
+			}
+			continue
 		}
 		switch code {
 		case "thread_cpu":
@@ -251,7 +286,7 @@ func writeDiagnosticResourceRaw(writer io.Writer, code string, results []diagnos
 			}
 		case "gc_stat":
 			if raw := diagnosticStringValue(object["raw_output"]); raw != "" {
-				if _, err := fmt.Fprintln(writer, strings.TrimSpace(raw)); err != nil {
+				if _, err := fmt.Fprintln(writer, strings.TrimSpace(sanitizeTerminalRawText(raw))); err != nil {
 					return err
 				}
 			}
@@ -273,7 +308,7 @@ func writeDiagnosticResourceRaw(writer io.Writer, code string, results []diagnos
 			if err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintln(writer, string(encoded)); err != nil {
+			if _, err := fmt.Fprintln(writer, sanitizeTerminalRawText(string(encoded))); err != nil {
 				return err
 			}
 		}
@@ -282,24 +317,39 @@ func writeDiagnosticResourceRaw(writer io.Writer, code string, results []diagnos
 }
 
 func writeDiagnosticCollectionHeader(writer io.Writer, code string, object map[string]any) {
-	target := firstNonEmptyCLIString(diagnosticStringValue(object["pod_name"]), diagnosticStringValue(object["host_name"]))
-	if target == "" || diagnosticStringValue(object["status"]) == "limited" {
+	status := diagnosticStringValue(object["status"])
+	if status == "limited" || status == "failed" {
+		return
+	}
+	target := sanitizeTerminalRawText(diagnosticTargetLabel(object, ""))
+	if target == "" {
 		return
 	}
 	pid := numberValue(object["pid"])
-	tool := diagnosticStringValue(object["tool"])
+	tool := sanitizeTerminalRawText(diagnosticStringValue(object["tool"]))
 	pidLabel := ""
 	if pid != "" && pid != "0" {
-		pidLabel = " (PID " + pid + ")"
+		pidLabel = " (PID " + sanitizeTerminalRawText(pid) + ")"
 	}
 	switch code {
 	case "thread_cpu":
-		_, _ = fmt.Fprintf(writer, "[ok] %s%s · window=%ss · sort_by=%s · %s\n", target, pidLabel, decimalValue(object["duration_seconds"]), firstNonEmptyCLIString(diagnosticStringValue(object["sort_by"]), "cpu_percent"), tool)
+		_, _ = fmt.Fprintf(writer, "[ok] %s%s · window=%ss · sort_by=%s · %s\n", target, pidLabel, decimalValue(object["duration_seconds"]), sanitizeTerminalRawText(firstNonEmptyCLIString(diagnosticStringValue(object["sort_by"]), "cpu_percent")), tool)
 	case "gc_stat":
-		_, _ = fmt.Fprintf(writer, "[ok] %s%s · jstat -gccause %s %s %s\n", target, pidLabel, pid, numberValue(object["interval_ms"]), numberValue(object["count"]))
+		_, _ = fmt.Fprintf(writer, "[ok] %s%s · jstat -gccause %s %s %s\n", target, pidLabel, sanitizeTerminalRawText(pid), numberValue(object["interval_ms"]), numberValue(object["count"]))
 	case "vm_info":
 		_, _ = fmt.Fprintf(writer, "[ok] %s%s · %s\n", target, pidLabel, tool)
 	}
+}
+
+func diagnosticTargetLabel(object map[string]any, fallback string) string {
+	target := firstNonEmptyCLIString(diagnosticStringValue(object["pod_name"]), diagnosticStringValue(object["host_name"]))
+	if target != "" {
+		return target
+	}
+	if nodeID := numberValue(object["node_id"]); nodeID != "" && nodeID != "0" {
+		return "node-" + nodeID
+	}
+	return fallback
 }
 
 func writeDiagnosticResourceTable(writer io.Writer, code string, results []diagnosticResourceCollectedResult) error {
@@ -317,7 +367,7 @@ func writeDiagnosticResourceTable(writer io.Writer, code string, results []diagn
 		}
 		for _, item := range results {
 			object := diagnosticResultObject(item.Result)
-			if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", item.Path, diagnosticStringValue(object["status"]), numberValue(object["pid"]), diagnosticStringValue(object["tool"])); err != nil {
+			if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", sanitizeTerminalRawText(item.Path), sanitizeTerminalRawText(diagnosticStringValue(object["status"])), numberValue(object["pid"]), sanitizeTerminalRawText(diagnosticStringValue(object["tool"]))); err != nil {
 				return err
 			}
 		}
@@ -326,26 +376,41 @@ func writeDiagnosticResourceTable(writer io.Writer, code string, results []diagn
 }
 
 func writeDiagnosticThreadCPUTable(writer io.Writer, results []diagnosticResourceCollectedResult, includeStacks bool) error {
+	multiTarget := len(results) > 1
 	table := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "TID\tNID\tCPU%\tCPU_TIME_S\tSTATE\tTHREAD"); err != nil {
-		return err
+	if multiTarget {
+		if _, err := fmt.Fprintln(table, "TARGET\tTID\tNID\tCPU%\tCPU_TIME_S\tSTATE\tTHREAD"); err != nil {
+			return err
+		}
+	} else {
+		if _, err := fmt.Fprintln(table, "TID\tNID\tCPU%\tCPU_TIME_S\tSTATE\tTHREAD"); err != nil {
+			return err
+		}
 	}
 	type stackRow struct {
-		nid   string
-		cpu   string
-		stack string
+		target string
+		nid    string
+		cpu    string
+		stack  string
 	}
 	stacks := make([]stackRow, 0)
 	for _, item := range results {
 		object := diagnosticResultObject(item.Result)
+		target := sanitizeTerminalRawText(diagnosticTargetLabel(object, item.Path))
 		for _, row := range objectRows(object["rows"]) {
-			nid := diagnosticStringValue(row["nid"])
+			nid := sanitizeTerminalRawText(diagnosticStringValue(row["nid"]))
 			cpu := formatPercentValue(row["cpu_percent"])
-			if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", numberValue(row["tid"]), nid, cpu, decimalValue(row["total_cpu_seconds"]), diagnosticStringValue(row["state"]), diagnosticStringValue(row["name"])); err != nil {
-				return err
+			if multiTarget {
+				if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", target, numberValue(row["tid"]), nid, cpu, decimalValue(row["total_cpu_seconds"]), sanitizeTerminalRawText(diagnosticStringValue(row["state"])), sanitizeTerminalRawText(diagnosticStringValue(row["name"]))); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", numberValue(row["tid"]), nid, cpu, decimalValue(row["total_cpu_seconds"]), sanitizeTerminalRawText(diagnosticStringValue(row["state"])), sanitizeTerminalRawText(diagnosticStringValue(row["name"]))); err != nil {
+					return err
+				}
 			}
 			if includeStacks && strings.TrimSpace(diagnosticStringValue(row["stack"])) != "" {
-				stacks = append(stacks, stackRow{nid: nid, cpu: cpu, stack: diagnosticStringValue(row["stack"])})
+				stacks = append(stacks, stackRow{target: target, nid: nid, cpu: cpu, stack: sanitizeTerminalRawText(diagnosticStringValue(row["stack"]))})
 			}
 		}
 	}
@@ -353,25 +418,47 @@ func writeDiagnosticThreadCPUTable(writer io.Writer, results []diagnosticResourc
 		return err
 	}
 	for index, item := range stacks {
-		if _, err := fmt.Fprintf(writer, "\n--- Matched Stack for Top #%d (nid=%s, %s CPU) ---\n%s\n", index+1, item.nid, item.cpu, strings.TrimSpace(item.stack)); err != nil {
-			return err
+		if multiTarget && item.target != "" {
+			if _, err := fmt.Fprintf(writer, "\n--- Matched Stack for Top #%d (%s · nid=%s, %s CPU) ---\n%s\n", index+1, item.target, item.nid, item.cpu, strings.TrimSpace(item.stack)); err != nil {
+				return err
+			}
+		} else {
+			if _, err := fmt.Fprintf(writer, "\n--- Matched Stack for Top #%d (nid=%s, %s CPU) ---\n%s\n", index+1, item.nid, item.cpu, strings.TrimSpace(item.stack)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 func writeDiagnosticGCStatTable(writer io.Writer, results []diagnosticResourceCollectedResult) error {
+	multiTarget := len(results) > 1
 	table := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "IDX\tS0\tS1\tE\tO\tM\tYGC\tYGCT\tFGC\tFGCT\tLGCC\tGCC"); err != nil {
-		return err
+	if multiTarget {
+		if _, err := fmt.Fprintln(table, "TARGET\tIDX\tS0\tS1\tE\tO\tM\tYGC\tYGCT\tFGC\tFGCT\tLGCC\tGCC"); err != nil {
+			return err
+		}
+	} else {
+		if _, err := fmt.Fprintln(table, "IDX\tS0\tS1\tE\tO\tM\tYGC\tYGCT\tFGC\tFGCT\tLGCC\tGCC"); err != nil {
+			return err
+		}
 	}
 	for _, item := range results {
 		object := diagnosticResultObject(item.Result)
+		target := sanitizeTerminalRawText(diagnosticTargetLabel(object, item.Path))
 		for _, row := range objectRows(object["samples"]) {
-			if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				numberValue(row["index"]), decimalValue(row["s0"]), decimalValue(row["s1"]), decimalValue(row["e"]), decimalValue(row["o"]), decimalValue(row["m"]),
-				numberValue(row["ygc"]), decimalValue(row["ygct"]), numberValue(row["fgc"]), decimalValue(row["fgct"]), diagnosticStringValue(row["lgcc"]), diagnosticStringValue(row["gcc"])); err != nil {
-				return err
+			if multiTarget {
+				if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					target, numberValue(row["index"]), decimalValue(row["s0"]), decimalValue(row["s1"]), decimalValue(row["e"]), decimalValue(row["o"]), decimalValue(row["m"]),
+					numberValue(row["ygc"]), decimalValue(row["ygct"]), numberValue(row["fgc"]), decimalValue(row["fgct"]), sanitizeTerminalRawText(diagnosticStringValue(row["lgcc"])), sanitizeTerminalRawText(diagnosticStringValue(row["gcc"]))); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					numberValue(row["index"]), decimalValue(row["s0"]), decimalValue(row["s1"]), decimalValue(row["e"]), decimalValue(row["o"]), decimalValue(row["m"]),
+					numberValue(row["ygc"]), decimalValue(row["ygct"]), numberValue(row["fgc"]), decimalValue(row["fgct"]), sanitizeTerminalRawText(diagnosticStringValue(row["lgcc"])), sanitizeTerminalRawText(diagnosticStringValue(row["gcc"]))); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -392,7 +479,7 @@ func writeDiagnosticGCSummary(writer io.Writer, object map[string]any) error {
 		return nil
 	}
 	_, err := fmt.Fprintf(writer, "\nSummary: Old %.1f%% | ΔYGC %s (%ss) | ΔFGC %s (%ss) | Last cause: %s\n",
-		floatValue(firstNonZeroValue(summary["peak_o"], summary["o"])), signedNumberValue(summary["ygc_delta"]), decimalValue(summary["ygct_delta"]), signedNumberValue(summary["fgc_delta"]), decimalValue(summary["fgct_delta"]), diagnosticStringValue(summary["last_gcc"]))
+		floatValue(firstNonZeroValue(summary["peak_o"], summary["o"])), signedNumberValue(summary["ygc_delta"]), decimalValue(summary["ygct_delta"]), signedNumberValue(summary["fgc_delta"]), decimalValue(summary["fgct_delta"]), sanitizeTerminalRawText(diagnosticStringValue(summary["last_gcc"])))
 	return err
 }
 
@@ -409,12 +496,20 @@ func firstNonZeroValue(values ...any) any {
 }
 
 func writeDiagnosticVMInfoTable(writer io.Writer, results []diagnosticResourceCollectedResult) error {
+	multiTarget := len(results) > 1
 	table := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "FIELD\tVALUE"); err != nil {
-		return err
+	if multiTarget {
+		if _, err := fmt.Fprintln(table, "TARGET\tFIELD\tVALUE"); err != nil {
+			return err
+		}
+	} else {
+		if _, err := fmt.Fprintln(table, "FIELD\tVALUE"); err != nil {
+			return err
+		}
 	}
 	for _, item := range results {
 		object := diagnosticResultObject(item.Result)
+		target := sanitizeTerminalRawText(diagnosticTargetLabel(object, item.Path))
 		summary := mapValue(object["summary"])
 		rows := [][2]string{
 			{"pid", numberValue(object["pid"])},
@@ -423,13 +518,22 @@ func writeDiagnosticVMInfoTable(writer io.Writer, results []diagnosticResourceCo
 			{"uptime", firstNonEmptyCLIString(diagnosticStringValue(summary["uptime"]), diagnosticStringValue(object["uptime"]))},
 			{"flags", diagnosticStringValue(object["flags"])},
 			{"command_line", diagnosticStringValue(object["command_line"])},
+			{"system_properties_note", diagnosticStringValue(object["system_properties_note"])},
+			{"system_properties", diagnosticStringValue(object["system_properties"])},
 		}
 		for _, row := range rows {
 			if strings.TrimSpace(row[1]) == "" {
 				continue
 			}
-			if _, err := fmt.Fprintf(table, "%s\t%s\n", row[0], row[1]); err != nil {
-				return err
+			val := sanitizeTerminalRawText(row[1])
+			if multiTarget {
+				if _, err := fmt.Fprintf(table, "%s\t%s\t%s\n", target, row[0], val); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprintf(table, "%s\t%s\n", row[0], val); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -438,25 +542,35 @@ func writeDiagnosticVMInfoTable(writer io.Writer, results []diagnosticResourceCo
 
 func writeDiagnosticVMInfoRaw(writer io.Writer, object map[string]any) error {
 	summary := mapValue(object["summary"])
-	jdk := firstNonEmptyCLIString(diagnosticStringValue(summary["java_version"]), "unknown")
-	if home := diagnosticStringValue(summary["java_home"]); home != "" {
+	jdk := sanitizeTerminalRawText(firstNonEmptyCLIString(diagnosticStringValue(summary["java_version"]), "unknown"))
+	if home := sanitizeTerminalRawText(diagnosticStringValue(summary["java_home"])); home != "" {
 		jdk += " (" + home + ")"
 	}
 	if _, err := fmt.Fprintf(writer, "JDK      %s\n", jdk); err != nil {
 		return err
 	}
-	if uptime := firstNonEmptyCLIString(diagnosticStringValue(summary["uptime"]), diagnosticStringValue(object["uptime"])); uptime != "" {
+	if uptime := sanitizeTerminalRawText(firstNonEmptyCLIString(diagnosticStringValue(summary["uptime"]), diagnosticStringValue(object["uptime"]))); uptime != "" {
 		if _, err := fmt.Fprintf(writer, "UPTIME   %s\n", uptime); err != nil {
 			return err
 		}
 	}
-	if heap := diagnosticHeapSummary(diagnosticStringValue(object["flags"])); heap != "" {
+	if heap := sanitizeTerminalRawText(diagnosticHeapSummary(diagnosticStringValue(object["flags"]))); heap != "" {
 		if _, err := fmt.Fprintf(writer, "HEAP     %s\n", heap); err != nil {
 			return err
 		}
 	}
-	if commandLine := diagnosticStringValue(object["command_line"]); commandLine != "" {
+	if commandLine := sanitizeTerminalRawText(diagnosticStringValue(object["command_line"])); commandLine != "" {
 		if _, err := fmt.Fprintf(writer, "COMMAND  %s\n", commandLine); err != nil {
+			return err
+		}
+	}
+	if note := sanitizeTerminalRawText(diagnosticStringValue(object["system_properties_note"])); note != "" {
+		if _, err := fmt.Fprintf(writer, "PROPS    %s\n", note); err != nil {
+			return err
+		}
+	}
+	if props := sanitizeTerminalRawText(diagnosticStringValue(object["system_properties"])); props != "" {
+		if _, err := fmt.Fprintf(writer, "--- System Properties ---\n%s\n", strings.TrimSpace(props)); err != nil {
 			return err
 		}
 	}

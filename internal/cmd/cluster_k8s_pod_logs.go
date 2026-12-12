@@ -31,17 +31,23 @@ func newClusterK8sPodLogsCommand(storeProvider authStoreProvider) *cobra.Command
 	var namespace, mode, since, filter string
 	var tailLines int
 	var contextLines int
-	var previous bool
+	var previous, regex bool
 	command := &cobra.Command{
 		Use:     "k8s-pod-logs <id> <pod>",
 		Short:   "Fetch Kubernetes pod logs",
 		Long:    "Fetch Kubernetes pod logs with previous-container, time, filter, and context support. Table and raw output print log lines directly.",
-		Example: "stx cluster k8s-pod-logs 1 seatunnel-worker-0 --previous --filter \"OutOfDirectMemoryError|OOM\" --context 2",
+		Example: "stx cluster k8s-pod-logs 1 seatunnel-worker-0 --previous --filter \"OutOfDirectMemoryError|OOM\" --regex --context 2",
 		Args:    usageArgs(cobra.ExactArgs(2)),
 		RunE: func(command *cobra.Command, args []string) error {
 			clusterID, err := parseTaskID(args[0])
 			if err != nil {
 				return err
+			}
+			if tailLines < 0 {
+				return clioutput.NewError(clioutput.CodeUsage, "--tail-lines must not be negative", clioutput.ExitUsage, false)
+			}
+			if contextLines < 0 {
+				return clioutput.NewError(clioutput.CodeUsage, "--context must not be negative", clioutput.ExitUsage, false)
 			}
 			podName := strings.TrimSpace(args[1])
 			if podName == "" {
@@ -69,6 +75,9 @@ func newClusterK8sPodLogsCommand(storeProvider authStoreProvider) *cobra.Command
 			}
 			if strings.TrimSpace(filter) != "" {
 				query.Set("filter", strings.TrimSpace(filter))
+			}
+			if regex {
+				query.Set("regex", "true")
 			}
 			if contextLines > 0 {
 				query.Set("context", strconv.Itoa(contextLines))
@@ -108,7 +117,8 @@ func newClusterK8sPodLogsCommand(storeProvider authStoreProvider) *cobra.Command
 	command.Flags().StringVar(&mode, "mode", "tail", "Read mode: tail or head")
 	command.Flags().BoolVar(&previous, "previous", false, "Read logs from the previous container instance")
 	command.Flags().StringVar(&since, "since", "", "Only include logs since this RFC3339 time or positive duration such as 1h")
-	command.Flags().StringVar(&filter, "filter", "", "Log filter pattern; regular expressions are supported")
+	command.Flags().StringVar(&filter, "filter", "", "Log filter pattern")
+	command.Flags().BoolVar(&regex, "regex", false, "Treat filter as a regular expression")
 	command.Flags().IntVar(&contextLines, "context", 0, "Context lines around each match")
 	return command
 }

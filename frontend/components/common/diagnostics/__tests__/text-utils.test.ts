@@ -29,4 +29,12 @@ describe('localizeDiagnosticsText', () => {
     expect(localizeDiagnosticsText(bilingual, 'en')).toBe(en);
     expect(localizeDiagnosticsText(bilingual, 'zh')).toBe(zh);
   });
+
+  it('does not split slashes inside parenthesized Chinese clauses or translates step codes', () => {
+    const clause = '缺少 JDK 工具（jcmd / jstack）';
+    expect(localizeDiagnosticsText(clause, 'zh')).toBe(clause);
+    expect(localizeDiagnosticsText('COLLECT_THREAD_CPU', 'en')).toBe(
+      'Collect Thread CPU Hotspots',
+    );
+  });
 });

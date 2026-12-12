@@ -129,4 +129,69 @@ describe('DiagnosticsTaskArtifacts', () => {
     expect(screen.getByText('manifest.json')).toBeTruthy();
     expect(getTaskFileUrl).toHaveBeenCalledWith(91, 'manifest.json');
   });
+
+  it('handles nullable JDK 17/21 GC metrics, non-json exclusion, and vm_info system_properties', async () => {
+    listTaskArtifacts.mockResolvedValueOnce({
+      items: [
+        {path: 'jvm-live/gc-stat-jdk17.json', size: 120},
+        {path: 'jvm-live/gc-stat-raw.log', size: 80},
+        {path: 'jvm-live/vm-info-jdk17.json', size: 140},
+      ],
+    });
+    readTaskArtifactText.mockImplementation((_taskId: number, path: string) => {
+      if (path.includes('gc-stat-jdk17')) {
+        return Promise.resolve(
+          JSON.stringify({
+            status: 'created',
+            host_name: 'worker-b',
+            samples: [
+              {
+                index: 0,
+                s0: null,
+                s1: 12.5,
+                e: 45,
+                o: 60,
+                m: 85,
+                ygc: 4,
+                ygct: 0.1,
+                cgc: 2,
+                cgct: 0.05,
+                fgc: 0,
+                fgct: 0,
+                gct: 0.15,
+                lgcc: 'G1 Evacuation Pause',
+                gcc: 'No GC',
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.resolve(
+        JSON.stringify({
+          status: 'created',
+          host_name: 'worker-b',
+          summary: {java_version: '21.0.3'},
+          system_properties_note: 'Redacted 2 properties',
+          system_properties: 'java.version=21.0.3\nos.name=Linux',
+        }),
+      );
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <DiagnosticsTaskArtifacts taskId={92} />
+      </NextIntlClientProvider>,
+    );
+
+    expect(await screen.findByText('CGC')).toBeTruthy();
+    expect(screen.getByText('CGCT')).toBeTruthy();
+    expect(screen.getByText('GCT')).toBeTruthy();
+    expect(screen.getByText('Redacted 2 properties')).toBeTruthy();
+    expect(screen.getAllByText('系统属性').length).toBeGreaterThan(0);
+    expect(readTaskArtifactText).not.toHaveBeenCalledWith(
+      92,
+      'jvm-live/gc-stat-raw.log',
+      expect.anything(),
+    );
+  });
 });

@@ -50,6 +50,7 @@ import {
 } from '@/components/common/schedule/CronExpressionEditor';
 import {HelpHint} from '@/components/common/HelpHint';
 import {DiagnosticResourceSelector} from '../DiagnosticResourceSelector';
+import {pruneResourceParams} from '../ResourceAdvancedFields';
 import {
   applyConditionTextOverride,
   normalizeAutoPolicyTaskOptions,
@@ -332,6 +333,13 @@ export function PolicyFormBody({
     }
     setSaving(true);
     try {
+      const taskOptions = {
+        ...form.taskOptions,
+        resource_params: pruneResourceParams(
+          form.taskOptions.selected_resources || [],
+          form.taskOptions.resource_params,
+        ),
+      };
       if (policy) {
         const result = await services.diagnostics.updateAutoPolicySafe(
           policy.id,
@@ -342,7 +350,7 @@ export function PolicyFormBody({
             cooldown_minutes: form.cooldownMinutes,
             auto_create_task: true,
             auto_start_task: form.autoStartTask,
-            task_options: form.taskOptions,
+            task_options: taskOptions,
           },
         );
         if (!result.success) {
@@ -359,7 +367,7 @@ export function PolicyFormBody({
           cooldown_minutes: form.cooldownMinutes,
           auto_create_task: true,
           auto_start_task: form.autoStartTask,
-          task_options: form.taskOptions,
+          task_options: taskOptions,
         });
         if (!result.success) {
           toast.error(result.error || t('createError'));
@@ -816,6 +824,10 @@ export function PolicyFormBody({
                     selected_resources: resources,
                     include_thread_dump: resources.includes('thread_dump'),
                     include_jvm_dump: resources.includes('jvm_dump'),
+                    resource_params: pruneResourceParams(
+                      resources,
+                      f.taskOptions.resource_params,
+                    ),
                   },
                 }))
               }

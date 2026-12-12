@@ -462,36 +462,15 @@ export class DiagnosticsService extends BaseService {
       },
     );
 
-    try {
-      const data = await this.postWithConfig<DiagnosticsTask>(
-        `/resources/${encodeURIComponent(code)}/run`,
-        payload,
-        {
-          params: withDiagnosticsLanguage(),
-          headers: executionHeaders.headers,
-        },
-      );
-      return normalizeDiagnosticsTask(data);
-    } catch (error) {
-      const confirmationData = (
-        error as Error & {
-          data?: {confirmation_required?: boolean; confirmation_id?: string};
-        }
-      ).data;
-      if (
-        !options?.confirmation_id &&
-        confirmationData?.confirmation_required &&
-        confirmationData.confirmation_id
-      ) {
-        return this.runResource(code, payload, {
-          ...options,
-          confirmed: true,
-          idempotency_key: executionHeaders.idempotencyKey,
-          confirmation_id: confirmationData.confirmation_id,
-        });
-      }
-      throw error;
-    }
+    const data = await this.postWithConfig<DiagnosticsTask>(
+      `/resources/${encodeURIComponent(code)}/run`,
+      payload,
+      {
+        params: withDiagnosticsLanguage(),
+        headers: executionHeaders.headers,
+      },
+    );
+    return normalizeDiagnosticsTask(data);
   }
 
   static async runResourceSafe(
@@ -517,7 +496,11 @@ export class DiagnosticsService extends BaseService {
     return {...data, items: Array.isArray(data.items) ? data.items : []};
   }
 
-  static async readTaskArtifactText(taskId: number, artifactPath: string): Promise<string> {
+  static async readTaskArtifactText(
+    taskId: number,
+    artifactPath: string,
+    options?: {signal?: AbortSignal},
+  ): Promise<string> {
     const encodedPath = artifactPath
       .split('/')
       .filter(Boolean)
@@ -525,9 +508,12 @@ export class DiagnosticsService extends BaseService {
       .join('/');
     const response = await apiClient.get<string>(
       `/diagnostics/tasks/${taskId}/files/${encodedPath}`,
-      {responseType: 'text'},
+      {responseType: 'text', signal: options?.signal},
     );
-    return typeof response.data === 'string' ? response.data : String(response.data || '');
+    if (typeof response.data === 'string') {
+      return response.data;
+    }
+    return response.data == null ? '' : JSON.stringify(response.data);
   }
   static async listTasks(
     params?: DiagnosticsTaskListParams,

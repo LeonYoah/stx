@@ -36,6 +36,8 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {HelpHint} from '@/components/common/HelpHint';
 import {resolveSupportedDiagnosticsResourceSet} from '../DiagnosticResourceSelector';
 import {DiagnosticsTaskArtifacts} from '../DiagnosticsTaskArtifacts';
+import {InspectionNodeLiveProbeCard} from '../InspectionNodeLiveProbeCard';
+import {pruneResourceParams} from '../ResourceAdvancedFields';
 import {
   InspectionFindingCard,
   InspectionZeroState,
@@ -182,7 +184,13 @@ export function InspectionReportDetail({
             }
           : undefined,
         node_scope: nodeScope || 'all',
-        options: bundleOptions,
+        options: {
+          ...bundleOptions,
+          resource_params: pruneResourceParams(
+            bundleOptions.selected_resources || [],
+            bundleOptions.resource_params,
+          ),
+        },
         lookback_minutes: bundleLookbackMinutes,
         auto_start: true,
       });
@@ -449,6 +457,14 @@ export function InspectionReportDetail({
                   </Button>
                 )}
               </section>
+            ) : null}
+
+            {report.status === 'completed' ? (
+              <InspectionNodeLiveProbeCard
+                clusterId={report.cluster_id}
+                findings={findings}
+                autoOpen={hasFindings}
+              />
             ) : null}
           </>
         ) : null}

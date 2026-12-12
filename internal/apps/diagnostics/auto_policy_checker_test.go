@@ -501,3 +501,48 @@ func TestAutoPolicyCheckerCheckAlertFiringPolicies_skipsAlertInsideWindowAndLega
 		t.Fatalf("expected one inspection report once the window elapses, total=%d", total)
 	}
 }
+
+func TestAutoPolicyCheckerDeduplicatesActiveTasksAndScopesLiveJVMNodes(t *testing.T) {
+	service, repo := newAutoPolicyTestService(t, nil)
+	if err := repo.db.AutoMigrate(&DiagnosticTask{}); err != nil {
+		t.Fatalf("AutoMigrate DiagnosticTask: %v", err)
+	}
+	checker := NewAutoPolicyChecker(repo, service)
+
+	if got := extractInspectionRelatedNodeIDs([]*ClusterInspectionFindingInfo{
+		{RelatedNodeID: 12},
+		{RelatedNodeID: 0},
+		{RelatedNodeID: 12},
+		{RelatedNodeID: 15},
+	}); len(got) != 2 || got[0] != 12 || got[1] != 15 {
+		t.Fatalf("expected deduplicated [12, 15], got %#v", got)
+	}
+
+	if !checker.shouldScopeAutoTaskToRelatedNodes(context.Background(), 7, DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceGCStat},
+	}) {
+		t.Fatal("expected live JVM resource gc_stat to scope to related nodes")
+	}
+	if checker.shouldScopeAutoTaskToRelatedNodes(context.Background(), 7, DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceLogSample},
+	}) {
+		t.Fatal("config_snapshot should not force custom node scoping")
+	}
+
+	if err := repo.CreateDiagnosticTask(context.Background(), &DiagnosticTask{
+		ClusterID:     7,
+		TriggerSource: DiagnosticTaskSourceInspectionFinding,
+		Status:        DiagnosticTaskStatusRunning,
+		CreatedByName: "auto-policy",
+		Summary:       "active auto task",
+		CreatedAt:     time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("CreateDiagnosticTask: %v", err)
+	}
+	if !checker.hasActiveOrRecentAutoPolicyTask(context.Background(), 7, 15) {
+		t.Fatal("expected active auto-policy task to trigger dedup")
+	}
+	if checker.hasActiveOrRecentAutoPolicyTask(context.Background(), 8, 15) {
+		t.Fatal("different cluster must not dedup")
+	}
+}

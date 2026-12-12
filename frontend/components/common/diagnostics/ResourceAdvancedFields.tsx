@@ -28,7 +28,7 @@ import {NumberField} from '@/components/arc/number-field/number-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {HelpPopover} from '@/components/common/layout';
 
-const DEFAULT_RESOURCE_PARAMS = {
+export const DEFAULT_RESOURCE_PARAMS = {
   duration_seconds: 2,
   top: 20,
   with_thread_dump: false,
@@ -43,6 +43,77 @@ export const RESOURCES_WITH_INLINE_PARAMS = new Set<DiagnosticsResourceCode>([
   'gc_stat',
   'vm_info',
 ]);
+
+export function pruneResourceParams(
+  selectedResources: DiagnosticsResourceCode[],
+  params?: DiagnosticsResourceParams,
+): DiagnosticsResourceParams | undefined {
+  if (!params) {
+    return undefined;
+  }
+  const selected = new Set(selectedResources);
+  const next: DiagnosticsResourceParams = {};
+  if (selected.has('thread_cpu')) {
+    if (params.duration_seconds !== undefined) {
+      next.duration_seconds = params.duration_seconds;
+    }
+    if (params.top !== undefined) {
+      next.top = params.top;
+    }
+    if (params.with_thread_dump !== undefined) {
+      next.with_thread_dump = params.with_thread_dump;
+    }
+    if (params.sort_by !== undefined) {
+      next.sort_by = params.sort_by;
+    }
+  }
+  if (selected.has('gc_stat')) {
+    if (params.interval_ms !== undefined) {
+      next.interval_ms = params.interval_ms;
+    }
+    if (params.count !== undefined) {
+      next.count = params.count;
+    }
+  }
+  if (selected.has('vm_info')) {
+    if (params.include_system_properties !== undefined) {
+      next.include_system_properties = params.include_system_properties;
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+export function hasCustomResourceParams(
+  code: DiagnosticsResourceCode,
+  params?: DiagnosticsResourceParams,
+): boolean {
+  if (!params) {
+    return false;
+  }
+  if (code === 'thread_cpu') {
+    return (
+      (params.duration_seconds !== undefined &&
+        params.duration_seconds !== DEFAULT_RESOURCE_PARAMS.duration_seconds) ||
+      (params.top !== undefined &&
+        params.top !== DEFAULT_RESOURCE_PARAMS.top) ||
+      Boolean(params.with_thread_dump) ||
+      (params.sort_by !== undefined &&
+        params.sort_by !== DEFAULT_RESOURCE_PARAMS.sort_by)
+    );
+  }
+  if (code === 'gc_stat') {
+    return (
+      (params.interval_ms !== undefined &&
+        params.interval_ms !== DEFAULT_RESOURCE_PARAMS.interval_ms) ||
+      (params.count !== undefined &&
+        params.count !== DEFAULT_RESOURCE_PARAMS.count)
+    );
+  }
+  if (code === 'vm_info') {
+    return Boolean(params.include_system_properties);
+  }
+  return false;
+}
 
 type DiagnosticResourceInlineFieldsProps = {
   code: DiagnosticsResourceCode;
@@ -62,11 +133,6 @@ export function DiagnosticResourceInlineFields({
   const params = useMemo(
     () => ({...DEFAULT_RESOURCE_PARAMS, ...(value || {})}),
     [value],
-  );
-  const gcMaxIntervalMS = Math.floor(60000 / Math.max(1, params.count));
-  const gcMaxCount = Math.min(
-    30,
-    Math.floor(60000 / Math.max(500, params.interval_ms)),
   );
 
   const update = (patch: DiagnosticsResourceParams) => {
@@ -105,22 +171,18 @@ export function DiagnosticResourceInlineFields({
             disabled={disabled}
           />
         </div>
-        <div className='space-y-1.5'>
-          <div className='text-xs text-muted-foreground'>
-            {t('sortByLabel')}
-          </div>
-          <SegmentedControl
-            value={params.sort_by}
-            onValueChange={(sortBy) =>
-              update({sort_by: sortBy as 'cpu_percent' | 'cpu_time'})
-            }
-            options={[
-              {value: 'cpu_percent', label: t('sortByCpuPercent')},
-              {value: 'cpu_time', label: t('sortByCpuTime')},
-            ]}
-            disabled={disabled}
-          />
-        </div>
+        <SegmentedControl
+          label={t('sortByLabel')}
+          value={params.sort_by}
+          onValueChange={(sortBy) =>
+            update({sort_by: sortBy as 'cpu_percent' | 'cpu_time'})
+          }
+          options={[
+            {value: 'cpu_percent', label: t('sortByCpuPercent')},
+            {value: 'cpu_time', label: t('sortByCpuTime')},
+          ]}
+          disabled={disabled}
+        />
         <Checkbox
           label={liveT('withThreadDump')}
           description={liveT('withThreadDumpHint')}
@@ -149,17 +211,18 @@ export function DiagnosticResourceInlineFields({
             />
           }
           value={params.interval_ms}
-          onValueChange={(next) =>
+          onValueChange={(next) => {
+            const safeInterval = Math.max(500, Math.min(60000, next));
             update({
-              interval_ms: next,
-              count: Math.min(
-                params.count,
-                Math.floor(60000 / Math.max(500, next)),
+              interval_ms: safeInterval,
+              count: Math.max(
+                1,
+                Math.min(30, params.count, Math.floor(60000 / safeInterval)),
               ),
-            })
-          }
+            });
+          }}
           min={500}
-          max={gcMaxIntervalMS}
+          max={60000}
           step={100}
           disabled={disabled}
         />
@@ -172,17 +235,18 @@ export function DiagnosticResourceInlineFields({
             />
           }
           value={params.count}
-          onValueChange={(next) =>
+          onValueChange={(next) => {
+            const safeCount = Math.max(1, Math.min(30, next));
             update({
-              count: next,
-              interval_ms: Math.min(
-                params.interval_ms,
-                Math.floor(60000 / Math.max(1, next)),
+              count: safeCount,
+              interval_ms: Math.max(
+                500,
+                Math.min(params.interval_ms, Math.floor(60000 / safeCount)),
               ),
-            })
-          }
+            });
+          }}
           min={1}
-          max={gcMaxCount}
+          max={30}
           step={1}
           disabled={disabled}
         />

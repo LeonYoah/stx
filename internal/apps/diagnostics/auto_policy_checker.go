@@ -33,15 +33,11 @@ import (
 
 const autoPolicyRequestedByPrefix = "auto-policy:"
 
-// AutoPolicyChecker evaluates auto-inspection policies against incoming signals.
-// AutoPolicyChecker 根据传入信号评估自动巡检策略。
 type AutoPolicyChecker struct {
 	repo    *Repository
 	service *Service
 }
 
-// NewAutoPolicyChecker creates an auto-policy checker.
-// NewAutoPolicyChecker 创建自动策略检查器。
 func NewAutoPolicyChecker(repo *Repository, service *Service) *AutoPolicyChecker {
 	return &AutoPolicyChecker{
 		repo:    repo,
@@ -49,8 +45,6 @@ func NewAutoPolicyChecker(repo *Repository, service *Service) *AutoPolicyChecker
 	}
 }
 
-// CheckJavaErrorTrigger checks whether a Java error event should trigger an auto-inspection.
-// CheckJavaErrorTrigger 检查一条 Java 错误事件是否应触发自动巡检。
 func (c *AutoPolicyChecker) CheckJavaErrorTrigger(ctx context.Context, clusterID uint, exceptionClass string, messageSnippet string) error {
 	if c == nil || c.repo == nil || c.service == nil || clusterID == 0 {
 		return nil
@@ -93,8 +87,6 @@ func (c *AutoPolicyChecker) CheckJavaErrorTrigger(ctx context.Context, clusterID
 	return nil
 }
 
-// CheckScheduledPolicies checks all enabled schedule-based policies for one cluster.
-// CheckScheduledPolicies 检查单个集群的所有定时巡检策略。
 func (c *AutoPolicyChecker) CheckScheduledPolicies(ctx context.Context, clusterID uint, now time.Time) error {
 	if c == nil || c.repo == nil || c.service == nil || clusterID == 0 {
 		return nil
@@ -206,8 +198,6 @@ func (c *AutoPolicyChecker) CheckAlertFiringPolicies(ctx context.Context, cluste
 	return nil
 }
 
-// CheckErrorSpikePolicies evaluates error-spike policies against recent diagnostics error events.
-// CheckErrorSpikePolicies 根据近期诊断错误事件评估错误频率激增策略。
 func (c *AutoPolicyChecker) CheckErrorSpikePolicies(ctx context.Context, clusterID uint, now time.Time) error {
 	if c == nil || c.repo == nil || c.service == nil || clusterID == 0 {
 		return nil
@@ -384,6 +374,9 @@ func (c *AutoPolicyChecker) triggerAutoPolicyInspection(ctx context.Context, clu
 	}
 
 	if policy.AutoCreateTask && report != nil && report.Report != nil {
+		if c.hasActiveOrRecentAutoPolicyTask(ctx, clusterID, policy.CooldownMinutes) {
+			return true, nil
+		}
 		options := policy.TaskOptions.Normalize()
 		request := &CreateDiagnosticTaskRequest{
 			ClusterID:     report.Report.ClusterID,
@@ -394,11 +387,18 @@ func (c *AutoPolicyChecker) triggerAutoPolicyInspection(ctx context.Context, clu
 			Options:   options,
 			AutoStart: policy.AutoStartTask,
 		}
+		if c.shouldScopeAutoTaskToRelatedNodes(ctx, clusterID, options) {
+			if nodeIDs := extractInspectionRelatedNodeIDs(report.Findings); len(nodeIDs) > 0 {
+				request.NodeScope = DiagnosticTaskNodeScopeCustom
+				request.SelectedNodeIDs = nodeIDs
+			}
+		}
 		requestHash, hashErr := executionapp.HashRequest(struct {
-			PolicyID uint                  `json:"policy_id"`
-			ReportID uint                  `json:"report_id"`
-			Options  DiagnosticTaskOptions `json:"options"`
-		}{PolicyID: policy.ID, ReportID: report.Report.ID, Options: options})
+			PolicyID        uint                  `json:"policy_id"`
+			ReportID        uint                  `json:"report_id"`
+			SelectedNodeIDs []uint                `json:"selected_node_ids,omitempty"`
+			Options         DiagnosticTaskOptions `json:"options"`
+		}{PolicyID: policy.ID, ReportID: report.Report.ID, SelectedNodeIDs: request.SelectedNodeIDs, Options: options})
 		if hashErr != nil {
 			requestHash = executionapp.HashString(fmt.Sprintf("diagnostics-auto-task:%d:%d", policy.ID, report.Report.ID))
 		}
@@ -415,6 +415,72 @@ func (c *AutoPolicyChecker) triggerAutoPolicyInspection(ctx context.Context, clu
 	}
 
 	return true, nil
+}
+
+func (c *AutoPolicyChecker) hasActiveOrRecentAutoPolicyTask(ctx context.Context, clusterID uint, cooldownMinutes int) bool {
+	if c == nil || c.repo == nil {
+		return false
+	}
+	if cooldownMinutes <= 0 {
+		cooldownMinutes = 30
+	}
+	cutoff := timex.Now().Add(-time.Duration(cooldownMinutes) * time.Minute)
+	tasks, _, err := c.repo.ListDiagnosticTasks(ctx, &DiagnosticTaskListFilter{
+		ClusterID: clusterID,
+		Page:      1,
+		PageSize:  20,
+	})
+	if err != nil {
+		return false
+	}
+	for _, task := range tasks {
+		if task == nil || task.CreatedByName != "auto-policy" {
+			continue
+		}
+		switch task.Status {
+		case DiagnosticTaskStatusPending, DiagnosticTaskStatusRunning, DiagnosticTaskStatusCancelRequested:
+			return true
+		}
+		if task.CreatedAt.After(cutoff) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *AutoPolicyChecker) shouldScopeAutoTaskToRelatedNodes(ctx context.Context, clusterID uint, options DiagnosticTaskOptions) bool {
+	hasLiveJVM := false
+	for _, res := range options.SelectedResources {
+		switch res {
+		case DiagnosticResourceThreadCPU, DiagnosticResourceGCStat, DiagnosticResourceVMInfo:
+			hasLiveJVM = true
+		}
+	}
+	if !hasLiveJVM {
+		return false
+	}
+	if c.service != nil && c.service.clusterService != nil {
+		if clusterInfo, err := c.service.clusterService.Get(ctx, clusterID); err == nil && clusterInfo != nil && clusterInfo.Capabilities().IsKubernetes {
+			return false
+		}
+	}
+	return true
+}
+
+func extractInspectionRelatedNodeIDs(findings []*ClusterInspectionFindingInfo) []uint {
+	seen := make(map[uint]struct{})
+	nodeIDs := make([]uint, 0)
+	for _, finding := range findings {
+		if finding == nil || finding.RelatedNodeID == 0 {
+			continue
+		}
+		if _, exists := seen[finding.RelatedNodeID]; exists {
+			continue
+		}
+		seen[finding.RelatedNodeID] = struct{}{}
+		nodeIDs = append(nodeIDs, finding.RelatedNodeID)
+	}
+	return nodeIDs
 }
 
 func (c *AutoPolicyChecker) isInCooldown(ctx context.Context, clusterID uint, policyID uint, cooldownMinutes int) bool {
@@ -456,11 +522,6 @@ func resolveScheduledCronExpression(condition InspectionConditionItem) (string, 
 	return expr, nil
 }
 
-// matchAlertFiringCondition 只认规则键精确相等；持续时长按 FiringAt 计算，对象数按 alertTargetKey 去重，
-// 返回首个命中的告警、去重后的对象数以及是否达到阈值。
-// matchAlertFiringCondition matches rule keys exactly; duration is measured from FiringAt and targets
-// are deduped by alertTargetKey. It returns the first matching alert, the deduped target count and
-// whether the threshold was reached.
 func matchAlertFiringCondition(condition InspectionConditionItem, alerts []*monitoringapp.AlertInstance, now time.Time) (*monitoringapp.AlertInstance, int, bool) {
 	wanted := make(map[string]struct{}, len(condition.RuleKeys))
 	for _, key := range condition.RuleKeys {
@@ -495,11 +556,6 @@ func matchAlertFiringCondition(condition InspectionConditionItem, alerts []*moni
 	return matched, len(targets), len(targets) >= threshold
 }
 
-// alertTargetKey 返回告警对象的去重键：主机名 → 任务 ID → 指纹 → 告警实例 ID，取第一个非空值；
-// 指标告警每个对象一条序列，指纹已按对象区分。
-// alertTargetKey returns the dedupe key of the alerting object: hostname, task ID, fingerprint,
-// then the alert instance ID — the first non-empty wins. Metric alerts produce one series per
-// object, so the fingerprint already distinguishes objects.
 func alertTargetKey(alert *monitoringapp.AlertInstance) string {
 	if alert == nil {
 		return ""
@@ -547,8 +603,6 @@ func errorSpikeBurstMatchesKeywords(condition InspectionConditionItem, burst *re
 }
 
 func resolveConditionWindowMinutes(condition InspectionConditionItem) int {
-	// 模板默认窗口优先：ALERT_FIRING 默认 0 表示立即触发，ERROR_SPIKE 默认 5 分钟。
-	// The template default wins: ALERT_FIRING defaults to 0 (immediate), ERROR_SPIKE to 5 minutes.
 	defaultMinutes := 5
 	if template, ok := findBuiltinConditionTemplate(condition.TemplateCode); ok {
 		defaultMinutes = template.DefaultWindowMinutes

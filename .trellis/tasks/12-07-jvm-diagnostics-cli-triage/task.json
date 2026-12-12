@@ -3,7 +3,7 @@
   "name": "jvm-diagnostics-cli-triage",
   "title": "Java 进程诊断命令扩展与 stxcli 排障能力增强",
   "description": "",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": "diagnostics,agent,cli,k8s",
   "package": null,

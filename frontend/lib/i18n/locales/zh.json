@@ -2999,7 +2999,7 @@
       "cluster_k8s_pod_logs_read": "读取 Pod 日志",
       "cluster_logs_search": "跨节点日志检索",
       "cluster_node_logs_read": "读取节点日志",
-      "diagnostics_triage_read": "读取集群 Triage 快照",
+      "diagnostics_triage_read": "读取集群快诊快照",
       "diagnostics_k8s_pod_exec": "执行 K8s Pod 诊断命令"
     },
     "clientTypes": {
@@ -3067,7 +3067,7 @@
       "cluster_k8s_pod_logs": "K8s Pod 日志",
       "cluster_logs": "集群日志",
       "cluster_node_logs": "节点日志",
-      "cluster_triage": "集群 Triage 快照",
+      "cluster_triage": "集群快诊快照",
       "kubernetes_pod": "Kubernetes Pod"
     },
     "clusterNodeResourceName": "集群编号 {clusterId} 下的节点 {nodeId}",
@@ -5336,7 +5336,22 @@
       "includeSystemProperties": "包含系统属性",
       "includeSystemPropertiesHint": "系统属性可能包含敏感配置，仅在需要核对完整 JVM 环境时开启。",
       "jdkToolMissing": "容器或节点缺少完整 JDK 工具（jcmd/jstat）。请改用包含 JDK 的镜像，或在节点上配置完整 JDK。",
-      "totalCPU": "累计 CPU"
+      "totalCPU": "累计 CPU",
+      "systemProperties": "系统属性",
+      "probe": {
+        "title": "单节点实时探针",
+        "expand": "节点实时诊断",
+        "targetLabel": "目标节点 / Pod",
+        "targetPlaceholder": "选择要探测的节点",
+        "noTargets": "当前集群暂无可用运行节点",
+        "probeTypeLabel": "探测类型",
+        "run": "运行单节点探针",
+        "running": "正在采集实时数据…",
+        "startError": "启动实时探针失败",
+        "confirmDumpTitle": "确认联动采集线程栈？",
+        "confirmDumpDesc": "将在目标 JVM 上执行 Thread.print 并按 nid 关联线程栈，可能短暂暂停目标 Java 进程。",
+        "confirmDumpAction": "执行热点与线程栈"
+      }
     },
     "title": "诊断中心",
     "subtitle": "从错误线索与巡检结果排查问题，按需采集证据并生成诊断报告。",
@@ -5828,6 +5843,8 @@
     "artifacts": {
       "title": "采集产物",
       "subtitle": "共 {count} 个文件；JVM 数据已结构化展示",
+      "filesOnlySubtitle": "共 {count} 个文件",
+      "partialLoadError": "有 {count} 份 JVM 产物读取失败，请点击下方文件列表查看详情。",
       "loading": "正在加载采集产物…",
       "loadError": "加载采集产物失败",
       "files": "文件列表（{count}）"

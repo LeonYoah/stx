@@ -340,16 +340,19 @@ export interface DiagnosticsThreadCPURow {
 
 export interface DiagnosticsGCStatSample {
   index: number;
-  s0: number;
-  s1: number;
-  e: number;
-  o: number;
-  m: number;
-  ccs?: number;
-  ygc: number;
-  ygct: number;
-  fgc: number;
-  fgct: number;
+  s0?: number | null;
+  s1?: number | null;
+  e?: number | null;
+  o?: number | null;
+  m?: number | null;
+  ccs?: number | null;
+  ygc?: number | null;
+  ygct?: number | null;
+  cgc?: number | null;
+  cgct?: number | null;
+  fgc?: number | null;
+  fgct?: number | null;
+  gct?: number | null;
   lgcc: string;
   gcc: string;
 }
@@ -363,12 +366,14 @@ export interface DiagnosticsLiveResult {
   sort_by?: 'cpu_percent' | 'cpu_time';
   rows?: DiagnosticsThreadCPURow[];
   samples?: DiagnosticsGCStatSample[];
-  summary?: Record<string, string | number>;
+  summary?: Record<string, string | number | null | undefined>;
   raw_output?: string;
   flags?: string;
   uptime?: string;
   command_line?: string;
   system_properties?: string;
+  system_properties_note?: string;
+  truncated?: boolean;
   node_id?: number;
   host_id?: number;
   host_name?: string;

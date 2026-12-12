@@ -50,9 +50,6 @@ function resolveTab(
   if (tab === 'policies') {
     return 'inspections';
   }
-  if (tab === 'live') {
-    return 'inspections';
-  }
   if (tab === 'errors' || tab === 'inspections' || tab === 'memories') {
     return tab;
   }

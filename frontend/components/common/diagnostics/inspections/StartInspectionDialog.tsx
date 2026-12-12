@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useCallback, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Loader2} from 'lucide-react';
 import {AnimatedPlayIcon as Play} from '@/components/icons/animated';
@@ -38,6 +38,7 @@ import type {
   DiagnosticsTask,
 } from '@/lib/services/diagnostics';
 import {DiagnosticResourceSelector} from '../DiagnosticResourceSelector';
+import {pruneResourceParams} from '../ResourceAdvancedFields';
 import {LOOKBACK_PRESET_MINUTES} from './inspection-utils';
 
 export interface InspectionStartedResult {
@@ -69,6 +70,18 @@ export function StartInspectionDialog({
   const [resourceParams, setResourceParams] =
     useState<DiagnosticsResourceParams>({});
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setLookbackMinutes(30);
+      setErrorThreshold(1);
+      setResources([]);
+      setResourceParams({});
+      return;
+    }
+    setResources([]);
+    setResourceParams({});
+  }, [clusterId, open]);
 
   const handleStart = useCallback(async () => {
     if (!clusterId || submitting) {
@@ -109,7 +122,7 @@ export function StartInspectionDialog({
           include_jvm_dump: resources.includes('jvm_dump'),
           jvm_dump_min_free_mb: 2048,
           selected_resources: resources,
-          resource_params: resourceParams,
+          resource_params: pruneResourceParams(resources, resourceParams),
         },
         lookback_minutes: lookbackMinutes,
         auto_start: true,

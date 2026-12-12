@@ -18,7 +18,7 @@
 'use client';
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Loader2, ShieldAlert} from 'lucide-react';
+import {ChevronDown, Loader2, ShieldAlert, SlidersHorizontal} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import services from '@/lib/services';
 import {useAuth} from '@/hooks/use-auth';
@@ -31,9 +31,10 @@ import type {
   DiagnosticsResourceParams,
 } from '@/lib/services/diagnostics';
 import {Badge} from '@/components/ui/badge';
-import {Checkbox} from '@/components/ui/checkbox';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {
   DiagnosticResourceInlineFields,
+  hasCustomResourceParams,
   RESOURCES_WITH_INLINE_PARAMS,
 } from './ResourceAdvancedFields';
 import {localizeDiagnosticsText} from './text-utils';
@@ -89,12 +90,17 @@ export function DiagnosticResourceSelector({
   className,
 }: DiagnosticResourceSelectorProps) {
   const t = useTranslations('diagnosticsCenter.resourceSelector');
+  const tp = useTranslations('diagnosticsCenter.resourceParams');
+  const liveT = useTranslations('diagnosticsCenter.live');
   const {user} = useAuth();
   const [resources, setResources] = useState<DiagnosticsResourceDefinition[]>(
     [],
   );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [expandedAdvanced, setExpandedAdvanced] = useState<
+    Record<string, boolean>
+  >({});
   const defaultsAppliedRef = useRef(false);
 
   const allowedSet = useMemo(
@@ -197,7 +203,7 @@ export function DiagnosticResourceSelector({
   return (
     <div className={cn('space-y-2', className)}>
       <div className='flex justify-end text-xs text-muted-foreground'>
-        <span className='whitespace-nowrap'>
+        <span className='whitespace-nowrap tabular-nums'>
           {t('selectedCount', {count: selectedResources.length})}
         </span>
       </div>
@@ -214,8 +220,23 @@ export function DiagnosticResourceSelector({
             isChecked &&
             Boolean(onResourceParamsChange) &&
             RESOURCES_WITH_INLINE_PARAMS.has(resource.code);
+          const threadDumpCorrelated =
+            resource.code === 'thread_cpu' &&
+            Boolean(resourceParams?.with_thread_dump);
+          const effectiveRisk = threadDumpCorrelated ? 'R1' : resource.risk;
           const showRiskImpact =
-            resource.code === 'thread_dump' || resource.code === 'jvm_dump';
+            resource.code === 'thread_dump' ||
+            resource.code === 'jvm_dump' ||
+            threadDumpCorrelated;
+          const effectiveImpact = threadDumpCorrelated
+            ? liveT('withThreadDumpHint')
+            : localizeDiagnosticsText(resource.impact);
+          const isAdvancedExpanded = Boolean(expandedAdvanced[resource.code]);
+          const isCustomized = hasCustomResourceParams(
+            resource.code,
+            resourceParams,
+          );
+          const checkboxId = `diagnostic-resource-${resource.code}`;
           return (
             <div
               key={resource.code}
@@ -227,31 +248,37 @@ export function DiagnosticResourceSelector({
                 !itemDisabled && 'hover:bg-muted/30',
               )}
             >
-              <label
-                className={cn(
-                  'flex items-start gap-2.5',
-                  !itemDisabled && 'cursor-pointer',
-                )}
-              >
+              <div className='flex items-start gap-2.5'>
                 <Checkbox
+                  id={checkboxId}
                   checked={isChecked}
                   disabled={itemDisabled}
                   onCheckedChange={(value) =>
                     toggleResource(resource, value === true)
                   }
+                  aria-label={localizeDiagnosticsText(resource.title)}
                   className='mt-0.5'
                 />
-                <span className='min-w-0 flex-1 space-y-1'>
+                <label
+                  htmlFor={checkboxId}
+                  className={cn(
+                    'min-w-0 flex-1 space-y-1',
+                    !itemDisabled && 'cursor-pointer',
+                  )}
+                >
                   <span className='flex flex-wrap items-center gap-1.5'>
                     <span className='text-xs font-medium text-foreground'>
                       {localizeDiagnosticsText(resource.title)}
                     </span>
-                    {resource.code === 'thread_dump' ? (
+                    {resource.code === 'thread_dump' || threadDumpCorrelated ? (
                       <Badge
                         variant='secondary'
                         className='h-5 px-1.5 text-[10px]'
+                        data-testid={`diagnostic-resource-risk-${resource.code}`}
                       >
-                        {t('briefPause')}
+                        {effectiveRisk === 'R1'
+                          ? t('briefPause')
+                          : effectiveRisk}
                       </Badge>
                     ) : null}
                     {resource.code === 'jvm_dump' ? (
@@ -293,19 +320,46 @@ export function DiagnosticResourceSelector({
                           : 'text-amber-700 dark:text-amber-300',
                       )}
                     >
-                      {localizeDiagnosticsText(resource.impact)}
+                      {effectiveImpact}
                     </span>
                   ) : null}
-                </span>
-              </label>
+                </label>
+              </div>
               {showInlineParams && onResourceParamsChange ? (
-                <div className='mt-2.5 pl-6 border-t border-border/40 pt-3'>
-                  <DiagnosticResourceInlineFields
-                    code={resource.code}
-                    value={resourceParams}
-                    onChange={onResourceParamsChange}
-                    disabled={itemDisabled}
-                  />
+                <div className='mt-2.5 border-t border-border/40 pt-2.5 pl-6'>
+                  <button
+                    type='button'
+                    data-testid={`diagnostics-resource-advanced-toggle-${resource.code}`}
+                    onClick={() =>
+                      setExpandedAdvanced((prev) => ({
+                        ...prev,
+                        [resource.code]: !prev[resource.code],
+                      }))
+                    }
+                    className='inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground'
+                  >
+                    <SlidersHorizontal className='size-3.5' />
+                    <span>{tp('title')}</span>
+                    <span className='text-[11px] text-muted-foreground/80'>
+                      · {isCustomized ? tp('customized') : tp('summary')}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 transition-transform',
+                        isAdvancedExpanded && 'rotate-180',
+                      )}
+                    />
+                  </button>
+                  {isAdvancedExpanded ? (
+                    <div className='mt-2.5'>
+                      <DiagnosticResourceInlineFields
+                        code={resource.code}
+                        value={resourceParams}
+                        onChange={onResourceParamsChange}
+                        disabled={itemDisabled}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

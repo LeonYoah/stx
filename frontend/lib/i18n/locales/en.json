@@ -5336,7 +5336,22 @@
       "includeSystemProperties": "Include system properties",
       "includeSystemPropertiesHint": "System properties can contain sensitive configuration; enable only when the full JVM environment is needed.",
       "jdkToolMissing": "The container or node is missing full JDK tools (jcmd/jstat). Use a JDK-based image or configure a full JDK on the node.",
-      "totalCPU": "CPU time"
+      "totalCPU": "CPU time",
+      "systemProperties": "System properties",
+      "probe": {
+        "title": "Node Live Probe",
+        "expand": "Live Node Diagnostics",
+        "targetLabel": "Target Node / Pod",
+        "targetPlaceholder": "Select a target node",
+        "noTargets": "No running nodes available for live probing",
+        "probeTypeLabel": "Probe",
+        "run": "Run Single-Node Probe",
+        "running": "Collecting live metrics…",
+        "startError": "Failed to start live probe",
+        "confirmDumpTitle": "Confirm Thread Dump Correlation?",
+        "confirmDumpDesc": "Thread.print will run on the target JVM and correlate stacks by nid, which may briefly pause the Java process.",
+        "confirmDumpAction": "Run Hotspot + Thread Dump"
+      }
     },
     "title": "Diagnostics Center",
     "subtitle": "Investigate from error clues and inspection results; collect evidence and generate reports when needed.",
@@ -5828,6 +5843,8 @@
     "artifacts": {
       "title": "Collected artifacts",
       "subtitle": "{count} files; JVM data is shown as structured results",
+      "filesOnlySubtitle": "{count} files",
+      "partialLoadError": "{count} JVM artifact(s) failed to load. Check the file list below.",
       "loading": "Loading collected artifacts…",
       "loadError": "Failed to load collected artifacts",
       "files": "File list ({count})"

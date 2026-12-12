@@ -25,6 +25,7 @@ import {cn} from '@/lib/utils';
 import type {
   DiagnosticsArtifact,
   DiagnosticsArtifactListData,
+  DiagnosticsGCStatSample,
   DiagnosticsLiveResult,
   DiagnosticsResourceCode,
 } from '@/lib/services/diagnostics';
@@ -36,7 +37,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {TruncatedText} from '@/components/common/layout';
+import {ExpandableTextPanel, TruncatedText} from '@/components/common/layout';
 
 type LiveArtifactResource = Extract<
   DiagnosticsResourceCode,
@@ -55,7 +56,7 @@ type DiagnosticsTaskArtifactsProps = {
 };
 
 function artifactResource(path: string): LiveArtifactResource | null {
-  if (!path.startsWith('jvm-live/')) {
+  if (!path.startsWith('jvm-live/') || !path.toLowerCase().endsWith('.json')) {
     return null;
   }
   const base = path.split('/').pop() || '';
@@ -71,13 +72,38 @@ function artifactResource(path: string): LiveArtifactResource | null {
   return null;
 }
 
-function numericValue(value: unknown): number {
+function isFiniteNum(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function formatNum(value: number | null | undefined, digits = 1): string {
+  if (value === null || value === undefined) {
+    return '-';
+  }
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
+  if (!Number.isFinite(parsed)) {
+    return '-';
+  }
+  return parsed.toFixed(digits);
+}
+
+function formatInt(value: number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return '-';
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return '-';
+  }
+  return String(Math.round(parsed));
 }
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function threadRowKey(source: string, tid: number, nid: string): string {
+  return `${source}:${tid}:${nid}`;
 }
 
 function formatJvmBytesFlag(raw: string): string {
@@ -147,7 +173,6 @@ function formatArtifactSize(size: number): string {
 }
 
 const artifactListCache = new Map<number, Promise<DiagnosticsArtifactListData>>();
-const artifactTextCache = new Map<string, Promise<string>>();
 
 function cachedPromise<K, V>(
   cache: Map<K, Promise<V>>,
@@ -178,12 +203,6 @@ function listTaskArtifactsCached(taskId: number) {
   );
 }
 
-function readTaskArtifactTextCached(taskId: number, path: string) {
-  return cachedPromise(artifactTextCache, `${taskId}:${path}`, () =>
-    services.diagnostics.readTaskArtifactText(taskId, path),
-  );
-}
-
 export function DiagnosticsTaskArtifacts({
   taskId,
   className,
@@ -193,6 +212,7 @@ export function DiagnosticsTaskArtifacts({
   const tp = useTranslations('diagnosticsCenter.resourceParams');
   const [files, setFiles] = useState<DiagnosticsArtifact[]>([]);
   const [artifacts, setArtifacts] = useState<LoadedLiveArtifact[]>([]);
+  const [failedPaths, setFailedPaths] = useState<string[]>([]);
   const [selectedStackKey, setSelectedStackKey] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -202,10 +222,12 @@ export function DiagnosticsTaskArtifacts({
       return;
     }
     let active = true;
+    const controller = new AbortController();
     setLoading(true);
     setLoadError('');
     setFiles([]);
     setArtifacts([]);
+    setFailedPaths([]);
     setSelectedStackKey('');
     const load = async () => {
       try {
@@ -221,26 +243,34 @@ export function DiagnosticsTaskArtifacts({
               resource: LiveArtifactResource;
             } => item.resource !== null,
           );
+        const failed: string[] = [];
         const loaded = (
           await Promise.all(
             liveItems.map(async ({item, resource}) => {
               try {
-                const text = await readTaskArtifactTextCached(
+                const text = await services.diagnostics.readTaskArtifactText(
                   taskId,
                   item.path,
+                  {signal: controller.signal},
                 );
                 return {
                   path: item.path,
                   resource,
                   result: JSON.parse(text) as DiagnosticsLiveResult,
                 };
-              } catch {
+              } catch (err) {
+                if (!controller.signal.aborted) {
+                  failed.push(item.path);
+                }
+                if (controller.signal.aborted) {
+                  throw err;
+                }
                 return null;
               }
             }),
           )
         ).filter((item): item is LoadedLiveArtifact => item !== null);
-        if (!active) {
+        if (!active || controller.signal.aborted) {
           return;
         }
         const firstStack = loaded
@@ -251,13 +281,20 @@ export function DiagnosticsTaskArtifacts({
         startTransition(() => {
           setFiles(items);
           setArtifacts(loaded);
+          setFailedPaths(failed);
           setSelectedStackKey(
-            firstStack ? `${firstStack.source}:${firstStack.row.nid}` : '',
+            firstStack
+              ? threadRowKey(
+                  firstStack.source,
+                  firstStack.row.tid,
+                  firstStack.row.nid,
+                )
+              : '',
           );
           setLoading(false);
         });
       } catch (error) {
-        if (active) {
+        if (active && !controller.signal.aborted) {
           startTransition(() => {
             setLoadError(
               error instanceof Error ? error.message : ta('loadError'),
@@ -270,6 +307,7 @@ export function DiagnosticsTaskArtifacts({
     void load();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [ta, taskId]);
 
@@ -319,9 +357,14 @@ export function DiagnosticsTaskArtifacts({
       target: artifactTarget(item.result),
     })),
   );
+  const hasConcurrentGC = gcSamples.some(
+    (sample) => isFiniteNum(sample.cgc) || isFiniteNum(sample.cgct),
+  );
+  const hasTotalGC = gcSamples.some((sample) => isFiniteNum(sample.gct));
   const selectedStack =
-    threadRows.find((row) => `${row.source}:${row.nid}` === selectedStackKey)
-      ?.stack || '';
+    threadRows.find(
+      (row) => threadRowKey(row.source, row.tid, row.nid) === selectedStackKey,
+    )?.stack || '';
 
   return (
     <section
@@ -331,11 +374,22 @@ export function DiagnosticsTaskArtifacts({
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div>
           <h3 className='text-sm font-medium'>{ta('title')}</h3>
-          <p className='text-xs text-muted-foreground'>
-            {ta('subtitle', {count: files.length})}
+          <p className='text-xs text-muted-foreground tabular-nums'>
+            {artifacts.length > 0
+              ? ta('subtitle', {count: files.length})
+              : ta('filesOnlySubtitle', {count: files.length})}
           </p>
         </div>
       </div>
+
+      {failedPaths.length > 0 ? (
+        <div
+          className='rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive'
+          role='alert'
+        >
+          {ta('partialLoadError', {count: failedPaths.length})}
+        </div>
+      ) : null}
 
       {restricted.map((item) => (
         <div
@@ -376,9 +430,9 @@ export function DiagnosticsTaskArtifacts({
                 <col className='w-36' />
                 <col className='w-20' />
                 <col className='w-24' />
-                <col className='w-16' />
+                <col className='w-20' />
                 <col className='w-24' />
-                <col className='w-14' />
+                <col className='w-16' />
                 <col />
               </colgroup>
               <TableHeader>
@@ -393,35 +447,53 @@ export function DiagnosticsTaskArtifacts({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {threadRows.map((row) => (
-                  <TableRow
-                    key={`${row.source}-${row.tid}-${row.nid}`}
-                    data-state={
-                      selectedStackKey === `${row.source}:${row.nid}`
-                        ? 'selected'
-                        : undefined
-                    }
-                    className={cn(row.stack && 'cursor-pointer')}
-                    onClick={() =>
-                      row.stack &&
-                      setSelectedStackKey(`${row.source}:${row.nid}`)
-                    }
-                  >
-                    <TableCell className='max-w-36 overflow-hidden text-xs'>
-                      <TruncatedText text={row.target || '-'} />
-                    </TableCell>
-                    <TableCell className='font-mono'>{row.tid}</TableCell>
-                    <TableCell className='font-mono'>{row.nid}</TableCell>
-                    <TableCell>{row.cpu_percent.toFixed(1)}%</TableCell>
-                    <TableCell className='tabular-nums'>
-                      {row.total_cpu_seconds.toFixed(2)}s
-                    </TableCell>
-                    <TableCell>{row.state}</TableCell>
-                    <TableCell className='max-w-0 overflow-hidden font-mono text-xs'>
-                      <TruncatedText text={row.name} mono />
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {threadRows.map((row) => {
+                  const rowKey = threadRowKey(row.source, row.tid, row.nid);
+                  const hasStack = Boolean(row.stack);
+                  const isSelected = selectedStackKey === rowKey;
+                  return (
+                    <TableRow
+                      key={rowKey}
+                      tabIndex={hasStack ? 0 : undefined}
+                      aria-expanded={hasStack ? isSelected : undefined}
+                      data-state={isSelected ? 'selected' : undefined}
+                      className={cn(
+                        hasStack &&
+                          'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      )}
+                      onClick={() => hasStack && setSelectedStackKey(rowKey)}
+                      onKeyDown={(event) => {
+                        if (
+                          hasStack &&
+                          (event.key === 'Enter' || event.key === ' ')
+                        ) {
+                          event.preventDefault();
+                          setSelectedStackKey(rowKey);
+                        }
+                      }}
+                    >
+                      <TableCell className='max-w-36 overflow-hidden text-xs'>
+                        <TruncatedText text={row.target || '-'} />
+                      </TableCell>
+                      <TableCell className='font-mono tabular-nums'>
+                        {row.tid}
+                      </TableCell>
+                      <TableCell className='font-mono tabular-nums'>
+                        {row.nid}
+                      </TableCell>
+                      <TableCell className='tabular-nums'>
+                        {formatNum(row.cpu_percent, 1)}%
+                      </TableCell>
+                      <TableCell className='tabular-nums'>
+                        {formatNum(row.total_cpu_seconds, 2)}s
+                      </TableCell>
+                      <TableCell>{row.state}</TableCell>
+                      <TableCell className='overflow-hidden font-mono text-xs'>
+                        <TruncatedText text={row.name} mono />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
@@ -438,12 +510,21 @@ export function DiagnosticsTaskArtifacts({
           <h4 className='text-xs font-medium text-muted-foreground'>
             {t('resources.gc_stat.title')}
           </h4>
-          <GCUtilizationTrend
-            samples={gcSamples}
-            label={t('oldGenerationTrend')}
-          />
+          {gcArtifacts.map((item) =>
+            (item.result.samples || []).length > 0 ? (
+              <GCUtilizationTrend
+                key={`trend-${item.path}`}
+                samples={item.result.samples || []}
+                label={
+                  artifactTarget(item.result)
+                    ? `${t('oldGenerationTrend')} · ${artifactTarget(item.result)}`
+                    : t('oldGenerationTrend')
+                }
+              />
+            ) : null,
+          )}
           <div className='overflow-x-auto'>
-            <Table className='min-w-[760px] table-fixed'>
+            <Table className='min-w-[780px] table-fixed'>
               <colgroup>
                 <col className='w-36' />
                 <col className='w-10' />
@@ -453,8 +534,15 @@ export function DiagnosticsTaskArtifacts({
                 <col className='w-14' />
                 <col className='w-14' />
                 <col className='w-16' />
+                {hasConcurrentGC ? (
+                  <>
+                    <col className='w-14' />
+                    <col className='w-16' />
+                  </>
+                ) : null}
                 <col className='w-14' />
                 <col className='w-16' />
+                {hasTotalGC ? <col className='w-16' /> : null}
                 <col />
               </colgroup>
               <TableHeader>
@@ -467,8 +555,15 @@ export function DiagnosticsTaskArtifacts({
                   <TableHead>O</TableHead>
                   <TableHead>YGC</TableHead>
                   <TableHead>YGCT</TableHead>
+                  {hasConcurrentGC ? (
+                    <>
+                      <TableHead>CGC</TableHead>
+                      <TableHead>CGCT</TableHead>
+                    </>
+                  ) : null}
                   <TableHead>FGC</TableHead>
                   <TableHead>FGCT</TableHead>
+                  {hasTotalGC ? <TableHead>GCT</TableHead> : null}
                   <TableHead>GCC</TableHead>
                 </TableRow>
               </TableHeader>
@@ -478,23 +573,73 @@ export function DiagnosticsTaskArtifacts({
                     <TableCell className='max-w-36 overflow-hidden text-xs'>
                       <TruncatedText text={sample.target || '-'} />
                     </TableCell>
-                    <TableCell>{sample.index}</TableCell>
-                    <TableCell>{sample.s0.toFixed(1)}%</TableCell>
-                    <TableCell>{sample.s1.toFixed(1)}%</TableCell>
-                    <TableCell>{sample.e.toFixed(1)}%</TableCell>
+                    <TableCell className='tabular-nums'>
+                      {sample.index}
+                    </TableCell>
+                    <TableCell className='tabular-nums'>
+                      {isFiniteNum(sample.s0)
+                        ? `${formatNum(sample.s0, 1)}%`
+                        : '-'}
+                    </TableCell>
+                    <TableCell className='tabular-nums'>
+                      {isFiniteNum(sample.s1)
+                        ? `${formatNum(sample.s1, 1)}%`
+                        : '-'}
+                    </TableCell>
+                    <TableCell className='tabular-nums'>
+                      {isFiniteNum(sample.e)
+                        ? `${formatNum(sample.e, 1)}%`
+                        : '-'}
+                    </TableCell>
                     <TableCell
                       className={cn(
-                        sample.o >= 90 && 'font-medium text-destructive',
+                        'tabular-nums',
+                        isFiniteNum(sample.o) &&
+                          sample.o >= 90 &&
+                          'font-medium text-destructive',
                       )}
                     >
-                      {sample.o.toFixed(1)}%
+                      {isFiniteNum(sample.o)
+                        ? `${formatNum(sample.o, 1)}%`
+                        : '-'}
                     </TableCell>
-                    <TableCell>{sample.ygc}</TableCell>
-                    <TableCell>{sample.ygct.toFixed(2)}s</TableCell>
-                    <TableCell>{sample.fgc}</TableCell>
-                    <TableCell>{sample.fgct.toFixed(2)}s</TableCell>
+                    <TableCell className='tabular-nums'>
+                      {formatInt(sample.ygc)}
+                    </TableCell>
+                    <TableCell className='tabular-nums'>
+                      {isFiniteNum(sample.ygct)
+                        ? `${formatNum(sample.ygct, 2)}s`
+                        : '-'}
+                    </TableCell>
+                    {hasConcurrentGC ? (
+                      <>
+                        <TableCell className='tabular-nums'>
+                          {formatInt(sample.cgc)}
+                        </TableCell>
+                        <TableCell className='tabular-nums'>
+                          {isFiniteNum(sample.cgct)
+                            ? `${formatNum(sample.cgct, 2)}s`
+                            : '-'}
+                        </TableCell>
+                      </>
+                    ) : null}
+                    <TableCell className='tabular-nums'>
+                      {formatInt(sample.fgc)}
+                    </TableCell>
+                    <TableCell className='tabular-nums'>
+                      {isFiniteNum(sample.fgct)
+                        ? `${formatNum(sample.fgct, 2)}s`
+                        : '-'}
+                    </TableCell>
+                    {hasTotalGC ? (
+                      <TableCell className='tabular-nums'>
+                        {isFiniteNum(sample.gct)
+                          ? `${formatNum(sample.gct, 2)}s`
+                          : '-'}
+                      </TableCell>
+                    ) : null}
                     <TableCell className='max-w-56 overflow-hidden'>
-                      <TruncatedText text={sample.gcc} />
+                      <TruncatedText text={sample.gcc || '-'} />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -505,7 +650,7 @@ export function DiagnosticsTaskArtifacts({
             item.result.summary ? (
               <div
                 key={item.path}
-                className='grid gap-2 border-t border-border/60 py-3 text-xs sm:grid-cols-5'
+                className='grid gap-2 border-t border-border/60 py-3 text-xs tabular-nums sm:grid-cols-5'
               >
                 <TruncatedText
                   text={artifactTarget(item.result) || '-'}
@@ -513,13 +658,17 @@ export function DiagnosticsTaskArtifacts({
                 />
                 <span>
                   {t('oldUsage')}:{' '}
-                  {numericValue(item.result.summary?.o).toFixed(1)}%
+                  {isFiniteNum(item.result.summary?.o)
+                    ? `${formatNum(Number(item.result.summary.o), 1)}%`
+                    : '-'}
                 </span>
                 <span>
-                  ΔYGC: {numericValue(item.result.summary?.ygc_delta)}
+                  ΔYGC:{' '}
+                  {formatInt(item.result.summary?.ygc_delta as number | null)}
                 </span>
                 <span>
-                  ΔFGC: {numericValue(item.result.summary?.fgc_delta)}
+                  ΔFGC:{' '}
+                  {formatInt(item.result.summary?.fgc_delta as number | null)}
                 </span>
                 <TruncatedText
                   text={`${t('lastCause')}: ${textValue(item.result.summary?.last_gcc) || '-'}`}
@@ -551,13 +700,13 @@ export function DiagnosticsTaskArtifacts({
                 <div className='grid gap-2 text-xs sm:grid-cols-3'>
                   <div>
                     <div className='text-muted-foreground'>JDK</div>
-                    <div className='mt-1 font-medium'>
+                    <div className='mt-1 font-medium tabular-nums'>
                       {textValue(summary.java_version) || '-'}
                     </div>
                   </div>
                   <div>
                     <div className='text-muted-foreground'>{t('uptime')}</div>
-                    <div className='mt-1 font-medium'>
+                    <div className='mt-1 font-medium tabular-nums'>
                       {result.uptime || textValue(summary.uptime) || '-'}
                     </div>
                   </div>
@@ -569,22 +718,46 @@ export function DiagnosticsTaskArtifacts({
                     />
                   </div>
                 </div>
-                <details className='border-t border-border/60 py-2'>
-                  <summary className='cursor-pointer text-xs font-medium'>
-                    {t('flags')}
-                  </summary>
-                  <pre className='mt-2 max-h-56 overflow-auto whitespace-pre-wrap text-xs leading-5'>
-                    {result.flags}
-                  </pre>
-                </details>
-                <details className='border-t border-border/60 py-2'>
-                  <summary className='cursor-pointer text-xs font-medium'>
-                    {t('commandLine')}
-                  </summary>
-                  <pre className='mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-5'>
-                    {result.command_line}
-                  </pre>
-                </details>
+                {result.system_properties_note ? (
+                  <p className='text-xs text-muted-foreground'>
+                    {result.system_properties_note}
+                  </p>
+                ) : null}
+                {result.flags ? (
+                  <details className='border-t border-border/60 py-2'>
+                    <summary className='cursor-pointer text-xs font-medium'>
+                      {t('flags')}
+                    </summary>
+                    <pre className='mt-2 max-h-56 overflow-auto whitespace-pre-wrap text-xs leading-5'>
+                      {result.flags}
+                    </pre>
+                  </details>
+                ) : null}
+                {result.command_line ? (
+                  <details className='border-t border-border/60 py-2'>
+                    <summary className='cursor-pointer text-xs font-medium'>
+                      {t('commandLine')}
+                    </summary>
+                    <pre className='mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-5'>
+                      {result.command_line}
+                    </pre>
+                  </details>
+                ) : null}
+                {result.system_properties ? (
+                  <details className='border-t border-border/60 py-2'>
+                    <summary className='cursor-pointer text-xs font-medium'>
+                      {t('systemProperties')}
+                    </summary>
+                    <div className='mt-2'>
+                      <ExpandableTextPanel
+                        title={t('systemProperties')}
+                        content={result.system_properties}
+                        height={224}
+                        tone='plain'
+                      />
+                    </div>
+                  </details>
+                ) : null}
               </div>
             );
           })}
@@ -592,7 +765,7 @@ export function DiagnosticsTaskArtifacts({
       ) : null}
 
       <details className='border-t border-border/60 pt-3'>
-        <summary className='cursor-pointer text-xs font-medium'>
+        <summary className='cursor-pointer text-xs font-medium tabular-nums'>
           {ta('files', {count: files.length})}
         </summary>
         <div className='mt-3 space-y-1.5'>
@@ -609,7 +782,7 @@ export function DiagnosticsTaskArtifacts({
               >
                 {file.path}
               </a>
-              <span className='shrink-0 text-muted-foreground'>
+              <span className='shrink-0 text-muted-foreground tabular-nums'>
                 {formatArtifactSize(file.size)}
               </span>
             </div>
@@ -624,7 +797,7 @@ function GCUtilizationTrend({
   samples,
   label,
 }: {
-  samples: Array<{o: number; e: number}>;
+  samples: DiagnosticsGCStatSample[];
   label: string;
 }) {
   const width = 520;
@@ -632,20 +805,26 @@ function GCUtilizationTrend({
   const padding = 12;
   const pointsFor = (key: 'o' | 'e') =>
     samples
-      .map((sample, index) => {
+      .filter((sample) => isFiniteNum(sample[key]))
+      .map((sample, index, list) => {
+        const val = sample[key] ?? 0;
         const x =
           padding +
-          (samples.length <= 1
+          (list.length <= 1
             ? 0
-            : (index * (width - padding * 2)) / (samples.length - 1));
+            : (index * (width - padding * 2)) / (list.length - 1));
         const y =
           height -
           padding -
-          (Math.max(0, Math.min(100, sample[key])) * (height - padding * 2)) /
-            100;
+          (Math.max(0, Math.min(100, val)) * (height - padding * 2)) / 100;
         return `${x},${y}`;
       })
       .join(' ');
+  const oPoints = pointsFor('o');
+  const ePoints = pointsFor('e');
+  if (!oPoints && !ePoints) {
+    return null;
+  }
   return (
     <div className='border-t border-border/60 pt-3'>
       <div className='mb-2 flex items-center justify-between text-xs'>
@@ -660,19 +839,23 @@ function GCUtilizationTrend({
           y2={height - padding}
           className='stroke-border'
         />
-        <polyline
-          points={pointsFor('o')}
-          fill='none'
-          className='stroke-destructive'
-          strokeWidth='2.5'
-        />
-        <polyline
-          points={pointsFor('e')}
-          fill='none'
-          className='stroke-primary'
-          strokeWidth='2'
-          opacity='0.75'
-        />
+        {oPoints ? (
+          <polyline
+            points={oPoints}
+            fill='none'
+            className='stroke-destructive'
+            strokeWidth='2.5'
+          />
+        ) : null}
+        {ePoints ? (
+          <polyline
+            points={ePoints}
+            fill='none'
+            className='stroke-primary'
+            strokeWidth='2'
+            opacity='0.75'
+          />
+        ) : null}
       </svg>
     </div>
   );

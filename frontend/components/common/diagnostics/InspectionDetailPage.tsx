@@ -48,6 +48,9 @@ import type {
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {WorkspaceHeader} from '@/components/common/layout/WorkspaceHeader';
+import {DiagnosticsTaskArtifacts} from './DiagnosticsTaskArtifacts';
+import {InspectionNodeLiveProbeCard} from './InspectionNodeLiveProbeCard';
+import {pruneResourceParams} from './ResourceAdvancedFields';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
 import {
   Dialog,
@@ -68,7 +71,6 @@ import {
   InspectionZeroState,
 } from './InspectionEvidenceView';
 import {formatDateTimeTz} from '@/lib/timezone';
-import {DiagnosticsTaskArtifacts} from './DiagnosticsTaskArtifacts';
 
 interface InspectionDetailPageProps {
   inspectionId: number;
@@ -284,10 +286,28 @@ export default function InspectionDetailPage({
   }, []);
 
   const handleConfirmAndCreateBundle = useCallback(() => {
-    const base = report?.lookback_minutes || 30;
+    if (bundleTask?.options) {
+      const inheritedResources = bundleTask.options.selected_resources
+        ? bundleTask.options.selected_resources.filter(
+            (item) => item !== 'jvm_dump',
+          )
+        : undefined;
+      setBundleOptions({
+        ...DEFAULT_BUNDLE_OPTIONS,
+        ...bundleTask.options,
+        include_jvm_dump: false,
+        selected_resources: inheritedResources,
+        resource_params: bundleTask.options.resource_params
+          ? {...bundleTask.options.resource_params}
+          : undefined,
+      });
+    } else {
+      setBundleOptions(DEFAULT_BUNDLE_OPTIONS);
+    }
+    const base = bundleTask?.lookback_minutes || report?.lookback_minutes || 30;
     setBundleLookbackMinutes(base < 5 || base > 1440 ? 30 : base);
     setConfirmDialogOpen(true);
-  }, [report]);
+  }, [bundleTask, report]);
 
   const handleCreateBundle = useCallback(async () => {
     if (!report || creatingBundle) {
@@ -316,7 +336,13 @@ export default function InspectionDetailPage({
             }
           : undefined,
         node_scope: payloadScope,
-        options: bundleOptions,
+        options: {
+          ...bundleOptions,
+          resource_params: pruneResourceParams(
+            bundleOptions.selected_resources || [],
+            bundleOptions.resource_params,
+          ),
+        },
         lookback_minutes: bundleLookbackMinutes,
         auto_start: true,
       });
@@ -690,6 +716,14 @@ export default function InspectionDetailPage({
             ) : null}
           </CardContent>
         </Card>
+      ) : null}
+
+      {isCompleted && report ? (
+        <InspectionNodeLiveProbeCard
+          clusterId={report.cluster_id}
+          findings={findings}
+          autoOpen={hasFindings}
+        />
       ) : null}
 
       <Dialog open={confirmDialogOpen} onOpenChange={setConfirmDialogOpen}>

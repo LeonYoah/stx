@@ -19,7 +19,10 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
-import {DiagnosticResourceInlineFields} from '../ResourceAdvancedFields';
+import {
+  DiagnosticResourceInlineFields,
+  pruneResourceParams,
+} from '../ResourceAdvancedFields';
 
 function renderInline(
   code: 'thread_cpu' | 'gc_stat' | 'vm_info' | 'log_sample',
@@ -77,5 +80,17 @@ describe('DiagnosticResourceInlineFields', () => {
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({include_system_properties: true}),
     );
+  });
+
+  it('prunes resource params to only selected resources', () => {
+    expect(
+      pruneResourceParams(['gc_stat'], {
+        duration_seconds: 5,
+        interval_ms: 2000,
+        count: 10,
+        include_system_properties: true,
+      }),
+    ).toEqual({interval_ms: 2000, count: 10});
+    expect(pruneResourceParams(['log_sample'], {duration_seconds: 5})).toBeUndefined();
   });
 });

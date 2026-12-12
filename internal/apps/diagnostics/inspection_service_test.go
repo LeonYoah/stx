@@ -636,3 +636,43 @@ func TestServiceStartInspection_marksFailedReportWhenEvaluationFails(t *testing.
 		t.Fatalf("expected failed report to persist default error_threshold=%d, got %d", defaultInspectionErrorThreshold, detail.Report.ErrorThreshold)
 	}
 }
+
+func TestEvaluateProcessEventFindingsCapturesVerifiedCrashEvidenceOnly(t *testing.T) {
+	now := time.Now().UTC()
+	service := &Service{
+		monitorService: &fakeInspectionEventReader{
+			events: []*monitor.ProcessEvent{
+				{
+					ID:          1,
+					ClusterID:   10,
+					NodeID:      3,
+					HostID:      9,
+					ProcessName: "seatunnel-worker",
+					EventType:   monitor.EventTypeCrashed,
+					Details:     `{"consecutive_fails":"3","install_dir":"/opt/seatunnel"}`,
+					CreatedAt:   now,
+				},
+				{
+					ID:          2,
+					ClusterID:   10,
+					NodeID:      4,
+					HostID:      10,
+					ProcessName: "seatunnel-worker",
+					EventType:   monitor.EventTypeCrashed,
+					Details:     `{"hs_err_path":"/opt/seatunnel/logs/hs_err_pid4242.log","oom_log_line":"java.lang.OutOfMemoryError: Java heap space"}`,
+					CreatedAt:   now,
+				},
+			},
+		},
+	}
+	findings, err := service.evaluateProcessEventFindings(context.Background(), 10, time.Hour)
+	if err != nil {
+		t.Fatalf("evaluateProcessEventFindings: %v", err)
+	}
+	if len(findings) != 1 || findings[0].CheckCode != inspectionCheckCrashEvidence || findings[0].RelatedNodeID != 4 {
+		t.Fatalf("expected single verified crash finding for node 4, got %#v", findings)
+	}
+	if !strings.Contains(findings[0].EvidenceSummary, "hs_err_pid4242.log") {
+		t.Fatalf("expected verified hs_err path in evidence, got %s", findings[0].EvidenceSummary)
+	}
+}

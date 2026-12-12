@@ -197,6 +197,17 @@ describe('Diagnostics capability gating', () => {
     const card = title.closest('div.rounded-lg');
     expect(card).not.toBeNull();
     expect(
+      within(card as HTMLElement).queryByTestId(
+        'diagnostics-resource-inline-thread_cpu',
+      ),
+    ).not.toBeInTheDocument();
+
+    const toggle = within(card as HTMLElement).getByTestId(
+      'diagnostics-resource-advanced-toggle-thread_cpu',
+    );
+    fireEvent.click(toggle);
+
+    expect(
       within(card as HTMLElement).getByTestId(
         'diagnostics-resource-inline-thread_cpu',
       ),

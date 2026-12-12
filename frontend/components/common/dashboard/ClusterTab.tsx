@@ -17,11 +17,12 @@
 
 'use client';
 
-import {useCallback, useEffect, useMemo, useRef} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import Link from 'next/link';
 import {useFormatter, useTranslations} from 'next-intl';
 import {ArrowUpRight, X} from 'lucide-react';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {TruncatedText} from '@/components/common/layout';
 import {
   CompositionChart,
@@ -44,9 +45,19 @@ import {
   StudioTableScroll,
 } from '@/components/common/sync/StudioDataTable';
 import {
+  TREND_COLORS,
   colorByName,
   toLineChartData,
+  type NamedSeries,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
+import {
+  buildMemoryBytesChart,
+  formatByteTick,
+  formatCoresTick,
+  formatPercentTick,
+  formatUsedOfLimit,
+  type MemoryDisplayMode,
+} from '@/components/common/observability/memory-chart';
 import {Badge} from '@/components/ui/badge';
 import {getClusterCapabilities} from '@/lib/cluster-capabilities';
 import {buildClusterDetailHref} from '@/lib/observability-links';
@@ -57,7 +68,7 @@ import {
 } from '@/lib/services/dashboard';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
-import {formatDurationSeconds} from './dashboard-format';
+import {formatBytes, formatDurationSeconds} from './dashboard-format';
 import {ClusterDetailGroups} from './ClusterDetailGroups';
 import {
   ClusterScopeStrip,
@@ -204,6 +215,7 @@ export function ClusterTab({
     [clusterNames, nodeColors],
   );
   const nodeFilter = (query.node ?? '').trim();
+  const [memMode, setMemMode] = useState<MemoryDisplayMode>('percent');
   const lineFor = (key: string, reference?: {label: string; value: number}) => {
     const items = filterByNodeQuery(
       byKey.get(key) ?? [],
@@ -226,6 +238,87 @@ export function ClusterTab({
     }
     return chart;
   };
+
+  const memPercentChart = useMemo(() => {
+    const containerItems = filterByNodeQuery(
+      byKey.get('container_mem') ?? [],
+      nodeFilter,
+      (item) => item.label,
+    );
+    const heapItems = filterByNodeQuery(
+      byKey.get('heap') ?? [],
+      nodeFilter,
+      (item) => item.label,
+    );
+    if (containerItems.length === 0) {
+      return lineFor('heap', {label: t('charts.heapLine'), value: HEAP_REFERENCE});
+    }
+    const named: NamedSeries[] = [
+      ...containerItems.map((item, idx) => ({
+        key: `container:${item.label}#${item.cluster_id ?? idx}`,
+        name: `${item.label} · ${tObs('charts.containerMemSeries')}`,
+        points: item.points,
+        color: TREND_COLORS.memory,
+      })),
+      ...heapItems.map((item, idx) => ({
+        key: `heap:${item.label}#${item.cluster_id ?? idx}`,
+        name: `${item.label} · ${tObs('charts.jvmHeapSeries')}`,
+        points: item.points,
+        color: nodeColors.get(item.label) ?? TREND_COLORS.cpu,
+      })),
+    ];
+    const chart = toLineChartData(named, formatLabel, formatAxis);
+    if (chart.data.length > 0) {
+      chart.series.push({
+        key: '__reference',
+        label: t('charts.heapLine'),
+        dashed: true,
+        color: 'var(--warning)',
+      });
+      chart.data = chart.data.map((datum) => ({
+        ...datum,
+        values: {...datum.values, __reference: HEAP_REFERENCE},
+      }));
+    }
+    return chart;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- derived from filtered series
+  }, [byKey, nodeFilter, nodeColors, t, tObs]);
+
+  const memBytesChart = useMemo(
+    () =>
+      buildMemoryBytesChart({
+        containerUsed: filterByNodeQuery(
+          byKey.get('container_mem_bytes') ?? [],
+          nodeFilter,
+          (item) => item.label,
+        ),
+        containerLimit: filterByNodeQuery(
+          byKey.get('container_mem_limit_bytes') ?? [],
+          nodeFilter,
+          (item) => item.label,
+        ),
+        heapUsed: filterByNodeQuery(
+          byKey.get('heap_used_bytes') ?? [],
+          nodeFilter,
+          (item) => item.label,
+        ),
+        heapMax: filterByNodeQuery(
+          byKey.get('heap_max_bytes') ?? [],
+          nodeFilter,
+          (item) => item.label,
+        ),
+        labels: {
+          containerUsed: tObs('charts.containerMemSeries'),
+          containerLimit: tObs('charts.containerMemLimitSeries'),
+          heapUsed: tObs('charts.jvmHeapUsedSeries'),
+          heapMax: tObs('charts.jvmHeapMaxSeries'),
+        },
+        formatLabel,
+        formatAxis,
+        nodeColors,
+      }),
+    [byKey, nodeFilter, nodeColors, tObs],
+  );
 
   const composition = useMemo(() => {
     const items = byKey.get('job_state') ?? [];
@@ -543,21 +636,72 @@ export function ClusterTab({
               </DashboardPanel>
 
           <div className='grid gap-3 lg:grid-cols-2'>
+            {(() => {
+              const hasBytes = memBytesChart.data.length > 0;
+              const effectiveMode: MemoryDisplayMode =
+                memMode === 'bytes' && hasBytes ? 'bytes' : 'percent';
+              const isBytes = effectiveMode === 'bytes';
+              const activeHeapLine = isBytes ? memBytesChart : memPercentChart;
+              const isFocused = activeFocus === 'mem';
+              return (
+                <DashboardPanel
+                  key='heap'
+                  title={t('charts.heap')}
+                  hint={isBytes ? undefined : t('charts.heapUnit')}
+                  focusMetric='mem'
+                  actions={
+                    hasBytes ? (
+                      <SegmentedControl
+                        label={tObs('charts.memoryModeLabel')}
+                        value={effectiveMode}
+                        onValueChange={(value) =>
+                          setMemMode(value as MemoryDisplayMode)
+                        }
+                        options={[
+                          {
+                            value: 'percent',
+                            label: tObs('charts.modePercent'),
+                            testId: 'cluster-tab-memory-mode-percent',
+                          },
+                          {
+                            value: 'bytes',
+                            label: tObs('charts.modeActual'),
+                            testId: 'cluster-tab-memory-mode-bytes',
+                          },
+                        ]}
+                      />
+                    ) : undefined
+                  }
+                  className={cn(isFocused && FOCUS_HIGHLIGHT_CLASS)}
+                >
+                  <LineChart
+                    label={t('charts.heap')}
+                    unit={isBytes ? '' : t('charts.heapUnit')}
+                    data={activeHeapLine.data}
+                    series={activeHeapLine.series}
+                    height={200}
+                    emptyLabel={t('charts.empty')}
+                    clearLabel={t('charts.legendClear')}
+                    resetLabel={t('charts.legendAll')}
+                    categoryLabel={t('charts.time')}
+                    formatValue={(value) =>
+                      isBytes
+                        ? formatBytes(value)
+                        : `${format.number(value, {maximumFractionDigits: 2})}%`
+                    }
+                    formatTick={isBytes ? formatByteTick : formatPercentTick}
+                  />
+                </DashboardPanel>
+              );
+            })()}
             {[
-              {
-                key: 'heap',
-                focusMetric: 'mem' as const,
-                title: t('charts.heap'),
-                unit: t('charts.heapUnit'),
-                suffix: '%',
-                reference: {label: t('charts.heapLine'), value: HEAP_REFERENCE},
-              },
               {
                 key: 'cpu',
                 focusMetric: 'cpu' as const,
                 title: t('charts.cpu'),
                 unit: t('charts.cpuUnit'),
                 suffix: '',
+                tickFormatter: formatCoresTick,
               },
               {
                 key: 'gc',
@@ -565,9 +709,10 @@ export function ClusterTab({
                 title: t('charts.gc'),
                 unit: t('charts.gcUnit'),
                 suffix: '%',
+                tickFormatter: formatPercentTick,
               },
             ].map((chart) => {
-              const line = lineFor(chart.key, chart.reference);
+              const line = lineFor(chart.key);
               const isFocused =
                 Boolean(chart.focusMetric) && activeFocus === chart.focusMetric;
               return (
@@ -591,6 +736,7 @@ export function ClusterTab({
                     formatValue={(value) =>
                       `${format.number(value, {maximumFractionDigits: 2})}${chart.suffix}`
                     }
+                    formatTick={chart.tickFormatter}
                   />
                 </DashboardPanel>
               );
@@ -728,26 +874,39 @@ export function ClusterTab({
                               {node.heap_percent === undefined ? (
                                 '-'
                               ) : (
-                                <span className='flex items-center gap-2'>
-                                  <span className='h-1.5 w-16 overflow-hidden rounded-full bg-muted'>
-                                    <span
-                                      className='block h-full rounded-full'
-                                      style={{
-                                        width: `${Math.min(100, node.heap_percent)}%`,
-                                        background:
-                                          node.heap_percent >= HEAP_REFERENCE
-                                            ? 'var(--danger)'
-                                            : 'var(--series-1)',
-                                      }}
-                                    />
+                                <div className='flex flex-col gap-0.5'>
+                                  <span className='flex items-center gap-2'>
+                                    <span className='h-1.5 w-16 overflow-hidden rounded-full bg-muted'>
+                                      <span
+                                        className='block h-full rounded-full'
+                                        style={{
+                                          width: `${Math.min(100, node.heap_percent)}%`,
+                                          background:
+                                            node.heap_percent >= HEAP_REFERENCE
+                                              ? 'var(--danger)'
+                                              : 'var(--series-1)',
+                                        }}
+                                      />
+                                    </span>
+                                    <span className='tabular-nums'>
+                                      {format.number(node.heap_percent, {
+                                        maximumFractionDigits: 0,
+                                      })}
+                                      %
+                                    </span>
                                   </span>
-                                  <span className='tabular-nums'>
-                                    {format.number(node.heap_percent, {
-                                      maximumFractionDigits: 0,
-                                    })}
-                                    %
-                                  </span>
-                                </span>
+                                  {formatUsedOfLimit(
+                                    node.heap_used_bytes,
+                                    node.heap_max_bytes,
+                                  ) ? (
+                                    <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+                                      {formatUsedOfLimit(
+                                        node.heap_used_bytes,
+                                        node.heap_max_bytes,
+                                      )}
+                                    </span>
+                                  ) : null}
+                                </div>
                               )}
                             </StudioTableCell>
                             <StudioTableCell

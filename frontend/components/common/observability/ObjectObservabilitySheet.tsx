@@ -46,6 +46,7 @@ import {
   TREND_COLORS,
   latestValue,
   toLineChartData,
+  type NamedSeries,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {
   EMBEDDED_OBSERVABILITY_RANGES,
@@ -69,7 +70,17 @@ import type {
   K8sContainerResource,
 } from '@/lib/services/monitoring/types';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {cn} from '@/lib/utils';
 import {ObservabilityEmptyCard} from './ObservabilityEmptyCard';
+import {
+  buildMemoryBytesChart,
+  formatByteTick,
+  formatCoresTick,
+  formatPercentTick,
+  formatUsedOfLimit,
+  latestSeriesValue,
+  type MemoryDisplayMode,
+} from './memory-chart';
 
 export type ObservabilitySheetTarget =
   | {
@@ -164,6 +175,7 @@ export function ObjectObservabilitySheet({
     {view: 'alerts'}
   > | null>(null);
   const [range, setRange] = useState<EmbeddedObservabilityRange>('1h');
+  const [memMode, setMemMode] = useState<MemoryDisplayMode>('percent');
 
   const [clusterData, setClusterData] = useState<HomeClusterDashboard | null>(null);
   const [detailData, setDetailData] = useState<HomeClusterDetail | null>(null);
@@ -283,37 +295,101 @@ export function ObjectObservabilitySheet({
 
   const nodeCharts = useMemo(() => {
     if (!activeTarget || activeTarget.view !== 'node' || !clusterData) {
-      return {mem: {data: [], series: []}, cpu: {data: [], series: []}};
+      return {
+        mem: {data: [], series: []},
+        memBytes: {data: [], series: []},
+        cpu: {data: [], series: []},
+        hasContainerMem: false,
+      };
     }
-    const buildSeries = (seriesKey: 'heap' | 'cpu', withWarning: boolean) => {
-      const matching = (clusterData.series ?? []).filter(
+    const filterByTarget = (
+      seriesKey:
+        | 'heap'
+        | 'heap_used_bytes'
+        | 'heap_max_bytes'
+        | 'container_mem'
+        | 'container_mem_bytes'
+        | 'container_mem_limit_bytes'
+        | 'cpu',
+    ) =>
+      (clusterData.series ?? []).filter(
         (item) =>
           item.key === seriesKey && matchesInstance(item.label, activeTarget.node),
       );
-      const named = matching.map((item) => ({
-        key: item.label,
-        name: item.label,
-        points: item.points,
-        color: seriesKey === 'heap' ? TREND_COLORS.memory : TREND_COLORS.cpu,
-      }));
-      const chart = toLineChartData(named, formatLabel, formatAxis);
-      if (withWarning && chart.data.length > 0) {
-        chart.series.push({
-          key: '__warning',
-          label: tObs('charts.warningLine'),
-          dashed: true,
-          color: 'var(--warning)',
-        });
-        chart.data = chart.data.map((datum) => ({
-          ...datum,
-          values: {...datum.values, __warning: 80},
+
+    const containerMemMatching = activeTarget.isKubernetes
+      ? filterByTarget('container_mem')
+      : [];
+    const heapMatching = filterByTarget('heap');
+    const hasContainerMem = containerMemMatching.length > 0;
+    const memNamed: NamedSeries[] = hasContainerMem
+      ? [
+          ...containerMemMatching.map((item) => ({
+            key: `container:${item.label}`,
+            name: tObs('charts.containerMemSeries'),
+            points: item.points,
+            color: TREND_COLORS.memory,
+          })),
+          ...heapMatching.map((item) => ({
+            key: `heap:${item.label}`,
+            name: tObs('charts.jvmHeapSeries'),
+            points: item.points,
+            color: TREND_COLORS.cpu,
+          })),
+        ]
+      : heapMatching.map((item) => ({
+          key: item.label,
+          name: item.label,
+          points: item.points,
+          color: TREND_COLORS.memory,
         }));
-      }
-      return chart;
-    };
+    const memChart = toLineChartData(memNamed, formatLabel, formatAxis);
+    if (memChart.data.length > 0) {
+      memChart.series.push({
+        key: '__warning',
+        label: tObs('charts.warningLine'),
+        dashed: true,
+        color: 'var(--warning)',
+      });
+      memChart.data = memChart.data.map((datum) => ({
+        ...datum,
+        values: {...datum.values, __warning: 80},
+      }));
+    }
+
+    const memBytes = buildMemoryBytesChart({
+      containerUsed: activeTarget.isKubernetes
+        ? filterByTarget('container_mem_bytes')
+        : [],
+      containerLimit: activeTarget.isKubernetes
+        ? filterByTarget('container_mem_limit_bytes')
+        : [],
+      heapUsed: filterByTarget('heap_used_bytes'),
+      heapMax: filterByTarget('heap_max_bytes'),
+      labels: {
+        containerUsed: tObs('charts.containerMemSeries'),
+        containerLimit: tObs('charts.containerMemLimitSeries'),
+        heapUsed: tObs('charts.jvmHeapUsedSeries'),
+        heapMax: tObs('charts.jvmHeapMaxSeries'),
+      },
+      formatLabel,
+      formatAxis,
+      singleTarget: true,
+    });
+
+    const cpuNamed: NamedSeries[] = filterByTarget('cpu').map((item) => ({
+      key: item.label,
+      name: item.label,
+      points: item.points,
+      color: TREND_COLORS.cpu,
+    }));
+    const cpuChart = toLineChartData(cpuNamed, formatLabel, formatAxis);
+
     return {
-      mem: buildSeries('heap', true),
-      cpu: buildSeries('cpu', false),
+      mem: memChart,
+      memBytes,
+      cpu: cpuChart,
+      hasContainerMem,
     };
   }, [activeTarget, clusterData, tObs]);
 
@@ -321,36 +397,83 @@ export function ObjectObservabilitySheet({
     if (!activeTarget || activeTarget.view !== 'node') {
       return null;
     }
-    if (activeTarget.isKubernetes) {
-      const res = activeTarget.k8sResource;
-      return {
-        items: [
-          {
-            label: tObs('summary.memUsage'),
-            value: res
-              ? res.memory_limit_bytes > 0
-                ? `${Math.round((res.memory_working_set_bytes / res.memory_limit_bytes) * 100)}%`
-                : formatBytes(res.memory_working_set_bytes)
-              : '-',
-          },
-          {
-            label: tObs('summary.cpuUsage'),
-            value: res
-              ? res.cpu_limit_cores > 0
-                ? `${Math.round((res.cpu_usage_cores / res.cpu_limit_cores) * 100)}%`
-                : `${res.cpu_usage_cores.toFixed(2)}c`
-              : '-',
-          },
-          {
-            label: tObs('summary.restarts'),
-            value: String(activeTarget.restarts ?? 0),
-          },
-        ],
-      };
-    }
+    const filterSeries = (key: string) =>
+      (clusterData?.series ?? []).filter(
+        (s) => s.key === key && matchesInstance(s.label, activeTarget.node),
+      );
     const matchedNode = (clusterData?.nodes ?? []).find((n) =>
       matchesInstance(n.instance, activeTarget.node),
     );
+    const heapUsedBytes =
+      matchedNode?.heap_used_bytes ??
+      latestSeriesValue(filterSeries('heap_used_bytes'));
+    const heapMaxBytes =
+      matchedNode?.heap_max_bytes ??
+      latestSeriesValue(filterSeries('heap_max_bytes'));
+
+    if (activeTarget.isKubernetes) {
+      const res = activeTarget.k8sResource;
+      const heapSeries = filterSeries('heap');
+      const jvmHeapPct =
+        matchedNode?.heap_percent !== undefined
+          ? matchedNode.heap_percent
+          : heapSeries.length > 0 && heapSeries[0].points.length > 0
+            ? heapSeries[0].points[heapSeries[0].points.length - 1][1]
+            : undefined;
+      const containerUsedBytes =
+        res?.memory_working_set_bytes ??
+        matchedNode?.container_mem_bytes ??
+        latestSeriesValue(filterSeries('container_mem_bytes'));
+      const containerLimitBytes =
+        res?.memory_limit_bytes ??
+        matchedNode?.container_mem_limit_bytes ??
+        latestSeriesValue(filterSeries('container_mem_limit_bytes'));
+      const containerMemPct =
+        containerUsedBytes !== undefined &&
+        containerLimitBytes !== undefined &&
+        containerLimitBytes > 0
+          ? (containerUsedBytes / containerLimitBytes) * 100
+          : latestSeriesValue(filterSeries('container_mem'));
+      const items: {label: string; value: string; subValue?: string}[] = [
+        {
+          label: tObs('summary.containerMemUsage'),
+          value:
+            containerMemPct !== undefined
+              ? `${Math.round(containerMemPct)}%`
+              : containerUsedBytes !== undefined
+                ? formatBytes(containerUsedBytes)
+                : '-',
+          subValue: formatUsedOfLimit(containerUsedBytes, containerLimitBytes),
+        },
+        {
+          label: tObs('summary.jvmHeapUsage'),
+          value:
+            jvmHeapPct !== undefined
+              ? `${Math.round(jvmHeapPct)}%`
+              : heapUsedBytes !== undefined
+                ? formatBytes(heapUsedBytes)
+                : '-',
+          subValue: formatUsedOfLimit(heapUsedBytes, heapMaxBytes),
+        },
+        {
+          label: tObs('summary.cpuUsage'),
+          value: res
+            ? res.cpu_limit_cores > 0
+              ? `${Math.round((res.cpu_usage_cores / res.cpu_limit_cores) * 100)}%`
+              : `${res.cpu_usage_cores.toFixed(2)}c`
+            : '-',
+          subValue:
+            res && res.cpu_limit_cores > 0
+              ? `${res.cpu_usage_cores.toFixed(2)} / ${res.cpu_limit_cores} c`
+              : undefined,
+        },
+        {
+          label: tObs('summary.restarts'),
+          value: String(activeTarget.restarts ?? 0),
+        },
+      ];
+      return {items};
+    }
     const oldGenSeries = detailData?.panels
       ?.find((p) => p.key === 'heap_pools')
       ?.series.find(
@@ -358,36 +481,35 @@ export function ObjectObservabilitySheet({
           matchesInstance(s.instance, activeTarget.node) &&
           s.label.toLowerCase().includes('old'),
       );
-    const gcSeries = (clusterData?.series ?? []).find(
-      (s) => s.key === 'gc' && matchesInstance(s.label, activeTarget.node),
-    );
+    const gcSeries = filterSeries('gc');
     const restartEvents = (detailData?.events ?? []).filter(
       (e) =>
         e.kind === 'node_restart' &&
         matchesInstance(e.label, activeTarget.node),
     ).length;
-    return {
-      items: [
-        {
-          label: tObs('summary.oldGen'),
-          value: oldGenSeries
-            ? formatBytes(latestValue(oldGenSeries.points))
-            : matchedNode?.heap_percent !== undefined
-              ? `${Math.round(matchedNode.heap_percent)}%`
-              : '-',
-        },
-        {
-          label: tObs('summary.fullGc'),
-          value: gcSeries
-            ? `${latestValue(gcSeries.points).toFixed(2)}%`
+    const items: {label: string; value: string; subValue?: string}[] = [
+      {
+        label: tObs('summary.oldGen'),
+        value: oldGenSeries
+          ? formatBytes(latestValue(oldGenSeries.points))
+          : matchedNode?.heap_percent !== undefined
+            ? `${Math.round(matchedNode.heap_percent)}%`
             : '-',
-        },
-        {
-          label: tObs('summary.restarts'),
-          value: String(activeTarget.restarts ?? restartEvents),
-        },
-      ],
-    };
+        subValue: formatUsedOfLimit(heapUsedBytes, heapMaxBytes),
+      },
+      {
+        label: tObs('summary.fullGc'),
+        value:
+          gcSeries.length > 0
+            ? `${latestValue(gcSeries[0].points).toFixed(2)}%`
+            : '-',
+      },
+      {
+        label: tObs('summary.restarts'),
+        value: String(activeTarget.restarts ?? restartEvents),
+      },
+    ];
+    return {items};
   }, [activeTarget, clusterData, detailData, tObs]);
 
   const matchedHost = useMemo(() => {
@@ -539,6 +661,7 @@ export function ObjectObservabilitySheet({
                   heightClass='h-[200px]'
                 />
               ) : nodeCharts.mem.data.length === 0 &&
+                nodeCharts.memBytes.data.length === 0 &&
                 nodeCharts.cpu.data.length === 0 ? (
                 <ObservabilityEmptyCard
                   kind='waiting_samples'
@@ -547,11 +670,16 @@ export function ObjectObservabilitySheet({
               ) : (
                 <>
                   {nodeSummary ? (
-                    <div className='grid grid-cols-3 gap-2.5'>
+                    <div
+                      className={cn(
+                        'grid gap-2.5',
+                        nodeSummary.items.length === 4 ? 'grid-cols-2' : 'grid-cols-3',
+                      )}
+                    >
                       {nodeSummary.items.map((item) => (
                         <div
                           key={item.label}
-                          className='rounded-md bg-muted/35 px-3 py-2.5'
+                          className='min-w-0 rounded-md bg-muted/35 px-3 py-2.5'
                         >
                           <div className='truncate text-[11px] text-muted-foreground'>
                             {item.label}
@@ -559,6 +687,11 @@ export function ObjectObservabilitySheet({
                           <div className='mt-1 font-mono text-sm font-semibold text-foreground tabular-nums'>
                             {item.value}
                           </div>
+                          {item.subValue ? (
+                            <div className='mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums'>
+                              {item.subValue}
+                            </div>
+                          ) : null}
                         </div>
                       ))}
                     </div>
@@ -568,26 +701,73 @@ export function ObjectObservabilitySheet({
                     className='space-y-2 border-t-[0.5px] border-border/80 pt-4'
                     data-testid='obs-sheet-node-memory-chart'
                   >
-                    <div className='flex items-baseline justify-between gap-2'>
-                      <h4 className='text-xs font-medium text-foreground'>
-                        {tObs('charts.heapTitle')}
-                      </h4>
-                      <span className='text-[11px] text-muted-foreground tabular-nums'>
-                        %
-                      </span>
-                    </div>
-                    <LineChart
-                      label={tObs('charts.heapTitle')}
-                      unit='%'
-                      data={nodeCharts.mem.data}
-                      series={nodeCharts.mem.series}
-                      height={160}
-                      emptyLabel={tObs('charts.empty')}
-                      clearLabel={tObs('charts.legendClear')}
-                      resetLabel={tObs('charts.legendAll')}
-                      categoryLabel={tObs('charts.time')}
-                      formatValue={(value) => `${value.toFixed(1)}%`}
-                    />
+                    {(() => {
+                      const hasBytes = nodeCharts.memBytes.data.length > 0;
+                      const effectiveMode: MemoryDisplayMode =
+                        memMode === 'bytes' && hasBytes ? 'bytes' : 'percent';
+                      const chartTitle = nodeCharts.hasContainerMem
+                        ? tObs('charts.containerAndHeapTitle')
+                        : tObs('charts.heapTitle');
+                      const chartData =
+                        effectiveMode === 'bytes'
+                          ? nodeCharts.memBytes
+                          : nodeCharts.mem;
+                      return (
+                        <>
+                          <div className='flex flex-wrap items-center justify-between gap-2'>
+                            <h4 className='text-xs font-medium text-foreground'>
+                              {chartTitle}
+                            </h4>
+                            {hasBytes ? (
+                              <SegmentedControl
+                                label={tObs('charts.memoryModeLabel')}
+                                value={effectiveMode}
+                                onValueChange={(value) =>
+                                  setMemMode(value as MemoryDisplayMode)
+                                }
+                                options={[
+                                  {
+                                    value: 'percent',
+                                    label: tObs('charts.modePercent'),
+                                    testId: 'obs-sheet-memory-mode-percent',
+                                  },
+                                  {
+                                    value: 'bytes',
+                                    label: tObs('charts.modeActual'),
+                                    testId: 'obs-sheet-memory-mode-bytes',
+                                  },
+                                ]}
+                              />
+                            ) : (
+                              <span className='text-[11px] text-muted-foreground tabular-nums'>
+                                %
+                              </span>
+                            )}
+                          </div>
+                          <LineChart
+                            label={chartTitle}
+                            unit={effectiveMode === 'bytes' ? '' : '%'}
+                            data={chartData.data}
+                            series={chartData.series}
+                            height={160}
+                            emptyLabel={tObs('charts.empty')}
+                            clearLabel={tObs('charts.legendClear')}
+                            resetLabel={tObs('charts.legendAll')}
+                            categoryLabel={tObs('charts.time')}
+                            formatValue={(value) =>
+                              effectiveMode === 'bytes'
+                                ? formatBytes(value)
+                                : value.toFixed(1)
+                            }
+                            formatTick={
+                              effectiveMode === 'bytes'
+                                ? formatByteTick
+                                : formatPercentTick
+                            }
+                          />
+                        </>
+                      );
+                    })()}
                   </section>
 
                   <section
@@ -612,6 +792,7 @@ export function ObjectObservabilitySheet({
                       resetLabel={tObs('charts.legendAll')}
                       categoryLabel={tObs('charts.time')}
                       formatValue={(value) => value.toFixed(2)}
+                      formatTick={formatCoresTick}
                     />
                   </section>
                 </>
@@ -687,7 +868,8 @@ export function ObjectObservabilitySheet({
                       clearLabel={tObs('charts.legendClear')}
                       resetLabel={tObs('charts.legendAll')}
                       categoryLabel={tObs('charts.time')}
-                      formatValue={(value) => `${value.toFixed(1)}%`}
+                      formatValue={(value) => value.toFixed(1)}
+                      formatTick={formatPercentTick}
                     />
                   </div>
 

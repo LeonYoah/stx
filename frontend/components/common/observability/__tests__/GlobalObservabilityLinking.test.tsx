@@ -456,6 +456,121 @@ describe('Global observability linking flows', () => {
     expect(screen.queryByTestId('obs-sheet-tab-logs')).not.toBeInTheDocument();
   });
 
+  it('ObjectObservabilitySheet displays actual bytes and switches between percent and actual mode', async () => {
+    mocks.getClusters.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      cell_seconds: 300,
+      clusters: [],
+      nodes: [
+        {
+          cluster_id: 53,
+          cluster_name: 'k8s-sess',
+          node_id: 1,
+          instance: 'pod-0',
+          role: 'hybrid',
+          status: 'running',
+          agent_online: false,
+          heap_percent: 50,
+          heap_used_bytes: 512 * 1024 * 1024,
+          heap_max_bytes: 768 * 1024 * 1024,
+        },
+      ],
+      signals: null,
+      series: [
+        {
+          key: 'container_mem',
+          label: 'pod-0',
+          points: [[1700000000000, 91]],
+        },
+        {
+          key: 'heap',
+          label: 'pod-0',
+          points: [[1700000000000, 50]],
+        },
+        {
+          key: 'container_mem_bytes',
+          label: 'pod-0',
+          points: [[1700000000000, 930 * 1024 * 1024]],
+        },
+        {
+          key: 'container_mem_limit_bytes',
+          label: 'pod-0',
+          points: [[1700000000000, 1024 * 1024 * 1024]],
+        },
+        {
+          key: 'heap_used_bytes',
+          label: 'pod-0',
+          points: [[1700000000000, 512 * 1024 * 1024]],
+        },
+        {
+          key: 'heap_max_bytes',
+          label: 'pod-0',
+          points: [[1700000000000, 768 * 1024 * 1024]],
+        },
+      ],
+    });
+    mocks.getClustersDetail.mockResolvedValueOnce({
+      source: 'prometheus',
+      range: '1h',
+      start_ms: 1700000000000,
+      end_ms: 1700003600000,
+      step_seconds: 60,
+      group: 'jvm',
+      panels: [],
+      events: [],
+    });
+
+    wrap(
+      <ObjectObservabilitySheet
+        open
+        target={{
+          view: 'node',
+          clusterId: 53,
+          clusterName: 'k8s-sess',
+          node: 'pod-0',
+          isKubernetes: true,
+          podName: 'pod-0',
+          restarts: 1,
+          k8sResource: {
+            pod_name: 'pod-0',
+            namespace: 'default',
+            container: 'seatunnel',
+            node_name: 'worker-0',
+            cpu_usage_cores: 0.02,
+            cpu_limit_cores: 1,
+            memory_working_set_bytes: 930 * 1024 * 1024,
+            memory_limit_bytes: 1024 * 1024 * 1024,
+          },
+        }}
+        onOpenChange={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByText('930 MB / 1.0 GB')).toBeInTheDocument();
+    expect(screen.getByText('512 MB / 768 MB')).toBeInTheDocument();
+
+    const modeSwitch = screen.getByRole('group', {name: '内存维度'});
+    fireEvent.click(within(modeSwitch).getByRole('button', {name: '实际值'}));
+
+    const memSection = screen.getByTestId('obs-sheet-node-memory-chart');
+    expect(
+      within(memSection).getByRole('button', {name: '容器限额'}),
+    ).toBeInTheDocument();
+    expect(
+      within(memSection).getByRole('button', {name: 'JVM 堆上限'}),
+    ).toBeInTheDocument();
+    expect(
+      within(memSection).getByRole('cell', {name: '930 MB'}),
+    ).toBeInTheDocument();
+    expect(
+      within(memSection).getByRole('cell', {name: '1.0 GB'}),
+    ).toBeInTheDocument();
+  });
+
   it('ObjectObservabilitySheet node view shows waiting empty state instead of falling back to other nodes', async () => {
     mocks.getClusters.mockResolvedValueOnce({
       source: 'prometheus',

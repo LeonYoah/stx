@@ -37,6 +37,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  LineChart,
+  type LineChartDatum,
+  type LineChartSeries,
+} from '@/components/arc/line-chart/line-chart';
+import {formatPercentTick} from '@/components/common/observability/memory-chart';
 import {ExpandableTextPanel, TruncatedText} from '@/components/common/layout';
 
 type LiveArtifactResource = Extract<
@@ -650,29 +656,31 @@ export function DiagnosticsTaskArtifacts({
             item.result.summary ? (
               <div
                 key={item.path}
-                className='grid gap-2 border-t border-border/60 py-3 text-xs tabular-nums sm:grid-cols-5'
+                className='space-y-1.5 border-t border-border/60 py-2.5 text-xs tabular-nums'
               >
                 <TruncatedText
                   text={artifactTarget(item.result) || '-'}
-                  className='font-medium'
+                  className='font-medium text-muted-foreground'
                 />
-                <span>
-                  {t('oldUsage')}:{' '}
-                  {isFiniteNum(item.result.summary?.o)
-                    ? `${formatNum(Number(item.result.summary.o), 1)}%`
-                    : '-'}
-                </span>
-                <span>
-                  ΔYGC:{' '}
-                  {formatInt(item.result.summary?.ygc_delta as number | null)}
-                </span>
-                <span>
-                  ΔFGC:{' '}
-                  {formatInt(item.result.summary?.fgc_delta as number | null)}
-                </span>
-                <TruncatedText
-                  text={`${t('lastCause')}: ${textValue(item.result.summary?.last_gcc) || '-'}`}
-                />
+                <div className='grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4'>
+                  <span>
+                    {t('oldUsage')}:{' '}
+                    {isFiniteNum(item.result.summary?.o)
+                      ? `${formatNum(Number(item.result.summary.o), 1)}%`
+                      : '-'}
+                  </span>
+                  <span>
+                    ΔYGC:{' '}
+                    {formatInt(item.result.summary?.ygc_delta as number | null)}
+                  </span>
+                  <span>
+                    ΔFGC:{' '}
+                    {formatInt(item.result.summary?.fgc_delta as number | null)}
+                  </span>
+                  <TruncatedText
+                    text={`${t('lastCause')}: ${textValue(item.result.summary?.last_gcc) || '-'}`}
+                  />
+                </div>
               </div>
             ) : null,
           )}
@@ -800,63 +808,78 @@ function GCUtilizationTrend({
   samples: DiagnosticsGCStatSample[];
   label: string;
 }) {
-  const width = 520;
-  const height = 110;
-  const padding = 12;
-  const pointsFor = (key: 'o' | 'e') =>
-    samples
-      .filter((sample) => isFiniteNum(sample[key]))
-      .map((sample, index, list) => {
-        const val = sample[key] ?? 0;
-        const x =
-          padding +
-          (list.length <= 1
-            ? 0
-            : (index * (width - padding * 2)) / (list.length - 1));
-        const y =
-          height -
-          padding -
-          (Math.max(0, Math.min(100, val)) * (height - padding * 2)) / 100;
-        return `${x},${y}`;
-      })
-      .join(' ');
-  const oPoints = pointsFor('o');
-  const ePoints = pointsFor('e');
-  if (!oPoints && !ePoints) {
+  const t = useTranslations('diagnosticsCenter.live');
+  const tObs = useTranslations('observability');
+  const hasOld = samples.some((sample) => isFiniteNum(sample.o));
+  const hasEden = samples.some((sample) => isFiniteNum(sample.e));
+  const hasMetaspace = samples.some((sample) => isFiniteNum(sample.m));
+  if (!hasOld && !hasEden && !hasMetaspace) {
     return null;
   }
+
+  const series: LineChartSeries[] = [];
+  if (hasOld) {
+    series.push({key: 'o', label: t('gcSeriesOld'), color: 'var(--series-2)'});
+  }
+  if (hasEden) {
+    series.push({key: 'e', label: t('gcSeriesEden'), color: 'var(--series-1)'});
+  }
+  if (hasMetaspace) {
+    series.push({
+      key: 'm',
+      label: t('gcSeriesMetaspace'),
+      color: 'var(--series-3)',
+    });
+  }
+  series.push({
+    key: '__warning',
+    label: t('gcWarningLine'),
+    dashed: true,
+    color: 'var(--warning)',
+  });
+
+  const data: LineChartDatum[] = samples.map((sample) => {
+    const values: Record<string, number | undefined> = {__warning: 90};
+    if (isFiniteNum(sample.o)) {
+      values.o = sample.o;
+    }
+    if (isFiniteNum(sample.e)) {
+      values.e = sample.e;
+    }
+    if (isFiniteNum(sample.m)) {
+      values.m = sample.m;
+    }
+    const indexLabel = `#${sample.index}`;
+    return {
+      key: String(sample.index),
+      label: indexLabel,
+      axisLabel: indexLabel,
+      values,
+    };
+  });
+
   return (
-    <div className='border-t border-border/60 pt-3'>
-      <div className='mb-2 flex items-center justify-between text-xs'>
+    <div
+      className='space-y-2 border-t border-border/60 pt-3'
+      data-testid='gc-utilization-trend'
+    >
+      <div className='flex items-baseline justify-between gap-2 text-xs'>
         <span className='font-medium'>{label}</span>
-        <span className='text-muted-foreground'>O/E %</span>
+        <span className='text-muted-foreground'>%</span>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className='h-28 w-full'>
-        <line
-          x1={padding}
-          x2={width - padding}
-          y1={height - padding}
-          y2={height - padding}
-          className='stroke-border'
-        />
-        {oPoints ? (
-          <polyline
-            points={oPoints}
-            fill='none'
-            className='stroke-destructive'
-            strokeWidth='2.5'
-          />
-        ) : null}
-        {ePoints ? (
-          <polyline
-            points={ePoints}
-            fill='none'
-            className='stroke-primary'
-            strokeWidth='2'
-            opacity='0.75'
-          />
-        ) : null}
-      </svg>
+      <LineChart
+        label={label}
+        unit='%'
+        data={data}
+        series={series}
+        height={150}
+        emptyLabel={tObs('charts.empty')}
+        clearLabel={tObs('charts.legendClear')}
+        resetLabel={tObs('charts.legendAll')}
+        categoryLabel='#'
+        formatValue={(value) => value.toFixed(1)}
+        formatTick={formatPercentTick}
+      />
     </div>
   );
 }

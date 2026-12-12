@@ -454,3 +454,71 @@ func TestClusterDashboardWithoutPrometheus(t *testing.T) {
 		t.Fatalf("bad range err = %v", err)
 	}
 }
+
+func TestClusterDashboardExposesRawMemoryBytesSeriesAndNodeFields(t *testing.T) {
+	withPrometheus(t, true)
+	svc := NewClusterDashboardService(fakeHealth{}, fakeClusterNodes{}, fakeRunning{})
+	svc.now = func() time.Time { return time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC) }
+	svc.rangeQuery = func(_ context.Context, q string, _, _ time.Time, _ int) ([]promquery.Series, error) {
+		switch {
+		case strings.Contains(q, "100 *") && strings.Contains(q, "jvm_memory_bytes_used"):
+			return []promquery.Series{{Metric: map[string]string{"cluster_id": "1", "instance": "10.0.0.1:5801"}, Points: [][2]float64{{1000, 50}}}}, nil
+		case strings.Contains(q, "jvm_memory_bytes_used"):
+			return []promquery.Series{{Metric: map[string]string{"cluster_id": "1", "instance": "10.0.0.1:5801"}, Points: [][2]float64{{1000, 512 * 1024 * 1024}}}}, nil
+		case strings.Contains(q, "jvm_memory_bytes_max"):
+			return []promquery.Series{{Metric: map[string]string{"cluster_id": "1", "instance": "10.0.0.1:5801"}, Points: [][2]float64{{1000, 1024 * 1024 * 1024}}}}, nil
+		case strings.Contains(q, "100 *") && strings.Contains(q, "stx_k8s_container_memory_working_set_bytes"):
+			return []promquery.Series{{Metric: map[string]string{"cluster_id": "1", "instance": "10.0.0.1:5801"}, Points: [][2]float64{{1000, 91}}}}, nil
+		case strings.Contains(q, "stx_k8s_container_memory_working_set_bytes"):
+			return []promquery.Series{{Metric: map[string]string{"cluster_id": "1", "instance": "10.0.0.1:5801"}, Points: [][2]float64{{1000, 930 * 1024 * 1024}}}}, nil
+		case strings.Contains(q, "stx_k8s_container_memory_limit_bytes"):
+			return []promquery.Series{{Metric: map[string]string{"cluster_id": "1", "instance": "10.0.0.1:5801"}, Points: [][2]float64{{1000, 1024 * 1024 * 1024}}}}, nil
+		}
+		return nil, nil
+	}
+	svc.instantQuery = func(_ context.Context, q string, _ time.Time) ([]promquery.Sample, error) {
+		switch {
+		case strings.Contains(q, "100 *") && strings.Contains(q, "jvm_memory_bytes_used"):
+			return []promquery.Sample{sample(50, "cluster_id", "1", "instance", "10.0.0.1:5801")}, nil
+		case strings.Contains(q, "jvm_memory_bytes_used"):
+			return []promquery.Sample{sample(512*1024*1024, "cluster_id", "1", "instance", "10.0.0.1:5801")}, nil
+		case strings.Contains(q, "jvm_memory_bytes_max"):
+			return []promquery.Sample{sample(1024*1024*1024, "cluster_id", "1", "instance", "10.0.0.1:5801")}, nil
+		case strings.Contains(q, "stx_k8s_container_memory_working_set_bytes"):
+			return []promquery.Sample{sample(930*1024*1024, "cluster_id", "1", "instance", "10.0.0.1:5801")}, nil
+		case strings.Contains(q, "stx_k8s_container_memory_limit_bytes"):
+			return []promquery.Sample{sample(1024*1024*1024, "cluster_id", "1", "instance", "10.0.0.1:5801")}, nil
+		}
+		return nil, nil
+	}
+
+	got, err := svc.GetClusterDashboard(context.Background(), 1, "1h", nil)
+	if err != nil {
+		t.Fatalf("dashboard: %v", err)
+	}
+	if len(got.Nodes) == 0 {
+		t.Fatalf("expected nodes in dashboard response")
+	}
+	node := got.Nodes[0]
+	if node.HeapUsedBytes == nil || *node.HeapUsedBytes != 512*1024*1024 {
+		t.Fatalf("expected HeapUsedBytes=512MiB, got %v", node.HeapUsedBytes)
+	}
+	if node.HeapMaxBytes == nil || *node.HeapMaxBytes != 1024*1024*1024 {
+		t.Fatalf("expected HeapMaxBytes=1GiB, got %v", node.HeapMaxBytes)
+	}
+	if node.ContainerMemBytes == nil || *node.ContainerMemBytes != 930*1024*1024 {
+		t.Fatalf("expected ContainerMemBytes=930MiB, got %v", node.ContainerMemBytes)
+	}
+	if node.ContainerMemLimitBytes == nil || *node.ContainerMemLimitBytes != 1024*1024*1024 {
+		t.Fatalf("expected ContainerMemLimitBytes=1GiB, got %v", node.ContainerMemLimitBytes)
+	}
+	seenKeys := map[string]bool{}
+	for _, s := range got.Series {
+		seenKeys[s.Key] = true
+	}
+	for _, wantKey := range []string{"heap_used_bytes", "heap_max_bytes", "container_mem_bytes", "container_mem_limit_bytes"} {
+		if !seenKeys[wantKey] {
+			t.Fatalf("expected series key %q in %+v", wantKey, got.Series)
+		}
+	}
+}

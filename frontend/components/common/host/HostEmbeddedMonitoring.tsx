@@ -36,6 +36,10 @@ import {
   colorByName,
   toLineChartData,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
+import {
+  formatByteTick,
+  formatPercentTick,
+} from '@/components/common/observability/memory-chart';
 import {ObservabilityEmptyCard} from '@/components/common/observability/ObservabilityEmptyCard';
 import {
   ObjectObservabilitySheet,
@@ -357,7 +361,8 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
                 clearLabel={tObs('charts.legendClear')}
                 resetLabel={tObs('charts.legendAll')}
                 categoryLabel={tObs('charts.time')}
-                formatValue={(value) => `${value.toFixed(1)}%`}
+                formatValue={(value) => value.toFixed(1)}
+                formatTick={formatPercentTick}
               />
             </TrendSection>
           </div>
@@ -374,6 +379,7 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
                 resetLabel={tObs('charts.legendAll')}
                 categoryLabel={tObs('charts.time')}
                 formatValue={(value) => formatBytes(value)}
+                formatTick={formatByteTick}
               />
             </TrendSection>
           </div>
@@ -397,7 +403,10 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
                   formatValue={(value) =>
                     charts.diskIsBytes
                       ? formatBytes(value)
-                      : `${value.toFixed(1)}%`
+                      : value.toFixed(1)
+                  }
+                  formatTick={
+                    charts.diskIsBytes ? formatByteTick : formatPercentTick
                   }
                 />
               </TrendSection>

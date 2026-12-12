@@ -95,6 +95,10 @@ export interface HomeClusterNode {
   scrape_up?: boolean;
   node_active?: boolean;
   heap_percent?: number;
+  heap_used_bytes?: number;
+  heap_max_bytes?: number;
+  container_mem_bytes?: number;
+  container_mem_limit_bytes?: number;
   cpu_cores?: number;
   threads?: number;
   fd_percent?: number;
@@ -112,7 +116,18 @@ export interface HomeClusterSignals {
 }
 
 export interface HomeDashboardSeries {
-  key: 'availability' | 'heap' | 'cpu' | 'gc' | 'job_state' | string;
+  key:
+    | 'availability'
+    | 'heap'
+    | 'heap_used_bytes'
+    | 'heap_max_bytes'
+    | 'container_mem'
+    | 'container_mem_bytes'
+    | 'container_mem_limit_bytes'
+    | 'cpu'
+    | 'gc'
+    | 'job_state'
+    | string;
   label: string;
   cluster_id?: number;
   points: [number, number][];

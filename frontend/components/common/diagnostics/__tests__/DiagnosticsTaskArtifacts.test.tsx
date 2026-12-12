@@ -21,6 +21,21 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import {DiagnosticsTaskArtifacts} from '../DiagnosticsTaskArtifacts';
 
+if (typeof globalThis.IntersectionObserver === 'undefined') {
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+}
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
+
 const listTaskArtifacts = vi.hoisted(() => vi.fn());
 const readTaskArtifactText = vi.hoisted(() => vi.fn());
 const getTaskFileUrl = vi.hoisted(() =>
@@ -123,6 +138,11 @@ describe('DiagnosticsTaskArtifacts', () => {
     expect(screen.getByText('0x2a')).toBeTruthy();
     expect(screen.getByText(/累计 CPU 时间/)).toBeTruthy();
     expect(screen.getByText(/java\.lang\.Thread\.run/)).toBeTruthy();
+    const trend = screen.getByTestId('gc-utilization-trend');
+    expect(trend).toBeTruthy();
+    expect(screen.getByRole('button', {name: '老年代 (O)'})).toBeTruthy();
+    expect(screen.getByRole('button', {name: 'Eden (E)'})).toBeTruthy();
+    expect(screen.getByRole('button', {name: 'Metaspace (M)'})).toBeTruthy();
     expect(screen.getAllByText('Allocation Failure').length).toBeGreaterThan(0);
     expect(screen.getByText('17.0.21')).toBeTruthy();
     expect(screen.getByText('-Xms1g -Xmx1g · G1GC')).toBeTruthy();

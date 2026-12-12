@@ -249,7 +249,7 @@ func TestRolloutProxyJarsOnlyForUpgradedAgents(t *testing.T) {
 	if got := nodeByHost(nodes, 2); got.ProxyStatus != ProxySkipped || !strings.Contains(got.ProxyMessage, "Agent 未升级") {
 		t.Errorf("host2 proxy = %s %s", got.ProxyStatus, got.ProxyMessage)
 	}
-	if got := nodeByHost(nodes, 3); got.ProxyStatus != ProxySkipped || !strings.Contains(got.ProxyMessage, "no stx-java-proxy") {
+	if got := nodeByHost(nodes, 3); got.ProxyStatus != ProxySkipped || !strings.Contains(got.ProxyMessage, "未安装 stx-java-proxy") {
 		t.Errorf("host3 proxy = %s %s", got.ProxyStatus, got.ProxyMessage)
 	}
 	for _, c := range fleet.commands {

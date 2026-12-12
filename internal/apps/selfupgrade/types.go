@@ -138,6 +138,7 @@ type TaskState struct {
 	AgentNodes []AgentNodeUpgrade `json:"agent_nodes,omitempty"`
 
 	ExecutionMode string `json:"execution_mode,omitempty"`
+	StageMode     string `json:"stage_mode,omitempty"`
 	DryRun        bool   `json:"dry_run"`
 
 	Restarts    []ProcessRestart `json:"restarts,omitempty"`

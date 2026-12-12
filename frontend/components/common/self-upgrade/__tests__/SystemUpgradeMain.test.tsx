@@ -18,6 +18,7 @@
 import React from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -317,6 +318,16 @@ describe('stage (download / import) blocked reasons', () => {
       false,
       'completed',
     ],
+    [
+      'agent rollout succeeded with a newer release',
+      stagedStatus({
+        overall_status: 'succeeded',
+        stage: idle,
+        active_task: {id: 'r1', kind: 'agent_rollout', status: 'succeeded', cancellable: false},
+      }),
+      false,
+      null,
+    ],
     ['docker', stagedStatus({deployment_type: 'docker'}), false, 'docker'],
     ['kubernetes', stagedStatus({deployment_type: 'kubernetes'}), false, 'kubernetes'],
   ] as const)('%s', (_name, status, newer, expected) => {
@@ -373,7 +384,7 @@ describe('stage (download / import) blocked reasons', () => {
 });
 
 describe('SystemUpgradeMain container modes and standalone Agent rollout', () => {
-  it('renders Docker Compose guidance in Docker mode and triggers outdated Agent rollout after confirm', async () => {
+  it('renders Docker Compose guidance in Docker mode, hides host-only stage/execute controls, and triggers outdated Agent rollout after confirm', async () => {
     selfUpgrade.getStatus.mockResolvedValue(
       stagedStatus({
         deployment_type: 'docker',
@@ -391,14 +402,8 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     expect(screen.getByTestId('self-upgrade-deployment-mode').textContent).toBe(
       'dockerMode',
     );
-    expect(screen.getByTestId('self-upgrade-download')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    expect(screen.getByTestId('self-upgrade-start')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.queryByTestId('self-upgrade-download')).toBeNull();
+    expect(screen.queryByTestId('self-upgrade-start')).toBeNull();
 
     const rolloutBtn = screen.getByTestId('self-upgrade-rollout-agents');
     fireEvent.click(rolloutBtn);
@@ -413,7 +418,7 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     );
   });
 
-  it('renders Helm upgrade guidance in Kubernetes mode and triggers outdated Agent rollout after confirm', async () => {
+  it('renders Helm upgrade guidance in Kubernetes mode, hides host-only stage/execute controls, and triggers outdated Agent rollout after confirm', async () => {
     selfUpgrade.getStatus.mockResolvedValue(
       stagedStatus({
         deployment_type: 'kubernetes',
@@ -433,14 +438,8 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     expect(screen.getByTestId('self-upgrade-deployment-mode').textContent).toBe(
       'kubernetesMode',
     );
-    expect(screen.getByTestId('self-upgrade-download')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    expect(screen.getByTestId('self-upgrade-start')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.queryByTestId('self-upgrade-download')).toBeNull();
+    expect(screen.queryByTestId('self-upgrade-start')).toBeNull();
 
     const rolloutBtn = screen.getByTestId('self-upgrade-rollout-agents');
     fireEvent.click(rolloutBtn);
@@ -453,5 +452,235 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     await waitFor(() =>
       expect(selfUpgrade.rolloutAgents).toHaveBeenCalledWith({mode: 'apply'}),
     );
+  });
+
+  it('shows history load failure with retry instead of empty state', async () => {
+    selfUpgrade.getHistory.mockRejectedValueOnce(new Error('network down'));
+    render(<SystemUpgradeMain />);
+    expect(await screen.findByText('historyLoadFailed')).toBeTruthy();
+
+    selfUpgrade.getHistory.mockResolvedValueOnce([]);
+    fireEvent.click(screen.getByRole('button', {name: 'retry'}));
+    expect(await screen.findByText('historyEmpty')).toBeTruthy();
+  });
+
+  it('marks rollout agents button aria-disabled with reason while upgrading', async () => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({overall_status: 'upgrading'}),
+    );
+    render(<SystemUpgradeMain />);
+    const rolloutBtn = await screen.findByTestId('self-upgrade-rollout-agents');
+    expect(rolloutBtn).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.focus(rolloutBtn);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'rolloutBlockedUpgrading',
+    );
+  });
+
+  it('disables offline dropzone when staging is blocked', async () => {
+    render(<SystemUpgradeMain />);
+    await screen.findByTestId('self-upgrade-download');
+    const offlineTab = screen.getByRole('tab', {name: 'tabOffline'});
+    fireEvent.mouseDown(offlineTab, {button: 0});
+    fireEvent.click(offlineTab);
+    const dropzone = await screen.findByTestId('self-upgrade-offline-upload');
+    expect(dropzone).toHaveAttribute('aria-disabled', 'true');
+    expect(dropzone.querySelector('input[type="file"]')).toBeNull();
+  });
+});
+
+describe('SystemUpgradeMain edge states', () => {
+  it('keeps offline import blocked while an online download is pending', async () => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        overall_status: 'available',
+        stage: {status: 'idle', progress: 0, assets: [], cancellable: false},
+      }),
+    );
+    selfUpgrade.startDownload.mockReturnValue(new Promise(() => {}));
+    render(<SystemUpgradeMain />);
+    fireEvent.click(await screen.findByTestId('self-upgrade-download'));
+    await waitFor(() => expect(selfUpgrade.startDownload).toHaveBeenCalled());
+    const offlineTab = screen.getByRole('tab', {name: 'tabOffline'});
+    fireEvent.mouseDown(offlineTab, {button: 0});
+    fireEvent.click(offlineTab);
+    const dropzone = await screen.findByTestId('self-upgrade-offline-upload');
+    expect(dropzone.querySelector('input[type="file"]')).toBeDisabled();
+    expect(screen.getByTestId('self-upgrade-import')).toBeDisabled();
+  });
+
+  it('shows a placeholder instead of NaN when history duration is missing', async () => {
+    selfUpgrade.getHistory.mockResolvedValue([
+      {
+        id: 'a',
+        started_at: '',
+        completed_at: '',
+        from_version: '1.0.0',
+        target_version: '1.0.1',
+        mode: 'offline',
+        deployment_type: 'host',
+        status: 'succeeded',
+        execution_mode: 'apply',
+      },
+    ]);
+    render(<SystemUpgradeMain />);
+    await screen.findByTestId('execution-mode-badge');
+    expect(screen.queryByText(/NaN/)).toBeNull();
+  });
+
+  it('keeps the skeleton for its minimum stay after a slow first response', async () => {
+    vi.useFakeTimers();
+    try {
+      selfUpgrade.getStatus.mockImplementation(
+        () =>
+          new Promise((resolve) => setTimeout(() => resolve(stagedStatus()), 350)),
+      );
+      const {container} = render(<SystemUpgradeMain />);
+      const skeletonCount = () =>
+        container.querySelectorAll('[data-slot="skeleton"]').length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(320);
+      });
+      expect(skeletonCount()).toBeGreaterThan(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(skeletonCount()).toBeGreaterThan(0);
+      expect(screen.queryByTestId('self-upgrade-download')).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(skeletonCount()).toBe(0);
+      expect(screen.getByTestId('self-upgrade-download')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refreshes history once a dry run settles while the package stays staged', async () => {
+    selfUpgrade.getStatus
+      .mockResolvedValueOnce(
+        stagedStatus({
+          overall_status: 'upgrading',
+          active_task: {id: 't1', kind: 'execute', status: 'upgrading', dry_run: true, cancellable: false},
+        }),
+      )
+      .mockResolvedValue(
+        stagedStatus({
+          active_task: {id: 't1', kind: 'execute', status: 'succeeded', dry_run: true, cancellable: false},
+        }),
+      );
+    render(<SystemUpgradeMain />);
+    await waitFor(() => expect(selfUpgrade.getStatus).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    await waitFor(() => expect(selfUpgrade.getHistory).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows step messages when the step has no error', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        active_task: {
+          id: 't1',
+          kind: 'execute',
+          status: 'succeeded',
+          dry_run: true,
+          cancellable: false,
+          steps: [
+            {code: 'control_plane', label: 'control', status: 'succeeded', message: 'would replace stx binary'},
+          ],
+        },
+      }),
+    );
+    render(<SystemUpgradeMain />);
+    expect(await screen.findByText('would replace stx binary')).toBeTruthy();
+  });
+
+  it('keeps check failure banner visible after background status refresh', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        checked: false,
+        update_available: false,
+        overall_status: 'idle',
+        stage: {mode: 'online', status: 'idle', progress: 0, assets: [], cancellable: false},
+      }),
+    );
+    selfUpgrade.check.mockResolvedValue({
+      current_version: '1.6.0',
+      latest_version: '',
+      update_available: false,
+      error_code: 'check_fail',
+      message: 'github api timeout',
+    });
+    render(<SystemUpgradeMain />);
+    const checkBtn = await screen.findByTestId('self-upgrade-check');
+    fireEvent.click(checkBtn);
+    await waitFor(() => expect(selfUpgrade.check).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('errCheckFail')).toBeTruthy();
+  });
+
+  it('allows resetting a failed stage when cancellable is false', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        overall_status: 'failed',
+        stage: {
+          mode: 'online',
+          status: 'failed',
+          progress: 0,
+          target_version: '1.6.1',
+          assets: [{id: 'bundle', name: 'bundle', description: 'bundle', required: true, status: 'failed'}],
+          cancellable: false,
+          message: 'HTTP 404',
+        },
+      }),
+    );
+    selfUpgrade.cancelStage.mockResolvedValue({});
+    render(<SystemUpgradeMain />);
+    const resetBtn = await screen.findByRole('button', {name: 'resetStage'});
+    fireEvent.click(resetBtn);
+    await waitFor(() => expect(selfUpgrade.cancelStage).toHaveBeenCalledTimes(1));
+  });
+
+  it('localizes agent_rollout mode in upgrade history', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(stagedStatus());
+    selfUpgrade.getHistory.mockResolvedValue([
+      {
+        id: 'h1',
+        from_version: '1.6.0',
+        to_version: '1.6.1',
+        mode: 'agent_rollout',
+        status: 'succeeded',
+        started_at: '2026-12-08T10:00:00Z',
+        finished_at: '2026-12-08T10:01:00Z',
+      },
+    ]);
+    render(<SystemUpgradeMain />);
+    expect(await screen.findByText('modeAgentRollout')).toBeTruthy();
+    expect(screen.queryByText('agent_rollout')).toBeNull();
+  });
+
+  it('unlocks staging when a newer version is available after host upgrade succeeded', async () => {
+    selfUpgrade.getStatus.mockResolvedValue(
+      stagedStatus({
+        overall_status: 'succeeded',
+        checked: true,
+        update_available: true,
+        latest_version: '1.6.2',
+        stage: {mode: 'online', status: 'idle', progress: 0, assets: [], cancellable: false},
+      }),
+    );
+    render(<SystemUpgradeMain />);
+    const dlBtn = await screen.findByTestId('self-upgrade-download');
+    expect(dlBtn.getAttribute('aria-disabled')).not.toBe('true');
   });
 });

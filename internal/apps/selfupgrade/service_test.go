@@ -29,6 +29,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	stxversion "github.com/LeonYoah/stx/internal/version"
 )
 
 func newTestService(t *testing.T) *Service {
@@ -385,5 +387,151 @@ func TestUnpackTarGzRejectsRootSymlink(t *testing.T) {
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		t.Fatal("staging dir must remain a directory")
+	}
+}
+
+func TestCheckFailDoesNotReportUpToDate(t *testing.T) {
+	s := newTestService(t)
+	_, err := s.Check(context.Background(), CheckRequest{SimulateFailure: CodeCheckFail})
+	if !errors.Is(err, ErrCheckFail) {
+		t.Fatalf("want ErrCheckFail, got %v", err)
+	}
+	st := s.Status()
+	if st.Checked {
+		t.Fatalf("expected checked=false after check failure, got true")
+	}
+	if st.OverallStatus == StatusUpToDate {
+		t.Fatalf("expected overall_status != up_to_date after check failure, got %s", st.OverallStatus)
+	}
+	if st.OverallStatus != StatusFailed {
+		t.Fatalf("expected overall_status=failed after check failure, got %s", st.OverallStatus)
+	}
+}
+
+func TestCheckNewerVersionClearsCompletedExecuteTask(t *testing.T) {
+	s := newTestService(t)
+	origVer := stxversion.Version
+	t.Cleanup(func() { stxversion.Version = origVer })
+	stxversion.Version = "1.0.0"
+	if _, err := s.Check(context.Background(), CheckRequest{ForceLatest: "9.9.1"}); err != nil {
+		t.Fatal(err)
+	}
+	stTask, err := s.StartDownload(context.Background(), StageDownloadRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, s, stTask.ID, StatusStaged, 5*time.Second)
+
+	execTask, err := s.Execute(context.Background(), ExecuteRequest{Mode: ExecModeApply})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, s, execTask.ID, StatusSucceeded, 5*time.Second)
+
+	stxversion.Version = "9.9.1"
+	if _, err := s.Check(context.Background(), CheckRequest{ForceLatest: "9.9.2"}); err != nil {
+		t.Fatal(err)
+	}
+	st := s.Status()
+	if st.OverallStatus != StatusAvailable {
+		t.Fatalf("expected overall_status=available for newer release, got %s", st.OverallStatus)
+	}
+	if st.ActiveTask != nil {
+		t.Fatalf("expected completed task for older target to be cleared, got %+v", st.ActiveTask)
+	}
+}
+
+func TestFailStageMarksLoadingAssetsFailedAndAllowsReset(t *testing.T) {
+	s := newTestService(t)
+	s.mu.Lock()
+	s.latestVersion = "9.9.1"
+	s.task = &TaskState{ID: "stage-1", Kind: "stage", Status: StatusStaging, TargetVersion: "9.9.1"}
+	assets := initialAssets()
+	assets[0].Status = AssetLoading
+	s.stage = StageState{
+		Mode:          ModeOnline,
+		Status:        StatusStaging,
+		TargetVersion: "9.9.1",
+		Assets:        assets,
+		Cancellable:   true,
+	}
+	s.mu.Unlock()
+
+	s.failStage("stage-1", ErrDownloadPartial, CodeDownloadPartial, "HTTP 404")
+
+	st := s.Status()
+	if st.Stage.Status != StatusFailed {
+		t.Fatalf("stage.status = %s, want failed", st.Stage.Status)
+	}
+	if st.Stage.Assets[0].Status != AssetFailed {
+		t.Fatalf("asset[0].status = %s, want failed", st.Stage.Assets[0].Status)
+	}
+	if err := s.CancelStage(); err != nil {
+		t.Fatalf("expected CancelStage to reset failed stage, got %v", err)
+	}
+	after := s.Status()
+	if after.Stage.Status != StatusIdle {
+		t.Fatalf("after reset stage.status = %s, want idle", after.Stage.Status)
+	}
+	if after.ActiveTask != nil {
+		t.Fatalf("after reset active_task = %+v, want nil", after.ActiveTask)
+	}
+}
+
+func TestHistoryRecordPreservesOfflineStageModeAfterRestart(t *testing.T) {
+	s := newTestService(t)
+	s.mu.Lock()
+	s.stage = StageState{Status: StatusIdle, Mode: ""}
+	s.task = &TaskState{
+		ID:            "exec-offline-restart",
+		Kind:          "execute",
+		Status:        StatusSucceeded,
+		TargetVersion: "9.9.1",
+		ExecutionMode: ExecModeApply,
+		StageMode:     ModeOffline,
+	}
+	rec := s.historyRecordLocked("9.9.0", StatusSucceeded, "", "", "")
+	s.mu.Unlock()
+	if rec.Mode != ModeOffline {
+		t.Fatalf("rec.Mode = %s, want offline", rec.Mode)
+	}
+}
+
+func TestCheckDoesNotInterruptRestartAgentRollback(t *testing.T) {
+	s := newTestService(t)
+	origVer := stxversion.Version
+	t.Cleanup(func() { stxversion.Version = origVer })
+	stxversion.Version = "1.6.1"
+
+	s.mu.Lock()
+	s.agentRollbackRunning = true
+	s.task = &TaskState{
+		ID:            "restart-rollback-1",
+		Kind:          "execute",
+		Status:        StatusFailed,
+		TargetVersion: "1.6.2",
+		AgentNodes: []AgentNodeUpgrade{
+			{HostID: 1, AgentID: "a1", Status: NodeUpgradeSucceeded},
+		},
+	}
+	s.mu.Unlock()
+
+	if _, err := s.Check(context.Background(), CheckRequest{ForceLatest: "1.6.2"}); err != nil {
+		t.Fatal(err)
+	}
+	nodes := s.taskAgentNodes("restart-rollback-1")
+	if len(nodes) != 1 || nodes[0].AgentID != "a1" {
+		t.Fatalf("expected agent rollback nodes to stay intact during rollback, got %+v", nodes)
+	}
+
+	s.mu.Lock()
+	s.agentRollbackRunning = false
+	s.mu.Unlock()
+
+	if _, err := s.Check(context.Background(), CheckRequest{ForceLatest: "1.6.2"}); err != nil {
+		t.Fatal(err)
+	}
+	if s.Status().ActiveTask != nil {
+		t.Fatalf("expected failed task to be cleared once rollback completes, got %+v", s.Status().ActiveTask)
 	}
 }

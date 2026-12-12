@@ -90,6 +90,57 @@ export type FileUploadProps = {
   'data-testid'?: string;
 };
 
+function normalizeFileAccept(accept?: string): string | undefined {
+  if (!accept) {
+    return accept;
+  }
+  const tokens = accept
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const expanded: string[] = [];
+  const pushUnique = (token: string) => {
+    if (!expanded.includes(token)) {
+      expanded.push(token);
+    }
+  };
+  for (const token of tokens) {
+    pushUnique(token);
+    if (token.toLowerCase() === '.tar.gz') {
+      pushUnique('.gz');
+      pushUnique('application/gzip');
+    }
+  }
+  return expanded.join(',');
+}
+
+function matchesFileAccept(file: File, accept?: string): boolean {
+  if (!accept) {
+    return true;
+  }
+  const tokens = accept
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  if (tokens.length === 0) {
+    return true;
+  }
+  const fileName = file.name.toLowerCase();
+  const fileType = (file.type || '').toLowerCase();
+  return tokens.some((token) => {
+    if (token === '*' || token === '*/*') {
+      return true;
+    }
+    if (token.startsWith('.')) {
+      return fileName.endsWith(token);
+    }
+    if (token.endsWith('/*')) {
+      return fileType.startsWith(token.slice(0, -1));
+    }
+    return fileType === token;
+  });
+}
+
 export const FileUpload = React.forwardRef<FileUploadHandle, FileUploadProps>(
   function FileUpload(
     {
@@ -121,6 +172,7 @@ export const FileUpload = React.forwardRef<FileUploadHandle, FileUploadProps>(
     const t = useTranslations('common.fileUpload');
     const inputRef = React.useRef<HTMLInputElement>(null);
     const [dragActive, setDragActive] = React.useState(false);
+    const [acceptError, setAcceptError] = React.useState<string | null>(null);
     const generatedId = React.useId();
     const inputId = id ?? generatedId;
 
@@ -153,14 +205,25 @@ export const FileUpload = React.forwardRef<FileUploadHandle, FileUploadProps>(
       [openPicker, clearInput],
     );
 
+    const resolvedAccept = React.useMemo(
+      () => normalizeFileAccept(accept),
+      [accept],
+    );
+
     const emitFile = React.useCallback(
       (file: File | null) => {
+        if (file && !matchesFileAccept(file, resolvedAccept)) {
+          setAcceptError(t('invalidFileType', {accept: accept ?? resolvedAccept ?? ''}));
+          clearInput();
+          return;
+        }
+        setAcceptError(null);
         onFileChange?.(file);
         if (resetOnSelect || file == null) {
           clearInput();
         }
       },
-      [onFileChange, resetOnSelect, clearInput],
+      [accept, clearInput, onFileChange, resetOnSelect, resolvedAccept, t],
     );
 
     const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -208,12 +271,14 @@ export const FileUpload = React.forwardRef<FileUploadHandle, FileUploadProps>(
       }
     };
 
+    const effectiveError = error != null && error !== '' ? error : acceptError;
+
     const hiddenInput = (
       <input
         ref={inputRef}
         id={inputId}
         type='file'
-        accept={accept}
+        accept={resolvedAccept}
         disabled={isDisabled}
         className='sr-only'
         tabIndex={-1}
@@ -224,14 +289,14 @@ export const FileUpload = React.forwardRef<FileUploadHandle, FileUploadProps>(
     );
 
     const errorBlock =
-      error != null && error !== '' ? (
+      effectiveError != null && effectiveError !== '' ? (
         <div
           role='alert'
           className='flex items-center gap-2 text-destructive text-sm'
           data-testid={testId ? `${testId}-error` : undefined}
         >
           <CircleAlert className='h-4 w-4 shrink-0' />
-          <span className='min-w-0 break-words'>{error}</span>
+          <span className='min-w-0 break-words'>{effectiveError}</span>
         </div>
       ) : null;
 

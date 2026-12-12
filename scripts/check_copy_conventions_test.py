@@ -145,6 +145,9 @@ class TestCopyConventions(unittest.TestCase):
                         "const trailingComma = <HelpHint content={t(\n  'longHint',\n)} />;",
                         "const short = <HelpHint content={t('shortHint')} />;",
                         "const ignored = <HelpHint content={t('longHint')} />; // copy-lint:ignore",
+                        "const disabledLong = <DisabledReasonTooltip reason={t('longHint')}><button /></DisabledReasonTooltip>;",
+                        "const disabledMulti = <DisabledReasonTooltip reason={t('multiHint')}><button /></DisabledReasonTooltip>;",
+                        "const disabledShort = <DisabledReasonTooltip reason={t('shortHint')}><button /></DisabledReasonTooltip>;",
                     ]
                 ),
                 encoding="utf-8",
@@ -155,7 +158,7 @@ class TestCopyConventions(unittest.TestCase):
                 "studio.shortHint": "短提示",
             }
 
-            violations = copy_lint.scan_help_hint_copy(sample, root, zh_strings)
+            violations = copy_lint.scan_help_hint_copy(sample, root, zh_strings, en_strings={})
             self.assertEqual(
                 [(rel, line, rule) for rel, line, rule, _ in violations],
                 [
@@ -163,6 +166,83 @@ class TestCopyConventions(unittest.TestCase):
                     ("Sample.tsx", 3, "MULTILINE_HELP_HINT_COPY"),
                     ("Sample.tsx", 4, "LONG_HELP_HINT_COPY"),
                     ("Sample.tsx", 5, "LONG_HELP_HINT_COPY"),
+                    ("Sample.tsx", 10, "LONG_DISABLED_REASON_COPY"),
+                    ("Sample.tsx", 11, "MULTILINE_DISABLED_REASON_COPY"),
+                ],
+            )
+
+    def test_scan_help_hint_copy_resolves_variables_helpers_maps_props_and_en_multiline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "shared.ts").write_text(
+                "export const MAP = { bad: 'longHint', ok: 'shortHint' };\n",
+                encoding="utf-8",
+            )
+            child = root / "Child.tsx"
+            child.write_text(
+                "\n".join(
+                    [
+                        "export function Child({blockedReason}: {blockedReason: string | null}) {",
+                        "  const effective = blockedReason || null;",
+                        "  return <DisabledReasonTooltip reason={effective}><button /></DisabledReasonTooltip>;",
+                        "}",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            parent = root / "Parent.tsx"
+            parent.write_text(
+                "\n".join(
+                    [
+                        "import {MAP} from './shared';",
+                        "export function Parent({kind}: {kind: 'bad' | 'ok'}) {",
+                        "  const t = useTranslations('studio');",
+                        "  const fromVar = t('longHint');",
+                        "  const fromFn = useCallback(() => t('enMulti'), [t]);",
+                        "  const fromMap = t(MAP[kind]);",
+                        "  return (",
+                        "    <>",
+                        "      <DisabledReasonTooltip reason={fromVar}><button /></DisabledReasonTooltip>",
+                        "      <DisabledReasonTooltip reason={fromFn()}><button /></DisabledReasonTooltip>",
+                        "      <Child blockedReason={fromMap} />",
+                        "    </>",
+                        "  );",
+                        "}",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            zh_strings = {
+                "studio.longHint": "很" * 36,
+                "studio.shortHint": "短提示",
+                "studio.enMulti": "单行中文",
+            }
+            en_strings = {
+                "studio.longHint": "Single line",
+                "studio.shortHint": "Short",
+                "studio.enMulti": "Line one\nLine two",
+            }
+            paths = [parent, child]
+            prop_map = copy_lint.collect_component_prop_expressions(paths)
+            cache = {}
+            violations = []
+            for p in paths:
+                violations.extend(
+                    copy_lint.scan_help_hint_copy(
+                        p,
+                        root,
+                        zh_strings=zh_strings,
+                        en_strings=en_strings,
+                        component_props=prop_map,
+                        file_cache=cache,
+                    )
+                )
+            self.assertEqual(
+                [(rel, line, rule) for rel, line, rule, _ in violations],
+                [
+                    ("Parent.tsx", 9, "LONG_DISABLED_REASON_COPY"),
+                    ("Parent.tsx", 10, "MULTILINE_DISABLED_REASON_COPY"),
+                    ("Child.tsx", 3, "LONG_DISABLED_REASON_COPY"),
                 ],
             )
 

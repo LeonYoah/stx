@@ -28,6 +28,7 @@ import {Switch} from '@/components/arc/switch/switch';
 import {HelpPopover} from '@/components/common/layout/HelpPopover';
 import {NumberField} from '@/components/arc/number-field/number-field';
 import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
+import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import services from '@/lib/services';
 import type {
   SyncJobCleanupReason,
@@ -264,7 +265,7 @@ export function JobCleanupSettingsDialog({
               {lastRun ? (
                 <p className='text-xs text-muted-foreground tabular-nums'>
                   {t('lastRun', {
-                    time: new Date(lastRun.at).toLocaleString(),
+                    time: formatDateTimeMinuteTz(lastRun.at),
                     count: lastRun.count,
                   })}
                 </p>

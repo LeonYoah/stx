@@ -33,16 +33,7 @@ import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {DiagnosticsTaskArtifacts} from './DiagnosticsTaskArtifacts';
 
 type LiveProbeCode = Extract<
@@ -101,18 +92,30 @@ export function InspectionNodeLiveProbeCard({
     if (!expanded || !clusterId) {
       return;
     }
+    const getClusterSafe = services.cluster?.getClusterSafe;
     const getStatusSafe = services.cluster?.getClusterStatusSafe;
-    if (typeof getStatusSafe !== 'function') {
+    const getK8sPods = services.cluster?.getK8sPods;
+    if (
+      typeof getClusterSafe !== 'function' &&
+      typeof getStatusSafe !== 'function' &&
+      typeof getK8sPods !== 'function'
+    ) {
       return;
     }
     let active = true;
-    void getStatusSafe
-      .call(services.cluster, clusterId)
-      .then((res) => {
-        if (!active || !res?.success || !res.data) {
+    void Promise.all([
+      typeof getClusterSafe === 'function'
+        ? getClusterSafe.call(services.cluster, clusterId).catch(() => null)
+        : Promise.resolve(null),
+      typeof getStatusSafe === 'function'
+        ? getStatusSafe.call(services.cluster, clusterId).catch(() => null)
+        : Promise.resolve(null),
+    ])
+      .then(async ([clusterRes, statusRes]) => {
+        if (!active) {
           return;
         }
-        const statusData = res.data as {
+        const statusData = (statusRes?.success ? statusRes.data : null) as {
           infra_type?: string;
           deployment_mode?: string;
           nodes?: Array<{
@@ -124,39 +127,88 @@ export function InspectionNodeLiveProbeCard({
             status?: string;
             is_online?: boolean;
           }>;
-        };
-        const k8s = isK8sInfra(statusData.infra_type);
+        } | null;
+        const clusterInfra = clusterRes?.success
+          ? clusterRes.data?.infra_type
+          : undefined;
+        const k8s = isK8sInfra(clusterInfra || statusData?.infra_type);
         setIsKubernetes(k8s);
-        const nodes = Array.isArray(statusData.nodes) ? statusData.nodes : [];
-        const options: ProbeTargetOption[] = [];
-        for (const node of nodes) {
-          const name = (node.host_name || node.host_ip || '').trim();
-          const role = (node.role || '').trim();
-          if (k8s) {
-            if (!name) {
+
+        if (k8s) {
+          const options: ProbeTargetOption[] = [];
+          const pods =
+            typeof getK8sPods === 'function'
+              ? await getK8sPods
+                  .call(services.cluster, clusterId)
+                  .catch(() => [])
+              : [];
+          if (!active) {
+            return;
+          }
+          for (const pod of Array.isArray(pods) ? pods : []) {
+            const podName = (pod.name || '').trim();
+            if (!podName) {
               continue;
             }
+            const role = (pod.role || '').trim();
+            const unhealthy =
+              !pod.ready ||
+              (pod.phase && pod.phase.toLowerCase() !== 'running');
+            const statusSuffix = unhealthy
+              ? ` · ${pod.phase || 'NotReady'}`
+              : '';
             options.push({
-              key: `pod:${name}`,
-              label: role ? `${name} (${role})` : name,
-              podName: name,
-              fromFinding: false,
-            });
-          } else if (node.node_id && node.node_id > 0) {
-            const labelBase = name || `node-${node.node_id}`;
-            const statusSuffix =
-              node.status && node.status !== 'running'
-                ? ` · ${node.status}`
-                : '';
-            options.push({
-              key: `node:${node.node_id}`,
+              key: `pod:${podName}`,
               label: role
-                ? `${labelBase} (${role}${statusSuffix})`
-                : `${labelBase}${statusSuffix}`,
-              nodeId: node.node_id,
+                ? `${podName} (${role}${statusSuffix})`
+                : `${podName}${statusSuffix}`,
+              podName,
               fromFinding: false,
             });
           }
+          if (options.length === 0) {
+            const nodes = Array.isArray(statusData?.nodes)
+              ? statusData.nodes
+              : [];
+            for (const node of nodes) {
+              const name = (node.host_name || node.host_ip || '').trim();
+              const role = (node.role || '').trim();
+              if (!name) {
+                continue;
+              }
+              options.push({
+                key: `pod:${name}`,
+                label: role ? `${name} (${role})` : name,
+                podName: name,
+                fromFinding: false,
+              });
+            }
+          }
+          setClusterTargets(options);
+          return;
+        }
+
+        const nodes = Array.isArray(statusData?.nodes) ? statusData.nodes : [];
+        const options: ProbeTargetOption[] = [];
+        for (const node of nodes) {
+          if (!node.node_id || node.node_id <= 0) {
+            continue;
+          }
+          const name = (node.host_name || node.host_ip || '').trim();
+          const role = (node.role || '').trim();
+          const labelBase = name || `node-${node.node_id}`;
+          const statusSuffix =
+            node.status && node.status !== 'running'
+              ? ` · ${node.status}`
+              : '';
+          options.push({
+            key: `node:${node.node_id}`,
+            label: role
+              ? `${labelBase} (${role}${statusSuffix})`
+              : `${labelBase}${statusSuffix}`,
+            nodeId: node.node_id,
+            fromFinding: false,
+          });
         }
         setClusterTargets(options);
       })
@@ -427,22 +479,16 @@ export function InspectionNodeLiveProbeCard({
         </div>
       ) : null}
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{tp('confirmDumpTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {tp('confirmDumpDesc')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{commonT('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void executeProbe(true)}>
-              {tp('confirmDumpAction')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={tp('confirmDumpTitle')}
+        description={tp('confirmDumpDesc')}
+        cancelLabel={commonT('cancel')}
+        confirmLabel={tp('confirmDumpAction')}
+        confirmVariant='primary'
+        onConfirm={() => executeProbe(true)}
+      />
     </section>
   );
 }

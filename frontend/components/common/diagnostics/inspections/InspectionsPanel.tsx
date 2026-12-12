@@ -36,16 +36,7 @@ import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Select} from '@/components/arc/select/select';
 import {Tooltip} from '@/components/arc/tooltip/tooltip';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {TableCard} from '@/components/common/layout/TableCard';
 import services from '@/lib/services';
 import type {
@@ -941,37 +932,21 @@ export function InspectionsPanel({
         onOpenChange={setCleanupSettingsOpen}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('batchDeleteConfirmTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('batchDeleteConfirmDesc', {count: selectedIds.size})}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={batchBusy}>
-              {commonT('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={batchBusy}
-              onClick={(e) => {
-                e.preventDefault();
-                setDeleteConfirmOpen(false);
-                void runBatchDelete();
-              }}
-              data-testid='inspection-batch-delete-confirm'
-            >
-              {commonT('delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('batchDeleteConfirmTitle')}
+        description={t('batchDeleteConfirmDesc', {count: selectedIds.size})}
+        cancelLabel={commonT('cancel')}
+        confirmLabel={commonT('delete')}
+        confirmVariant='danger'
+        loading={batchBusy}
+        confirmTestId='inspection-batch-delete-confirm'
+        onConfirm={async () => {
+          setDeleteConfirmOpen(false);
+          await runBatchDelete();
+        }}
+      />
 
       <DirtyCloseDialog
         open={pendingView !== null}

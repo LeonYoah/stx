@@ -65,6 +65,7 @@ export interface DialogContentProps extends Omit<ComponentPropsWithoutRef<typeof
   description?: ReactNode;
   showCloseButton?: boolean;
   blurOverlay?: boolean;
+  overlayClassName?: string;
   headerClassName?: string;
   bodyClassName?: string;
   children: ReactNode;
@@ -82,7 +83,7 @@ function SwapText({ text }: { text: ReactNode }) {
   </AnimatePresence>;
 }
 
-export function DialogContent({ title, description, showCloseButton = true, blurOverlay = true, headerClassName, bodyClassName, children, className, onPointerDownOutside, ...props }: DialogContentProps) {
+export function DialogContent({ title, description, showCloseButton = true, blurOverlay = true, overlayClassName, headerClassName, bodyClassName, children, className, onPointerDownOutside, ...props }: DialogContentProps) {
   const open = useContext(OpenContext);
   const reduced = useReducedMotion();
   // When the open state last changed. Radix waits for the click before treating a press as outside, and a press on the trigger
@@ -93,7 +94,7 @@ export function DialogContent({ title, description, showCloseButton = true, blur
     onPointerDownOutside?.(event);
     if (open !== null && (!change.current.open || event.detail.originalEvent.timeStamp < change.current.at)) {event.preventDefault();}
   };
-  const overlayClasses = blurOverlay ? styles.overlay : `${styles.overlay} ${styles.overlayNoBlur}`;
+  const overlayClasses = [styles.overlay, blurOverlay ? "" : styles.overlayNoBlur, overlayClassName].filter(Boolean).join(" ");
   const classes = [styles.content, className].filter(Boolean).join(" ");
   const headerClasses = [styles.header, headerClassName].filter(Boolean).join(" ");
   const bodyClasses = [styles.body, bodyClassName].filter(Boolean).join(" ");

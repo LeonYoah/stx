@@ -527,6 +527,42 @@ const eslintConfig = [
     },
   },
   {
+    files: ['app/**/*.{ts,tsx}', 'components/**/*.{ts,tsx}', 'hooks/**/*.{ts,tsx}'],
+    ignores: [
+      'components/ui/**',
+      'components/common/admin/TokenManagement.tsx',
+      'components/common/admin/UserManagement.tsx',
+      'components/common/cluster/upgrade/ClusterUpgradeConfig.tsx',
+      'components/common/config/ConfigVersionHistory.tsx',
+      'components/common/host/HostMain.tsx',
+      'components/common/host/HostTable.tsx',
+      'components/common/installer/ContainerRegistryPanel.tsx',
+      'components/common/installer/PackageMain.tsx',
+      'components/common/plugin/InstallPluginDialog.tsx',
+      'components/common/plugin/PluginMain.tsx',
+      'components/common/self-upgrade/AgentNodesPanel.tsx',
+      'components/common/self-upgrade/ExecuteActions.tsx',
+      'components/common/troubleshooting/TroubleshootingMemoryCenter.tsx',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'axios',
+              message: '页面、组件与 hooks 不得直接引入 axios：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
+            },
+            {
+              name: '@/components/ui/alert-dialog',
+              message: '禁止新增旧版 @/components/ui/alert-dialog 引入：二次确认统一使用基于 Arc Dialog 的 @/components/common/layout/ConfirmDialog。',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['components/arc/**/*'],
     rules: {
       'no-restricted-imports': 'off',

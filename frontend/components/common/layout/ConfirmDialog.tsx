@@ -17,12 +17,6 @@
 
 'use client';
 
-/**
- * 通用 Arc 二次确认弹窗：基于 Arc Dialog（role='alertdialog' + .arc-compact）与 Arc Button，
- * 禁止遮罩误点关闭；高危操作（confirmVariant='danger'）默认将焦点落在安全取消按钮上。
- * Shared Arc confirmation dialog built on Arc Dialog (role='alertdialog' + .arc-compact) and Arc Button.
- * Blocks backdrop-click dismissal and places initial focus on Cancel for destructive confirmations.
- */
 import {useRef, type ReactNode} from 'react';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Button} from '@/components/arc/button/button';
@@ -33,7 +27,6 @@ export interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void;
   title: ReactNode;
   description?: ReactNode;
-  /** 附加内容区（例如强制删除勾选框、影响项清单）。Optional extra body content (e.g. force-delete checkbox or impact list). */
   children?: ReactNode;
   cancelLabel: string;
   confirmLabel: string;
@@ -81,8 +74,9 @@ export function ConfirmDialog({
         title={title}
         description={description}
         showCloseButton={false}
+        overlayClassName='z-[70]!'
         className={cn(
-          'arc-compact w-[min(calc(100vw-2rem),460px)]!',
+          'arc-compact z-[70]! w-[min(calc(100vw-2rem),460px)]!',
           className,
         )}
         data-testid={dialogTestId}
@@ -94,8 +88,6 @@ export function ConfirmDialog({
         }}
         onOpenAutoFocus={(event) => {
           if (confirmVariant === 'danger') {
-            // 高危动作默认聚焦取消按钮，防止误触回车直接执行破坏性操作。
-            // Focus Cancel first for destructive actions so Enter never fires them accidentally.
             event.preventDefault();
             cancelRef.current?.focus();
           }

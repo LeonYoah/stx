@@ -17,13 +17,14 @@
 
 'use client';
 
-import {useEffect, useState} from 'react';
+import {startTransition, useEffect, useState} from 'react';
 import {AlertTriangle} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import type {
   DiagnosticsArtifact,
+  DiagnosticsArtifactListData,
   DiagnosticsLiveResult,
   DiagnosticsResourceCode,
 } from '@/lib/services/diagnostics';
@@ -35,6 +36,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {TruncatedText} from '@/components/common/layout';
 
 type LiveArtifactResource = Extract<
   DiagnosticsResourceCode,
@@ -144,6 +146,44 @@ function formatArtifactSize(size: number): string {
   return `${size} B`;
 }
 
+const artifactListCache = new Map<number, Promise<DiagnosticsArtifactListData>>();
+const artifactTextCache = new Map<string, Promise<string>>();
+
+function cachedPromise<K, V>(
+  cache: Map<K, Promise<V>>,
+  key: K,
+  factory: () => Promise<V>,
+): Promise<V> {
+  const hit = cache.get(key);
+  if (hit) {
+    return hit;
+  }
+  if (cache.size >= 100) {
+    const oldest = cache.keys().next();
+    if (!oldest.done) {
+      cache.delete(oldest.value);
+    }
+  }
+  const promise = factory().catch((error) => {
+    cache.delete(key);
+    throw error;
+  });
+  cache.set(key, promise);
+  return promise;
+}
+
+function listTaskArtifactsCached(taskId: number) {
+  return cachedPromise(artifactListCache, taskId, () =>
+    services.diagnostics.listTaskArtifacts(taskId),
+  );
+}
+
+function readTaskArtifactTextCached(taskId: number, path: string) {
+  return cachedPromise(artifactTextCache, `${taskId}:${path}`, () =>
+    services.diagnostics.readTaskArtifactText(taskId, path),
+  );
+}
+
 export function DiagnosticsTaskArtifacts({
   taskId,
   className,
@@ -169,7 +209,7 @@ export function DiagnosticsTaskArtifacts({
     setSelectedStackKey('');
     const load = async () => {
       try {
-        const list = await services.diagnostics.listTaskArtifacts(taskId);
+        const list = await listTaskArtifactsCached(taskId);
         const items = Array.isArray(list.items) ? list.items : [];
         const liveItems = items
           .map((item) => ({item, resource: artifactResource(item.path)}))
@@ -181,42 +221,49 @@ export function DiagnosticsTaskArtifacts({
               resource: LiveArtifactResource;
             } => item.resource !== null,
           );
-        const loaded: LoadedLiveArtifact[] = [];
-        for (const {item, resource} of liveItems) {
-          try {
-            const text = await services.diagnostics.readTaskArtifactText(
-              taskId,
-              item.path,
-            );
-            loaded.push({
-              path: item.path,
-              resource,
-              result: JSON.parse(text) as DiagnosticsLiveResult,
-            });
-          } catch {}
-        }
+        const loaded = (
+          await Promise.all(
+            liveItems.map(async ({item, resource}) => {
+              try {
+                const text = await readTaskArtifactTextCached(
+                  taskId,
+                  item.path,
+                );
+                return {
+                  path: item.path,
+                  resource,
+                  result: JSON.parse(text) as DiagnosticsLiveResult,
+                };
+              } catch {
+                return null;
+              }
+            }),
+          )
+        ).filter((item): item is LoadedLiveArtifact => item !== null);
         if (!active) {
           return;
         }
-        setFiles(items);
-        setArtifacts(loaded);
         const firstStack = loaded
           .flatMap((item) =>
             (item.result.rows || []).map((row) => ({row, source: item.path})),
           )
           .find((item) => item.row.stack);
-        setSelectedStackKey(
-          firstStack ? `${firstStack.source}:${firstStack.row.nid}` : '',
-        );
+        startTransition(() => {
+          setFiles(items);
+          setArtifacts(loaded);
+          setSelectedStackKey(
+            firstStack ? `${firstStack.source}:${firstStack.row.nid}` : '',
+          );
+          setLoading(false);
+        });
       } catch (error) {
         if (active) {
-          setLoadError(
-            error instanceof Error ? error.message : ta('loadError'),
-          );
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
+          startTransition(() => {
+            setLoadError(
+              error instanceof Error ? error.message : ta('loadError'),
+            );
+            setLoading(false);
+          });
         }
       }
     };
@@ -324,7 +371,16 @@ export function DiagnosticsTaskArtifacts({
             </span>
           </div>
           <div className='overflow-x-auto'>
-            <Table>
+            <Table className='min-w-[720px] table-fixed'>
+              <colgroup>
+                <col className='w-36' />
+                <col className='w-20' />
+                <col className='w-24' />
+                <col className='w-16' />
+                <col className='w-24' />
+                <col className='w-14' />
+                <col />
+              </colgroup>
               <TableHeader>
                 <TableRow>
                   <TableHead>{t('node')}</TableHead>
@@ -351,8 +407,8 @@ export function DiagnosticsTaskArtifacts({
                       setSelectedStackKey(`${row.source}:${row.nid}`)
                     }
                   >
-                    <TableCell className='max-w-36 truncate text-xs'>
-                      {row.target || '-'}
+                    <TableCell className='max-w-36 overflow-hidden text-xs'>
+                      <TruncatedText text={row.target || '-'} />
                     </TableCell>
                     <TableCell className='font-mono'>{row.tid}</TableCell>
                     <TableCell className='font-mono'>{row.nid}</TableCell>
@@ -361,8 +417,8 @@ export function DiagnosticsTaskArtifacts({
                       {row.total_cpu_seconds.toFixed(2)}s
                     </TableCell>
                     <TableCell>{row.state}</TableCell>
-                    <TableCell className='max-w-0 truncate font-mono text-xs'>
-                      {row.name}
+                    <TableCell className='max-w-0 overflow-hidden font-mono text-xs'>
+                      <TruncatedText text={row.name} mono />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -387,7 +443,20 @@ export function DiagnosticsTaskArtifacts({
             label={t('oldGenerationTrend')}
           />
           <div className='overflow-x-auto'>
-            <Table>
+            <Table className='min-w-[760px] table-fixed'>
+              <colgroup>
+                <col className='w-36' />
+                <col className='w-10' />
+                <col className='w-14' />
+                <col className='w-14' />
+                <col className='w-14' />
+                <col className='w-14' />
+                <col className='w-14' />
+                <col className='w-16' />
+                <col className='w-14' />
+                <col className='w-16' />
+                <col />
+              </colgroup>
               <TableHeader>
                 <TableRow>
                   <TableHead>{t('node')}</TableHead>
@@ -406,8 +475,8 @@ export function DiagnosticsTaskArtifacts({
               <TableBody>
                 {gcSamples.map((sample) => (
                   <TableRow key={`${sample.source}-${sample.index}`}>
-                    <TableCell className='max-w-36 truncate text-xs'>
-                      {sample.target || '-'}
+                    <TableCell className='max-w-36 overflow-hidden text-xs'>
+                      <TruncatedText text={sample.target || '-'} />
                     </TableCell>
                     <TableCell>{sample.index}</TableCell>
                     <TableCell>{sample.s0.toFixed(1)}%</TableCell>
@@ -424,8 +493,8 @@ export function DiagnosticsTaskArtifacts({
                     <TableCell>{sample.ygct.toFixed(2)}s</TableCell>
                     <TableCell>{sample.fgc}</TableCell>
                     <TableCell>{sample.fgct.toFixed(2)}s</TableCell>
-                    <TableCell className='max-w-56 truncate'>
-                      {sample.gcc}
+                    <TableCell className='max-w-56 overflow-hidden'>
+                      <TruncatedText text={sample.gcc} />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -438,9 +507,10 @@ export function DiagnosticsTaskArtifacts({
                 key={item.path}
                 className='grid gap-2 border-t border-border/60 py-3 text-xs sm:grid-cols-5'
               >
-                <span className='truncate font-medium'>
-                  {artifactTarget(item.result) || '-'}
-                </span>
+                <TruncatedText
+                  text={artifactTarget(item.result) || '-'}
+                  className='font-medium'
+                />
                 <span>
                   {t('oldUsage')}:{' '}
                   {numericValue(item.result.summary?.o).toFixed(1)}%
@@ -451,10 +521,9 @@ export function DiagnosticsTaskArtifacts({
                 <span>
                   ΔFGC: {numericValue(item.result.summary?.fgc_delta)}
                 </span>
-                <span className='truncate'>
-                  {t('lastCause')}:{' '}
-                  {textValue(item.result.summary?.last_gcc) || '-'}
-                </span>
+                <TruncatedText
+                  text={`${t('lastCause')}: ${textValue(item.result.summary?.last_gcc) || '-'}`}
+                />
               </div>
             ) : null,
           )}
@@ -475,9 +544,10 @@ export function DiagnosticsTaskArtifacts({
                 key={item.path}
                 className='space-y-3 border-t border-border/60 pt-3 first:border-t-0 first:pt-0'
               >
-                <div className='truncate text-xs font-medium text-muted-foreground'>
-                  {artifactTarget(result) || '-'}
-                </div>
+                <TruncatedText
+                  text={artifactTarget(result) || '-'}
+                  className='text-xs font-medium text-muted-foreground'
+                />
                 <div className='grid gap-2 text-xs sm:grid-cols-3'>
                   <div>
                     <div className='text-muted-foreground'>JDK</div>
@@ -493,9 +563,10 @@ export function DiagnosticsTaskArtifacts({
                   </div>
                   <div>
                     <div className='text-muted-foreground'>{t('heap')}</div>
-                    <div className='mt-1 truncate font-medium'>
-                      {heap || '-'}
-                    </div>
+                    <TruncatedText
+                      text={heap || '-'}
+                      className='mt-1 font-medium'
+                    />
                   </div>
                 </div>
                 <details className='border-t border-border/60 py-2'>

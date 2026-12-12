@@ -26,6 +26,7 @@ import type {
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {NumberField} from '@/components/arc/number-field/number-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {HelpPopover} from '@/components/common/layout';
 
 const DEFAULT_RESOURCE_PARAMS = {
   duration_seconds: 2,
@@ -81,6 +82,12 @@ export function DiagnosticResourceInlineFields({
         <div className='grid gap-3 sm:grid-cols-2'>
           <NumberField
             label={liveT('durationSeconds')}
+            labelAddon={
+              <HelpPopover
+                label={liveT('durationSeconds')}
+                content={t('durationLimitHint')}
+              />
+            }
             value={params.duration_seconds}
             onValueChange={(next) => update({duration_seconds: next})}
             min={0.1}
@@ -135,6 +142,12 @@ export function DiagnosticResourceInlineFields({
       >
         <NumberField
           label={liveT('intervalMS')}
+          labelAddon={
+            <HelpPopover
+              label={liveT('intervalMS')}
+              content={t('intervalLimitHint')}
+            />
+          }
           value={params.interval_ms}
           onValueChange={(next) =>
             update({
@@ -152,6 +165,12 @@ export function DiagnosticResourceInlineFields({
         />
         <NumberField
           label={liveT('count')}
+          labelAddon={
+            <HelpPopover
+              label={liveT('count')}
+              content={t('countLimitHint')}
+            />
+          }
           value={params.count}
           onValueChange={(next) =>
             update({

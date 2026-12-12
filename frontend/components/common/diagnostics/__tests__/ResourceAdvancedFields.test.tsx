@@ -43,10 +43,14 @@ describe('DiagnosticResourceInlineFields', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders thread_cpu inline params and emits sort_by and with_thread_dump', () => {
+  it('renders thread_cpu inline params and emits sort_by and with_thread_dump', async () => {
     const {onChange} = renderInline('thread_cpu');
 
     expect(screen.getByText('采样窗口（秒）')).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', {name: '采样窗口（秒） 说明'}),
+    );
+    expect(await screen.findByText(/10 秒上限/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: '累计 CPU 时间'}));
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({sort_by: 'cpu_time'}),
@@ -62,9 +66,11 @@ describe('DiagnosticResourceInlineFields', () => {
     );
   });
 
-  it('renders gc_stat and vm_info inline params', () => {
+  it('renders gc_stat and vm_info inline params', async () => {
     renderInline('gc_stat');
     expect(screen.getByText('采样间隔（毫秒）')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '采样次数 说明'}));
+    expect(await screen.findByText(/30 次上限/)).toBeInTheDocument();
 
     const {onChange} = renderInline('vm_info');
     fireEvent.click(screen.getByRole('checkbox', {name: /包含系统属性/}));

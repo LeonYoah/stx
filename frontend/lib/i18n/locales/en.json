@@ -5385,7 +5385,7 @@
       "resourcesLabel": "Resources to Collect",
       "resourceRequired": "Select at least one diagnostics resource",
       "resourceTaskError": "The inspection report was created, but resource collection could not start: {error}",
-      "startSuccess": "Inspection completed and diagnostics resource collection started.",
+      "startSuccess": "Inspection report created; diagnostic resources are being collected in the background.",
       "startError": "Failed to start inspection",
       "lookbackLabel": "Inspection Window (Minutes)",
       "lookbackHint": "This applies only to the newly started inspection: only evaluate error events and process anomalies within the latest N minutes so already-fixed historical issues are not reintroduced.",
@@ -5574,7 +5574,10 @@
       "vmInfoSection": "JVM runtime information",
       "sortByLabel": "Sort order",
       "sortByCpuPercent": "Current CPU % (default)",
-      "sortByCpuTime": "Cumulative CPU time"
+      "sortByCpuTime": "Cumulative CPU time",
+      "durationLimitHint": "The 10-second cap prevents long sampling windows from occupying the diagnostics execution path. Use cumulative CPU time ordering for long-running threads instead of extending the instantaneous window.",
+      "intervalLimitHint": "The 500ms floor reduces sampling jitter and pressure on the target JVM. Interval × samples must not exceed 60 seconds.",
+      "countLimitHint": "The 30-sample cap bounds artifact size. The total sampling window is also capped at 60 seconds so background collection does not occupy the execution path for too long."
     },
     "autoPolicies": {
       "create": "New auto-inspection",

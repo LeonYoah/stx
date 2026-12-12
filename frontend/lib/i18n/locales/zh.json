@@ -5385,7 +5385,7 @@
       "resourcesLabel": "本次采集资源",
       "resourceRequired": "请至少选择一项诊断资源",
       "resourceTaskError": "巡检报告已生成，但诊断资源采集启动失败：{error}",
-      "startSuccess": "巡检已完成，诊断资源采集已启动。",
+      "startSuccess": "巡检报告已生成，诊断资源正在后台采集。",
       "startError": "发起巡检失败",
       "lookbackLabel": "巡检时间范围（分钟）",
       "lookbackHint": "仅对本次新发起的巡检生效：只统计最近 N 分钟内的错误事件与进程异常，避免把已修复的历史问题重新算入巡检结果。",
@@ -5574,7 +5574,10 @@
       "vmInfoSection": "JVM 运行参数",
       "sortByLabel": "排序口径",
       "sortByCpuPercent": "瞬时 CPU%（默认）",
-      "sortByCpuTime": "累计 CPU 时间"
+      "sortByCpuTime": "累计 CPU 时间",
+      "durationLimitHint": "10 秒上限避免长窗口占用诊断执行链路；长跑线程请用“累计 CPU 时间”排序，而不是拉长瞬时窗口。",
+      "intervalLimitHint": "500ms 下限降低采样抖动与目标 JVM 压力；间隔 × 次数不能超过 60 秒。",
+      "countLimitHint": "30 次上限控制产物规模；同时总采样窗口不能超过 60 秒，防止后台采集长时间占用执行链路。"
     },
     "autoPolicies": {
       "create": "新建自动巡检",

@@ -717,6 +717,17 @@ func (s *Service) executeDiagnosticTask(ctx context.Context, taskID uint) {
 	}
 }
 
+func isRequiredDiagnosticStep(task *DiagnosticTask, planStep DiagnosticPlanStep) bool {
+	if planStep.Required {
+		return true
+	}
+	if task == nil || !task.Options.ResourceOnly || len(task.Options.SelectedResources) != 1 {
+		return false
+	}
+	resourceCode, public := diagnosticResourceForStep(planStep.Code)
+	return public && task.Options.SelectedResources[0] == resourceCode
+}
+
 func (s *Service) runDiagnosticTask(ctx context.Context, task *DiagnosticTask) error {
 	if task == nil {
 		return ErrDiagnosticTaskNotFound
@@ -788,7 +799,7 @@ func (s *Service) runDiagnosticTask(ctx context.Context, task *DiagnosticTask) e
 			if cancelled, err := s.cancelDiagnosticTaskAtBoundary(ctx, task.ID); err != nil || cancelled {
 				return err
 			}
-			if planStep.Required {
+			if isRequiredDiagnosticStep(task, planStep) {
 				return s.failDiagnosticTask(ctx, task, step.Code, stepErr)
 			}
 			_ = s.AppendDiagnosticStepLog(ctx, &DiagnosticStepLog{
@@ -893,6 +904,8 @@ func (s *Service) executeDiagnosticPlanStep(ctx context.Context, task *Diagnosti
 		return s.executeCollectConfigSnapshotStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectLogSample:
 		return s.executeCollectLogSampleStep(ctx, task, step, nodeExecs, state, bundleDir)
+	case DiagnosticStepCodeCollectThreadCPU, DiagnosticStepCodeCollectGCStat, DiagnosticStepCodeCollectVMInfo:
+		return s.executeCollectLiveJVMStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectThreadDump:
 		return s.executeCollectThreadDumpStep(ctx, task, step, nodeExecs, state, bundleDir)
 	case DiagnosticStepCodeCollectJVMDump:

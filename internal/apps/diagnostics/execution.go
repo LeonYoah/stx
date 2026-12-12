@@ -30,8 +30,6 @@ import (
 
 const diagnosticExecutionModule = "diagnostics"
 
-// DiagnosticExecutionRequest 保存诊断写操作的非敏感请求元数据。
-// DiagnosticExecutionRequest stores non-sensitive request metadata for a diagnostic write operation.
 type DiagnosticExecutionRequest struct {
 	OperationID    string
 	RequestID      string
@@ -43,8 +41,6 @@ type DiagnosticExecutionRequest struct {
 	ClientType     string
 }
 
-// ListDiagnosticTasksForActor 按当前用户归属列出诊断任务，管理员可查看全部。
-// ListDiagnosticTasksForActor lists diagnostic tasks owned by the current user, while administrators may view all tasks.
 func (s *Service) ListDiagnosticTasksForActor(ctx context.Context, actor executionapp.Actor, filter *DiagnosticTaskListFilter) ([]*DiagnosticTaskSummary, int64, error) {
 	if err := validateDiagnosticActor(actor); err != nil {
 		return nil, 0, err
@@ -60,8 +56,6 @@ func (s *Service) ListDiagnosticTasksForActor(ctx context.Context, actor executi
 	return s.ListDiagnosticTasks(ctx, filter)
 }
 
-// GetDiagnosticTaskForActor 按当前用户归属读取诊断任务。
-// GetDiagnosticTaskForActor loads a diagnostic task under the current user's ownership scope.
 func (s *Service) GetDiagnosticTaskForActor(ctx context.Context, actor executionapp.Actor, taskID uint) (*DiagnosticTask, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -72,8 +66,6 @@ func (s *Service) GetDiagnosticTaskForActor(ctx context.Context, actor execution
 	return s.repo.GetDiagnosticTaskByIDForOwner(ctx, taskID, uint(actor.UserID), actor.IsAdmin)
 }
 
-// ListDiagnosticTaskStepsForActor 在归属检查后读取诊断步骤。
-// ListDiagnosticTaskStepsForActor reads diagnostic task steps after enforcing ownership.
 func (s *Service) ListDiagnosticTaskStepsForActor(ctx context.Context, actor executionapp.Actor, taskID uint) ([]*DiagnosticTaskStep, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
@@ -84,8 +76,6 @@ func (s *Service) ListDiagnosticTaskStepsForActor(ctx context.Context, actor exe
 	return s.repo.ListDiagnosticTaskStepsForOwner(ctx, taskID, uint(actor.UserID), actor.IsAdmin)
 }
 
-// ListDiagnosticStepLogsForActor 在归属检查后读取诊断日志。
-// ListDiagnosticStepLogsForActor reads diagnostic task logs after enforcing ownership.
 func (s *Service) ListDiagnosticStepLogsForActor(ctx context.Context, actor executionapp.Actor, filter *DiagnosticTaskLogFilter) ([]*DiagnosticStepLog, int64, error) {
 	if err := validateDiagnosticActor(actor); err != nil {
 		return nil, 0, err
@@ -106,8 +96,6 @@ func (s *Service) ListDiagnosticStepLogsForActor(ctx context.Context, actor exec
 	return s.ListDiagnosticStepLogs(ctx, filter)
 }
 
-// StartDiagnosticTaskForActor 在归属检查后启动诊断任务。
-// StartDiagnosticTaskForActor starts a diagnostic task after enforcing ownership.
 func (s *Service) StartDiagnosticTaskForActor(ctx context.Context, actor executionapp.Actor, taskID uint) error {
 	if err := validateDiagnosticActor(actor); err != nil {
 		return err
@@ -118,8 +106,6 @@ func (s *Service) StartDiagnosticTaskForActor(ctx context.Context, actor executi
 	return s.StartDiagnosticTask(ctx, taskID)
 }
 
-// CreateDiagnosticTaskWithExecution 创建公共执行记录后创建诊断任务。
-// CreateDiagnosticTaskWithExecution creates a diagnostic task after creating its shared execution record.
 func (s *Service) CreateDiagnosticTaskWithExecution(ctx context.Context, req *CreateDiagnosticTaskRequest, createdBy uint, createdByName string, request DiagnosticExecutionRequest) (*DiagnosticTask, error) {
 	if s == nil || s.executionService == nil {
 		return s.CreateDiagnosticTask(ctx, req, createdBy, createdByName)
@@ -231,34 +217,39 @@ func diagnosticTaskRiskLevel(req *CreateDiagnosticTaskRequest) executionapp.Risk
 	if req == nil {
 		return executionapp.RiskLevelR0
 	}
-	options := req.Options.Normalize()
-	if options.IncludeJVMDump {
+	return diagnosticTaskOptionsRiskLevel(req.Options)
+}
+
+func diagnosticTaskOptionsRiskLevel(options DiagnosticTaskOptions) executionapp.RiskLevel {
+	options = options.Normalize()
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectJVMDump, options); !skipped {
 		return executionapp.RiskLevelR3
 	}
-	if options.IncludeThreadDump {
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadDump, options); !skipped {
+		return executionapp.RiskLevelR1
+	}
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadCPU, options); !skipped && options.ResourceParams.WithThreadDump {
 		return executionapp.RiskLevelR1
 	}
 	return executionapp.RiskLevelR0
 }
 
-// diagnosticTaskImpact 返回与实际所选资源一致的确认提示。
-// diagnosticTaskImpact returns a confirmation message that matches the selected resources.
 func diagnosticTaskImpact(req *CreateDiagnosticTaskRequest) string {
 	if req == nil {
 		return "诊断任务会读取集群和节点信息。"
 	}
 	options := req.Options.Normalize()
-	if options.IncludeJVMDump {
+	if _, skipped := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectJVMDump, options); !skipped {
 		return "JVM Dump 可能触发 Full GC、暂停目标 Java 进程并产生较大的文件，只允许管理员确认后执行。"
 	}
-	if options.IncludeThreadDump {
-		return "线程快照会执行 jcmd 或 jstack，可能短暂增加目标 JVM 和主机负载。"
+	_, skipThreadDump := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadDump, options)
+	_, skipThreadCPU := shouldSkipDiagnosticPlanStep(DiagnosticStepCodeCollectThreadCPU, options)
+	if !skipThreadDump || (!skipThreadCPU && options.ResourceParams.WithThreadDump) {
+		return "线程 CPU 关联栈或线程快照会执行 jcmd 或 jstack，可能短暂增加目标 JVM 和主机负载。"
 	}
 	return "诊断任务会读取集群、配置、日志或监控信息，不修改 SeaTunnel 运行状态。"
 }
 
-// RequestCancel 在当前步骤结束后停止诊断任务，不中断已经发给 Agent 的命令。
-// RequestCancel stops a diagnostic task after the current step without interrupting a command already sent to an Agent.
 func (s *Service) RequestCancel(ctx context.Context, item *executionapp.Execution, actor executionapp.Actor) (executionapp.CancelResult, error) {
 	if s == nil || s.repo == nil || item == nil {
 		return executionapp.CancelResult{}, ErrDiagnosticsRepositoryUnavailable
@@ -347,8 +338,6 @@ func (s *Service) skipPendingDiagnosticTaskWork(ctx context.Context, taskID uint
 	return s.repo.SkipPendingDiagnosticNodeExecutions(ctx, taskID, message, completedAt)
 }
 
-// cancelDiagnosticTaskAtBoundary 在安全步骤边界确认取消并停止后续步骤。
-// cancelDiagnosticTaskAtBoundary confirms cancellation at a safe step boundary and prevents later steps from starting.
 func (s *Service) cancelDiagnosticTaskAtBoundary(ctx context.Context, taskID uint) (bool, error) {
 	task, err := s.repo.GetDiagnosticTaskByID(ctx, taskID)
 	if err != nil {

@@ -569,7 +569,10 @@ describe('InspectionsPanel', () => {
     fireEvent.click(screen.getByTestId('inspection-select-1'));
     fireEvent.click(screen.getByTestId('inspection-select-2'));
     fireEvent.click(await screen.findByTestId('inspection-batch-delete'));
-    expect(await screen.findByText('删除所选巡检记录？')).toBeVisible();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(
+      within(dialog).getByRole('heading', {name: '删除所选巡检记录？'}),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('inspection-batch-delete-confirm'));
     await waitFor(() =>
       expect(batchDeleteInspectionReportsSafe).toHaveBeenCalledWith([1, 2]),

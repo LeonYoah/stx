@@ -450,6 +450,7 @@ func (s *Service) evaluateK8sClusterHealth(ctx context.Context, cluster *Cluster
 			Status:        k8sPodNodeStatus(pod),
 			IsOnline:      pod.Ready,
 			WaitingReason: pod.WaitingReason,
+			Restarts:      pod.Restarts,
 		})
 	}
 	statusInfo.Nodes = nodes

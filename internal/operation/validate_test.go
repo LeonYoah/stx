@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 344)
+	require.Len(t, Registry(), 346)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -112,7 +112,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"cluster.runtime-storage.validate": {}, "cluster.runtime-storage.list": {},
 		"cluster.runtime-storage.preview": {}, "cluster.runtime-storage.checkpoint.inspect": {},
 		"cluster.runtime-storage.imap.inspect": {}, "installer.runtime-storage.validate": {},
-		"cluster.node.logs": {}, "host.java-runtimes.list": {}, "cluster.node.java-runtime": {},
+		"cluster.node.logs": {}, "cluster.logs.search": {}, "host.java-runtimes.list": {}, "cluster.node.java-runtime": {},
 		"cluster.start": {}, "cluster.stop": {}, "cluster.restart": {},
 		"cluster.node.start": {}, "cluster.node.stop": {}, "cluster.node.restart": {},
 		"cluster.java-proxy.status": {}, "cluster.java-proxy.logs": {},
@@ -156,7 +156,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"host.test-connection": {}, "host.k8s-namespaces": {}, "host.k8s-namespace-objects": {}, "host.k8s-node-scheduling": {}, "host.k8s-discover": {},
 		"host.k8s-local": {}, "host.k8s-local-register": {},
 		"cluster.k8s-scale": {}, "cluster.k8s-rollout-restart": {}, "cluster.k8s-upgrade-image": {},
-		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-pod-logs": {}, "cluster.k8s-configmap": {},
+		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-configmap": {},
 		"cluster.k8s-workload-spec": {},
 		"cluster.k8s-config-defaults": {}, "cluster.k8s-applications": {},
 	}
@@ -693,4 +693,27 @@ func TestRegistryClusterListExposesAllScopes(t *testing.T) {
 		t.Fatal("cluster.list missing scope query input")
 	}
 	t.Fatal("cluster.list operation missing from registry")
+}
+
+func TestDiagnosticsResourceRunSortByContract(t *testing.T) {
+	var spec OperationSpec
+	for _, item := range Registry() {
+		if item.ID == "diagnostics.resource.run" {
+			spec = item
+			break
+		}
+	}
+	require.NotEmpty(t, spec.ID)
+	var sortBy *InputSpec
+	for i := range spec.Input {
+		if spec.Input[i].Name == "sort_by" {
+			sortBy = &spec.Input[i]
+			break
+		}
+	}
+	require.NotNil(t, sortBy)
+	require.Equal(t, InputBody, sortBy.Location)
+	require.False(t, sortBy.Required)
+	require.Contains(t, sortBy.Description, "cpu_time")
+	require.Contains(t, spec.Example, "--sort-by cpu_time")
 }

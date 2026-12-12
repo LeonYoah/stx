@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
@@ -82,6 +83,7 @@ type Service struct {
 	monitoringService          alertInstanceReader
 	agentSender                diagnosticAgentCommandSender
 	k8sAccessor                cluster.K8sRuntimeAccessor
+	auditRepo                  *audit.Repository
 	executionService           *executionapp.Service
 	taskEvents                 *diagnosticTaskEventHub
 	taskEventsOnce             sync.Once
@@ -89,6 +91,13 @@ type Service struct {
 	policyChecker              *AutoPolicyChecker
 	troubleshooting            *TroubleshootingService
 	inspectionCleanupLastSweep time.Time
+}
+
+func (s *Service) SetAuditRepository(repo *audit.Repository) {
+	if s == nil {
+		return
+	}
+	s.auditRepo = repo
 }
 
 func (s *Service) SetExecutionService(service *executionapp.Service) {
@@ -103,6 +112,10 @@ func (s *Service) SetK8sClientManager(manager *k8s.ClientManager) {
 		return
 	}
 	if s.k8sAccessor == nil {
+		s.k8sAccessor = newK8sManagerRuntimeAccessor(manager, s.clusterService)
+		return
+	}
+	if _, ok := s.k8sAccessor.(k8sPodCommandExecutor); !ok {
 		s.k8sAccessor = newK8sManagerRuntimeAccessor(manager, s.clusterService)
 	}
 }
@@ -296,6 +309,10 @@ func supportedDiagnosticResourcesForCluster(item *cluster.Cluster) []DiagnosticR
 			}
 		case DiagnosticResourceLogSample:
 			if caps.HasRuntimePods || (!caps.IsKubernetes && caps.HasPersistentNodes) {
+				resources = append(resources, def.Code)
+			}
+		case DiagnosticResourceThreadCPU, DiagnosticResourceGCStat, DiagnosticResourceVMInfo:
+			if caps.SupportsAgentMonitorConfig || caps.HasRuntimePods {
 				resources = append(resources, def.Code)
 			}
 		case DiagnosticResourceThreadDump, DiagnosticResourceJVMDump:

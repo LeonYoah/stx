@@ -2079,7 +2079,10 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 		{Name: "min_occurrences", Location: InputQuery, Description: "Minimum occurrence count (inclusive)"},
 		{Name: "max_occurrences", Location: InputQuery, Description: "Maximum occurrence count (inclusive)"},
 	}
+	triageOperation := diagnosticsReadOperation("diagnostics.triage.read", []string{"diagnostics", "triage"}, "Get a compact cluster troubleshooting snapshot", "/api/v1/diagnostics/triage/:id", id, "stx diagnostics triage 6")
+	triageOperation.GeneratedCLI = false
 	return []OperationSpec{
+		triageOperation,
 		diagnosticsReadOperation("diagnostics.bootstrap.get", []string{"diagnostics", "bootstrap", "get"}, "Get diagnostics workspace bootstrap", "/api/v1/diagnostics/bootstrap",
 			[]InputSpec{{Name: "source", Location: InputQuery, Description: "Workspace entry source"}, {Name: "alert_id", Location: InputQuery, Description: "Related alert ID"}, {Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}, lang},
 			"stx diagnostics bootstrap get --cluster_id 6"),
@@ -2106,10 +2109,24 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 			Input: []InputSpec{
 				{Name: "code", Location: InputPath, Required: true, Description: "Diagnostic resource code"},
 				{Name: "request", Location: InputBody, Required: true, Description: "Single-resource execution request"},
+				{Name: "cluster_id", Type: "int", Location: InputBody, Required: false, Description: "Target SeaTunnel cluster ID"},
+				{Name: "node_scope", Location: InputBody, Required: false, Description: "Node selection scope: all, related, or custom"},
+				{Name: "selected_node_ids", Location: InputBody, Required: false, Description: "Target cluster node IDs (or 1-based pod ordinals on Kubernetes)"},
+				{Name: "pod_names", Location: InputBody, Required: false, Description: "Target Kubernetes pod names"},
+				{Name: "lookback_minutes", Type: "int", Location: InputBody, Required: false, Description: "Recent log or event lookback window in minutes"},
+				{Name: "jvm_dump_min_free_mb", Type: "int", Location: InputBody, Required: false, Description: "Minimum free memory in MiB required before collecting a heap dump"},
+				{Name: "summary", Location: InputBody, Required: false, Description: "Optional task summary"},
+				{Name: "duration_seconds", Location: InputBody, Required: false, Description: "thread_cpu sampling window in seconds (0.1 to 10)"},
+				{Name: "top", Type: "int", Location: InputBody, Required: false, Description: "Maximum thread_cpu rows to return (1 to 100)"},
+				{Name: "with_thread_dump", Type: "bool", Location: InputBody, Required: false, Description: "Include correlated stack trace for top threads in thread_cpu"},
+				{Name: "sort_by", Location: InputBody, Required: false, Description: "thread_cpu sort order: cpu_percent or cpu_time"},
+				{Name: "interval_ms", Type: "int", Location: InputBody, Required: false, Description: "gc_stat sampling interval in milliseconds (minimum 500)"},
+				{Name: "count", Type: "int", Location: InputBody, Required: false, Description: "gc_stat sample count (1 to 30)"},
+				{Name: "include_system_properties", Type: "bool", Location: InputBody, Required: false, Description: "Include allowlisted JVM system properties in vm_info"},
 				{Name: "Idempotency-Key", Location: InputHeader, Required: true, Description: "Stable key for retrying the same request"},
 				{Name: "X-STX-Confirm", Location: InputHeader, Required: true, Description: "Explicit confirmation of the operation impact"},
 			},
-			Example: "stx diagnostics resource run thread_dump --cluster-id 6 --node-id 6 --confirm",
+			Example: "stx diagnostics resource run thread_cpu --cluster-id 6 --node-id 6 --sort-by cpu_time",
 			OutputExample: `{
   "api_version": "v1",
   "operation_id": "diagnostics.resource.run",
@@ -2591,6 +2608,18 @@ func clusterAdditionalOperationSpecs() []OperationSpec {
 				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}, {Name: "nodeId", Location: InputPath, Required: true, Description: "Node ID"},
 				{Name: "lines", Location: InputQuery, Required: false, Description: "Number of log lines"}, {Name: "mode", Location: InputQuery, Required: false, Description: "Read mode: tail, head, or all"},
 				{Name: "filter", Location: InputQuery, Required: false, Description: "Log filter pattern"}, {Name: "date", Location: InputQuery, Required: false, Description: "Rolling log date suffix"},
+				{Name: "start_time", Flag: "start-time", Aliases: []string{"start_time"}, Location: InputQuery, Required: false, Description: "Start time in RFC3339 format"}, {Name: "end_time", Flag: "end-time", Aliases: []string{"end_time"}, Location: InputQuery, Required: false, Description: "End time in RFC3339 format"},
+				{Name: "level", Location: InputQuery, Required: false, Description: "Log level filter"}, {Name: "regex", Type: "bool", Location: InputQuery, Required: false, Description: "Treat filter as a regular expression"},
+				{Name: "context", Location: InputQuery, Required: false, Description: "Context lines around each match"}, {Name: "file", Location: InputQuery, Required: false, Description: "Sibling log file name inside the node log directory"},
+			}),
+		clusterGeneratedOperation("cluster.logs.search", []string{"cluster", "logs", "search"}, "Search logs across cluster nodes", "GET", "/api/v1/clusters/:id/logs/search", RiskR0,
+			"跨节点检索日志会并发消耗多个 Agent、网络和 STX 服务资源。", "stx cluster logs search 6 --filter ERROR --context 2", []InputSpec{
+				{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
+				{Name: "lines", Location: InputQuery, Required: false, Description: "Number of log lines per node"}, {Name: "mode", Location: InputQuery, Required: false, Description: "Read mode: tail, head, or all"},
+				{Name: "filter", Location: InputQuery, Required: false, Description: "Log filter pattern"}, {Name: "date", Location: InputQuery, Required: false, Description: "Rolling log date suffix"},
+				{Name: "start_time", Flag: "start-time", Aliases: []string{"start_time"}, Location: InputQuery, Required: false, Description: "Start time in RFC3339 format"}, {Name: "end_time", Flag: "end-time", Aliases: []string{"end_time"}, Location: InputQuery, Required: false, Description: "End time in RFC3339 format"},
+				{Name: "level", Location: InputQuery, Required: false, Description: "Log level filter"}, {Name: "regex", Type: "bool", Location: InputQuery, Required: false, Description: "Treat filter as a regular expression"},
+				{Name: "context", Location: InputQuery, Required: false, Description: "Context lines around each match"}, {Name: "file", Location: InputQuery, Required: false, Description: "Sibling log file name inside the node log directory"},
 			}),
 		{
 			ID: "cluster.node.logs-download", CommandPath: []string{"cluster", "node", "logs-download"}, Summary: "Download cluster node logs",

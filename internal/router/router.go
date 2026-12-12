@@ -455,6 +455,7 @@ func Serve() {
 				clusterRouter.POST("/:id/nodes/:nodeId/start", clusterHandler.StartNode)
 				clusterRouter.POST("/:id/nodes/:nodeId/stop", clusterHandler.StopNode)
 				clusterRouter.POST("/:id/nodes/:nodeId/restart", clusterHandler.RestartNode)
+				clusterRouter.GET("/:id/logs/search", clusterHandler.SearchClusterNodeLogs)
 				clusterRouter.GET("/:id/nodes/:nodeId/logs", clusterHandler.GetNodeLogs)
 				clusterRouter.GET("/:id/nodes/:nodeId/logs/download", clusterHandler.DownloadNodeLogs)
 				clusterRouter.GET("/:id/nodes/:nodeId/java-runtime", clusterHandler.GetNodeJavaRuntime)
@@ -605,6 +606,7 @@ func Serve() {
 			diagnosticsService := diagnostics.NewService(clusterService, monitorService, monitoringService)
 			diagnosticsService.SetDefaultRetentionDaysProvider(retentionService.DefaultDays)
 			diagnosticsService.SetHostReader(hostService)
+			diagnosticsService.SetAuditRepository(auditRepo)
 			diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 			diagnosticsService.SetExecutionService(executionService)
 			diagnosticsService.SetK8sClientManager(k8sClientManager)
@@ -683,6 +685,7 @@ func Serve() {
 			diagnosticsRouter.Use(auth.LoginRequired())
 			{
 				diagnosticsRouter.GET("/bootstrap", diagnosticsHandler.GetWorkspaceBootstrap)
+				diagnosticsRouter.GET("/triage/:id", diagnosticsHandler.GetClusterTriage)
 				diagnosticsRouter.GET("/resources", diagnosticsHandler.ListDiagnosticResources)
 				diagnosticsRouter.GET("/resources/:code", diagnosticsHandler.GetDiagnosticResource)
 				diagnosticsRouter.POST("/resources/:code/run", diagnosticsHandler.RunDiagnosticResource)
@@ -1371,6 +1374,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 	diagnosticsService := diagnostics.NewService(clusterService, monitorService, monitoringService)
 	diagnosticsService.SetDefaultRetentionDaysProvider(retention.NewService(db.GetDB(context.Background())).DefaultDays)
 	diagnosticsService.SetHostReader(hostService)
+	diagnosticsService.SetAuditRepository(auditRepo)
 	diagnosticsService.SetAgentCommandSender(&agentCommandSenderAdapter{manager: agentManager, auditRepo: auditRepo})
 	grpcServer.SetDiagnosticsService(diagnosticsService)
 	logger.Debug(ctx, "gRPC handler dependencies configured")
@@ -1448,6 +1452,8 @@ func (a *agentCommandSenderAdapter) SendCommand(ctx context.Context, agentID str
 	switch commandType {
 	case "get_logs", "thread_dump":
 		timeout = 2 * time.Minute
+	case "thread_cpu", "gc_stat", "vm_info":
+		timeout = 3 * time.Minute
 	case "jvm_dump":
 		timeout = 10 * time.Minute
 	case "pull_config":
@@ -1738,6 +1744,12 @@ func (a *agentCommandSenderAdapter) stringToCommandType(cmdType string) pb.Comma
 		return pb.CommandType_COLLECT_LOGS
 	case "thread_dump":
 		return pb.CommandType_THREAD_DUMP
+	case "thread_cpu":
+		return pb.CommandType_THREAD_CPU
+	case "gc_stat":
+		return pb.CommandType_GC_STAT
+	case "vm_info":
+		return pb.CommandType_VM_INFO
 	case "jvm_dump":
 		return pb.CommandType_JVM_DUMP
 	case "pull_config":

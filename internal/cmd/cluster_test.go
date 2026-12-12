@@ -954,6 +954,62 @@ func writeClusterCapabilities(t *testing.T, writer http.ResponseWriter, operatio
 	}
 }
 
+func TestClusterTriageShortcutUsesDiagnosticsTriageEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/diagnostics/triage/6" {
+			t.Fatalf("unexpected cluster triage request: %s %s", request.Method, request.URL.Path)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{
+			"cluster": map[string]any{"name": "prod", "status": "running", "deployment_mode": "hybrid"},
+			"nodes":   []map[string]any{}, "alerts": map[string]any{"firing": 0, "items": []map[string]any{}},
+			"events": []map[string]any{}, "error_groups": []map[string]any{},
+			"jobs":      map[string]any{"running": 0, "failed": 0},
+			"resources": map[string]any{"prometheus_available": false, "degraded_reason": "not configured", "signals": []map[string]any{}},
+		}})
+	}))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	stdout, stderr, exitCode := runClusterCommand(t, store, "cluster", "triage", "6", "--output", "table")
+	if exitCode != int(clioutput.ExitSuccess) || !strings.Contains(stdout, "CLUSTER  prod") {
+		t.Fatalf("cluster triage shortcut failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
+	}
+}
+
+func TestClusterK8sPodLogsPrintsRawLogsAndSendsPreciseFilters(t *testing.T) {
+	var rawQuery string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/v1/capabilities" {
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"operations": []map[string]any{{"operation_id": "cluster.k8s-pod-logs", "revision": 1, "allowed": true, "mode": "normal", "risk": "R0"}}}})
+			return
+		}
+		if request.URL.Path != "/api/v1/clusters/9/k8s/pods/seatunnel-worker-0/logs" {
+			t.Fatalf("unexpected pod logs request: %s", request.URL.Path)
+		}
+		rawQuery = request.URL.RawQuery
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"logs": "ERROR OutOfDirectMemoryError\nTerminated: Reason=OOMKilled\n"}})
+	}))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	stdout, stderr, exitCode := runClusterCommand(t, store, "cluster", "k8s-pod-logs", "9", "seatunnel-worker-0", "--previous", "--filter", "OutOfDirectMemoryError|OOM", "--context", "2", "--tail-lines", "200")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("k8s pod logs failed: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
+	}
+	for _, expected := range []string{"previous=true", "filter=OutOfDirectMemoryError%7COOM", "context=2", "tail_lines=200"} {
+		if !strings.Contains(rawQuery, expected) {
+			t.Fatalf("query %q missing %s", rawQuery, expected)
+		}
+	}
+	if !strings.Contains(stdout, "OutOfDirectMemoryError") || strings.Contains(stdout, "\"logs\"") {
+		t.Fatalf("pod logs must print raw log lines: %s", stdout)
+	}
+	structured, stderr, exitCode := runClusterCommand(t, store, "cluster", "k8s-pod-logs", "9", "seatunnel-worker-0", "--output", "json")
+	if exitCode != int(clioutput.ExitSuccess) || !strings.Contains(structured, "\"logs\"") {
+		t.Fatalf("explicit JSON output must stay structured: code=%d stdout=%s stderr=%s", exitCode, structured, stderr)
+	}
+}
+
 func TestClusterK8sPrecheckSendsReplicaContext(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/api/v1/capabilities" {

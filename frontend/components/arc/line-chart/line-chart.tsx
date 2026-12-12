@@ -418,7 +418,14 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => { if (!empty && (event.pointerType === "mouse" || event.buttons)) {setActive(pointAt(event.clientX));} };
 
-  const format = (value: number, line: LineChartSeries) => `${formatValue ? formatValue(value, line) : grouped.format(value)}${unit ? ` ${unit}` : ""}`;
+  const format = (value: number, line: LineChartSeries) => {
+    const text = formatValue ? formatValue(value, line) : grouped.format(value);
+    const trimmedUnit = unit.trim();
+    if (!trimmedUnit || text.trimEnd().endsWith(trimmedUnit)) {
+      return text;
+    }
+    return trimmedUnit === "%" ? `${text}%` : `${text} ${trimmedUnit}`;
+  };
   const reading = index === null ? null : data[index];
   const valueText = reading ? `${reading.label}: ${visible.map(line => `${line.label} ${format(reading.values[line.key] ?? 0, line)}`).join(", ")}` : empty ? emptyLabel : `${visible.length} of ${series.length} series shown`;
   const summary = empty ? `${label}. ${emptyLabel}.` : `${label}, ${data[0]!.label} to ${data[last]!.label}. ${visible.map(line => `${line.label}, latest ${format(data[last]!.values[line.key] ?? 0, line)}`).join(". ")}.`;

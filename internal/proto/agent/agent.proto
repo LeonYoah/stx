@@ -186,6 +186,9 @@ enum CommandType {
   COLLECT_LOGS = 30;
   JVM_DUMP = 31;
   THREAD_DUMP = 32;
+  THREAD_CPU = 33;
+  GC_STAT = 34;
+  VM_INFO = 35;
   
   // 配置类
   UPDATE_CONFIG = 40;

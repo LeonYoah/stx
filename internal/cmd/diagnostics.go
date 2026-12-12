@@ -25,14 +25,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	clioutput "github.com/LeonYoah/stx/internal/cli/output"
 	"github.com/LeonYoah/stx/internal/operation"
 	"github.com/spf13/cobra"
 )
 
-// addDiagnosticsWriteCommands 将需要专用正文处理的诊断命令挂到生成的查询命令树。
-// addDiagnosticsWriteCommands attaches diagnostics commands that need dedicated request-body handling.
 func addDiagnosticsWriteCommands(root *cobra.Command, storeProvider authStoreProvider) {
 	diagnosticsCommand := childCommand(root, "diagnostics")
 	if diagnosticsCommand == nil {
@@ -67,6 +66,7 @@ func addDiagnosticsWriteCommands(root *cobra.Command, storeProvider authStorePro
 			defaultFile: func(_ string, args []string) string { return filepath.Base(strings.TrimSpace(args[1])) },
 		}),
 	)
+	diagnosticsCommand.AddCommand(newDiagnosticsTriageCommand(storeProvider))
 	resourceCommand := childCommand(diagnosticsCommand, "resource")
 	if resourceCommand == nil {
 		panic("generated diagnostics resource command is missing")
@@ -97,8 +97,6 @@ func addDiagnosticsWriteCommands(root *cobra.Command, storeProvider authStorePro
 	)
 }
 
-// newDiagnosticsInspectionRunCommand 发起一次立即巡检。
-// newDiagnosticsInspectionRunCommand starts one immediate inspection.
 func newDiagnosticsInspectionRunCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile, triggerSource string
@@ -144,8 +142,6 @@ func newDiagnosticsInspectionRunCommand(storeProvider authStoreProvider) *cobra.
 	return command
 }
 
-// newDiagnosticsAutoPolicyCreateCommand 创建自动巡检策略。
-// newDiagnosticsAutoPolicyCreateCommand creates an automatic inspection policy.
 func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile, name string
@@ -153,12 +149,16 @@ func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cob
 	var conditions, alertRuleKeys, resources []string
 	var cooldownMinutes, jvmDumpMinFreeMB int
 	var enabled, autoCreateTask, autoStartTask bool
+	var resourceParams diagnosticsResourceParamFlagValues
 	command := &cobra.Command{
 		Use:     "create",
 		Short:   "Create a diagnostic auto policy",
 		Example: "stx diagnostics auto-policy create --cluster-id 6 --name 'daily inspection' --condition SCHEDULED --resource config_snapshot --confirm",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
+			if err := validateDiagnosticsResourceParamFlags(command, resourceParams); err != nil {
+				return err
+			}
 			body, err := requestBodyFromFile(requestFile)
 			if err != nil {
 				return err
@@ -173,10 +173,6 @@ func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cob
 				body["name"] = strings.TrimSpace(name)
 			}
 			if command.Flags().Changed("condition") || command.Flags().Changed("alert-rule-key") {
-				// ALERT_FIRING 通过 --condition 给出时必须同时提供 --alert-rule-key；
-				// 只给 --alert-rule-key 时自动补一条 ALERT_FIRING 条件。
-				// When --condition includes ALERT_FIRING, --alert-rule-key is required;
-				// passing only --alert-rule-key adds an ALERT_FIRING condition automatically.
 				if requestFile == "" && containsConditionCode(conditions, "ALERT_FIRING") && len(alertRuleKeys) == 0 {
 					return clioutput.NewError(clioutput.CodeUsage, "--alert-rule-key is required when --condition ALERT_FIRING is used", clioutput.ExitUsage, false)
 				}
@@ -194,7 +190,7 @@ func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cob
 			if command.Flags().Changed("auto-start-task") || requestFile == "" {
 				body["auto_start_task"] = autoStartTask
 			}
-			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB)
+			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
 			if requestFile == "" && (clusterID == 0 || strings.TrimSpace(name) == "" || len(conditions) == 0) {
 				return clioutput.NewError(clioutput.CodeUsage, "--cluster-id, --name, and at least one --condition are required unless --request-file is used", clioutput.ExitUsage, false)
 			}
@@ -213,23 +209,26 @@ func newDiagnosticsAutoPolicyCreateCommand(storeProvider authStoreProvider) *cob
 	command.Flags().BoolVar(&autoStartTask, "auto-start-task", false, "Start the created diagnostic task automatically")
 	command.Flags().StringSliceVar(&resources, "resource", nil, "Diagnostic resource code for auto-created tasks; may be repeated")
 	command.Flags().IntVar(&jvmDumpMinFreeMB, "jvm-dump-min-free-mb", 0, "Minimum free memory required for JVM dump collection")
+	bindDiagnosticsResourceParamFlags(command, &resourceParams)
 	return command
 }
 
-// newDiagnosticsAutoPolicyUpdateCommand 修改自动巡检策略。
-// newDiagnosticsAutoPolicyUpdateCommand updates an automatic inspection policy.
 func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile, name string
 	var conditions, alertRuleKeys, resources []string
 	var cooldownMinutes, jvmDumpMinFreeMB int
 	var enabled, autoCreateTask, autoStartTask bool
+	var resourceParams diagnosticsResourceParamFlagValues
 	command := &cobra.Command{
 		Use:     "update <policy-id>",
 		Short:   "Update a diagnostic auto policy",
 		Example: "stx diagnostics auto-policy update 1 --enabled=false --confirm",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
+			if err := validateDiagnosticsResourceParamFlags(command, resourceParams); err != nil {
+				return err
+			}
 			body, err := requestBodyFromFile(requestFile)
 			if err != nil {
 				return err
@@ -258,11 +257,34 @@ func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cob
 			if command.Flags().Changed("auto-start-task") {
 				body["auto_start_task"] = autoStartTask
 			}
-			mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB)
-			if len(body) == 0 {
+			needsExistingTaskOptions := requestFile == "" && !command.Flags().Changed("resource") && (command.Flags().Changed("jvm-dump-min-free-mb") || diagnosticsResourceParamFlagsChanged(command))
+			if !needsExistingTaskOptions {
+				mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
+			}
+			if len(body) == 0 && !needsExistingTaskOptions {
 				return clioutput.NewError(clioutput.CodeUsage, "provide at least one update flag or --request-file", clioutput.ExitUsage, false)
 			}
 			path := "/api/v1/diagnostics/auto-policies/" + url.PathEscape(args[0])
+			if needsExistingTaskOptions {
+				client, headers, err := prepareSecureWrite(command, storeProvider, "diagnostics.auto-policy.update", &options, diagnosticsWriteImpact("diagnostics.auto-policy.update"))
+				if err != nil {
+					return err
+				}
+				var existing map[string]any
+				if _, err := client.RequestWithHeaders(command.Context(), http.MethodGet, path, nil, nil, &existing); err != nil {
+					return handleSecureWriteError(command, "diagnostics.auto-policy.update", err)
+				}
+				if existingOptions, ok := existing["task_options"].(map[string]any); ok {
+					body["task_options"] = existingOptions
+				}
+				mergeAutoPolicyTaskOptions(command, body, resources, jvmDumpMinFreeMB, resourceParams)
+				var data any
+				requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPut, path, body, headers, &data)
+				if err != nil {
+					return handleSecureWriteError(command, "diagnostics.auto-policy.update", err)
+				}
+				return renderWriteResult(command, "diagnostics.auto-policy.update", requestID, data, diagnosticsAutoPolicyNextCommand(data))
+			}
 			return executeDiagnosticsWrite(command, storeProvider, "diagnostics.auto-policy.update", &options, http.MethodPut, path, body, diagnosticsAutoPolicyNextCommand)
 		},
 	}
@@ -277,11 +299,10 @@ func newDiagnosticsAutoPolicyUpdateCommand(storeProvider authStoreProvider) *cob
 	command.Flags().BoolVar(&autoStartTask, "auto-start-task", false, "Start the created diagnostic task automatically")
 	command.Flags().StringSliceVar(&resources, "resource", nil, "Diagnostic resource code for auto-created tasks; may be repeated")
 	command.Flags().IntVar(&jvmDumpMinFreeMB, "jvm-dump-min-free-mb", 0, "Minimum free memory required for JVM dump collection")
+	bindDiagnosticsResourceParamFlags(command, &resourceParams)
 	return command
 }
 
-// newDiagnosticsTaskStartCommand 启动已经保存的诊断任务。
-// newDiagnosticsTaskStartCommand starts an existing diagnostics task.
 func newDiagnosticsTaskStartCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	command := &cobra.Command{
@@ -298,11 +319,6 @@ func newDiagnosticsTaskStartCommand(storeProvider authStoreProvider) *cobra.Comm
 	return command
 }
 
-// diagnosticsConditionBody 把 --condition / --alert-rule-key 转成条件数组请求体；
-// 规则键写进 ALERT_FIRING 项，给了规则键但没有对应条件时自动补一条。
-// diagnosticsConditionBody converts --condition / --alert-rule-key into the conditions request
-// body; rule keys land on the ALERT_FIRING item, and an ALERT_FIRING condition is appended
-// when rule keys are given without the matching condition.
 func diagnosticsConditionBody(codes []string, alertRuleKeys []string) []map[string]any {
 	result := make([]map[string]any, 0, len(codes)+1)
 	ruleKeys := normalizedCLIList(alertRuleKeys)
@@ -327,8 +343,6 @@ func diagnosticsConditionBody(codes []string, alertRuleKeys []string) []map[stri
 	return result
 }
 
-// containsConditionCode 判断条件码列表里是否包含指定条件。
-// containsConditionCode reports whether the condition code list contains the given code.
 func containsConditionCode(codes []string, want string) bool {
 	for _, code := range codes {
 		if strings.EqualFold(strings.TrimSpace(code), want) {
@@ -338,8 +352,6 @@ func containsConditionCode(codes []string, want string) bool {
 	return false
 }
 
-// normalizedCLIList 去空白并丢掉空字符串项。
-// normalizedCLIList trims entries and drops empty strings.
 func normalizedCLIList(values []string) []string {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
@@ -350,8 +362,78 @@ func normalizedCLIList(values []string) []string {
 	return result
 }
 
-func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, resources []string, jvmDumpMinFreeMB int) {
-	if !command.Flags().Changed("resource") && !command.Flags().Changed("jvm-dump-min-free-mb") {
+type diagnosticsResourceParamFlagValues struct {
+	durationSeconds         float64
+	top                     int
+	withThreadDump          bool
+	sortBy                  string
+	intervalMS              int
+	count                   int
+	includeSystemProperties bool
+}
+
+func bindDiagnosticsResourceParamFlags(command *cobra.Command, values *diagnosticsResourceParamFlagValues) {
+	command.Flags().Float64Var(&values.durationSeconds, "duration-seconds", 2, "thread_cpu sampling window in seconds (max 10)")
+	command.Flags().IntVar(&values.top, "top", 20, "thread_cpu row limit (max 100)")
+	command.Flags().BoolVar(&values.withThreadDump, "with-thread-dump", false, "Correlate thread_cpu rows with a thread dump")
+	command.Flags().StringVar(&values.sortBy, "sort-by", "cpu_percent", "thread_cpu sort order: cpu_percent or cpu_time")
+	command.Flags().IntVar(&values.intervalMS, "interval-ms", 1000, "gc_stat sampling interval in milliseconds")
+	command.Flags().IntVar(&values.count, "count", 5, "gc_stat sample count")
+	command.Flags().BoolVar(&values.includeSystemProperties, "include-system-properties", false, "Include JVM system properties in vm_info output")
+}
+
+func diagnosticsResourceParamFlagsChanged(command *cobra.Command) bool {
+	for _, name := range []string{"duration-seconds", "top", "with-thread-dump", "sort-by", "interval-ms", "count", "include-system-properties"} {
+		if command.Flags().Changed(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateDiagnosticsResourceParamFlags(command *cobra.Command, values diagnosticsResourceParamFlagValues) error {
+	if command.Flags().Changed("sort-by") && values.sortBy != "cpu_percent" && values.sortBy != "cpu_time" {
+		return clioutput.NewError(clioutput.CodeUsage, "--sort-by must be cpu_percent or cpu_time", clioutput.ExitUsage, false)
+	}
+	return nil
+}
+
+func mergeDiagnosticsResourceParamFlags(command *cobra.Command, target map[string]any, values diagnosticsResourceParamFlagValues) {
+	if !diagnosticsResourceParamFlagsChanged(command) {
+		return
+	}
+	params := make(map[string]any)
+	if existing, ok := target["resource_params"].(map[string]any); ok {
+		for key, value := range existing {
+			params[key] = value
+		}
+	}
+	if command.Flags().Changed("duration-seconds") {
+		params["duration_seconds"] = values.durationSeconds
+	}
+	if command.Flags().Changed("top") {
+		params["top"] = values.top
+	}
+	if command.Flags().Changed("with-thread-dump") {
+		params["with_thread_dump"] = values.withThreadDump
+	}
+	if command.Flags().Changed("sort-by") {
+		params["sort_by"] = values.sortBy
+	}
+	if command.Flags().Changed("interval-ms") {
+		params["interval_ms"] = values.intervalMS
+	}
+	if command.Flags().Changed("count") {
+		params["count"] = values.count
+	}
+	if command.Flags().Changed("include-system-properties") {
+		params["include_system_properties"] = values.includeSystemProperties
+	}
+	target["resource_params"] = params
+}
+
+func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, resources []string, jvmDumpMinFreeMB int, resourceParams diagnosticsResourceParamFlagValues) {
+	if !command.Flags().Changed("resource") && !command.Flags().Changed("jvm-dump-min-free-mb") && !diagnosticsResourceParamFlagsChanged(command) {
 		return
 	}
 	taskOptions := make(map[string]any)
@@ -361,11 +443,27 @@ func mergeAutoPolicyTaskOptions(command *cobra.Command, body map[string]any, res
 		}
 	}
 	if command.Flags().Changed("resource") {
-		taskOptions["selected_resources"] = resources
+		deduped := make([]string, 0, len(resources))
+		seen := make(map[string]struct{}, len(resources))
+		for _, item := range resources {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			deduped = append(deduped, trimmed)
+		}
+		taskOptions["selected_resources"] = deduped
+		delete(taskOptions, "include_thread_dump")
+		delete(taskOptions, "include_jvm_dump")
 	}
 	if command.Flags().Changed("jvm-dump-min-free-mb") {
 		taskOptions["jvm_dump_min_free_mb"] = jvmDumpMinFreeMB
 	}
+	mergeDiagnosticsResourceParamFlags(command, taskOptions, resourceParams)
 	body["task_options"] = taskOptions
 }
 
@@ -426,8 +524,6 @@ func diagnosticsStartedTaskNextCommand(data any) string {
 	return diagnosticsTaskNextCommand(data)
 }
 
-// newTroubleshootingMemoryCreateCommand 创建排障经验写入命令。
-// newTroubleshootingMemoryCreateCommand creates the troubleshooting-memory write command.
 func newTroubleshootingMemoryCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile string
@@ -492,8 +588,6 @@ func newTroubleshootingMemoryCreateCommand(storeProvider authStoreProvider) *cob
 	return command
 }
 
-// newTroubleshootingMemoryUpdateCommand 创建排障经验修改命令。
-// newTroubleshootingMemoryUpdateCommand creates the troubleshooting-memory update command.
 func newTroubleshootingMemoryUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile, title, errorSummary, rootCause, solution, preventiveTips, author string
@@ -543,8 +637,6 @@ func newTroubleshootingMemoryUpdateCommand(storeProvider authStoreProvider) *cob
 	return command
 }
 
-// executeTroubleshootingMemoryWrite 使用统一确认、幂等键和结果格式调用排障经验写接口。
-// executeTroubleshootingMemoryWrite calls troubleshooting-memory writes with common confirmation, idempotency, and result rendering.
 func executeTroubleshootingMemoryWrite(command *cobra.Command, storeProvider authStoreProvider, operationID string, options *secureWriteOptions, method, path string, body map[string]any) error {
 	client, headers, err := prepareSecureWrite(command, storeProvider, operationID, options, diagnosticsOperationImpact(operationID))
 	if err != nil {
@@ -582,8 +674,6 @@ type diagnosticsTaskDownloadOptions struct {
 	defaultFile func(taskID string, args []string) string
 }
 
-// newDiagnosticsTaskDownloadCommand 创建诊断资源下载命令，并用临时文件避免留下半成品。
-// newDiagnosticsTaskDownloadCommand creates a diagnostics download command that uses a temporary file to avoid partial outputs.
 func newDiagnosticsTaskDownloadCommand(storeProvider authStoreProvider, commandOptions diagnosticsTaskDownloadOptions) *cobra.Command {
 	var namespace, outputPath string
 	exactArgs := commandOptions.exactArgs
@@ -655,8 +745,6 @@ func newDiagnosticsTaskDownloadCommand(storeProvider authStoreProvider, commandO
 	return command
 }
 
-// escapeArtifactPath 保留诊断资源的路径层级，同时逐段转义特殊字符。
-// escapeArtifactPath preserves the diagnostics artifact hierarchy while escaping every path segment.
 func escapeArtifactPath(path string) string {
 	parts := strings.Split(strings.Trim(strings.TrimSpace(path), "/"), "/")
 	escaped := make([]string, 0, len(parts))
@@ -669,8 +757,6 @@ func escapeArtifactPath(path string) string {
 	return strings.Join(escaped, "/")
 }
 
-// validateArtifactPath 拒绝空路径和目录回退片段，避免请求含义不明确。
-// validateArtifactPath rejects empty paths and parent-directory segments to keep the request unambiguous.
 func validateArtifactPath(path string) error {
 	trimmed := strings.Trim(strings.TrimSpace(path), "/")
 	if trimmed == "" {
@@ -684,8 +770,6 @@ func validateArtifactPath(path string) error {
 	return nil
 }
 
-// newDiagnosticsTaskCreateCommand 创建诊断任务，默认只保存任务而不启动采集。
-// newDiagnosticsTaskCreateCommand creates a diagnostics task without starting collection by default.
 func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile string
@@ -698,6 +782,7 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 	var includeThreadDump, includeJVMDump, autoStart bool
 	var jvmDumpMinFreeMB, lookbackMinutes int
 	var summary string
+	var resourceParams diagnosticsResourceParamFlagValues
 
 	command := &cobra.Command{
 		Use:     "create",
@@ -706,6 +791,9 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 		Example: "stx diagnostics task create --cluster-id 6 --summary 'check recent errors' --confirm",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
+			if err := validateDiagnosticsResourceParamFlags(command, resourceParams); err != nil {
+				return err
+			}
 			body, err := requestBodyFromFile(requestFile)
 			if err != nil {
 				return err
@@ -737,7 +825,7 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 			if err := setDiagnosticsSourceRefFlags(command, body, errorGroupID, inspectionReportID, inspectionFindingID, alertID); err != nil {
 				return err
 			}
-			if err := setDiagnosticsOptionsFlags(command, body, includeThreadDump, includeJVMDump, jvmDumpMinFreeMB, selectedResources); err != nil {
+			if err := setDiagnosticsOptionsFlags(command, body, includeThreadDump, includeJVMDump, jvmDumpMinFreeMB, selectedResources, resourceParams); err != nil {
 				return err
 			}
 			if len(body) == 0 {
@@ -754,7 +842,7 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 	command.Flags().UintVar(&clusterID, "cluster-id", 0, "SeaTunnel cluster ID")
 	command.Flags().StringVar(&triggerSource, "trigger-source", "", "Task source: manual, error_group, inspection_finding, or alert")
 	command.Flags().StringVar(&nodeScope, "node-scope", "", "Node scope: all, related, or custom")
-	command.Flags().UintSliceVar(&selectedNodeIDs, "selected-node-id", nil, "Selected node ID; may be repeated")
+	command.Flags().UintSliceVar(&selectedNodeIDs, "selected-node-id", nil, "Selected node ID; repeat for multiple nodes; on Kubernetes, 1 is the first pod in sorted runtime pod order")
 	command.Flags().UintVar(&errorGroupID, "error-group-id", 0, "Related error group ID")
 	command.Flags().UintVar(&inspectionReportID, "inspection-report-id", 0, "Related inspection report ID")
 	command.Flags().UintVar(&inspectionFindingID, "inspection-finding-id", 0, "Related inspection finding ID")
@@ -763,14 +851,13 @@ func newDiagnosticsTaskCreateCommand(storeProvider authStoreProvider) *cobra.Com
 	command.Flags().BoolVar(&includeJVMDump, "include-jvm-dump", false, "Include JVM dump collection; the server restricts this to administrators")
 	command.Flags().IntVar(&jvmDumpMinFreeMB, "jvm-dump-min-free-mb", 0, "Minimum free memory required for JVM dump collection")
 	command.Flags().StringSliceVar(&selectedResources, "resource", nil, "Diagnostic resource code to include; may be repeated")
+	bindDiagnosticsResourceParamFlags(command, &resourceParams)
 	command.Flags().IntVar(&lookbackMinutes, "lookback-minutes", 0, "Recent time window to inspect, in minutes")
 	command.Flags().StringVar(&summary, "summary", "", "Task summary")
 	command.Flags().BoolVar(&autoStart, "auto-start", false, "Start collection immediately after task creation")
 	return command
 }
 
-// setDiagnosticsSourceRefFlags 将来源快捷参数合并到 request body 的 source_ref。
-// setDiagnosticsSourceRefFlags merges source-reference shortcut flags into the request body.
 func setDiagnosticsSourceRefFlags(command *cobra.Command, body map[string]any, errorGroupID, inspectionReportID, inspectionFindingID uint, alertID string) error {
 	if !command.Flags().Changed("error-group-id") && !command.Flags().Changed("inspection-report-id") &&
 		!command.Flags().Changed("inspection-finding-id") && !command.Flags().Changed("alert-id") {
@@ -798,10 +885,8 @@ func setDiagnosticsSourceRefFlags(command *cobra.Command, body map[string]any, e
 	return nil
 }
 
-// setDiagnosticsOptionsFlags 将采集选项快捷参数合并到 request body 的 options。
-// setDiagnosticsOptionsFlags merges collection shortcut flags into the request body's options.
-func setDiagnosticsOptionsFlags(command *cobra.Command, body map[string]any, includeThreadDump, includeJVMDump bool, jvmDumpMinFreeMB int, selectedResources []string) error {
-	if !command.Flags().Changed("include-thread-dump") && !command.Flags().Changed("include-jvm-dump") && !command.Flags().Changed("jvm-dump-min-free-mb") && !command.Flags().Changed("resource") {
+func setDiagnosticsOptionsFlags(command *cobra.Command, body map[string]any, includeThreadDump, includeJVMDump bool, jvmDumpMinFreeMB int, selectedResources []string, resourceParams diagnosticsResourceParamFlagValues) error {
+	if !command.Flags().Changed("include-thread-dump") && !command.Flags().Changed("include-jvm-dump") && !command.Flags().Changed("jvm-dump-min-free-mb") && !command.Flags().Changed("resource") && !diagnosticsResourceParamFlagsChanged(command) {
 		return nil
 	}
 	options := make(map[string]any)
@@ -822,19 +907,24 @@ func setDiagnosticsOptionsFlags(command *cobra.Command, body map[string]any, inc
 	if command.Flags().Changed("resource") {
 		options["selected_resources"] = selectedResources
 	}
+	mergeDiagnosticsResourceParamFlags(command, options, resourceParams)
 	body["options"] = options
 	return nil
 }
 
-// newDiagnosticsResourceRunCommand 创建单项诊断资源执行命令。
-// newDiagnosticsResourceRunCommand creates the command that runs exactly one diagnostics resource.
 func newDiagnosticsResourceRunCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var requestFile string
 	var clusterID uint
 	var nodeScope string
 	var nodeIDs []uint
+	var podNames []string
 	var lookbackMinutes, jvmDumpMinFreeMB int
+	var durationSeconds float64
+	var top, intervalMS, count int
+	var sortBy string
+	var withThreadDump, includeSystemProperties, wait bool
+	var timeout time.Duration
 	var summary string
 	command := &cobra.Command{
 		Use:     "run <code>",
@@ -859,6 +949,9 @@ func newDiagnosticsResourceRunCommand(storeProvider authStoreProvider) *cobra.Co
 			if command.Flags().Changed("node-id") {
 				body["selected_node_ids"] = nodeIDs
 			}
+			if command.Flags().Changed("pod") {
+				body["pod_names"] = podNames
+			}
 			if command.Flags().Changed("lookback-minutes") {
 				body["lookback_minutes"] = lookbackMinutes
 			}
@@ -868,29 +961,65 @@ func newDiagnosticsResourceRunCommand(storeProvider authStoreProvider) *cobra.Co
 			if command.Flags().Changed("summary") {
 				body["summary"] = summary
 			}
+			if command.Flags().Changed("duration-seconds") {
+				body["duration_seconds"] = durationSeconds
+			}
+			if command.Flags().Changed("top") {
+				body["top"] = top
+			}
+			if command.Flags().Changed("with-thread-dump") {
+				body["with_thread_dump"] = withThreadDump
+			}
+			if command.Flags().Changed("sort-by") {
+				if sortBy != "cpu_percent" && sortBy != "cpu_time" {
+					return clioutput.NewError(clioutput.CodeUsage, "--sort-by must be cpu_percent or cpu_time", clioutput.ExitUsage, false)
+				}
+				body["sort_by"] = strings.TrimSpace(sortBy)
+			}
+			if command.Flags().Changed("interval-ms") {
+				body["interval_ms"] = intervalMS
+			}
+			if command.Flags().Changed("count") {
+				body["count"] = count
+			}
+			if command.Flags().Changed("include-system-properties") {
+				body["include_system_properties"] = includeSystemProperties
+			}
 			if requestFile == "" && !command.Flags().Changed("cluster-id") {
 				return clioutput.NewError(clioutput.CodeUsage, "--cluster-id or --request-file is required", clioutput.ExitUsage, false)
 			}
-			return executeDiagnosticsResourceRun(command, storeProvider, &options, strings.TrimSpace(args[0]), body)
+			return executeDiagnosticsResourceRun(command, storeProvider, &options, strings.TrimSpace(args[0]), body, wait, timeout)
 		},
 	}
 	addSecureWriteFlags(command, &options)
 	command.Flags().StringVar(&requestFile, "request-file", "", "Read the complete JSON request body from a file")
 	command.Flags().UintVar(&clusterID, "cluster-id", 0, "SeaTunnel cluster ID")
 	command.Flags().StringVar(&nodeScope, "node-scope", "", "Node scope: all, related, or custom")
-	command.Flags().UintSliceVar(&nodeIDs, "node-id", nil, "Selected node ID; may be repeated")
+	command.Flags().UintSliceVar(&nodeIDs, "node-id", nil, "Selected node ID; repeat for multiple nodes; on Kubernetes, 1 is the first pod in sorted runtime pod order")
+	command.Flags().StringArrayVar(&podNames, "pod", nil, "Kubernetes pod name to target; repeat for multiple pods")
 	command.Flags().IntVar(&lookbackMinutes, "lookback-minutes", 0, "Recent time window to inspect, in minutes")
 	command.Flags().IntVar(&jvmDumpMinFreeMB, "jvm-dump-min-free-mb", 0, "Minimum free memory required for JVM dump collection")
 	command.Flags().StringVar(&summary, "summary", "", "Task summary")
+	command.Flags().Float64Var(&durationSeconds, "duration-seconds", 2, "thread_cpu sampling window in seconds (max 10)")
+	command.Flags().IntVar(&top, "top", 20, "thread_cpu row limit (max 100)")
+	command.Flags().BoolVar(&withThreadDump, "with-thread-dump", false, "Correlate thread_cpu rows with a thread dump (may briefly pause the JVM)")
+	command.Flags().StringVar(&sortBy, "sort-by", "cpu_percent", "thread_cpu sort order: cpu_percent or cpu_time")
+	command.Flags().IntVar(&intervalMS, "interval-ms", 1000, "gc_stat sampling interval in milliseconds")
+	command.Flags().IntVar(&count, "count", 5, "gc_stat sample count")
+	command.Flags().BoolVar(&includeSystemProperties, "include-system-properties", false, "Include JVM system properties in vm_info output")
+	command.Flags().BoolVar(&wait, "wait", false, "Wait for completion and print collected results")
+	command.Flags().DurationVar(&timeout, "timeout", 2*time.Minute, "Maximum time to wait when --wait is used")
 	return command
 }
 
-// executeDiagnosticsResourceRun 提交单项资源任务，并返回公共执行编号用于后续等待。
-// executeDiagnosticsResourceRun submits a single-resource task and returns its shared execution ID for waiting.
-func executeDiagnosticsResourceRun(command *cobra.Command, storeProvider authStoreProvider, options *secureWriteOptions, code string, body map[string]any) error {
+func executeDiagnosticsResourceRun(command *cobra.Command, storeProvider authStoreProvider, options *secureWriteOptions, code string, body map[string]any, wait bool, timeout time.Duration) error {
 	const operationID = "diagnostics.resource.run"
-	client, headers, err := prepareSecureWrite(command, storeProvider, operationID, options,
-		"只执行指定诊断资源；线程快照可能短暂增加负载，JVM Dump 可能暂停目标 JVM。")
+	if wait && timeout <= 0 {
+		return clioutput.NewError(clioutput.CodeUsage, "--timeout must be greater than zero", clioutput.ExitUsage, false)
+	}
+	confirmationRequired := diagnosticResourceConfirmationRequired(code, body)
+	client, headers, err := prepareSecureWriteWithConfirmation(command, storeProvider, operationID, options,
+		diagnosticResourceImpact(code, confirmationRequired), confirmationRequired)
 	if err != nil {
 		return err
 	}
@@ -901,16 +1030,26 @@ func executeDiagnosticsResourceRun(command *cobra.Command, storeProvider authSto
 		return handleSecureWriteError(command, operationID, err)
 	}
 	nextCommand := diagnosticsTaskNextCommand(data)
+	executionID := ""
 	if item, ok := data.(map[string]any); ok {
-		if executionID, ok := item["execution_id"].(string); ok && strings.TrimSpace(executionID) != "" {
-			nextCommand = "stx execution wait " + strings.TrimSpace(executionID)
+		if value, ok := item["execution_id"].(string); ok && strings.TrimSpace(value) != "" {
+			executionID = strings.TrimSpace(value)
+			nextCommand = "stx execution wait " + executionID
 		}
 	}
-	return renderWriteResult(command, operationID, requestID, data, nextCommand)
+	if !wait {
+		return renderWriteResult(command, operationID, requestID, data, nextCommand)
+	}
+	if executionID == "" {
+		return clioutput.NewError(clioutput.CodeServer, "diagnostic resource response did not include execution_id", clioutput.ExitServer, false)
+	}
+	results, finalRequestID, err := waitForDiagnosticResourceResults(command, client.WithTimeout(timeout+30*time.Second), executionID, code, data, timeout)
+	if err != nil {
+		return err
+	}
+	return renderDiagnosticResourceResults(command, operationID, firstNonEmptyCLIString(finalRequestID, requestID), code, results)
 }
 
-// executeDiagnosticsTaskCreate 使用统一确认、幂等和结果格式提交诊断任务。
-// executeDiagnosticsTaskCreate submits a diagnostics task with shared confirmation, idempotency, and output handling.
 func executeDiagnosticsTaskCreate(command *cobra.Command, storeProvider authStoreProvider, options *secureWriteOptions, body map[string]any) error {
 	const operationID = "diagnostics.task.create"
 	client, headers, err := prepareSecureWrite(command, storeProvider, operationID, options,

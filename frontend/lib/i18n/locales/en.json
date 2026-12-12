@@ -2995,7 +2995,12 @@
       "silence": "Silence",
       "submit": "Submit",
       "test": "Test",
-      "test_connection": "Test Connection"
+      "test_connection": "Test Connection",
+      "cluster_k8s_pod_logs_read": "Read pod logs",
+      "cluster_logs_search": "Search cluster node logs",
+      "cluster_node_logs_read": "Read node logs",
+      "diagnostics_triage_read": "Read cluster triage snapshot",
+      "diagnostics_k8s_pod_exec": "Execute Kubernetes pod diagnostics"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -3058,7 +3063,12 @@
       "sync_task": "Sync Task",
       "sync_task_alert": "Task Alert",
       "sync_task_permissions": "Task Permissions",
-      "troubleshooting_memory": "Troubleshooting Memory"
+      "troubleshooting_memory": "Troubleshooting Memory",
+      "cluster_k8s_pod_logs": "Kubernetes pod logs",
+      "cluster_logs": "Cluster logs",
+      "cluster_node_logs": "Node logs",
+      "cluster_triage": "Cluster triage snapshot",
+      "kubernetes_pod": "Kubernetes pod"
     },
     "clusterNodeResourceName": "Node {nodeId} in cluster {clusterId}",
     "clusterNodeWithName": "{clusterName} (Node {nodeId})",
@@ -5291,6 +5301,62 @@
     "missedNodesReminderDesc": "Missing hosts leaves the registered cluster node list incomplete. Confirm every host that runs this cluster is checked, then scan."
   },
   "diagnosticsCenter": {
+    "live": {
+      "node": "Node / Pod",
+      "resources": {
+        "thread_cpu": {
+          "title": "Thread CPU Hotspots",
+          "description": "Sample top threads from /proc and optionally correlate stacks by nid."
+        },
+        "gc_stat": {
+          "title": "GC Continuous Sampling",
+          "description": "Use jstat to sample generation utilization, GC deltas, and causes."
+        },
+        "vm_info": {
+          "title": "JVM Runtime Information",
+          "description": "Verify effective JVM flags, command line, JDK, and uptime."
+        }
+      },
+      "durationSeconds": "Window (seconds)",
+      "top": "Top threads",
+      "withThreadDump": "Correlate thread stacks",
+      "withThreadDumpHint": "Thread.print runs at the end of the sampling window and correlates stacks by nid; it may briefly pause the target JVM.",
+      "intervalMS": "Interval (ms)",
+      "count": "Samples",
+      "limited": "Limited",
+      "state": "State",
+      "thread": "Thread",
+      "oldGenerationTrend": "Old / Eden utilization trend",
+      "oldUsage": "Old",
+      "gcSeriesOld": "Old (O)",
+      "gcSeriesEden": "Eden (E)",
+      "gcSeriesMetaspace": "Metaspace (M)",
+      "gcWarningLine": "90% reference",
+      "lastCause": "Last cause",
+      "uptime": "Uptime",
+      "heap": "Heap",
+      "flags": "JVM Flags",
+      "commandLine": "Command line",
+      "includeSystemProperties": "Include system properties",
+      "includeSystemPropertiesHint": "System properties can contain sensitive configuration; enable only when the full JVM environment is needed.",
+      "jdkToolMissing": "The container or node is missing full JDK tools (jcmd/jstat). Use a JDK-based image or configure a full JDK on the node.",
+      "totalCPU": "CPU time",
+      "systemProperties": "System properties",
+      "probe": {
+        "title": "Node Live Probe",
+        "expand": "Live Node Diagnostics",
+        "targetLabel": "Target Node / Pod",
+        "targetPlaceholder": "Select a target node",
+        "noTargets": "No running nodes available for live probing",
+        "probeTypeLabel": "Probe",
+        "run": "Run Single-Node Probe",
+        "running": "Collecting live metrics…",
+        "startError": "Failed to start live probe",
+        "confirmDumpTitle": "Confirm Thread Dump Correlation?",
+        "confirmDumpDesc": "Thread.print will run on the target JVM and correlate stacks by nid, which may briefly pause the Java process.",
+        "confirmDumpAction": "Run Hotspot + Thread Dump"
+      }
+    },
     "title": "Diagnostics Center",
     "subtitle": "Investigate from error clues and inspection results; collect evidence and generate reports when needed.",
     "workspaceTitle": "Unified Diagnosis Workspace",
@@ -5381,7 +5447,7 @@
       "resourcesLabel": "Resources to Collect",
       "resourceRequired": "Select at least one diagnostics resource",
       "resourceTaskError": "The inspection report was created, but resource collection could not start: {error}",
-      "startSuccess": "Inspection completed and diagnostics resource collection started.",
+      "startSuccess": "Inspection report created; diagnostic resources are being collected in the background.",
       "startError": "Failed to start inspection",
       "lookbackLabel": "Inspection Window (Minutes)",
       "lookbackHint": "This applies only to the newly started inspection: only evaluate error events and process anomalies within the latest N minutes so already-fixed historical issues are not reintroduced.",
@@ -5557,7 +5623,23 @@
       "loadError": "Failed to load diagnostics resources",
       "selectedCount": "{count} selected",
       "adminOnly": "Admin only",
-      "unsupportedForCluster": "Unsupported for cluster"
+      "unsupportedForCluster": "Unsupported for cluster",
+      "briefPause": "Brief pause",
+      "highRiskFullGC": "High risk · may trigger Full GC (admin only)"
+    },
+    "resourceParams": {
+      "title": "Advanced options",
+      "summary": "Safe defaults are used",
+      "customized": "Customized",
+      "threadCpuSection": "Thread CPU hotspots",
+      "gcStatSection": "GC continuous sampling",
+      "vmInfoSection": "JVM runtime information",
+      "sortByLabel": "Sort order",
+      "sortByCpuPercent": "Current CPU % (default)",
+      "sortByCpuTime": "Cumulative CPU time",
+      "durationLimitHint": "The 10-second cap prevents long sampling windows from occupying the diagnostics execution path. Use cumulative CPU time ordering for long-running threads instead of extending the instantaneous window.",
+      "intervalLimitHint": "The 500ms floor reduces sampling jitter and pressure on the target JVM. Interval × samples must not exceed 60 seconds.",
+      "countLimitHint": "The 30-sample cap bounds artifact size. The total sampling window is also capped at 60 seconds so background collection does not occupy the execution path for too long."
     },
     "autoPolicies": {
       "create": "New auto-inspection",
@@ -5761,6 +5843,15 @@
       "entryRouteLabel": "Entered from: {source}",
       "diagnosisBasisLabel": "Problem Clue",
       "noDiagnosisBasis": "No specific problem clue is attached right now, so this diagnosis will collect general evidence for the selected cluster."
+    },
+    "artifacts": {
+      "title": "Collected artifacts",
+      "subtitle": "{count} files; JVM data is shown as structured results",
+      "filesOnlySubtitle": "{count} files",
+      "partialLoadError": "{count} JVM artifact(s) failed to load. Check the file list below.",
+      "loading": "Loading collected artifacts…",
+      "loadError": "Failed to load collected artifacts",
+      "files": "File list ({count})"
     }
   },
   "stUpgrade": {
@@ -8234,6 +8325,16 @@
     },
     "charts": {
       "heapTitle": "JVM Heap usage",
+      "containerMemTitle": "Container memory usage",
+      "containerAndHeapTitle": "Container memory & JVM Heap",
+      "containerMemSeries": "Container mem",
+      "containerMemLimitSeries": "Container limit",
+      "jvmHeapSeries": "JVM Heap",
+      "jvmHeapUsedSeries": "JVM Heap used",
+      "jvmHeapMaxSeries": "JVM Heap max",
+      "memoryModeLabel": "Memory mode",
+      "modePercent": "Percent %",
+      "modeActual": "Actual",
       "cpuTitle": "Process CPU",
       "gcTitle": "GC time share",
       "podMemoryTitle": "Memory",
@@ -8255,6 +8356,7 @@
     "summary": {
       "peakHeap": "Peak Heap",
       "peakMem": "Peak memory",
+      "peakContainerMem": "Peak container memory",
       "peakCpu": "Peak CPU",
       "onlineNodes": "Online nodes",
       "pvcUsage": "PVC usage",
@@ -8266,6 +8368,8 @@
       "restarts": "Restarts",
       "cpuUsage": "CPU usage",
       "memUsage": "Memory usage",
+      "containerMemUsage": "Container memory",
+      "jvmHeapUsage": "JVM Heap",
       "rootFs": "Root volume",
       "inode": "Inode",
       "tcpConn": "TCP connections",

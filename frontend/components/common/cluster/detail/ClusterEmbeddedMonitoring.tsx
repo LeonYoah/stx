@@ -44,6 +44,15 @@ import {
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {ObservabilityEmptyCard} from '@/components/common/observability/ObservabilityEmptyCard';
 import type {ObservabilitySheetTarget} from '@/components/common/observability/ObjectObservabilitySheet';
+import {
+  buildMemoryBytesChart,
+  formatByteTick,
+  formatCoresTick,
+  formatPercentTick,
+  formatUsedOfLimit,
+  latestSeriesValue,
+  type MemoryDisplayMode,
+} from '@/components/common/observability/memory-chart';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import {
   EMBEDDED_OBSERVABILITY_RANGES,
@@ -190,6 +199,7 @@ export function ClusterEmbeddedMonitoring({
   const tObs = useTranslations('observability');
   const caps = getClusterCapabilitiesFromCluster(cluster);
   const [range, setRange] = useState<EmbeddedObservabilityRange>('1h');
+  const [memMode, setMemMode] = useState<MemoryDisplayMode>('percent');
 
   const [clusterMetrics, setClusterMetrics] = useState<HomeClusterDashboard | null>(null);
   const [k8sResources, setK8sResources] = useState<K8sResourceSnapshot | null>(null);
@@ -317,15 +327,73 @@ export function ClusterEmbeddedMonitoring({
     return colorByName(names);
   }, [clusterMetrics]);
 
-  const heapChart = useMemo(
+  const containerMemSeries = useMemo(
+    () => seriesByKey.get('container_mem') ?? [],
+    [seriesByKey],
+  );
+
+  const heapChart = useMemo(() => {
+    const heapSeries = seriesByKey.get('heap') ?? [];
+    if (caps.isK8sSession && containerMemSeries.length > 0) {
+      const combined: NamedSeries[] = [
+        ...containerMemSeries.map((item) => ({
+          key: `container:${item.label}`,
+          name: `${item.label} · ${tObs('charts.containerMemSeries')}`,
+          points: item.points,
+          color: TREND_COLORS.memory,
+        })),
+        ...heapSeries.map((item) => ({
+          key: `heap:${item.label}`,
+          name: `${item.label} · ${tObs('charts.jvmHeapSeries')}`,
+          points: item.points,
+          color: nodeColors.get(item.label) ?? TREND_COLORS.cpu,
+        })),
+      ];
+      const chart = toLineChartData(combined, formatLabel, formatAxis);
+      if (chart.data.length > 0) {
+        chart.series.push({
+          key: '__warning',
+          label: tObs('charts.warningLine'),
+          dashed: true,
+          color: 'var(--warning)',
+        });
+        chart.data = chart.data.map((datum) => ({
+          ...datum,
+          values: {...datum.values, __warning: WARNING_PERCENT},
+        }));
+      }
+      return chart;
+    }
+    return buildLineWithWarning(
+      heapSeries,
+      nodeColors,
+      TREND_COLORS.memory,
+      tObs('charts.warningLine'),
+    );
+  }, [caps.isK8sSession, containerMemSeries, seriesByKey, nodeColors, tObs]);
+
+  const heapBytesChart = useMemo(
     () =>
-      buildLineWithWarning(
-        seriesByKey.get('heap') ?? [],
+      buildMemoryBytesChart({
+        containerUsed: caps.isK8sSession
+          ? (seriesByKey.get('container_mem_bytes') ?? [])
+          : [],
+        containerLimit: caps.isK8sSession
+          ? (seriesByKey.get('container_mem_limit_bytes') ?? [])
+          : [],
+        heapUsed: seriesByKey.get('heap_used_bytes') ?? [],
+        heapMax: seriesByKey.get('heap_max_bytes') ?? [],
+        labels: {
+          containerUsed: tObs('charts.containerMemSeries'),
+          containerLimit: tObs('charts.containerMemLimitSeries'),
+          heapUsed: tObs('charts.jvmHeapUsedSeries'),
+          heapMax: tObs('charts.jvmHeapMaxSeries'),
+        },
+        formatLabel,
+        formatAxis,
         nodeColors,
-        TREND_COLORS.memory,
-        tObs('charts.warningLine'),
-      ),
-    [seriesByKey, nodeColors, tObs],
+      }),
+    [caps.isK8sSession, seriesByKey, nodeColors, tObs],
   );
 
   const cpuChart = useMemo(
@@ -352,6 +420,8 @@ export function ClusterEmbeddedMonitoring({
     const metricNodes = clusterMetrics?.nodes ?? [];
     let peakHeapNode = '';
     let peakHeapVal: number | undefined;
+    let peakHeapUsedBytes: number | undefined;
+    let peakHeapMaxBytes: number | undefined;
     let peakCpuNode = '';
     let peakCpuVal: number | undefined;
 
@@ -362,6 +432,8 @@ export function ClusterEmbeddedMonitoring({
       ) {
         peakHeapVal = node.heap_percent;
         peakHeapNode = node.instance;
+        peakHeapUsedBytes = node.heap_used_bytes;
+        peakHeapMaxBytes = node.heap_max_bytes;
       }
       if (
         node.cpu_cores !== undefined &&
@@ -382,6 +454,19 @@ export function ClusterEmbeddedMonitoring({
       }
     }
 
+    if (peakHeapUsedBytes === undefined && peakHeapNode) {
+      peakHeapUsedBytes = latestSeriesValue(
+        (seriesByKey.get('heap_used_bytes') ?? []).filter(
+          (s) => s.label === peakHeapNode,
+        ),
+      );
+      peakHeapMaxBytes = latestSeriesValue(
+        (seriesByKey.get('heap_max_bytes') ?? []).filter(
+          (s) => s.label === peakHeapNode,
+        ),
+      );
+    }
+
     if (peakCpuVal === undefined) {
       for (const s of seriesByKey.get('cpu') ?? []) {
         const val = latestValue(s.points);
@@ -392,7 +477,14 @@ export function ClusterEmbeddedMonitoring({
       }
     }
 
-    return {peakHeapNode, peakHeapVal, peakCpuNode, peakCpuVal};
+    return {
+      peakHeapNode,
+      peakHeapVal,
+      peakHeapUsedBytes,
+      peakHeapMaxBytes,
+      peakCpuNode,
+      peakCpuVal,
+    };
   }, [clusterMetrics, seriesByKey]);
 
   const k8sSummary = useMemo(() => {
@@ -400,14 +492,23 @@ export function ClusterEmbeddedMonitoring({
     const pvcs = k8sResources?.result?.pvcs ?? [];
     const pressures = (k8sResources?.result?.conditions ?? []).filter((c) => c.active);
     let peakPod: K8sContainerResource | null = null;
+    let peakMemPercent: number | undefined;
+    let peakMemPodName = '';
     for (const item of containers) {
       if (!peakPod || item.memory_working_set_bytes > peakPod.memory_working_set_bytes) {
         peakPod = item;
       }
+      if (item.memory_limit_bytes > 0) {
+        const pct = (item.memory_working_set_bytes / item.memory_limit_bytes) * 100;
+        if (peakMemPercent === undefined || pct > peakMemPercent) {
+          peakMemPercent = pct;
+          peakMemPodName = item.pod_name;
+        }
+      }
     }
     const pvcUsed = pvcs.reduce((sum, p) => sum + p.used_bytes, 0);
     const pvcCap = pvcs.reduce((sum, p) => sum + p.capacity_bytes, 0);
-    return {containers, peakPod, pvcUsed, pvcCap, pressures};
+    return {containers, peakPod, peakMemPercent, peakMemPodName, pvcUsed, pvcCap, pressures};
   }, [k8sResources]);
 
   const appTemplateStats = useMemo(() => {
@@ -712,7 +813,7 @@ export function ClusterEmbeddedMonitoring({
                   clearLabel={tObs('charts.legendClear')}
                   resetLabel={tObs('charts.legendAll')}
                   categoryLabel={tObs('charts.time')}
-                  formatValue={(value) => `${value.toFixed(1)} MB`}
+                  formatValue={(value) => value.toFixed(1)}
                 />
               </TrendSection>
               <TrendSection title={tObs('charts.podCpuTitle')} unit='Cores'>
@@ -742,40 +843,88 @@ export function ClusterEmbeddedMonitoring({
           <div className='grid grid-cols-2 gap-2.5 sm:grid-cols-3'>
             <button
               type='button'
-              disabled={!peakStats.peakHeapNode || !onOpenSheet}
+              disabled={
+                !(caps.isK8sSession
+                  ? k8sSummary.peakMemPodName || peakStats.peakHeapNode
+                  : peakStats.peakHeapNode) || !onOpenSheet
+              }
               data-testid='cluster-peak-memory-tile'
-              onClick={() => openNodeSheet(peakStats.peakHeapNode, 'mem')}
+              onClick={() =>
+                openNodeSheet(
+                  caps.isK8sSession && k8sSummary.peakMemPodName
+                    ? k8sSummary.peakMemPodName
+                    : peakStats.peakHeapNode,
+                  'mem',
+                )
+              }
               className={cn(
                 'rounded-md bg-muted/35 px-3 py-2 text-left transition-colors',
-                peakStats.peakHeapNode && onOpenSheet && 'hover:bg-muted/60',
+                (caps.isK8sSession
+                  ? k8sSummary.peakMemPodName || peakStats.peakHeapNode
+                  : peakStats.peakHeapNode) &&
+                  onOpenSheet &&
+                  'hover:bg-muted/60',
               )}
             >
               <div className='text-[11px] text-muted-foreground'>
                 {caps.isK8sSession
-                  ? tObs('summary.peakMem')
+                  ? k8sSummary.peakMemPercent !== undefined
+                    ? tObs('summary.peakContainerMem')
+                    : tObs('summary.peakMem')
                   : tObs('summary.peakHeap')}
               </div>
               <div className='mt-0.5 flex items-baseline gap-1.5 font-mono text-sm font-semibold tabular-nums'>
-                <span
-                  className={cn(
-                    peakStats.peakHeapVal !== undefined &&
-                      peakStats.peakHeapVal >= WARNING_PERCENT
-                      ? 'text-rose-500 dark:text-rose-400'
-                      : 'text-foreground',
-                  )}
-                >
-                  {peakStats.peakHeapVal !== undefined
-                    ? `${Math.round(peakStats.peakHeapVal)}%`
-                    : k8sSummary.peakPod
-                      ? formatBytes(k8sSummary.peakPod.memory_working_set_bytes)
-                      : '-'}
-                </span>
-                {peakStats.peakHeapNode ? (
-                  <span className='truncate text-[11px] font-normal text-muted-foreground'>
-                    {peakStats.peakHeapNode}
-                  </span>
-                ) : null}
+                {(() => {
+                  const displayVal =
+                    caps.isK8sSession && k8sSummary.peakMemPercent !== undefined
+                      ? k8sSummary.peakMemPercent
+                      : peakStats.peakHeapVal;
+                  const displayNode =
+                    caps.isK8sSession && k8sSummary.peakMemPodName
+                      ? k8sSummary.peakMemPodName
+                      : peakStats.peakHeapNode;
+                  return (
+                    <>
+                      <span
+                        className={cn(
+                          displayVal !== undefined &&
+                            displayVal >= WARNING_PERCENT
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : 'text-foreground',
+                        )}
+                      >
+                        {displayVal !== undefined
+                          ? `${Math.round(displayVal)}%`
+                          : k8sSummary.peakPod
+                            ? formatBytes(k8sSummary.peakPod.memory_working_set_bytes)
+                            : '-'}
+                      </span>
+                      {displayNode ? (
+                        <span className='truncate text-[11px] font-normal text-muted-foreground'>
+                          {displayNode}
+                        </span>
+                      ) : null}
+                    </>
+                  );
+                })()}
               </div>
+              {(() => {
+                const subBytes =
+                  caps.isK8sSession && k8sSummary.peakPod
+                    ? formatUsedOfLimit(
+                        k8sSummary.peakPod.memory_working_set_bytes,
+                        k8sSummary.peakPod.memory_limit_bytes,
+                      )
+                    : formatUsedOfLimit(
+                        peakStats.peakHeapUsedBytes,
+                        peakStats.peakHeapMaxBytes,
+                      );
+                return subBytes ? (
+                  <div className='mt-0.5 truncate font-mono text-[11px] font-normal text-muted-foreground tabular-nums'>
+                    {subBytes}
+                  </div>
+                ) : null;
+              })()}
             </button>
 
             <button
@@ -828,6 +977,7 @@ export function ClusterEmbeddedMonitoring({
           </div>
 
           {heapChart.data.length === 0 &&
+          heapBytesChart.data.length === 0 &&
           cpuChart.data.length === 0 &&
           gcChart.data.length === 0 ? (
             <ObservabilityEmptyCard
@@ -836,20 +986,68 @@ export function ClusterEmbeddedMonitoring({
             />
           ) : (
             <div className='grid gap-3 lg:grid-cols-2'>
-              <TrendSection title={tObs('charts.heapTitle')} unit='%'>
-                <LineChart
-                  label={tObs('charts.heapTitle')}
-                  unit='%'
-                  data={heapChart.data}
-                  series={heapChart.series}
-                  height={180}
-                  emptyLabel={tObs('charts.empty')}
-                  clearLabel={tObs('charts.legendClear')}
-                  resetLabel={tObs('charts.legendAll')}
-                  categoryLabel={tObs('charts.time')}
-                  formatValue={(value) => `${value.toFixed(1)}%`}
-                />
-              </TrendSection>
+              {(() => {
+                const hasBytes = heapBytesChart.data.length > 0;
+                const effectiveMode: MemoryDisplayMode =
+                  memMode === 'bytes' && hasBytes ? 'bytes' : 'percent';
+                const activeMemChart =
+                  effectiveMode === 'bytes' ? heapBytesChart : heapChart;
+                const memTitle =
+                  caps.isK8sSession && containerMemSeries.length > 0
+                    ? tObs('charts.containerAndHeapTitle')
+                    : tObs('charts.heapTitle');
+                return (
+                  <TrendSection
+                    title={memTitle}
+                    unit={effectiveMode === 'bytes' ? undefined : '%'}
+                    badge={
+                      hasBytes ? (
+                        <SegmentedControl
+                          label={tObs('charts.memoryModeLabel')}
+                          value={effectiveMode}
+                          onValueChange={(value) =>
+                            setMemMode(value as MemoryDisplayMode)
+                          }
+                          options={[
+                            {
+                              value: 'percent',
+                              label: tObs('charts.modePercent'),
+                              testId: 'cluster-embedded-memory-mode-percent',
+                            },
+                            {
+                              value: 'bytes',
+                              label: tObs('charts.modeActual'),
+                              testId: 'cluster-embedded-memory-mode-bytes',
+                            },
+                          ]}
+                        />
+                      ) : undefined
+                    }
+                  >
+                    <LineChart
+                      label={memTitle}
+                      unit={effectiveMode === 'bytes' ? '' : '%'}
+                      data={activeMemChart.data}
+                      series={activeMemChart.series}
+                      height={180}
+                      emptyLabel={tObs('charts.empty')}
+                      clearLabel={tObs('charts.legendClear')}
+                      resetLabel={tObs('charts.legendAll')}
+                      categoryLabel={tObs('charts.time')}
+                      formatValue={(value) =>
+                        effectiveMode === 'bytes'
+                          ? formatBytes(value)
+                          : value.toFixed(1)
+                      }
+                      formatTick={
+                        effectiveMode === 'bytes'
+                          ? formatByteTick
+                          : formatPercentTick
+                      }
+                    />
+                  </TrendSection>
+                );
+              })()}
 
               <TrendSection
                 title={
@@ -885,10 +1083,11 @@ export function ClusterEmbeddedMonitoring({
                   clearLabel={tObs('charts.legendClear')}
                   resetLabel={tObs('charts.legendAll')}
                   categoryLabel={tObs('charts.time')}
-                  formatValue={(value) =>
+                  formatValue={(value) => value.toFixed(2)}
+                  formatTick={
                     !caps.isK8sSession && gcChart.data.length > 0
-                      ? `${value.toFixed(2)}%`
-                      : value.toFixed(2)
+                      ? formatPercentTick
+                      : formatCoresTick
                   }
                 />
               </TrendSection>

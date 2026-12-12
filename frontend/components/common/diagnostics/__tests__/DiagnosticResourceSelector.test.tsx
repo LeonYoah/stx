@@ -15,7 +15,13 @@
  * limitations under the License.
  */
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -154,6 +160,63 @@ describe('Diagnostics capability gating', () => {
     expect(resolveSupportedDiagnosticsResourceSet(bareMetalOption)).toBeNull();
   });
 
+  it('renders thread_cpu parameters inside the selected resource card', async () => {
+    listResourcesSafe.mockResolvedValueOnce({
+      success: true,
+      data: [
+        ...sampleResources,
+        {
+          code: 'thread_cpu',
+          title: '线程 CPU 热点',
+          description: '采样热点线程',
+          step_code: 'COLLECT_THREAD_CPU',
+          risk: 'R0',
+          impact: 'low',
+          timeout_seconds: 30,
+          execution_location: 'agent',
+          result_type: 'json',
+          bundle_allowed: true,
+          admin_only: false,
+          default_selected: false,
+        },
+      ],
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <DiagnosticResourceSelector
+          selectedResources={['thread_cpu']}
+          onChange={vi.fn()}
+          resourceParams={{}}
+          onResourceParamsChange={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const title = await screen.findByText('线程 CPU 热点');
+    const card = title.closest('div.rounded-lg');
+    expect(card).not.toBeNull();
+    expect(
+      within(card as HTMLElement).queryByTestId(
+        'diagnostics-resource-inline-thread_cpu',
+      ),
+    ).not.toBeInTheDocument();
+
+    const toggle = within(card as HTMLElement).getByTestId(
+      'diagnostics-resource-advanced-toggle-thread_cpu',
+    );
+    fireEvent.click(toggle);
+
+    expect(
+      within(card as HTMLElement).getByTestId(
+        'diagnostics-resource-inline-thread_cpu',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(card as HTMLElement).getByText('采样窗口（秒）'),
+    ).toBeInTheDocument();
+  });
+
   it('disables unsupported resources and strips them when cluster is a K8s App Template', async () => {
     const onChange = vi.fn();
     render(
@@ -256,5 +319,135 @@ describe('Diagnostics capability gating', () => {
         zh.diagnosticsCenter.inspections.detailPage.unsupportedBundleOptionHint,
       ),
     ).toHaveLength(2);
+  });
+
+  it('preserves existing JVM resources and resource_params when regenerating a bundle', async () => {
+    createTaskSafe.mockResolvedValueOnce({
+      success: true,
+      data: {
+        id: 102,
+        cluster_id: 21,
+        trigger_source: 'manual',
+        source_ref: {},
+        options: {
+          include_thread_dump: false,
+          include_jvm_dump: false,
+          jvm_dump_min_free_mb: 2048,
+          selected_resources: ['thread_cpu', 'gc_stat'],
+          resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
+        },
+        status: 'pending',
+        lookback_minutes: 60,
+        current_step: 'COLLECT_ERROR_CONTEXT',
+        failure_step: 'COLLECT_ERROR_CONTEXT',
+        failure_reason: '',
+        selected_nodes: [],
+        summary: '',
+        bundle_dir: '',
+        manifest_path: '',
+        index_path: '',
+        created_by: 1,
+        created_by_name: 'admin',
+        created_at: '2026-11-28T10:00:00Z',
+        updated_at: '2026-11-28T10:00:00Z',
+      },
+    });
+
+    const report: DiagnosticsInspectionReport = {
+      id: 78,
+      cluster_id: 21,
+      cluster_name: 'host-cluster',
+      status: 'completed',
+      trigger_source: 'manual',
+      lookback_minutes: 60,
+      error_threshold: 1,
+      requested_by_user_id: 1,
+      requested_by: 'admin',
+      error_message: '',
+      summary: 'ok',
+      finding_total: 0,
+      critical_count: 0,
+      warning_count: 0,
+      info_count: 0,
+      finished_at: '2026-11-28T10:00:00Z',
+      created_at: '2026-11-28T09:30:00Z',
+      updated_at: '2026-11-28T10:00:00Z',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <InspectionReportDetail
+          report={report}
+          findings={[]}
+          bundleTask={{
+            id: 101,
+            cluster_id: 21,
+            trigger_source: 'manual',
+            source_ref: {},
+            options: {
+              include_thread_dump: false,
+              include_jvm_dump: true,
+              jvm_dump_min_free_mb: 2048,
+              selected_resources: ['thread_cpu', 'gc_stat', 'jvm_dump'],
+              resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
+            },
+            status: 'failed',
+            lookback_minutes: 60,
+            current_step: 'COLLECT_ERROR_CONTEXT',
+            failure_step: 'COLLECT_ERROR_CONTEXT',
+            failure_reason: 'timeout',
+            selected_nodes: [],
+            summary: '',
+            bundle_dir: '',
+            manifest_path: '',
+            index_path: '',
+            created_by: 1,
+            created_by_name: 'admin',
+            created_at: '2026-11-28T10:00:00Z',
+            updated_at: '2026-11-28T10:00:00Z',
+            steps: [],
+            node_executions: [],
+          }}
+          loading={false}
+          clusterOptions={[
+            {
+              ...appClusterOption,
+              supported_resources: [
+                'error_context',
+                'thread_dump',
+                'thread_cpu',
+                'gc_stat',
+              ],
+            },
+          ]}
+          onBundleTaskChange={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: zh.diagnosticsCenter.inspections.detailPage.regenerate,
+      }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: zh.diagnosticsCenter.inspections.detailPage.confirmCreate,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(createTaskSafe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lookback_minutes: 60,
+          options: expect.objectContaining({
+            include_jvm_dump: false,
+            selected_resources: ['thread_cpu', 'gc_stat'],
+            resource_params: {sort_by: 'cpu_time', duration_seconds: 5},
+          }),
+        }),
+      );
+    });
   });
 });

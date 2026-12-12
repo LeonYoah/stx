@@ -722,7 +722,7 @@ export function TrendSection({
 }) {
   return (
     <section className={cn('min-w-0 rounded-lg border border-border p-3', className)} style={style} aria-label={title}>
-      <div className='mb-2 flex h-5 items-center gap-2'>
+      <div className='mb-2 flex min-h-6 items-center gap-2'>
         <h3 className='text-[13px] font-medium'>{title}</h3>
         {unit ? <span className='text-[11.5px] text-muted-foreground'>{unit}</span> : null}
         {badge ? <div className='ml-auto flex items-center'>{badge}</div> : null}

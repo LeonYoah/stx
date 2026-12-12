@@ -2995,7 +2995,12 @@
       "silence": "静默",
       "submit": "提交",
       "test": "测试",
-      "test_connection": "测试连接"
+      "test_connection": "测试连接",
+      "cluster_k8s_pod_logs_read": "读取 Pod 日志",
+      "cluster_logs_search": "跨节点日志检索",
+      "cluster_node_logs_read": "读取节点日志",
+      "diagnostics_triage_read": "读取集群快诊快照",
+      "diagnostics_k8s_pod_exec": "执行 K8s Pod 诊断命令"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -3058,7 +3063,12 @@
       "sync_task": "同步任务",
       "sync_task_alert": "任务告警",
       "sync_task_permissions": "任务权限",
-      "troubleshooting_memory": "排障经验"
+      "troubleshooting_memory": "排障经验",
+      "cluster_k8s_pod_logs": "K8s Pod 日志",
+      "cluster_logs": "集群日志",
+      "cluster_node_logs": "节点日志",
+      "cluster_triage": "集群快诊快照",
+      "kubernetes_pod": "Kubernetes Pod"
     },
     "clusterNodeResourceName": "集群编号 {clusterId} 下的节点 {nodeId}",
     "clusterNodeWithName": "{clusterName}（节点 {nodeId}）",
@@ -5291,6 +5301,62 @@
     "missedNodesReminderDesc": "漏选主机节点会导致注册的集群节点列表不完整，请确认每台运行该集群的主机都已勾选后再扫描。"
   },
   "diagnosticsCenter": {
+    "live": {
+      "node": "节点 / Pod",
+      "resources": {
+        "thread_cpu": {
+          "title": "线程 CPU 热点",
+          "description": "基于 /proc 窗口采样 Top 线程，可按 nid 关联调用栈。"
+        },
+        "gc_stat": {
+          "title": "GC 连续采样",
+          "description": "使用 jstat 连续采样各代利用率、GC 增量与触发原因。"
+        },
+        "vm_info": {
+          "title": "JVM 运行参数",
+          "description": "核对实际生效的 JVM flags、启动命令、JDK 与运行时间。"
+        }
+      },
+      "durationSeconds": "采样窗口（秒）",
+      "top": "Top 线程数",
+      "withThreadDump": "联动采集线程栈",
+      "withThreadDumpHint": "窗口结束瞬间执行 Thread.print 并按 nid 关联，可能短暂暂停目标 JVM。",
+      "intervalMS": "采样间隔（毫秒）",
+      "count": "采样次数",
+      "limited": "受限",
+      "state": "状态",
+      "thread": "线程",
+      "oldGenerationTrend": "老年代 / Eden 利用率趋势",
+      "oldUsage": "老年代",
+      "gcSeriesOld": "老年代 (O)",
+      "gcSeriesEden": "Eden (E)",
+      "gcSeriesMetaspace": "Metaspace (M)",
+      "gcWarningLine": "90% 参考线",
+      "lastCause": "最近原因",
+      "uptime": "运行时间",
+      "heap": "堆参数",
+      "flags": "JVM Flags",
+      "commandLine": "启动命令",
+      "includeSystemProperties": "包含系统属性",
+      "includeSystemPropertiesHint": "系统属性可能包含敏感配置，仅在需要核对完整 JVM 环境时开启。",
+      "jdkToolMissing": "容器或节点缺少完整 JDK 工具（jcmd/jstat）。请改用包含 JDK 的镜像，或在节点上配置完整 JDK。",
+      "totalCPU": "累计 CPU",
+      "systemProperties": "系统属性",
+      "probe": {
+        "title": "单节点实时探针",
+        "expand": "节点实时诊断",
+        "targetLabel": "目标节点 / Pod",
+        "targetPlaceholder": "选择要探测的节点",
+        "noTargets": "当前集群暂无可用运行节点",
+        "probeTypeLabel": "探测类型",
+        "run": "运行单节点探针",
+        "running": "正在采集实时数据…",
+        "startError": "启动实时探针失败",
+        "confirmDumpTitle": "确认联动采集线程栈？",
+        "confirmDumpDesc": "将在目标 JVM 上执行 Thread.print 并按 nid 关联线程栈，可能短暂暂停目标 Java 进程。",
+        "confirmDumpAction": "执行热点与线程栈"
+      }
+    },
     "title": "诊断中心",
     "subtitle": "从错误线索与巡检结果排查问题，按需采集证据并生成诊断报告。",
     "workspaceTitle": "统一诊断工作台",
@@ -5381,7 +5447,7 @@
       "resourcesLabel": "本次采集资源",
       "resourceRequired": "请至少选择一项诊断资源",
       "resourceTaskError": "巡检报告已生成，但诊断资源采集启动失败：{error}",
-      "startSuccess": "巡检已完成，诊断资源采集已启动。",
+      "startSuccess": "巡检报告已生成，诊断资源正在后台采集。",
       "startError": "发起巡检失败",
       "lookbackLabel": "巡检时间范围（分钟）",
       "lookbackHint": "仅对本次新发起的巡检生效：只统计最近 N 分钟内的错误事件与进程异常，避免把已修复的历史问题重新算入巡检结果。",
@@ -5557,7 +5623,23 @@
       "loadError": "加载诊断资源失败",
       "selectedCount": "已选 {count} 项",
       "adminOnly": "仅管理员",
-      "unsupportedForCluster": "当前模式不支持"
+      "unsupportedForCluster": "当前模式不支持",
+      "briefPause": "短暂暂停",
+      "highRiskFullGC": "高风险 · 可能触发 Full GC（仅管理员）"
+    },
+    "resourceParams": {
+      "title": "高级配置",
+      "summary": "默认使用安全参数",
+      "customized": "已调整",
+      "threadCpuSection": "线程 CPU 热点",
+      "gcStatSection": "GC 连续采样",
+      "vmInfoSection": "JVM 运行参数",
+      "sortByLabel": "排序口径",
+      "sortByCpuPercent": "瞬时 CPU%（默认）",
+      "sortByCpuTime": "累计 CPU 时间",
+      "durationLimitHint": "10 秒上限避免长窗口占用诊断执行链路；长跑线程请用“累计 CPU 时间”排序，而不是拉长瞬时窗口。",
+      "intervalLimitHint": "500ms 下限降低采样抖动与目标 JVM 压力；间隔 × 次数不能超过 60 秒。",
+      "countLimitHint": "30 次上限控制产物规模；同时总采样窗口不能超过 60 秒，防止后台采集长时间占用执行链路。"
     },
     "autoPolicies": {
       "create": "新建自动巡检",
@@ -5761,6 +5843,15 @@
       "entryRouteLabel": "进入方式：{source}",
       "diagnosisBasisLabel": "错误",
       "noDiagnosisBasis": "当前没有带入具体错误线索，本次会围绕所选集群做一次通用诊断。"
+    },
+    "artifacts": {
+      "title": "采集产物",
+      "subtitle": "共 {count} 个文件；JVM 数据已结构化展示",
+      "filesOnlySubtitle": "共 {count} 个文件",
+      "partialLoadError": "有 {count} 份 JVM 产物读取失败，请点击下方文件列表查看详情。",
+      "loading": "正在加载采集产物…",
+      "loadError": "加载采集产物失败",
+      "files": "文件列表（{count}）"
     }
   },
   "stUpgrade": {
@@ -8234,6 +8325,16 @@
     },
     "charts": {
       "heapTitle": "JVM 堆内存使用率",
+      "containerMemTitle": "容器内存占比",
+      "containerAndHeapTitle": "容器内存 / JVM 堆内存",
+      "containerMemSeries": "容器内存",
+      "containerMemLimitSeries": "容器限额",
+      "jvmHeapSeries": "JVM 堆内存",
+      "jvmHeapUsedSeries": "JVM 堆已用",
+      "jvmHeapMaxSeries": "JVM 堆上限",
+      "memoryModeLabel": "内存维度",
+      "modePercent": "占比 %",
+      "modeActual": "实际值",
       "cpuTitle": "进程 CPU",
       "gcTitle": "GC 时间占比",
       "podMemoryTitle": "内存",
@@ -8255,6 +8356,7 @@
     "summary": {
       "peakHeap": "最高堆内存",
       "peakMem": "最高内存",
+      "peakContainerMem": "最高容器内存",
       "peakCpu": "最高 CPU",
       "onlineNodes": "在线节点",
       "pvcUsage": "PVC 使用",
@@ -8266,6 +8368,8 @@
       "restarts": "重启次数",
       "cpuUsage": "CPU 用量",
       "memUsage": "内存用量",
+      "containerMemUsage": "容器内存",
+      "jvmHeapUsage": "JVM 堆内存",
       "rootFs": "根分区",
       "inode": "Inode",
       "tcpConn": "TCP 连接",

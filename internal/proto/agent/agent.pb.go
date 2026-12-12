@@ -44,6 +44,9 @@ const (
 	CommandType_COLLECT_LOGS CommandType = 30
 	CommandType_JVM_DUMP     CommandType = 31
 	CommandType_THREAD_DUMP  CommandType = 32
+	CommandType_THREAD_CPU   CommandType = 33
+	CommandType_GC_STAT      CommandType = 34
+	CommandType_VM_INFO      CommandType = 35
 	// 配置类
 	CommandType_UPDATE_CONFIG   CommandType = 40
 	CommandType_ROLLBACK_CONFIG CommandType = 41
@@ -78,6 +81,9 @@ var (
 		30: "COLLECT_LOGS",
 		31: "JVM_DUMP",
 		32: "THREAD_DUMP",
+		33: "THREAD_CPU",
+		34: "GC_STAT",
+		35: "VM_INFO",
 		40: "UPDATE_CONFIG",
 		41: "ROLLBACK_CONFIG",
 		42: "PULL_CONFIG",
@@ -105,6 +111,9 @@ var (
 		"COLLECT_LOGS":             30,
 		"JVM_DUMP":                 31,
 		"THREAD_DUMP":              32,
+		"THREAD_CPU":               33,
+		"GC_STAT":                  34,
+		"VM_INFO":                  35,
 		"UPDATE_CONFIG":            40,
 		"ROLLBACK_CONFIG":          41,
 		"PULL_CONFIG":              42,
@@ -3488,7 +3497,7 @@ const file_internal_proto_agent_agent_proto_rawDesc = "" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12>\n" +
 	"\asamples\x18\x02 \x03(\v2$.seatunnel.agent.v1.HostMetricSampleR\asamples\"5\n" +
 	"\x19ReportHostMetricsResponse\x12\x18\n" +
-	"\asuccess\x18\x01 \x01(\bR\asuccess*\xd8\x03\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess*\x82\x04\n" +
 	"\vCommandType\x12\x1c\n" +
 	"\x18COMMAND_TYPE_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bPRECHECK\x10\x01\x12\v\n" +
@@ -3503,7 +3512,11 @@ const file_internal_proto_agent_agent_proto_rawDesc = "" +
 	"\x06STATUS\x10\x17\x12\x10\n" +
 	"\fCOLLECT_LOGS\x10\x1e\x12\f\n" +
 	"\bJVM_DUMP\x10\x1f\x12\x0f\n" +
-	"\vTHREAD_DUMP\x10 \x12\x11\n" +
+	"\vTHREAD_DUMP\x10 \x12\x0e\n" +
+	"\n" +
+	"THREAD_CPU\x10!\x12\v\n" +
+	"\aGC_STAT\x10\"\x12\v\n" +
+	"\aVM_INFO\x10#\x12\x11\n" +
 	"\rUPDATE_CONFIG\x10(\x12\x13\n" +
 	"\x0fROLLBACK_CONFIG\x10)\x12\x0f\n" +
 	"\vPULL_CONFIG\x10*\x12\x13\n" +

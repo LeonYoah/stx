@@ -17,11 +17,14 @@
 
 package diagnostics
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDiagnosticResourceRegistryExcludesInternalSteps(t *testing.T) {
 	resources := ListDiagnosticResources()
-	if len(resources) != 7 {
+	if len(resources) != 10 {
 		t.Fatalf("公开诊断资源数量错误 / unexpected public diagnostics resource count: %d", len(resources))
 	}
 	for _, resource := range resources {
@@ -74,5 +77,138 @@ func TestValidateDiagnosticResourceSelectionRejectsUnknownCode(t *testing.T) {
 	err := validateDiagnosticResourceSelection(DiagnosticTaskOptions{SelectedResources: []DiagnosticResourceCode{"unknown"}})
 	if err == nil {
 		t.Fatal("未知诊断资源应被拒绝 / unknown diagnostics resource must be rejected")
+	}
+}
+
+func TestValidateDiagnosticResourceSelectionRejectsInvalidBundleParams(t *testing.T) {
+	err := validateDiagnosticResourceSelection(DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceLogSample, DiagnosticResourceGCStat},
+		ResourceParams:    DiagnosticResourceParams{IntervalMS: 3000, Count: 21},
+	})
+	if err == nil {
+		t.Fatal("巡检包 gc_stat 参数超限应被拒绝 / bundle gc_stat params beyond limit must be rejected")
+	}
+	err = validateDiagnosticResourceSelection(DiagnosticTaskOptions{
+		SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU},
+		ResourceParams:    DiagnosticResourceParams{DurationSeconds: 2, Top: 20},
+	})
+	if err != nil {
+		t.Fatalf("合法巡检包 thread_cpu 参数不应失败 / valid bundle thread_cpu params must pass: %v", err)
+	}
+}
+
+func TestValidateDiagnosticResourceParamsEnforcesLiveJVMLimits(t *testing.T) {
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 11, Top: 20}); err == nil {
+		t.Fatal("thread_cpu 采样窗口超限应被拒绝 / thread_cpu duration beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 101}); err == nil {
+		t.Fatal("thread_cpu Top 超限应被拒绝 / thread_cpu top beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 499, Count: 5}); err == nil {
+		t.Fatal("gc_stat 采样间隔过低应被拒绝 / gc_stat interval below limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 1000, Count: 31}); err == nil {
+		t.Fatal("gc_stat 次数超限应被拒绝 / gc_stat count beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 3000, Count: 21}); err == nil {
+		t.Fatal("gc_stat 总时长超限应被拒绝 / gc_stat total duration beyond limit must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: -1, Top: 20}); err == nil {
+		t.Fatal("thread_cpu 负数窗口应被拒绝 / negative thread_cpu duration must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20, SortBy: "name"}); err == nil {
+		t.Fatal("thread_cpu 非法排序口径应被拒绝 / invalid thread_cpu sort order must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 1000, Count: 5, SortBy: "name"}); err == nil {
+		t.Fatal("非 thread_cpu 资源携带非法排序口径也应被拒绝 / invalid sort order must be rejected for other resources")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: -1, Count: 5}); err == nil {
+		t.Fatal("gc_stat 负数间隔应被拒绝 / negative gc_stat interval must be rejected")
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20}); err != nil {
+		t.Fatalf("合法 thread_cpu 参数不应失败 / valid thread_cpu params must pass: %v", err)
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceThreadCPU, DiagnosticResourceParams{DurationSeconds: 2, Top: 20, SortBy: "cpu_time"}); err != nil {
+		t.Fatalf("cpu_time 排序参数不应失败 / cpu_time sort params must pass: %v", err)
+	}
+	if got := (DiagnosticResourceParams{}).Normalize().SortBy; got != "cpu_percent" {
+		t.Fatalf("默认排序口径错误 / default sort order is incorrect: %q", got)
+	}
+	if err := validateDiagnosticResourceParams(DiagnosticResourceGCStat, DiagnosticResourceParams{IntervalMS: 1000, Count: 5}); err != nil {
+		t.Fatalf("合法 gc_stat 参数不应失败 / valid gc_stat params must pass: %v", err)
+	}
+}
+
+func TestDiagnosticExecutionRiskThreadCPUWithDumpIsR1(t *testing.T) {
+	req := &CreateDiagnosticTaskRequest{Options: DiagnosticTaskOptions{SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU}, ResourceParams: DiagnosticResourceParams{WithThreadDump: true}}}
+	if got := diagnosticTaskRiskLevel(req); string(got) != "R1" {
+		t.Fatalf("thread_cpu 关联线程栈风险错误 / correlated thread_cpu risk is incorrect: %s", got)
+	}
+	req = &CreateDiagnosticTaskRequest{Options: DiagnosticTaskOptions{SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU}}}
+	if got := diagnosticTaskRiskLevel(req); string(got) != "R0" {
+		t.Fatalf("普通 thread_cpu 风险错误 / plain thread_cpu risk is incorrect: %s", got)
+	}
+}
+
+func TestIsRequiredDiagnosticStepFailsSingleSelectedResource(t *testing.T) {
+	singleTask := &DiagnosticTask{
+		Options: DiagnosticTaskOptions{
+			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceGCStat},
+			ResourceOnly:      true,
+		},
+	}
+	gcStep := DiagnosticPlanStep{Code: DiagnosticStepCodeCollectGCStat, Required: false}
+	if !isRequiredDiagnosticStep(singleTask, gcStep) {
+		t.Fatal("single selected gc_stat step must be required")
+	}
+	bundleTask := &DiagnosticTask{
+		Options: DiagnosticTaskOptions{
+			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceLogSample},
+			ResourceOnly:      false,
+		},
+	}
+	logStep := DiagnosticPlanStep{Code: DiagnosticStepCodeCollectLogSample, Required: false}
+	if isRequiredDiagnosticStep(bundleTask, logStep) {
+		t.Fatal("optional log_sample step in a bundle task must remain optional")
+	}
+	multiTask := &DiagnosticTask{
+		Options: DiagnosticTaskOptions{
+			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceGCStat, DiagnosticResourceVMInfo},
+		},
+	}
+	if isRequiredDiagnosticStep(multiTask, gcStep) {
+		t.Fatal("optional step in multi-resource bundle must remain optional")
+	}
+}
+
+func TestDiagnosticResourceBilingualTextHasSingleSeparator(t *testing.T) {
+	for _, resource := range ListDiagnosticResources() {
+		for field, value := range map[string]string{
+			"title":       resource.Title,
+			"description": resource.Description,
+			"impact":      resource.Impact,
+		} {
+			if count := strings.Count(value, " / "); count > 1 {
+				t.Fatalf("resource %s %s contains %d bilingual separators: %q", resource.Code, field, count, value)
+			}
+		}
+	}
+}
+
+func TestShouldSkipDiagnosticPlanStepSkipsLiveJVMWhenUnselected(t *testing.T) {
+	options := (DiagnosticTaskOptions{}).Normalize()
+	for _, code := range []DiagnosticStepCode{DiagnosticStepCodeCollectThreadCPU, DiagnosticStepCodeCollectGCStat, DiagnosticStepCodeCollectVMInfo} {
+		if _, skipped := shouldSkipDiagnosticPlanStep(code, options); !skipped {
+			t.Fatalf("empty SelectedResources must skip live JVM step %s", code)
+		}
+	}
+}
+
+func TestValidateDiagnosticResourceSelectionRejectsInvalidSortByWhenEmptySelection(t *testing.T) {
+	err := validateDiagnosticResourceSelection(DiagnosticTaskOptions{
+		ResourceParams: DiagnosticResourceParams{SortBy: "invalid"},
+	})
+	if err == nil {
+		t.Fatal("expected invalid sort_by to be rejected even with empty SelectedResources")
 	}
 }

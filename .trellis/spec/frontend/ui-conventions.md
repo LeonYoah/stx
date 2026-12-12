@@ -52,7 +52,7 @@
 - **浮层与确认分级**：
   - `Tooltip`：仅承载单行短提示（约 ≤35 字）与纯文本补充（图标按钮说明、截断全文、禁用原因、单句释义），严禁放可点击操作或可交互内容；共享底座（含 `HelpHint` / `DisabledReasonTooltip`）统一遵循 500ms 悬停延迟 / 400ms 组内切换与 `pointer-events-none`，禁止单点 `delayDuration={0}` 覆盖（已由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 拦截）。
   - `<HelpPopover>`（`@/components/common/layout/HelpPopover`，基于 `@uiarc/popover`）：多行解释、风险说明、参数细则、回收/隔离机制采用「Hover 预览 + 点击固定/操作」——桌面鼠标移入 `?` 经过 120ms 防抖自动展开预览，移入内容区保持展开便于阅读与复制，点击 `?` 固定后可稳定操作；触屏与键盘以点击触发为准，`Esc` 或外部点击关闭，严禁用悬停 Tooltip 或 `HelpHint` 模拟多段解释。表单控件下方行内说明最多保留 1 句短话。
-  - `AlertDialog`（`ui/alert-dialog`）：高危、不可逆、批量或跨节点/跨人影响的二次确认（如启停/重启/删除集群、批量节点操作）；必须写清受影响对象与不可逆后果，确认按钮使用**具名动作**（如「停止集群」「删除集群」），禁止泛化的「确定」；用普通 `Dialog` 承载的纯确认应改为 `AlertDialog`。
+  - 二次确认统一使用基于 Arc `Dialog` 的 `ConfirmDialog`（`@/components/common/layout/ConfirmDialog`，自带 `role='alertdialog'`、`.arc-compact`、禁遮罩误关与 `z-[70]!` 浮层层级，覆盖 Drawer `51` 与 Popover/Select `60`），禁止新增 `@/components/ui/alert-dialog` 引入（仅存量老页面暂留，已由 `frontend/eslint.config.mjs` 拦截）。高危、不可逆、批量或跨节点/跨人影响的二次确认必须写清受影响对象与不可逆后果，确认按钮使用**具名动作**（如「停止集群」「删除集群」），禁止泛化的「确定」；用普通 `Dialog` 承载的纯确认应改为 `ConfirmDialog`。全站浮层层级严格遵循 `Arc Drawer / Dialog 51 < Popover / Dropdown / Select 60 < ConfirmDialog / 放大弹窗 / 存量 AlertDialog 70 < Tooltip 90`。
   - Arc `ConfirmMorph`：单条、不可撤回、只涉及自身且有按钮可锚定的轻量行内确认（每行最多锚定 1 个）；能撤回的操作可不确认。**全站禁止 `window.confirm`**。
   - Arc `Dialog`（`@/components/arc/dialog/dialog`）：短表单、独立配置或聚焦查看；内容节点必挂 `.arc-compact`，尺寸显式写 `w-[min(...)]!` / `max-h-[85vh]!`。
   - `DetailHost`（≥1080px 常驻栏 / <1080px 贴边 Arc `Drawer`）：管理列表行详情与长表单标准宿主（禁止新造宿主；`ui/sheet` 只留给审计 `AuditTraceSheet` 等临时覆盖层，主机 `/hosts/[id]` 走列表深链接打开常驻栏，不再用 Sheet-only 详情页；集群列表卡片网格与多 Tab 整页集群详情不硬套 `DetailHost`）。严禁用抽屉做确认弹窗。

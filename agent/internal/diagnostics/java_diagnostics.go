@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package diagnostics provides agent-side diagnostics evidence collection.
-// diagnostics 包提供 Agent 侧的诊断证据采集能力。
 package diagnostics
 
 import (
@@ -33,6 +31,7 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/agent/internal/javaenv"
+	"github.com/LeonYoah/stx/agent/internal/process"
 )
 
 const (
@@ -74,11 +73,8 @@ type JVMDumpResult struct {
 	CollectedAt    time.Time  `json:"collected_at"`
 }
 
-// CollectThreadDump 采集线程栈；javaHome 是节点配置的 JDK，非空时只使用其 bin 下的 jcmd/jstack。
-// CollectThreadDump collects a thread dump; javaHome is the node's configured JDK and, when set, only its bin
-// jcmd/jstack are used.
 func CollectThreadDump(ctx context.Context, installDir, role, outputDir, javaHome string) (*ThreadDumpResult, error) {
-	pid, err := findSeaTunnelPID(installDir, role)
+	pid, err := findSeaTunnelPID(ctx, installDir, role)
 	if err != nil {
 		return nil, err
 	}
@@ -113,11 +109,8 @@ func CollectThreadDump(ctx context.Context, installDir, role, outputDir, javaHom
 	}, nil
 }
 
-// CollectJVMDump 生成 JVM Dump；javaHome 是节点配置的 JDK，非空时只使用其 bin 下的 jcmd/jmap。
-// CollectJVMDump creates a JVM dump; javaHome is the node's configured JDK and, when set, only its bin jcmd/jmap
-// are used.
 func CollectJVMDump(ctx context.Context, installDir, role, outputDir string, minFreeBytes int64, javaHome string) (*JVMDumpResult, error) {
-	pid, err := findSeaTunnelPID(installDir, role)
+	pid, err := findSeaTunnelPID(ctx, installDir, role)
 	if err != nil {
 		return nil, err
 	}
@@ -194,13 +187,8 @@ func MarshalJVMDumpResult(result *JVMDumpResult) (string, error) {
 	return string(payload), nil
 }
 
-// lookupJDKTool 是诊断工具定位入口，测试可替换。
-// lookupJDKTool is the diagnostic tool lookup entry; tests may replace it.
 var lookupJDKTool = javaenv.LookupTool
 
-// jdkToolHint 返回工具缺失时的提示：配置了节点 JDK 时指出具体目录，否则保留原有 PATH 提示。
-// jdkToolHint returns the missing-tool hint: the concrete directory for a configured node JDK, otherwise the
-// original PATH hint.
 func jdkToolHint(javaHome, first, second string) error {
 	if strings.TrimSpace(javaHome) != "" {
 		binDir := filepath.Join(javaenv.NormalizeHome(javaHome), "bin")
@@ -272,51 +260,12 @@ func truncateCommandDetail(detail string, limit int) string {
 	return detail[:limit] + "..."
 }
 
-func findSeaTunnelPID(installDir, role string) (int, error) {
-	const appMain = "org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer"
-
-	isHybridMode := role == "" || role == "hybrid" || role == "master/worker"
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("wmic", "process", "where", fmt.Sprintf("CommandLine like '%%%s%%' and CommandLine like '%%SeaTunnel%%'", installDir), "get", "ProcessId")
-	} else {
-		var grepCmd string
-		if isHybridMode {
-			grepCmd = fmt.Sprintf("ps -ef | grep '%s' | grep '%s' | grep -v '\\-r master' | grep -v '\\-r worker' | grep -v grep | awk '{print $2}'", appMain, installDir)
-		} else {
-			grepCmd = fmt.Sprintf("ps -ef | grep '%s' | grep '%s' | grep '\\-r %s' | grep -v grep | awk '{print $2}'", appMain, installDir, role)
-		}
-		cmd = exec.Command("/bin/bash", "-c", grepCmd)
-	}
-
-	output, err := cmd.Output()
+func findSeaTunnelPID(ctx context.Context, installDir, role string) (int, error) {
+	pid, _, err := process.FindSeaTunnelProcess(ctx, installDir, role)
 	if err != nil {
-		if runtime.GOOS != "windows" {
-			pattern := installDir
-			if !isHybridMode {
-				pattern = fmt.Sprintf("%s.*-r %s", installDir, role)
-			}
-			output, err = exec.Command("pgrep", "-f", pattern).Output()
-			if err != nil {
-				return 0, err
-			}
-		} else {
-			return 0, err
-		}
+		return 0, fmt.Errorf("no SeaTunnel process found: %w", err)
 	}
-
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || line == "ProcessId" {
-			continue
-		}
-		pid, convErr := strconv.Atoi(line)
-		if convErr == nil && pid > 0 {
-			return pid, nil
-		}
-	}
-	return 0, fmt.Errorf("no SeaTunnel process found")
+	return pid, nil
 }
 
 func estimateJVMDumpBytes(pid int) int64 {

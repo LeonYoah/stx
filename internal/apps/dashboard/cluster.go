@@ -87,21 +87,25 @@ type ClusterCard struct {
 }
 
 type ClusterNodeRow struct {
-	ClusterID     uint     `json:"cluster_id"`
-	ClusterName   string   `json:"cluster_name"`
-	NodeID        uint     `json:"node_id"`
-	Instance      string   `json:"instance"`
-	Role          string   `json:"role"`
-	Status        string   `json:"status"`
-	AgentOnline   bool     `json:"agent_online"`
-	Master        *bool    `json:"master,omitempty"`
-	ScrapeUp      *bool    `json:"scrape_up,omitempty"`
-	NodeActive    *bool    `json:"node_active,omitempty"`
-	HeapPercent   *float64 `json:"heap_percent,omitempty"`
-	CPUCores      *float64 `json:"cpu_cores,omitempty"`
-	Threads       *float64 `json:"threads,omitempty"`
-	FDPercent     *float64 `json:"fd_percent,omitempty"`
-	UptimeSeconds *float64 `json:"uptime_seconds,omitempty"`
+	ClusterID              uint     `json:"cluster_id"`
+	ClusterName            string   `json:"cluster_name"`
+	NodeID                 uint     `json:"node_id"`
+	Instance               string   `json:"instance"`
+	Role                   string   `json:"role"`
+	Status                 string   `json:"status"`
+	AgentOnline            bool     `json:"agent_online"`
+	Master                 *bool    `json:"master,omitempty"`
+	ScrapeUp               *bool    `json:"scrape_up,omitempty"`
+	NodeActive             *bool    `json:"node_active,omitempty"`
+	HeapPercent            *float64 `json:"heap_percent,omitempty"`
+	HeapUsedBytes          *float64 `json:"heap_used_bytes,omitempty"`
+	HeapMaxBytes           *float64 `json:"heap_max_bytes,omitempty"`
+	ContainerMemBytes      *float64 `json:"container_mem_bytes,omitempty"`
+	ContainerMemLimitBytes *float64 `json:"container_mem_limit_bytes,omitempty"`
+	CPUCores               *float64 `json:"cpu_cores,omitempty"`
+	Threads                *float64 `json:"threads,omitempty"`
+	FDPercent              *float64 `json:"fd_percent,omitempty"`
+	UptimeSeconds          *float64 `json:"uptime_seconds,omitempty"`
 }
 
 type ClusterSignals struct {
@@ -522,16 +526,37 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 	heapExpr := fmt.Sprintf(`100 * max by (cluster_id, instance) (%s) / max by (cluster_id, instance) (clamp_min(%s, 1))`,
 		promquery.SampleGauge(step, "avg", heapSel), promquery.SampleGauge(step, "avg", heapMaxSel))
 	heapExprNow := fmt.Sprintf(`100 * max by (cluster_id, instance) (%s) / max by (cluster_id, instance) (clamp_min(%s, 1))`, heapSel, heapMaxSel)
+	k8sSel := `job="seatunnel_k8s_container"`
+	if clusterID > 0 {
+		k8sSel += fmt.Sprintf(`,cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
+	}
+	containerMemWorkingSel := fmt.Sprintf(`stx_k8s_container_memory_working_set_bytes{%s}`, k8sSel)
+	containerMemLimitSel := fmt.Sprintf(`stx_k8s_container_memory_limit_bytes{%s}`, k8sSel)
+	containerMemExpr := fmt.Sprintf(`100 * max by (cluster_id, instance) (%s) / (max by (cluster_id, instance) (%s) > 0)`,
+		promquery.SampleGauge(step, "avg", containerMemWorkingSel), promquery.SampleGauge(step, "avg", containerMemLimitSel))
+	heapUsedExpr := fmt.Sprintf(`max by (cluster_id, instance) (%s)`, promquery.SampleGauge(step, "avg", heapSel))
+	heapMaxExpr := fmt.Sprintf(`max by (cluster_id, instance) (%s)`, promquery.SampleGauge(step, "avg", heapMaxSel))
+	containerMemWorkingExpr := fmt.Sprintf(`max by (cluster_id, instance) (%s)`, promquery.SampleGauge(step, "avg", containerMemWorkingSel))
+	containerMemLimitExpr := fmt.Sprintf(`max by (cluster_id, instance) (%s)`, promquery.SampleGauge(step, "avg", containerMemLimitSel))
 	cpuExpr := fmt.Sprintf(`sum by (cluster_id, instance) (rate(process_cpu_seconds_total{%s}[%s]))`, sel, promquery.RangeWindow(step, 5*time.Minute))
 	cpuExprNow := fmt.Sprintf(`sum by (cluster_id, instance) (rate(process_cpu_seconds_total{%s}[5m]))`, sel)
 	tasks := []*promTask{
 		{key: "up_range", step: cell, query: fmt.Sprintf(`min by (cluster_id, instance) (min_over_time(up{%s}[%ds]))`, sel, cell)},
 		{key: "state_range", step: cell, query: fmt.Sprintf(`min by (cluster_id, instance) (min_over_time(node_state{%s}[%ds]))`, sel, cell)},
 		{key: "heap", step: step, query: heapExpr},
+		{key: "heap_used_bytes", step: step, query: heapUsedExpr},
+		{key: "heap_max_bytes", step: step, query: heapMaxExpr},
+		{key: "container_mem", step: step, query: containerMemExpr},
+		{key: "container_mem_bytes", step: step, query: containerMemWorkingExpr},
+		{key: "container_mem_limit_bytes", step: step, query: containerMemLimitExpr},
 		{key: "cpu", step: step, query: cpuExpr},
 		{key: "gc", step: step, query: fmt.Sprintf(`100 * sum by (cluster_id, instance) (rate(jvm_gc_collection_seconds_sum{%s}[%s]))`, sel, promquery.RangeWindow(step, 5*time.Minute))},
 		{key: "job_state", step: step, query: fmt.Sprintf(`sum by (type) (%s)`, promquery.SampleGauge(step, "avg", fmt.Sprintf(`job_count{%s}`, sel)))},
 		{key: "heap_now", instant: true, query: heapExprNow},
+		{key: "heap_used_now", instant: true, query: fmt.Sprintf(`max by (cluster_id, instance) (%s)`, heapSel)},
+		{key: "heap_max_now", instant: true, query: fmt.Sprintf(`max by (cluster_id, instance) (%s)`, heapMaxSel)},
+		{key: "container_mem_used_now", instant: true, query: fmt.Sprintf(`max by (cluster_id, instance) (%s)`, containerMemWorkingSel)},
+		{key: "container_mem_limit_now", instant: true, query: fmt.Sprintf(`max by (cluster_id, instance) (%s)`, containerMemLimitSel)},
 		{key: "cpu_now", instant: true, query: cpuExprNow},
 		{key: "threads_now", instant: true, query: fmt.Sprintf(`max by (cluster_id, instance) (jvm_threads_current{%s})`, sel)},
 		{key: "fd_now", instant: true, query: fmt.Sprintf(`100 * max by (cluster_id, instance) (process_open_fds{%[1]s}) / max by (cluster_id, instance) (clamp_min(process_max_fds{%[1]s}, 1))`, sel)},
@@ -567,7 +592,7 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 	}
 
 	out.Series = append(out.Series, mergeAvailability(byKey["up_range"].series, byKey["state_range"].series)...)
-	for _, key := range []string{"heap", "cpu", "gc"} {
+	for _, key := range []string{"heap", "heap_used_bytes", "heap_max_bytes", "container_mem", "container_mem_bytes", "container_mem_limit_bytes", "cpu", "gc"} {
 		for _, item := range byKey[key].series {
 			id, _ := strconv.ParseUint(item.Metric["cluster_id"], 10, 64)
 			out.Series = append(out.Series, DashboardSeries{Key: key, Label: item.Metric["instance"], ClusterID: uint(id), Points: item.Points})
@@ -585,6 +610,8 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 		return values
 	}
 	heap, cpu, threads, fd, uptime := instant("heap_now"), instant("cpu_now"), instant("threads_now"), instant("fd_now"), instant("uptime_now")
+	heapUsed, heapMax := instant("heap_used_now"), instant("heap_max_now")
+	containerMemUsed, containerMemLimit := instant("container_mem_used_now"), instant("container_mem_limit_now")
 	up, state := instant("up_now"), instant("state_now")
 	ptr := func(values map[string]float64, key string) *float64 {
 		if v, ok := values[key]; ok {
@@ -680,6 +707,8 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 			}
 		}
 		row.HeapPercent, row.CPUCores = ptr(heap, metricKey), ptr(cpu, metricKey)
+		row.HeapUsedBytes, row.HeapMaxBytes = ptr(heapUsed, metricKey), ptr(heapMax, metricKey)
+		row.ContainerMemBytes, row.ContainerMemLimitBytes = ptr(containerMemUsed, row.Instance), ptr(containerMemLimit, row.Instance)
 		row.Threads, row.FDPercent, row.UptimeSeconds = ptr(threads, metricKey), ptr(fd, metricKey), ptr(uptime, metricKey)
 		if masters := mastersByCluster[row.ClusterID]; len(masters) > 0 {
 			matchCandidate := row.Instance

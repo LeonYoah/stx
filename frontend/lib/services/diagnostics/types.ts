@@ -283,8 +283,105 @@ export type DiagnosticsResourceCode =
   | 'alert_snapshot'
   | 'config_snapshot'
   | 'log_sample'
+  | 'thread_cpu'
+  | 'gc_stat'
+  | 'vm_info'
   | 'thread_dump'
   | 'jvm_dump';
+
+export interface DiagnosticsResourceParams {
+  duration_seconds?: number;
+  top?: number;
+  with_thread_dump?: boolean;
+  sort_by?: 'cpu_percent' | 'cpu_time';
+  interval_ms?: number;
+  count?: number;
+  include_system_properties?: boolean;
+}
+
+export interface RunDiagnosticsResourceRequest {
+  cluster_id: number;
+  node_scope?: DiagnosticsTaskNodeScope;
+  selected_node_ids?: number[];
+  lookback_minutes?: number;
+  summary?: string;
+  duration_seconds?: number;
+  top?: number;
+  with_thread_dump?: boolean;
+  sort_by?: 'cpu_percent' | 'cpu_time';
+  interval_ms?: number;
+  count?: number;
+  include_system_properties?: boolean;
+  pod_names?: string[];
+}
+
+export interface DiagnosticsArtifact {
+  path: string;
+  name: string;
+  size: number;
+  sha256: string;
+  media_type: string;
+}
+
+export interface DiagnosticsArtifactListData {
+  items: DiagnosticsArtifact[];
+  total: number;
+}
+
+export interface DiagnosticsThreadCPURow {
+  tid: number;
+  nid: string;
+  name: string;
+  cpu_percent: number;
+  total_cpu_seconds: number;
+  state: string;
+  stack?: string;
+}
+
+export interface DiagnosticsGCStatSample {
+  index: number;
+  s0?: number | null;
+  s1?: number | null;
+  e?: number | null;
+  o?: number | null;
+  m?: number | null;
+  ccs?: number | null;
+  ygc?: number | null;
+  ygct?: number | null;
+  cgc?: number | null;
+  cgct?: number | null;
+  fgc?: number | null;
+  fgct?: number | null;
+  gct?: number | null;
+  lgcc: string;
+  gcc: string;
+}
+
+export interface DiagnosticsLiveResult {
+  status?: string;
+  reason_code?: string;
+  message?: string;
+  pid?: number;
+  tool?: string;
+  sort_by?: 'cpu_percent' | 'cpu_time';
+  rows?: DiagnosticsThreadCPURow[];
+  samples?: DiagnosticsGCStatSample[];
+  summary?: Record<string, string | number | null | undefined>;
+  raw_output?: string;
+  flags?: string;
+  uptime?: string;
+  command_line?: string;
+  system_properties?: string;
+  system_properties_note?: string;
+  truncated?: boolean;
+  node_id?: number;
+  host_id?: number;
+  host_name?: string;
+  pod_name?: string;
+  namespace?: string;
+  role?: string;
+  [key: string]: unknown;
+}
 
 export interface DiagnosticsResourceDefinition {
   code: DiagnosticsResourceCode;
@@ -294,7 +391,7 @@ export interface DiagnosticsResourceDefinition {
   risk: 'R0' | 'R1' | 'R2' | 'R3';
   impact: string;
   timeout_seconds: number;
-  execution_location: 'control_plane' | 'agent';
+  execution_location: 'control_plane' | 'agent' | 'agent_or_k8s';
   result_type: string;
   bundle_allowed: boolean;
   admin_only: boolean;
@@ -322,6 +419,9 @@ export type DiagnosticsTaskStepCode =
   | 'COLLECT_ALERT_SNAPSHOT'
   | 'COLLECT_CONFIG_SNAPSHOT'
   | 'COLLECT_LOG_SAMPLE'
+  | 'COLLECT_THREAD_CPU'
+  | 'COLLECT_GC_STAT'
+  | 'COLLECT_VM_INFO'
   | 'COLLECT_THREAD_DUMP'
   | 'COLLECT_JVM_DUMP'
   | 'ASSEMBLE_MANIFEST'
@@ -357,6 +457,7 @@ export interface DiagnosticsTaskOptions {
   jvm_dump_min_free_mb?: number;
   selected_resources?: DiagnosticsResourceCode[];
   resource_only?: boolean;
+  resource_params?: DiagnosticsResourceParams;
 }
 
 export interface DiagnosticsTaskCreateRequestOptions {

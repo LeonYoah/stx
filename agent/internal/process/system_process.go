@@ -21,6 +21,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -33,8 +34,6 @@ type systemProcess struct {
 	CommandLine string
 }
 
-// FindSeaTunnelProcess 按安装目录和角色查找唯一的 SeaTunnel 进程。
-// FindSeaTunnelProcess finds a SeaTunnel process by install directory and role.
 func FindSeaTunnelProcess(ctx context.Context, installDir, role string) (int, string, error) {
 	processes, err := listSeaTunnelProcesses(ctx)
 	if err != nil {
@@ -48,8 +47,6 @@ func FindSeaTunnelProcess(ctx context.Context, installDir, role string) (int, st
 	return 0, "", ErrProcessNotFound
 }
 
-// MatchesSeaTunnelProcess 确认指定 PID 是否仍属于目标安装目录和角色。
-// MatchesSeaTunnelProcess verifies that a PID still belongs to the target install directory and role.
 func MatchesSeaTunnelProcess(ctx context.Context, pid int, installDir, role string) (bool, error) {
 	if pid <= 0 {
 		return false, nil
@@ -132,6 +129,9 @@ func parseWindowsProcessList(output string) ([]systemProcess, error) {
 }
 
 func matchesManagedSeaTunnelProcess(commandLine, installDir, role string) bool {
+	if isShellWrapperCommand(commandLine) {
+		return false
+	}
 	if !strings.Contains(commandLine, seaTunnelMainClass) {
 		return false
 	}
@@ -139,6 +139,20 @@ func matchesManagedSeaTunnelProcess(commandLine, installDir, role string) bool {
 		return false
 	}
 	return seaTunnelRoleFromCommand(commandLine) == normalizeSeaTunnelRole(role)
+}
+
+func isShellWrapperCommand(commandLine string) bool {
+	fields := strings.Fields(commandLine)
+	if len(fields) == 0 {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(strings.Trim(fields[0], "\"'")))
+	switch base {
+	case "sh", "bash", "dash", "zsh", "ash", "ksh", "csh", "tcsh":
+		return true
+	default:
+		return false
+	}
 }
 
 func commandLineMatchesInstallDir(commandLine, installDir string) bool {

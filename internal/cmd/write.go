@@ -120,7 +120,11 @@ func stderrEventWriter(command *cobra.Command) *clioutput.EventWriter {
 }
 
 func prepareSecureWrite(command *cobra.Command, storeProvider authStoreProvider, operationID string, options *secureWriteOptions, impact string) (*cliClient.Client, map[string]string, error) {
-	if !options.confirmed {
+	return prepareSecureWriteWithConfirmation(command, storeProvider, operationID, options, impact, true)
+}
+
+func prepareSecureWriteWithConfirmation(command *cobra.Command, storeProvider authStoreProvider, operationID string, options *secureWriteOptions, impact string, confirmationRequired bool) (*cliClient.Client, map[string]string, error) {
+	if confirmationRequired && !options.confirmed {
 		return nil, nil, clioutput.NewError(clioutput.CodeConflict, "write operation requires --confirm", clioutput.ExitConflict, false)
 	}
 	client, err := clientForNamespace(storeProvider, options.namespace)
@@ -140,12 +144,16 @@ func prepareSecureWrite(command *cobra.Command, storeProvider authStoreProvider,
 		})
 	}
 	command.SetContext(context.WithValue(command.Context(), idempotencyContextKey{}, options.idempotencyKey))
-	_ = stderrEventWriter(command).Emit(clioutput.Event{
-		Event: "warning", OperationID: operationID, Level: "warning", Message: impact,
-	})
+	if confirmationRequired || options.confirmed {
+		_ = stderrEventWriter(command).Emit(clioutput.Event{
+			Event: "warning", OperationID: operationID, Level: "warning", Message: impact,
+		})
+	}
 	headers := map[string]string{
 		"Idempotency-Key": options.idempotencyKey,
-		"X-STX-Confirm":   "true",
+	}
+	if options.confirmed {
+		headers["X-STX-Confirm"] = "true"
 	}
 	if strings.TrimSpace(options.confirmationID) != "" {
 		headers["X-STX-Confirmation-ID"] = options.confirmationID

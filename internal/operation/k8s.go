@@ -189,7 +189,7 @@ func k8sOperationSpecs() []OperationSpec {
 			[]InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"}},
 			"stx cluster k8s-pods 1",
 		),
-		k8sClusterReadOperation(
+		k8sManualReadOperation(
 			"cluster.k8s-pod-logs", []string{"cluster", "k8s-pod-logs"}, "Fetch kubernetes pod logs",
 			"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs",
 			[]InputSpec{
@@ -197,6 +197,10 @@ func k8sOperationSpecs() []OperationSpec {
 				{Name: "pod", Location: InputPath, Required: true, Description: "Pod name"},
 				{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Line count (tail or head)"},
 				{Name: "mode", Location: InputQuery, Required: false, Description: "Read mode: tail (default) or head"},
+				{Name: "previous", Type: "bool", Location: InputQuery, Required: false, Description: "Read logs from the previous container instance"},
+				{Name: "since", Location: InputQuery, Required: false, Description: "Only include logs since this RFC3339 time or positive duration such as 1h"},
+				{Name: "filter", Location: InputQuery, Required: false, Description: "Log filter pattern"},
+				{Name: "context", Location: InputQuery, Required: false, Description: "Context lines around each match"},
 			},
 			"stx cluster k8s-pod-logs 1 seatunnel-worker-0 --tail-lines 200 --mode tail",
 		),

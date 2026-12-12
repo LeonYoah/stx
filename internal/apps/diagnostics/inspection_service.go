@@ -19,21 +19,25 @@ package diagnostics
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
+	"github.com/LeonYoah/stx/internal/pkg/promquery"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
 const (
 	inspectionCheckOfflineNode        = "offline_node"
 	inspectionCheckRestartFailure     = "restart_failure"
+	inspectionCheckCrashEvidence      = "process_crash_evidence"
 	inspectionCheckRecentErrorBurst   = "recent_error_burst"
 	inspectionCheckActiveAlert        = "active_alert"
 	defaultInspectionRecentEventLimit = 200
@@ -107,6 +111,10 @@ func (s *Service) EvaluateInspectionFindings(ctx context.Context, clusterID uint
 		findings = append(findings, alertFindings...)
 	}
 
+	if promquery.UnavailableReason() == "" {
+		findings = append(findings, EvaluateAssistedMetricTrends(ctx, clusterID, statusInfo, timex.Now().UTC())...)
+	}
+
 	sort.SliceStable(findings, func(i, j int) bool {
 		left := inspectionSeverityRank(findings[i].Severity)
 		right := inspectionSeverityRank(findings[j].Severity)
@@ -176,6 +184,28 @@ func (s *Service) evaluateProcessEventFindings(ctx context.Context, clusterID ui
 			continue
 		}
 		switch event.EventType {
+		case monitor.EventTypeCrashed:
+			evidenceSummary := extractVerifiedCrashEvidenceSummary(event.Details)
+			if evidenceSummary == "" {
+				continue
+			}
+			key := fmt.Sprintf("%s:%d:%s", event.EventType, event.NodeID, strings.TrimSpace(event.ProcessName))
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			findings = append(findings, &ClusterInspectionFinding{
+				ClusterID:       clusterID,
+				Severity:        InspectionFindingSeverityCritical,
+				Category:        "process_event",
+				CheckCode:       inspectionCheckCrashEvidence,
+				CheckName:       bilingualText("进程崩溃现场证据", "Verified Process Crash Evidence"),
+				Summary:         bilingualText(fmt.Sprintf("进程 %s 发生异常退出，已捕获崩溃现场证据", strings.TrimSpace(event.ProcessName)), fmt.Sprintf("Process %s crashed with verified crash artifacts", strings.TrimSpace(event.ProcessName))),
+				Recommendation:  bilingualText("优先检查 hs_err 日志与 OOM 栈定位致命原因，必要时针对该节点执行 gc_stat 或 vm_info 核查内存配置。", "Inspect the captured hs_err log and OOM line first, then run targeted gc_stat or vm_info on this node if needed."),
+				EvidenceSummary: evidenceSummary,
+				RelatedNodeID:   event.NodeID,
+				RelatedHostID:   event.HostID,
+			})
 		case monitor.EventTypeRestartFailed, monitor.EventTypeRestartLimitReached:
 			key := fmt.Sprintf("%s:%d:%s", event.EventType, event.NodeID, strings.TrimSpace(event.ProcessName))
 			if _, ok := seen[key]; ok {
@@ -197,6 +227,59 @@ func (s *Service) evaluateProcessEventFindings(ctx context.Context, clusterID ui
 		}
 	}
 	return findings, nil
+}
+
+func extractVerifiedCrashEvidenceSummary(details string) string {
+	trimmed := strings.TrimSpace(details)
+	if trimmed == "" {
+		return ""
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return ""
+	}
+	if nestedStr, ok := payload["crash_evidence"].(string); ok && strings.TrimSpace(nestedStr) != "" {
+		var nested map[string]any
+		if json.Unmarshal([]byte(nestedStr), &nested) == nil {
+			for k, v := range nested {
+				payload[k] = v
+			}
+		}
+	} else if nestedMap, ok := payload["crash_evidence"].(map[string]any); ok {
+		for k, v := range nestedMap {
+			payload[k] = v
+		}
+	}
+	stringVal := func(key string) string {
+		if raw, ok := payload[key]; ok && raw != nil {
+			return strings.TrimSpace(fmt.Sprint(raw))
+		}
+		return ""
+	}
+	parts := make([]string, 0, 5)
+	if v := stringVal("hs_err_path"); v != "" {
+		parts = append(parts, "hs_err="+v)
+	}
+	if v := stringVal("hs_err_summary"); v != "" {
+		parts = append(parts, "fatal="+v)
+	}
+	if v := stringVal("heap_dump_path"); v != "" {
+		if b := stringVal("heap_dump_bytes"); b != "" {
+			parts = append(parts, fmt.Sprintf("heap_dump=%s (%s bytes)", v, b))
+		} else {
+			parts = append(parts, "heap_dump="+v)
+		}
+	}
+	if v := stringVal("oom_log_path"); v != "" {
+		parts = append(parts, "oom_log="+v)
+	}
+	if v := stringVal("oom_log_line"); v != "" {
+		parts = append(parts, "oom="+v)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return truncateString(audit.RedactText(strings.Join(parts, "; ")), 1024)
 }
 
 func (s *Service) evaluateRecentErrorFindings(ctx context.Context, clusterID uint, lookbackWindow time.Duration, errorThreshold int) ([]*ClusterInspectionFinding, error) {

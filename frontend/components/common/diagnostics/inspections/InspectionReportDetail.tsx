@@ -35,6 +35,9 @@ import {Button as UIButton} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
 import {HelpHint} from '@/components/common/HelpHint';
 import {resolveSupportedDiagnosticsResourceSet} from '../DiagnosticResourceSelector';
+import {DiagnosticsTaskArtifacts} from '../DiagnosticsTaskArtifacts';
+import {InspectionNodeLiveProbeCard} from '../InspectionNodeLiveProbeCard';
+import {pruneResourceParams} from '../ResourceAdvancedFields';
 import {
   InspectionFindingCard,
   InspectionZeroState,
@@ -138,6 +141,31 @@ export function InspectionReportDetail({
     };
   }, [bundleTask, pollBundleTask, taskIsLive]);
 
+  const openConfirmBundleDialog = useCallback(() => {
+    if (bundleTask?.options) {
+      const inheritedResources = bundleTask.options.selected_resources
+        ? bundleTask.options.selected_resources.filter(
+            (item) => item !== 'jvm_dump',
+          )
+        : undefined;
+      setBundleOptions({
+        ...DEFAULT_BUNDLE_OPTIONS,
+        ...bundleTask.options,
+        include_jvm_dump: false,
+        selected_resources: inheritedResources,
+        resource_params: bundleTask.options.resource_params
+          ? {...bundleTask.options.resource_params}
+          : undefined,
+      });
+    } else {
+      setBundleOptions(DEFAULT_BUNDLE_OPTIONS);
+    }
+    if (bundleTask?.lookback_minutes && bundleTask.lookback_minutes > 0) {
+      setBundleLookbackMinutes(bundleTask.lookback_minutes);
+    }
+    setConfirmDialogOpen(true);
+  }, [bundleTask]);
+
   const handleCreateBundle = useCallback(async () => {
     if (!report || creatingBundle) {
       return;
@@ -156,7 +184,13 @@ export function InspectionReportDetail({
             }
           : undefined,
         node_scope: nodeScope || 'all',
-        options: bundleOptions,
+        options: {
+          ...bundleOptions,
+          resource_params: pruneResourceParams(
+            bundleOptions.selected_resources || [],
+            bundleOptions.resource_params,
+          ),
+        },
         lookback_minutes: bundleLookbackMinutes,
         auto_start: true,
       });
@@ -347,7 +381,8 @@ export function InspectionReportDetail({
                   ) : null}
                 </div>
                 {bundleTask ? (
-                  <div className='flex flex-wrap items-center gap-2'>
+                  <>
+                    <div className='flex flex-wrap items-center gap-2'>
                     <Button
                       type='button'
                       size='sm'
@@ -393,24 +428,28 @@ export function InspectionReportDetail({
                         type='button'
                         size='sm'
                         variant='secondary'
-                        onClick={() => setConfirmDialogOpen(true)}
+                        onClick={openConfirmBundleDialog}
                         disabled={creatingBundle}
                       >
                         <Package className='size-3.5' aria-hidden />
                         {t('detailPage.regenerate')}
                       </Button>
                     ) : null}
-                    {taskIsLive ? (
-                      <span className='text-xs text-muted-foreground'>
-                        {t('refreshingLabel')}
-                      </span>
+                      {taskIsLive ? (
+                        <span className='text-xs text-muted-foreground'>
+                          {t('refreshingLabel')}
+                        </span>
+                      ) : null}
+                    </div>
+                    {bundleTask.status === 'succeeded' ? (
+                      <DiagnosticsTaskArtifacts taskId={bundleTask.id} />
                     ) : null}
-                  </div>
+                  </>
                 ) : (
                   <Button
                     type='button'
                     size='sm'
-                    onClick={() => setConfirmDialogOpen(true)}
+                    onClick={openConfirmBundleDialog}
                     disabled={creatingBundle}
                   >
                     <Package className='size-3.5' aria-hidden />
@@ -418,6 +457,14 @@ export function InspectionReportDetail({
                   </Button>
                 )}
               </section>
+            ) : null}
+
+            {report.status === 'completed' ? (
+              <InspectionNodeLiveProbeCard
+                clusterId={report.cluster_id}
+                findings={findings}
+                autoOpen={hasFindings}
+              />
             ) : null}
           </>
         ) : null}
@@ -462,10 +509,25 @@ export function InspectionReportDetail({
                   checked={supportsThreadDump && bundleOptions.include_thread_dump}
                   disabled={!supportsThreadDump}
                   onCheckedChange={(checked) =>
-                    setBundleOptions((c) => ({
-                      ...c,
-                      include_thread_dump: checked,
-                    }))
+                    setBundleOptions((c) => {
+                      const nextSelected = c.selected_resources
+                        ? checked
+                          ? Array.from(
+                              new Set([
+                                ...c.selected_resources,
+                                'thread_dump' as const,
+                              ]),
+                            )
+                          : c.selected_resources.filter(
+                              (item) => item !== 'thread_dump',
+                            )
+                        : undefined;
+                      return {
+                        ...c,
+                        include_thread_dump: checked,
+                        selected_resources: nextSelected,
+                      };
+                    })
                   }
                   aria-label={t('detailPage.includeThreadDump')}
                 />
@@ -485,10 +547,25 @@ export function InspectionReportDetail({
                   checked={supportsJvmDump && bundleOptions.include_jvm_dump}
                   disabled={!supportsJvmDump}
                   onCheckedChange={(checked) =>
-                    setBundleOptions((c) => ({
-                      ...c,
-                      include_jvm_dump: checked,
-                    }))
+                    setBundleOptions((c) => {
+                      const nextSelected = c.selected_resources
+                        ? checked
+                          ? Array.from(
+                              new Set([
+                                ...c.selected_resources,
+                                'jvm_dump' as const,
+                              ]),
+                            )
+                          : c.selected_resources.filter(
+                              (item) => item !== 'jvm_dump',
+                            )
+                        : undefined;
+                      return {
+                        ...c,
+                        include_jvm_dump: checked,
+                        selected_resources: nextSelected,
+                      };
+                    })
                   }
                   aria-label={t('detailPage.includeJVMDump')}
                 />

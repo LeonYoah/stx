@@ -19,6 +19,7 @@ package diagnostics
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -139,6 +140,36 @@ func TestServiceCreateDiagnosticTaskManualUsesSelectedNodesAndHostContext(t *tes
 	}
 	if task.NodeExecutions[0].CurrentStep != DefaultDiagnosticTaskSteps()[0].Code {
 		t.Fatalf("unexpected initial node step: %+v", task.NodeExecutions[0])
+	}
+}
+
+func TestServiceCreateDiagnosticTaskRejectsInvalidBundleResourceParams(t *testing.T) {
+	repo := newDiagnosticTaskServiceRepository(t)
+	service := NewServiceWithRepository(
+		repo,
+		&fakeDiagnosticTaskClusterReader{
+			cluster: &cluster.Cluster{
+				ID:   7,
+				Name: "demo-cluster",
+				Nodes: []cluster.ClusterNode{
+					{ID: 1, HostID: 11, Role: cluster.NodeRoleMaster},
+				},
+			},
+		},
+		nil,
+		nil,
+	)
+
+	_, err := service.CreateDiagnosticTask(t.Context(), &CreateDiagnosticTaskRequest{
+		ClusterID:     7,
+		TriggerSource: DiagnosticTaskSourceManual,
+		Options: DiagnosticTaskOptions{
+			SelectedResources: []DiagnosticResourceCode{DiagnosticResourceThreadCPU},
+			ResourceParams:    DiagnosticResourceParams{DurationSeconds: -1, Top: 20},
+		},
+	}, 1, "admin")
+	if !errors.Is(err, ErrInvalidDiagnosticTaskRequest) {
+		t.Fatalf("非法巡检包 thread_cpu 参数应被拒绝 / invalid bundle thread_cpu params must be rejected: %v", err)
 	}
 }
 

@@ -631,9 +631,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        run: |
-          cd frontend
-          pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Print E2E execution plan
         run: |
@@ -761,9 +759,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        run: |
-          cd frontend
-          pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -828,9 +824,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        run: |
-          cd frontend
-          pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -894,9 +888,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        run: |
-          cd frontend
-          pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -960,9 +952,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        run: |
-          cd frontend
-          pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -1026,9 +1016,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        run: |
-          cd frontend
-          pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -1093,9 +1081,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        run: |
-          cd frontend
-          pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -1186,8 +1172,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        working-directory: frontend
-        run: pnpm exec playwright install chromium --with-deps
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -1278,8 +1263,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        working-directory: frontend
-        run: pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Download SeaTunnel package artifact
         uses: actions/download-artifact@v4
@@ -1410,8 +1394,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Playwright browser
-        working-directory: frontend
-        run: pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Load or pull SeaTunnel 3.1.0 image
         env:

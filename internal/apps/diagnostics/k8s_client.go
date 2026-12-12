@@ -18,6 +18,7 @@
 package diagnostics
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,10 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/remotecommand"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
@@ -96,6 +100,115 @@ func (a *k8sManagerRuntimeAccessor) ReadK8sPodLogs(ctx context.Context, c *clust
 		return "", fmt.Errorf("k8s: session config is unavailable")
 	}
 	return k8s.NewSessionManager(a.manager).PodLogs(ctx, cfg, podName, tailLines, since)
+}
+
+const maxK8sExecOutputBytes = 4 << 20
+
+type limitedK8sExecBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *limitedK8sExecBuffer) Write(p []byte) (int, error) {
+	if b.limit <= 0 {
+		return len(p), nil
+	}
+	remaining := b.limit - b.buf.Len()
+	if remaining <= 0 {
+		b.truncated = true
+		return len(p), nil
+	}
+	if len(p) > remaining {
+		b.buf.Write(p[:remaining])
+		b.truncated = true
+		return len(p), nil
+	}
+	b.buf.Write(p)
+	return len(p), nil
+}
+
+func (b *limitedK8sExecBuffer) String() string {
+	if !b.truncated {
+		return b.buf.String()
+	}
+	return b.buf.String() + "\n[output truncated at 4MiB]"
+}
+
+func (a *k8sManagerRuntimeAccessor) ExecuteK8sPodCommand(ctx context.Context, c *cluster.Cluster, namespace, podName string, command []string) (string, string, error) {
+	if c == nil || !c.IsKubernetes() {
+		return "", "", errors.New("k8s: not a kubernetes cluster")
+	}
+	if !c.Capabilities().HasRuntimePods {
+		return "", "", errors.New("k8s: kubernetes cluster has no runtime pods")
+	}
+	if a == nil || a.manager == nil {
+		return "", "", fmt.Errorf("k8s: client manager is unavailable")
+	}
+	hostID, resolvedNamespace, ok := a.ResolveK8sHostAndNamespace(c)
+	if !ok {
+		return "", "", fmt.Errorf("k8s: kubernetes runtime configuration is unavailable")
+	}
+	if strings.TrimSpace(namespace) == "" {
+		namespace = resolvedNamespace
+	}
+	trimmedPodName := strings.TrimSpace(podName)
+	if trimmedPodName == "" {
+		return "", "", errors.New("k8s: pod name is required")
+	}
+	if len(command) == 0 {
+		return "", "", errors.New("k8s: command is required")
+	}
+	pods, err := a.ListK8sRuntimePods(ctx, c)
+	if err != nil {
+		return "", "", err
+	}
+	var matchedPod *k8s.PodInfo
+	for _, pod := range pods {
+		if pod != nil && strings.TrimSpace(pod.Name) == trimmedPodName {
+			matchedPod = pod
+			break
+		}
+	}
+	if matchedPod == nil {
+		return "", "", fmt.Errorf("k8s: pod %q is not a managed runtime pod for cluster %d", trimmedPodName, c.ID)
+	}
+	targetContainer := strings.TrimSpace(matchedPod.MainContainerName)
+	if targetContainer == "" && len(matchedPod.Containers) > 0 {
+		targetContainer = strings.TrimSpace(matchedPod.Containers[0].Name)
+	}
+	clientset, err := a.manager.Clientset(ctx, hostID)
+	if err != nil {
+		return "", "", err
+	}
+	restConfig, err := a.manager.RESTConfig(ctx, hostID)
+	if err != nil {
+		return "", "", err
+	}
+	execConfig := *restConfig
+	execConfig.Timeout = 0
+	request := clientset.CoreV1().RESTClient().Post().
+		Resource("pods").
+		Name(trimmedPodName).
+		Namespace(strings.TrimSpace(namespace)).
+		SubResource("exec")
+	request.VersionedParams(&corev1.PodExecOptions{
+		Container: targetContainer,
+		Command:   command,
+		Stdout:    true,
+		Stderr:    true,
+	}, scheme.ParameterCodec)
+	executor, err := remotecommand.NewSPDYExecutor(&execConfig, "POST", request.URL())
+	if err != nil {
+		return "", "", err
+	}
+	stdout := &limitedK8sExecBuffer{limit: maxK8sExecOutputBytes}
+	stderr := &limitedK8sExecBuffer{limit: maxK8sExecOutputBytes}
+	streamErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{
+		Stdout: stdout,
+		Stderr: stderr,
+	})
+	return stdout.String(), stderr.String(), streamErr
 }
 
 func (a *k8sManagerRuntimeAccessor) ReadK8sPodLogsWithOptions(ctx context.Context, c *cluster.Cluster, podName string, tailLines int64, since *time.Time, options k8s.PodLogOptions) (string, error) {

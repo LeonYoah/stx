@@ -48,6 +48,30 @@ const EXACT_TEXT_MAP: Record<
     zh: '收集日志样本',
     en: 'Collect Log Sample',
   },
+  '收集线程 CPU 热点': {
+    zh: '收集线程 CPU 热点',
+    en: 'Collect Thread CPU Hotspots',
+  },
+  '收集 GC 连续采样': {
+    zh: '收集 GC 连续采样',
+    en: 'Collect GC Statistics',
+  },
+  '收集 JVM 运行参数': {
+    zh: '收集 JVM 运行参数',
+    en: 'Collect JVM Runtime Info',
+  },
+  'COLLECT_THREAD_CPU': {
+    zh: '收集线程 CPU 热点',
+    en: 'Collect Thread CPU Hotspots',
+  },
+  'COLLECT_GC_STAT': {
+    zh: '收集 GC 连续采样',
+    en: 'Collect GC Statistics',
+  },
+  'COLLECT_VM_INFO': {
+    zh: '收集 JVM 运行参数',
+    en: 'Collect JVM Runtime Info',
+  },
   '收集线程栈': {
     zh: '收集线程栈',
     en: 'Collect Thread Dump',
@@ -269,6 +293,19 @@ function splitLocalizedPair(
 
     if (zhChineseCount === 0 || enLatinCount === 0) {
       continue;
+    }
+    const openParens =
+      countPatternMatches(zh, /\(/g) + countPatternMatches(zh, /（/g);
+    const closeParens =
+      countPatternMatches(zh, /\)/g) + countPatternMatches(zh, /）/g);
+    if (openParens > closeParens) {
+      continue;
+    }
+    if (/(?:^|\s)\/[A-Za-z0-9._-]+$/.test(zh) || /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/i.test(en.trim())) {
+      const words = en.trim().split(/\s+/);
+      if (words.length <= 1 && !zh.includes('：') && !zh.includes('。')) {
+        continue;
+      }
     }
 
     const score =

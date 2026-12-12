@@ -312,7 +312,7 @@ func collectK8sTriagePodEvents(pods []*k8s.PodInfo, now time.Time) []DiagnosticT
 		if pod == nil {
 			continue
 		}
-		if pod.LastTerminated != nil && k8sTerminationRecentlyRelevant(pod.LastTerminated, now) && k8sTerminationAbnormal(pod.LastTerminated) {
+		if pod.LastTerminated != nil && k8sTerminationRecentlyRelevant(pod.LastTerminated, now, time.Duration(defaultInspectionLookbackMinutes)*time.Minute) && k8sTerminationAbnormal(pod.LastTerminated) {
 			events = append(events, DiagnosticTriageEvent{
 				EventType:   firstNonEmptyString(pod.LastTerminated.Reason, "PodTerminated"),
 				ProcessName: pod.Name,

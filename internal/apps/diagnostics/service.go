@@ -113,6 +113,10 @@ func (s *Service) SetK8sClientManager(manager *k8s.ClientManager) {
 	}
 	if s.k8sAccessor == nil {
 		s.k8sAccessor = newK8sManagerRuntimeAccessor(manager, s.clusterService)
+		return
+	}
+	if _, ok := s.k8sAccessor.(k8sPodCommandExecutor); !ok {
+		s.k8sAccessor = newK8sManagerRuntimeAccessor(manager, s.clusterService)
 	}
 }
 

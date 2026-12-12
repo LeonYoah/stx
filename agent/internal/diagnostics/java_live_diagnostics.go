@@ -179,10 +179,7 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		CollectedAt:     time.Now().UTC(),
 	}
 	if runtime.GOOS != "linux" {
-		result.Status = LiveDiagnosticStatusLimited
-		result.ReasonCode = LiveDiagnosticReasonUnsupportedPlatform
-		result.Message = "thread cpu sampling requires Linux /proc"
-		return result, nil
+		return collectThreadCPUFromThreadDump(ctx, installDir, role, javaHome, options, result)
 	}
 	pid, err := findSeaTunnelPID(ctx, installDir, role)
 	if err != nil {
@@ -271,6 +268,100 @@ func CollectThreadCPU(ctx context.Context, installDir, role, javaHome string, du
 		}
 	}
 	return result, nil
+}
+
+func collectThreadCPUFromThreadDump(ctx context.Context, installDir, role, javaHome string, options ThreadCPUOptions, result *ThreadCPUResult) (*ThreadCPUResult, error) {
+	_, jcmdErr := lookupJDKTool(javaHome, "jcmd")
+	_, jstackErr := lookupJDKTool(javaHome, "jstack")
+	if jcmdErr != nil && jstackErr != nil {
+		result.Status = LiveDiagnosticStatusLimited
+		result.ReasonCode = LiveDiagnosticReasonJDKToolMissing
+		result.Message = jdkToolHint(javaHome, "jcmd", "jstack").Error()
+		return result, nil
+	}
+	pid, err := findSeaTunnelPID(ctx, installDir, role)
+	if err != nil {
+		return nil, err
+	}
+	result.PID = pid
+	sampleStart := time.Now()
+	beforeDump, tool, err := runThreadDumpCommand(ctx, pid, javaHome)
+	if err != nil {
+		result.Status = LiveDiagnosticStatusLimited
+		result.ReasonCode = LiveDiagnosticReasonThreadDumpFailed
+		result.Message = err.Error()
+		return result, nil
+	}
+	result.Tool = tool
+	beforeStats := jvmlive.ParseThreadDumpCPUStats(string(beforeDump))
+	if len(beforeStats) == 0 {
+		result.Status = LiveDiagnosticStatusLimited
+		result.ReasonCode = LiveDiagnosticReasonUnsupportedPlatform
+		result.Message = "thread cpu sampling requires Linux /proc or JDK 11+ thread dump cpu metrics"
+		return result, nil
+	}
+	timer := time.NewTimer(time.Duration(options.DurationSeconds * float64(time.Second)))
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	afterDump, afterTool, err := runThreadDumpCommand(ctx, pid, javaHome)
+	if err != nil {
+		result.Status = LiveDiagnosticStatusLimited
+		result.ReasonCode = LiveDiagnosticReasonThreadDumpFailed
+		result.Message = err.Error()
+		return result, nil
+	}
+	if afterTool != "" {
+		result.Tool = afterTool
+	}
+	elapsedSeconds := time.Since(sampleStart).Seconds()
+	if elapsedSeconds < 0.05 {
+		elapsedSeconds = options.DurationSeconds
+	}
+	result.DurationSeconds = jvmlive.RoundFloat(elapsedSeconds, 3)
+	afterStats := jvmlive.ParseThreadDumpCPUStats(string(afterDump))
+	result.Rows = buildThreadCPURowsFromDumpStats(beforeStats, afterStats, elapsedSeconds, options)
+	result.ThreadDumpIncluded = options.WithThreadDump
+	return result, nil
+}
+
+func buildThreadCPURowsFromDumpStats(beforeStats, afterStats []jvmlive.ThreadDumpCPUStat, elapsedSeconds float64, options ThreadCPUOptions) []jvmlive.ThreadCPURow {
+	beforeByTID := make(map[int]jvmlive.ThreadDumpCPUStat, len(beforeStats))
+	for _, item := range beforeStats {
+		beforeByTID[item.TID] = item
+	}
+	rows := make([]jvmlive.ThreadCPURow, 0, len(afterStats))
+	for _, endStat := range afterStats {
+		startStat, ok := beforeByTID[endStat.TID]
+		if !ok {
+			continue
+		}
+		deltaMS := endStat.CPUMillis - startStat.CPUMillis
+		if deltaMS < 0 {
+			deltaMS = 0
+		}
+		cpuPercent := deltaMS * 100 / (elapsedSeconds * 1000)
+		row := jvmlive.ThreadCPURow{
+			TID:             endStat.TID,
+			NID:             endStat.NID,
+			Name:            endStat.Name,
+			CPUPercent:      jvmlive.RoundFloat(cpuPercent, 2),
+			TotalCPUSeconds: jvmlive.RoundFloat(endStat.CPUMillis/1000, 3),
+			State:           endStat.State,
+		}
+		if options.WithThreadDump {
+			row.Stack = endStat.Stack
+		}
+		rows = append(rows, row)
+	}
+	jvmlive.SortThreadCPURows(rows, options.SortBy)
+	if options.Top > 0 && len(rows) > options.Top {
+		rows = rows[:options.Top]
+	}
+	return rows
 }
 
 func CollectGCStat(ctx context.Context, installDir, role, javaHome string, intervalMS, count int) (*GCStatResult, error) {

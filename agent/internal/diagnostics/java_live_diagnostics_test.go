@@ -142,3 +142,42 @@ func TestThreadCPUSortByCPUTimeOrdersLongRunningThreads(t *testing.T) {
 		t.Fatal("invalid sort option must be rejected")
 	}
 }
+
+func TestBuildThreadCPURowsFromDumpStatsComputesDeltaAndRespectsWithThreadDump(t *testing.T) {
+	before := jvmlive.ParseThreadDumpCPUStats(strings.Join([]string{
+		`"hot-worker" #21 [29699] prio=5 os_prio=31 cpu=100.00ms tid=0x1 nid=29699 runnable`,
+		`   java.lang.Thread.State: RUNNABLE`,
+		`        at example.Hot.spin(Hot.java:12)`,
+		``,
+		`"idle-worker" #22 [29955] daemon prio=5 os_prio=31 cpu=5000.00ms tid=0x2 nid=29955 waiting on condition`,
+		`   java.lang.Thread.State: WAITING`,
+	}, "\n"))
+	after := jvmlive.ParseThreadDumpCPUStats(strings.Join([]string{
+		`"hot-worker" #21 [29699] prio=5 os_prio=31 cpu=900.00ms tid=0x1 nid=29699 runnable`,
+		`   java.lang.Thread.State: RUNNABLE`,
+		`        at example.Hot.spin(Hot.java:18)`,
+		``,
+		`"idle-worker" #22 [29955] daemon prio=5 os_prio=31 cpu=5000.00ms tid=0x2 nid=29955 waiting on condition`,
+		`   java.lang.Thread.State: WAITING`,
+	}, "\n"))
+
+	rows := buildThreadCPURowsFromDumpStats(before, after, 1.0, ThreadCPUOptions{
+		DurationSeconds: 1.0,
+		Top:             1,
+		WithThreadDump:  true,
+		SortBy:          "cpu_percent",
+	})
+	if len(rows) != 1 || rows[0].TID != 29699 || rows[0].NID != "0x7403" || rows[0].CPUPercent != 80 || rows[0].TotalCPUSeconds != 0.9 || !strings.Contains(rows[0].Stack, "Hot.java:18") {
+		t.Fatalf("unexpected macOS dump cpu rows: %+v", rows)
+	}
+
+	withoutDump := buildThreadCPURowsFromDumpStats(before, after, 1.0, ThreadCPUOptions{
+		DurationSeconds: 1.0,
+		Top:             5,
+		WithThreadDump:  false,
+		SortBy:          "cpu_time",
+	})
+	if len(withoutDump) != 2 || withoutDump[0].TID != 29955 || withoutDump[0].Stack != "" {
+		t.Fatalf("unexpected cpu_time rows without stack: %+v", withoutDump)
+	}
+}

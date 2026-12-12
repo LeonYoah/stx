@@ -113,6 +113,46 @@ func TestExtractThreadStacksByNIDStopsAtBlankLineAndIgnoresNameNID(t *testing.T)
 	}
 }
 
+func TestExtractThreadStacksByNIDMatchesDecimalMacOSNIDWithHexKey(t *testing.T) {
+	dump := strings.Join([]string{
+		`"C2 CompilerThread0" #14 [29699] daemon prio=9 os_prio=31 cpu=4365.56ms elapsed=400.55s tid=0x0000000127010800 nid=29699 waiting on condition  [0x0000000000000000]`,
+		`   java.lang.Thread.State: RUNNABLE`,
+		`   No compile task`,
+	}, "\n")
+
+	stacks := ExtractThreadStacksByNID(dump, map[string]bool{"0x7403": true})
+	if !strings.Contains(stacks["0x7403"], "C2 CompilerThread0") {
+		t.Fatalf("expected decimal nid=29699 to match hex key 0x7403, got: %#v", stacks)
+	}
+}
+
+func TestParseThreadDumpCPUStatsSupportsMacOSJDK21AndRejectsJDK8WithoutCPU(t *testing.T) {
+	macDump := strings.Join([]string{
+		`"Reference Handler" #9 [22275] daemon prio=10 os_prio=31 cpu=1.25s elapsed=312.86s tid=0x000000012901d000 nid=22275 waiting on condition  [0x000000016caf2000]`,
+		`   java.lang.Thread.State: RUNNABLE`,
+		`        at java.lang.ref.Reference.processPendingReferences(Reference.java:246)`,
+		``,
+		`"Worker-Hex" #12 prio=5 os_prio=0 cpu=42.50ms tid=0x2 nid=0x489f runnable`,
+		`   java.lang.Thread.State: TIMED_WAITING`,
+	}, "\n")
+
+	stats := ParseThreadDumpCPUStats(macDump)
+	if len(stats) != 2 {
+		t.Fatalf("expected 2 thread cpu stats, got %d (%+v)", len(stats), stats)
+	}
+	if stats[0].TID != 22275 || stats[0].NID != "0x5703" || stats[0].CPUMillis != 1250 || stats[0].State != "RUNNABLE" || !strings.Contains(stats[0].Stack, "processPendingReferences") {
+		t.Fatalf("unexpected decimal thread stat: %+v", stats[0])
+	}
+	if stats[1].TID != 0x489f || stats[1].NID != "0x489f" || stats[1].CPUMillis != 42.5 || stats[1].State != "TIMED_WAITING" {
+		t.Fatalf("unexpected hex thread stat: %+v", stats[1])
+	}
+
+	jdk8Dump := `"main" #1 prio=5 os_prio=0 tid=0x00007f001 nid=0x10 runnable` + "\n   java.lang.Thread.State: RUNNABLE\n"
+	if len(ParseThreadDumpCPUStats(jdk8Dump)) != 0 {
+		t.Fatalf("expected empty stats when cpu= is absent")
+	}
+}
+
 func TestSummarizeJVMVersionMultiLineAndRoundFloat(t *testing.T) {
 	v8 := "OpenJDK 64-Bit Server VM version 25.492-b09\nJDK 8.0_492"
 	if got := SummarizeJVMVersion(v8); got != "JDK 8.0_492" {

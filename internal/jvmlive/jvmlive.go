@@ -46,6 +46,15 @@ type ThreadCPURow struct {
 	Stack           string  `json:"stack,omitempty"`
 }
 
+type ThreadDumpCPUStat struct {
+	TID       int
+	NID       string
+	Name      string
+	State     string
+	CPUMillis float64
+	Stack     string
+}
+
 type GCStatSample struct {
 	Index int      `json:"index"`
 	S0    *float64 `json:"s0"`
@@ -225,20 +234,59 @@ func ParseNIDFromThreadHeader(line string) string {
 	return strings.TrimSpace(value)
 }
 
+func NormalizeThreadNID(raw string) (int, string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, "", false
+	}
+	parsed, err := strconv.ParseInt(trimmed, 0, 64)
+	if err != nil || parsed <= 0 {
+		return 0, "", false
+	}
+	return int(parsed), fmt.Sprintf("0x%x", parsed), true
+}
+
 func ExtractThreadStacksByNID(dump string, wanted map[string]bool) map[string]string {
 	result := map[string]string{}
 	if strings.TrimSpace(dump) == "" || len(wanted) == 0 {
 		return result
 	}
+	wantedNormalized := make(map[string]string, len(wanted)*2)
+	for rawKey, enabled := range wanted {
+		if !enabled {
+			continue
+		}
+		lowerKey := strings.ToLower(strings.TrimSpace(rawKey))
+		if lowerKey != "" {
+			wantedNormalized[lowerKey] = rawKey
+		}
+		if _, hexNID, ok := NormalizeThreadNID(rawKey); ok {
+			if _, exists := wantedNormalized[hexNID]; !exists {
+				wantedNormalized[hexNID] = rawKey
+			}
+		}
+	}
 	lines := strings.Split(dump, "\n")
-	currentNID := ""
+	currentMatchedKey := ""
 	var current []string
 	flush := func() {
-		if currentNID != "" && wanted[strings.ToLower(currentNID)] && len(current) > 0 {
-			result[currentNID] = strings.TrimSpace(strings.Join(current, "\n"))
+		if currentMatchedKey != "" && len(current) > 0 {
+			result[currentMatchedKey] = strings.TrimSpace(strings.Join(current, "\n"))
 		}
-		currentNID = ""
+		currentMatchedKey = ""
 		current = nil
+	}
+	matchWanted := func(nid string) string {
+		lower := strings.ToLower(strings.TrimSpace(nid))
+		if targetKey, ok := wantedNormalized[lower]; ok {
+			return targetKey
+		}
+		if _, hexNID, ok := NormalizeThreadNID(nid); ok {
+			if targetKey, ok := wantedNormalized[hexNID]; ok {
+				return targetKey
+			}
+		}
+		return ""
 	}
 	for _, rawLine := range lines {
 		line := strings.TrimRight(rawLine, "\r")
@@ -250,17 +298,133 @@ func ExtractThreadStacksByNID(dump string, wanted map[string]bool) map[string]st
 			flush()
 			nid := ParseNIDFromThreadHeader(line)
 			if nid != "" {
-				currentNID = strings.ToLower(nid)
-				current = append(current, line)
+				if matchedKey := matchWanted(nid); matchedKey != "" {
+					currentMatchedKey = matchedKey
+					current = append(current, line)
+				}
 			}
 			continue
 		}
-		if currentNID != "" {
+		if currentMatchedKey != "" {
 			current = append(current, line)
 		}
 	}
 	flush()
 	return result
+}
+
+func ParseThreadDumpCPUStats(dump string) []ThreadDumpCPUStat {
+	if strings.TrimSpace(dump) == "" {
+		return []ThreadDumpCPUStat{}
+	}
+	lines := strings.Split(dump, "\n")
+	stats := make([]ThreadDumpCPUStat, 0)
+	var current *ThreadDumpCPUStat
+	var block []string
+
+	flush := func() {
+		if current != nil {
+			current.Stack = strings.TrimSpace(strings.Join(block, "\n"))
+			stats = append(stats, *current)
+		}
+		current = nil
+		block = nil
+	}
+
+	for _, rawLine := range lines {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(line, "\"") {
+			flush()
+			parsed, ok := parseThreadDumpHeaderCPUStat(line)
+			if ok {
+				current = &parsed
+				block = []string{line}
+			}
+			continue
+		}
+		if current == nil {
+			continue
+		}
+		block = append(block, line)
+		if strings.HasPrefix(trimmed, "java.lang.Thread.State:") {
+			stateRest := strings.TrimSpace(strings.TrimPrefix(trimmed, "java.lang.Thread.State:"))
+			if stateFields := strings.Fields(stateRest); len(stateFields) > 0 {
+				current.State = stateFields[0]
+			}
+		}
+	}
+	flush()
+	return stats
+}
+
+func parseThreadDumpHeaderCPUStat(line string) (ThreadDumpCPUStat, bool) {
+	firstQuote := strings.IndexByte(line, '"')
+	lastQuote := strings.LastIndexByte(line, '"')
+	if firstQuote < 0 || lastQuote <= firstQuote {
+		return ThreadDumpCPUStat{}, false
+	}
+	name := strings.TrimSpace(line[firstQuote+1 : lastQuote])
+	rest := strings.TrimSpace(line[lastQuote+1:])
+	tid, hexNID, ok := NormalizeThreadNID(ParseNIDFromThreadHeader(line))
+	if !ok {
+		return ThreadDumpCPUStat{}, false
+	}
+	cpuMillis, hasCPU := parseThreadHeaderCPUMillis(rest)
+	if !hasCPU {
+		return ThreadDumpCPUStat{}, false
+	}
+	return ThreadDumpCPUStat{
+		TID:       tid,
+		NID:       hexNID,
+		Name:      name,
+		State:     parseThreadHeaderFallbackState(rest),
+		CPUMillis: cpuMillis,
+	}, true
+}
+
+func parseThreadHeaderCPUMillis(rest string) (float64, bool) {
+	for _, field := range strings.Fields(rest) {
+		if !strings.HasPrefix(field, "cpu=") {
+			continue
+		}
+		rawVal := strings.TrimSpace(strings.TrimPrefix(field, "cpu="))
+		if strings.HasSuffix(rawVal, "ms") {
+			ms, err := strconv.ParseFloat(strings.TrimSuffix(rawVal, "ms"), 64)
+			if err == nil && !math.IsNaN(ms) && !math.IsInf(ms, 0) && ms >= 0 {
+				return ms, true
+			}
+			return 0, false
+		}
+		if strings.HasSuffix(rawVal, "s") {
+			sec, err := strconv.ParseFloat(strings.TrimSuffix(rawVal, "s"), 64)
+			if err == nil && !math.IsNaN(sec) && !math.IsInf(sec, 0) && sec >= 0 {
+				return sec * 1000, true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+func parseThreadHeaderFallbackState(rest string) string {
+	lower := strings.ToLower(rest)
+	switch {
+	case strings.Contains(lower, "runnable"):
+		return "RUNNABLE"
+	case strings.Contains(lower, "in object.wait"):
+		return "WAITING"
+	case strings.Contains(lower, "waiting"):
+		return "WAITING"
+	case strings.Contains(lower, "blocked"):
+		return "BLOCKED"
+	default:
+		return ""
+	}
 }
 
 func ParseGCStatSamples(raw string) ([]GCStatSample, error) {

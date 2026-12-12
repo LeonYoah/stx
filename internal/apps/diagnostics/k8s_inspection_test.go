@@ -68,9 +68,9 @@ func TestEvaluateInspectionFindings_K8sDetectsPodHealthIssuesWhenStatusNodesEmpt
 		podsByCluster: map[string][]*k8s.PodInfo{
 			"e2esess": {
 				{Name: "e2esess-master-0", Role: "master", Ready: false, Phase: "Running", PodIP: "10.42.0.10", Restarts: 0},
-				{Name: "e2esess-worker-0", Role: "worker", Ready: false, Phase: "Running", PodIP: "10.42.0.11", Restarts: 5, WaitingReason: "CrashLoopBackOff", LastTerminated: &k8s.PodTerminationInfo{Reason: "Error", ExitCode: 1, FinishedAt: time.Now().Add(-time.Hour)}},
+				{Name: "e2esess-worker-0", Role: "worker", Ready: false, Phase: "Running", PodIP: "10.42.0.11", Restarts: 5, WaitingReason: "CrashLoopBackOff", LastTerminated: &k8s.PodTerminationInfo{Reason: "Error", ExitCode: 1, FinishedAt: time.Now().Add(-5 * time.Minute)}},
 				{Name: "e2esess-worker-1", Role: "worker", Ready: false, Phase: "Pending", Restarts: 0, WaitingReason: "ImagePullBackOff"},
-				{Name: "e2esess-worker-2", Role: "worker", Ready: true, Phase: "Running", PodIP: "10.42.0.12", Restarts: 12, LastTerminated: &k8s.PodTerminationInfo{Reason: "OOMKilled", ExitCode: 137, FinishedAt: time.Now().Add(-time.Hour)}},
+				{Name: "e2esess-worker-2", Role: "worker", Ready: true, Phase: "Running", PodIP: "10.42.0.12", Restarts: 12, LastTerminated: &k8s.PodTerminationInfo{Reason: "OOMKilled", ExitCode: 137, FinishedAt: time.Now().Add(-5 * time.Minute)}},
 			},
 		},
 	})
@@ -90,6 +90,84 @@ func TestEvaluateInspectionFindings_K8sDetectsPodHealthIssuesWhenStatusNodesEmpt
 	assert.Equal(t, 2, codeCounts[inspectionCheckK8sPodWaiting])
 	assert.Equal(t, 2, codeCounts[inspectionCheckK8sPodRestarts])
 	assert.Equal(t, 2, codeCounts[inspectionCheckK8sPodTerminated])
+}
+
+func TestEvaluateInspectionFindings_K8sIgnoresStaleRecoveredLastTerminationOutsideLookback(t *testing.T) {
+	repo, _ := newFullDiagnosticsTestDB(t)
+	k8sCluster := newK8sSessionClusterFixture(14, 15, "e2e-sess", "e2esess", "seatunnel-e2e-session")
+	clusters := &fakeMultiClusterReader{
+		clusters: []*cluster.Cluster{k8sCluster},
+		status: map[uint]*cluster.ClusterStatusInfo{
+			14: {ClusterID: 14, ClusterName: "e2e-sess"},
+		},
+	}
+	svc := NewServiceWithRepository(repo, clusters, nil, nil)
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
+		podsByCluster: map[string][]*k8s.PodInfo{
+			"e2esess": {
+				{
+					Name:           "e2esess-hybrid-0",
+					Role:           "hybrid",
+					Ready:          true,
+					Phase:          "Running",
+					Restarts:       1,
+					LastTerminated: &k8s.PodTerminationInfo{Reason: "Error", ExitCode: 1, FinishedAt: time.Now().Add(-2 * time.Hour)},
+				},
+				{
+					Name:           "e2esess-worker-0",
+					Role:           "worker",
+					Ready:          true,
+					Phase:          "Running",
+					Restarts:       1,
+					LastTerminated: &k8s.PodTerminationInfo{Reason: "Error", ExitCode: 1},
+				},
+			},
+		},
+	})
+
+	result, err := svc.EvaluateInspectionFindings(t.Context(), 14, 30*time.Minute, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 0, result.FindingTotal)
+}
+
+func TestEvaluateInspectionFindings_K8sDowngradesRecentRecoveredNonOOMTerminationToWarning(t *testing.T) {
+	repo, _ := newFullDiagnosticsTestDB(t)
+	k8sCluster := newK8sSessionClusterFixture(14, 15, "e2e-sess", "e2esess", "seatunnel-e2e-session")
+	clusters := &fakeMultiClusterReader{
+		clusters: []*cluster.Cluster{k8sCluster},
+		status: map[uint]*cluster.ClusterStatusInfo{
+			14: {ClusterID: 14, ClusterName: "e2e-sess"},
+		},
+	}
+	svc := NewServiceWithRepository(repo, clusters, nil, nil)
+	svc.SetK8sRuntimeAccessor(&fakeK8sRuntimeAccessor{
+		podsByCluster: map[string][]*k8s.PodInfo{
+			"e2esess": {
+				{
+					Name:           "e2esess-hybrid-0",
+					Role:           "hybrid",
+					Ready:          true,
+					Phase:          "Running",
+					Restarts:       1,
+					LastTerminated: &k8s.PodTerminationInfo{Reason: "Error", ExitCode: 1, FinishedAt: time.Now().Add(-5 * time.Minute)},
+				},
+				{
+					Name:           "e2esess-worker-0",
+					Role:           "worker",
+					Ready:          true,
+					Phase:          "Running",
+					Restarts:       1,
+					LastTerminated: &k8s.PodTerminationInfo{Reason: "OOMKilled", ExitCode: 137, FinishedAt: time.Now().Add(-5 * time.Minute)},
+				},
+			},
+		},
+	})
+
+	result, err := svc.EvaluateInspectionFindings(t.Context(), 14, 30*time.Minute, 1)
+	require.NoError(t, err)
+	require.Equal(t, 2, result.FindingTotal)
+	assert.Equal(t, 1, result.CriticalCount)
+	assert.Equal(t, 1, result.WarningCount)
 }
 
 func TestEvaluateInspectionFindings_K8sDoesNotDuplicateOfflineNodeWhenStatusNodesPopulated(t *testing.T) {
@@ -457,7 +535,7 @@ func TestEvaluateK8sPodHealthFindingsTerminationLifecycleAndStableRestarts(t *te
 	now := time.Now().UTC()
 	stuckAt := now.Add(-20 * time.Minute)
 	pods := []*k8s.PodInfo{
-		{Name: "oom-pod", Role: "worker", Ready: true, Phase: "Running", Restarts: 4, LastTerminated: &k8s.PodTerminationInfo{Reason: "OOMKilled", ExitCode: 137, FinishedAt: now.Add(-time.Hour)}},
+		{Name: "oom-pod", Role: "worker", Ready: true, Phase: "Running", Restarts: 4, LastTerminated: &k8s.PodTerminationInfo{Reason: "OOMKilled", ExitCode: 137, FinishedAt: now.Add(-5 * time.Minute)}},
 		{Name: "evicted-pod", Role: "worker", Ready: false, Phase: "Failed", PodReason: "Evicted"},
 		{Name: "stable-pod", Role: "worker", Ready: true, Phase: "Running", Restarts: 20, LastTerminated: &k8s.PodTerminationInfo{Reason: "Error", ExitCode: 1, FinishedAt: now.Add(-72 * time.Hour)}},
 		{Name: "stuck-pod", Role: "worker", Ready: false, Phase: "Running", DeletionTimestamp: &stuckAt},
@@ -465,7 +543,7 @@ func TestEvaluateK8sPodHealthFindingsTerminationLifecycleAndStableRestarts(t *te
 		{Name: "completed-init-pod", Role: "worker", Ready: true, Phase: "Running", Terminated: &k8s.PodTerminationInfo{Reason: "Completed", ExitCode: 0, FinishedAt: now.Add(-time.Hour)}, InitContainerStatuses: []k8s.PodContainerStatusInfo{{Name: "init", Terminated: &k8s.PodTerminationInfo{Reason: "Completed", ExitCode: 0, FinishedAt: now.Add(-time.Hour)}}}},
 	}
 
-	findings := evaluateK8sPodHealthFindings(clusterInfo, nil, "seatunnel-e2e-session", 15, pods)
+	findings := evaluateK8sPodHealthFindings(clusterInfo, nil, "seatunnel-e2e-session", 15, pods, 30*time.Minute)
 	counts := map[string]int{}
 	for _, finding := range findings {
 		counts[finding.CheckCode]++

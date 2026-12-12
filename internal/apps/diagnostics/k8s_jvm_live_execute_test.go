@@ -371,3 +371,22 @@ func TestWriteLiveJVMResultArtifactIncludesNodeIDAndClampsLargeOutput(t *testing
 		t.Fatalf("expected clamped artifact to mark truncated=true")
 	}
 }
+
+type fakeClusterReaderWithRuntimeAccessor struct {
+	clusterReader
+	cluster.K8sRuntimeAccessor
+}
+
+func TestSetK8sClientManagerUpgradesAccessorWithPodExecutor(t *testing.T) {
+	svc := NewServiceWithRepository(nil, fakeClusterReaderWithRuntimeAccessor{
+		clusterReader:      &fakeMultiClusterReader{},
+		K8sRuntimeAccessor: &fakeK8sRuntimeAccessor{},
+	}, nil, nil)
+	if _, ok := svc.k8sRuntimeAccessor().(k8sPodCommandExecutor); ok {
+		t.Fatal("expected initial cluster runtime accessor not to implement pod exec")
+	}
+	svc.SetK8sClientManager(&k8s.ClientManager{})
+	if _, ok := svc.k8sRuntimeAccessor().(k8sPodCommandExecutor); !ok {
+		t.Fatal("expected SetK8sClientManager to upgrade accessor with k8sPodCommandExecutor")
+	}
+}

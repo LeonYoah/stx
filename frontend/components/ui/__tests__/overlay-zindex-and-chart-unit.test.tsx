@@ -69,7 +69,14 @@ describe('overlay z-index hierarchy and LineChart unit deduplication', () => {
       path.join(FRONTEND_ROOT, 'components/ui/dialog.tsx'),
       'utf8',
     );
-    expect(dialogSrc).toContain('z-[70]');
+    expect(dialogSrc).toContain('z-50');
+    expect(dialogSrc).not.toContain('z-[70]');
+
+    const selectSrc = readFileSync(
+      path.join(FRONTEND_ROOT, 'components/ui/select.tsx'),
+      'utf8',
+    );
+    expect(selectSrc).toContain('z-[60]');
   });
 
   it('never duplicates % or MB units in LineChart tooltips even when formatValue includes the unit', () => {

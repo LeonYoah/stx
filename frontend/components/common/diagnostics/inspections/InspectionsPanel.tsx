@@ -306,9 +306,11 @@ export function InspectionsPanel({
   useEffect(() => {
     if (reportId) {
       setSelectedReportId(reportId);
-      void loadReportDetail(reportId);
+      if (selectedReport?.id !== reportId) {
+        void loadReportDetail(reportId);
+      }
     }
-  }, [reportId, loadReportDetail]);
+  }, [reportId, selectedReport?.id, loadReportDetail]);
 
   const hasLiveReports = useMemo(
     () => reports.some((r) => isLiveInspectionStatus(r.status)),

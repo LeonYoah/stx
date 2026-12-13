@@ -33,8 +33,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// recordingEventApplier 记录收到的 seatunnel.yaml 写入请求。
-// recordingEventApplier records seatunnel.yaml write requests.
 type recordingEventApplier struct {
 	calls    []*EngineEventReportSettings
 	clusters []uint
@@ -137,11 +135,6 @@ func TestEnableEventChannelForInstallUsesPackageVersion(t *testing.T) {
 	})
 }
 
-// TestEventChannelWaitingEventsLifecycle 覆盖 waiting_events ↔ pending_restart 语义：
-// 安装期写入不标记重启（waiting_events），首批事件落库清除 restart_required 并转 healthy。
-// TestEventChannelWaitingEventsLifecycle covers waiting_events vs pending_restart semantics:
-// install-time writes need no restart (waiting_events), and the first event batch clears
-// restart_required and turns the channel healthy.
 func TestEventChannelWaitingEventsLifecycle(t *testing.T) {
 	withEventConfig(t, "secret", "http://stx")
 	ctx := context.Background()
@@ -163,8 +156,6 @@ func TestEventChannelWaitingEventsLifecycle(t *testing.T) {
 			t.Fatalf("unexpected status: %+v err=%v", status, err)
 		}
 
-		// 首批事件落库：restart_required 清回 false，通道转 healthy。
-		// First event batch: restart_required clears and the channel turns healthy.
 		auth := "Bearer " + buildEngineEventToken(8, channel.TokenNonce)
 		if _, err := service.IngestEngineEvents(ctx, 8, auth, []byte(`[{"jobId":"9","jobStatus":"RUNNING","createdTime":1,"eventType":"JOB_STATUS"}]`)); err != nil {
 			t.Fatalf("ingest: %v", err)
@@ -238,7 +229,6 @@ func TestUpdateEventChannel(t *testing.T) {
 		if !status.Enabled || !status.TokenSet || status.State != EventChannelStatePendingRestart || !status.RestartRequired {
 			t.Fatalf("unexpected status: %+v", status)
 		}
-		// 再次开启但不轮换：token 保持不变。 / Re-enabling without rotation keeps the token.
 		before := settings.Headers["Authorization"]
 		if _, err := service.UpdateEventChannelForActor(ctx, adminActor, 7, &UpdateEventChannelRequest{Enabled: &enabled}); err != nil {
 			t.Fatalf("re-enable: %v", err)
@@ -342,10 +332,6 @@ func TestIngestEngineEvents(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ingest: %v", err)
 		}
-		// 去重后：1 条 RUNNING、1 条生命周期、1 条分钟级延迟、2002 与 3003 的状态 = 5；STAIN_TRACE 丢弃；
-		// 重复的 RUNNING 和同一分钟的第二条延迟算重复。
-		// After dedupe: RUNNING, lifecycle, one minute delay bucket, 2002 and 3003 statuses = 5; STAIN_TRACE dropped;
-		// the duplicate RUNNING and the second delay in the same minute count as duplicates.
 		if result.Accepted != 5 || result.Duplicates != 2 || result.Dropped != 1 {
 			t.Fatalf("unexpected ingest result: %+v", result)
 		}
@@ -387,8 +373,6 @@ func TestIngestEngineEvents(t *testing.T) {
 			t.Fatalf("only the linked job should be queued for refresh")
 		}
 
-		// 换主后整批重放：全部算重复，不再触发刷新。
-		// A full replay after master failover: everything is a duplicate and no refresh is queued.
 		service.events.mu.Lock()
 		service.events.pending = nil
 		service.events.mu.Unlock()
@@ -433,8 +417,6 @@ func TestEngineEventDebounceAndExpectations(t *testing.T) {
 	ctx := context.Background()
 	auth := enableChannel(t, service, 5)
 	job := createEventJob(t, service, "1001", 5)
-	// 通道还没收到过事件（pending_restart）时不登记预期。
-	// No expectation is registered while the channel has never received events (pending_restart).
 	service.registerEventExpectation(ctx, job, 5)
 	if missed := service.takeMissedEventExpectations(); len(missed) != 0 || len(service.events.expectations) != 0 {
 		t.Fatalf("expectation registered too early")
@@ -518,8 +500,6 @@ func TestIngestEngineEvents_schemaChangePayloadIsSlimmedAndRedacted(t *testing.T
 	service, _ := newEventTestService(t, "3.0.0")
 	auth := enableChannel(t, service, 5)
 	job := createEventJob(t, service, "1001", 5)
-	// 结构取自 3.0.0 Postgres-CDC 实测的 SCHEMA_CHANGE_UPDATE_COLUMNS。
-	// Shape taken from a real 3.0.0 Postgres-CDC SCHEMA_CHANGE_UPDATE_COLUMNS event.
 	body := []byte(`[{"eventType":"SCHEMA_CHANGE_UPDATE_COLUMNS","jobId":"1001","createdTime":1792929533000,
 		"tableIdentifier":{"catalogName":"Postgres","databaseName":"seatunnel_test","schemaName":"public","tableName":"cdc_orders"},
 		"sourceOptions":{"password":"leak","url":"jdbc:mysql://u:leak@db:3306/x?password=leak&useSSL=false"},
@@ -572,8 +552,6 @@ func TestIngestEngineEvents_bumpsDelayAcrossBatches(t *testing.T) {
 	}
 }
 
-// fakeK8sCallbackProvider 实现 ClusterK8sCallbackProvider 的最小内存版。
-// fakeK8sCallbackProvider is a minimal in-memory ClusterK8sCallbackProvider.
 type fakeK8sCallbackProvider struct {
 	k8s       bool
 	override  string
@@ -594,9 +572,6 @@ func (f *fakeK8sCallbackProvider) SetK8sSTXCallbackURL(_ context.Context, _ uint
 	return nil
 }
 
-// TestUpdateEventChannelK8sCallbackResolution 覆盖两级 URL 解析、覆写持久化、清空覆写与 loopback 拦截。
-// TestUpdateEventChannelK8sCallbackResolution covers two-level URL resolution, override
-// persistence, override clearing and the loopback guard.
 func TestUpdateEventChannelK8sCallbackResolution(t *testing.T) {
 	ctx := context.Background()
 	enabled := true
@@ -713,8 +688,6 @@ func TestUpdateEventChannelK8sCallbackResolution(t *testing.T) {
 	})
 }
 
-// TestIsLoopbackCallbackHost 覆盖回环判定的边界输入。
-// TestIsLoopbackCallbackHost covers boundary inputs of the loopback detection.
 func TestIsLoopbackCallbackHost(t *testing.T) {
 	for host, want := range map[string]bool{
 		"localhost":             true,
@@ -739,4 +712,34 @@ func TestNormalizeCallbackBase(t *testing.T) {
 	assert.Equal(t, "http://host:17800", normalizeCallbackBase("http://host:17800/"))
 	assert.Equal(t, "http://host:17800", normalizeCallbackBase("http://host:17800/api/v1/sync/engine-events"))
 	assert.Equal(t, "http://host:17800", normalizeCallbackBase("http://host:17800/api/v1/sync/engine-events/10"))
+}
+
+func TestControlPlaneCallbackBaseURLProviderRouting(t *testing.T) {
+	withEventConfig(t, "secret", "http://stx-backend.stx.svc.cluster.local:17800")
+	ctx := context.Background()
+
+	service, _ := newEventTestService(t, "3.0.0")
+	service.SetControlPlaneCallbackBaseURLProvider(func(_ context.Context, isK8s bool) string {
+		if isK8s {
+			return "http://stx-backend.stx.svc.cluster.local:17800"
+		}
+		return "http://10.0.0.8:17880"
+	})
+
+	vmURL := service.resolveEngineEventsURL(ctx, 1)
+	assert.Equal(t, "http://10.0.0.8:17880/api/v1/sync/engine-events/1", vmURL)
+	vmPreviewBase := service.resolveClusterCallbackBaseURL(ctx, 1)
+	assert.Equal(t, "http://10.0.0.8:17880", vmPreviewBase)
+
+	service.SetClusterK8sCallbackProvider(&fakeK8sCallbackProvider{k8s: true})
+	k8sURL := service.resolveEngineEventsURL(ctx, 2)
+	assert.Equal(t, "http://stx-backend.stx.svc.cluster.local:17800/api/v1/sync/engine-events/2", k8sURL)
+	k8sPreviewBase := service.resolveClusterCallbackBaseURL(ctx, 2)
+	assert.Equal(t, "http://stx-backend.stx.svc.cluster.local:17800", k8sPreviewBase)
+
+	service.SetClusterK8sCallbackProvider(&fakeK8sCallbackProvider{
+		k8s:      true,
+		override: "http://10.0.2.2:17800",
+	})
+	assert.Equal(t, "http://10.0.2.2:17800/api/v1/sync/engine-events/2", service.resolveEngineEventsURL(ctx, 2))
 }

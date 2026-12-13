@@ -262,9 +262,15 @@ func Serve() {
 			hostService := host.NewService(hostRepo, clusterRepo, &host.ServiceConfig{
 				HeartbeatTimeout: time.Duration(config.Config.GRPC.HeartbeatTimeout) * time.Second,
 				ControlPlaneAddr: config.GetExternalURL(),
+				PublicURL:        config.GetPublicURL(),
 				GRPCPort:         config.GetGRPCPort(),
 				GRPCExternalAddr: config.GetGRPCExternalAddr(),
 			})
+			if extURL := config.GetExternalURL(); extURL == "" {
+				logger.Info(context.Background(), "app.external_url is empty; using automatic runtime endpoint detection (set STX_EXTERNAL_URL or confirm in Web UI for remote hosts and async callbacks)")
+			} else if host.IsLoopbackURL(extURL) {
+				logger.WarnF(context.Background(), "app.external_url is set to loopback (%s); remote hosts and containers cannot reach it; set STX_EXTERNAL_URL or confirm in Web UI", extURL)
+			}
 			hostHandler := host.NewHandler(hostService, auditRepo)
 			hostHandler.SetExecutionService(executionService)
 
@@ -343,9 +349,8 @@ func Serve() {
 			}
 
 			clusterService := cluster.NewService(clusterRepo, hostService, &cluster.ServiceConfig{
-				HeartbeatTimeout: time.Duration(config.Config.GRPC.HeartbeatTimeout) * time.Second,
-
-				AssetBaseURL: strings.TrimRight(config.GetExternalURL(), "/") + "/api/v1/agent/assets",
+				HeartbeatTimeout:     time.Duration(config.Config.GRPC.HeartbeatTimeout) * time.Second,
+				AssetBaseURLProvider: hostService.ResolveAgentAssetBaseURL,
 			})
 			clusterService.SetK8sDependencies(k8sClientManager, k8sJarLoader, k8sHostTypeChecker)
 			hostHandler.SetAdoptedK8sWorkloadLookup(func(ctx context.Context, hostID uint, namespace string) (map[string]host.AdoptedRef, error) {
@@ -904,6 +909,12 @@ func Serve() {
 			syncService.SetClusterLogProvider(clusterService)
 			syncService.SetClusterVersionProvider(clusterService)
 			syncService.SetClusterK8sCallbackProvider(clusterService)
+			syncService.SetControlPlaneCallbackBaseURLProvider(func(ctx context.Context, isK8s bool) string {
+				if isK8s {
+					return config.GetExternalURL()
+				}
+				return hostService.ResolveVMCallbackBaseURL(ctx)
+			})
 			syncService.SetClusterDiscoveryProvider(clusterService)
 			syncService.SetConfigToolClient(syncapp.NewDefaultConfigToolClient())
 			configToolResolver := syncapp.NewDefaultConfigToolResolver(clusterService)
@@ -1329,6 +1340,7 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 	hostService := host.NewService(hostRepo, clusterRepo, &host.ServiceConfig{
 		HeartbeatTimeout: time.Duration(grpcConfig.HeartbeatTimeout) * time.Second,
 		ControlPlaneAddr: config.GetExternalURL(),
+		PublicURL:        config.GetPublicURL(),
 	})
 
 	agentManager.SetHostUpdater(&hostStatusUpdaterAdapter{hostService: hostService})
@@ -1355,8 +1367,8 @@ func initGRPCServer(ctx context.Context, self *selfmetrics.Metrics) (*grpcServer
 	}
 
 	clusterService := cluster.NewService(clusterRepo, hostService, &cluster.ServiceConfig{
-		HeartbeatTimeout: time.Duration(grpcConfig.HeartbeatTimeout) * time.Second,
-		AssetBaseURL:     strings.TrimRight(config.GetExternalURL(), "/") + "/api/v1/agent/assets",
+		HeartbeatTimeout:     time.Duration(grpcConfig.HeartbeatTimeout) * time.Second,
+		AssetBaseURLProvider: hostService.ResolveAgentAssetBaseURL,
 	})
 	bindEngineLocationLookup(clusterService)
 	monitorRepo := monitor.NewRepository(db.GetDB(ctx))

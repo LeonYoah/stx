@@ -23,10 +23,7 @@ app:
   env: "development" # development, testing, production
   # 默认避开 80/8000/9000 等常见占用端口。/ Defaults avoid common ports like 80/8000/9000.
   addr: ":17800"  # 监听地址，":17800" 表示监听所有网卡
-  # 外部访问 URL（写入 Agent 安装命令）。单机 / SeaTunnel 与 STX 同机用 127.0.0.1；
-  # SeaTunnel 在其他机器时改成那些机器能访问的 STX 安装机 IP，例如 http://10.0.0.10:17800。
-  # Agent install URL. localhost is fine when SeaTunnel is on this host; otherwise use a reachable IP.
-  external_url: "http://127.0.0.1:17800"
+  external_url: ""
   # Web UI 地址，告警通知里的作业链接用它拼（{console_url}/sync?task=&job=）。
   # Web UI origin for job links in alert notifications.
   console_url: "http://127.0.0.1:17880"

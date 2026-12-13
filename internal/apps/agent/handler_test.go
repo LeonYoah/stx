@@ -916,3 +916,26 @@ func TestGetInstallScriptUsesEndpointResolverAndForwardedOrigin(t *testing.T) {
 		t.Fatalf("install.sh missing --control-plane / --grpc-addr CLI override flags")
 	}
 }
+
+func TestExtractRequestOriginRejectsUnsafeForwardedHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		host string
+		want string
+	}{
+		{name: "valid ipv4 with port", host: "10.0.0.8:17880", want: "http://10.0.0.8:17880"},
+		{name: "valid ipv6 with port", host: "[::1]:17880", want: "http://[::1]:17880"},
+		{name: "command substitution", host: "evil.com/$(id)", want: ""},
+		{name: "semicolon injection", host: "evil.com;id", want: ""},
+		{name: "userinfo smuggling", host: "user@evil.com", want: ""},
+		{name: "path injection", host: "evil.com/path", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest("GET", "/api/v1/agent/install.sh", nil)
+			req.Header.Set("X-Forwarded-Host", tc.host)
+			if got := extractRequestOrigin(req); got != tc.want {
+				t.Fatalf("extractRequestOrigin(%q) = %q, want %q", tc.host, got, tc.want)
+			}
+		})
+	}
+}

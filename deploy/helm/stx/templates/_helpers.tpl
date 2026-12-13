@@ -251,6 +251,16 @@ app.kubernetes.io/component: {{ .component }}
 {{- printf "http://%s.%s.svc.cluster.local:17800" (include "stx.backendServiceName" .) .Release.Namespace }}
 {{- end }}
 
+{{- define "stx.defaultPublicURL" -}}
+{{- if and .Values.ingress.enabled .Values.ingress.host -}}
+{{- $scheme := "http" -}}
+{{- if .Values.ingress.tls -}}
+{{- $scheme = "https" -}}
+{{- end -}}
+{{- printf "%s://%s" $scheme .Values.ingress.host -}}
+{{- end -}}
+{{- end }}
+
 {{- define "stx.frontendServiceName" -}}
 {{- if .Values.allInOne.enabled }}
 {{- include "stx.fullname" . }}
@@ -286,11 +296,17 @@ app.kubernetes.io/component: {{ .component }}
     secretKeyRef:
       name: {{ include "stx.authSecretName" . }}
       key: {{ .Values.auth.adminPasswordKey }}
+{{- $publicURL := include "stx.defaultPublicURL" . }}
+{{- $consoleURL := .Values.app.consoleURL | default $publicURL }}
 - name: STX_EXTERNAL_URL
   value: {{ .Values.app.externalURL | default (include "stx.defaultExternalURL" .) | quote }}
-{{- if .Values.app.consoleURL }}
+{{- if $publicURL }}
+- name: STX_PUBLIC_URL
+  value: {{ $publicURL | quote }}
+{{- end }}
+{{- if $consoleURL }}
 - name: STX_CONSOLE_URL
-  value: {{ .Values.app.consoleURL | quote }}
+  value: {{ $consoleURL | quote }}
 {{- end }}
 {{- if and .Values.grpc .Values.grpc.externalAddr }}
 - name: STX_GRPC_EXTERNAL_ADDR

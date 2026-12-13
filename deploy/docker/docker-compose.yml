@@ -18,7 +18,8 @@
 #
 #   mkdir -p data
 #   docker compose up -d
-# SeaTunnel 不在本机时改挂载的 config.yaml（发版包）或根目录 config.example.yaml（仓库）的 app.external_url / app.console_url。
+# SeaTunnel 不在本机时，可在 .env 中设置 STX_EXTERNAL_URL=http://<宿主机IP>:17880，或启动后在 Web UI 添加主机时一键确认。
+# When SeaTunnel runs on another host, set STX_EXTERNAL_URL in .env or confirm the detected origin in Web UI when adding a host.
 
 include:
   - path: compose.base.yml

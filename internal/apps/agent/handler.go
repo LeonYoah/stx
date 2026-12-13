@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LeonYoah/stx/internal/apps/host"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
@@ -480,34 +481,7 @@ func (h *Handler) resolveScriptEndpoints(c *gin.Context) (string, string) {
 }
 
 func extractRequestOrigin(req *http.Request) string {
-	if req == nil {
-		return ""
-	}
-	host := strings.TrimSpace(req.Header.Get("X-Forwarded-Host"))
-	if idx := strings.Index(host, ","); idx >= 0 {
-		host = strings.TrimSpace(host[:idx])
-	}
-	if host == "" {
-		host = strings.TrimSpace(req.Header.Get("X-Original-Host"))
-	}
-	if host == "" {
-		host = strings.TrimSpace(req.Host)
-	}
-	if host == "" {
-		return ""
-	}
-	proto := strings.TrimSpace(req.Header.Get("X-Forwarded-Proto"))
-	if idx := strings.Index(proto, ","); idx >= 0 {
-		proto = strings.TrimSpace(proto[:idx])
-	}
-	if proto != "http" && proto != "https" {
-		if req.TLS != nil {
-			proto = "https"
-		} else {
-			proto = "http"
-		}
-	}
-	return proto + "://" + host
+	return host.ExtractRequestOriginFromHeaders(req)
 }
 
 func (h *Handler) getControlPlaneURL() string {

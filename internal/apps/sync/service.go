@@ -68,8 +68,9 @@ type Service struct {
 	agentSender                AgentCommandSender
 	executionTargetResolver    ExecutionTargetResolver
 	clusterLogProvider         ClusterLogProvider
-	clusterVersionProvider     ClusterVersionProvider
-	clusterK8sCallbackProvider ClusterK8sCallbackProvider
+	clusterVersionProvider            ClusterVersionProvider
+	clusterK8sCallbackProvider        ClusterK8sCallbackProvider
+	controlPlaneCallbackBaseURLProvider func(ctx context.Context, isK8s bool) string
 
 	installedPluginProvider InstalledPluginProvider
 
@@ -213,6 +214,22 @@ func (s *Service) SetConfigToolResolver(resolver ConfigToolResolver) { s.configT
 
 func (s *Service) SetInstalledPluginProvider(provider InstalledPluginProvider) {
 	s.installedPluginProvider = provider
+}
+
+func (s *Service) SetControlPlaneCallbackBaseURLProvider(fn func(ctx context.Context, isK8s bool) string) {
+	s.controlPlaneCallbackBaseURLProvider = fn
+}
+
+func (s *Service) resolveDefaultCallbackBaseURL(ctx context.Context, isK8s bool) string {
+	if s != nil && s.controlPlaneCallbackBaseURLProvider != nil {
+		if base := strings.TrimRight(strings.TrimSpace(s.controlPlaneCallbackBaseURLProvider(ctx, isK8s)), "/"); base != "" {
+			return base
+		}
+	}
+	if config.Config != nil {
+		return strings.TrimRight(strings.TrimSpace(config.GetExternalURL()), "/")
+	}
+	return ""
 }
 
 func (s *Service) classifySubmitError(ctx context.Context, clusterID uint, err error) error {
@@ -2884,20 +2901,22 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 
 func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID uint) string {
 	base := ""
+	isK8s := s.clusterIsKubernetes(ctx, clusterID)
 	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
+		isK8s = true
 		if override, err := s.clusterK8sCallbackProvider.GetK8sSTXCallbackURL(ctx, clusterID); err == nil {
 			base = strings.TrimRight(strings.TrimSpace(override), "/")
 		}
 	}
-	if base == "" && s.clusterIsKubernetes(ctx, clusterID) {
+	if base == "" && isK8s {
 		if c := s.getClusterByID(ctx, clusterID); c != nil {
 			if spec := c.K8sCompanionProxyConfig(); spec != nil && strings.TrimSpace(spec.STXCallbackURL) != "" {
 				base = strings.TrimRight(strings.TrimSpace(spec.STXCallbackURL), "/")
 			}
 		}
 	}
-	if base == "" && config.Config != nil {
-		base = strings.TrimRight(strings.TrimSpace(config.GetExternalURL()), "/")
+	if base == "" {
+		base = s.resolveDefaultCallbackBaseURL(ctx, isK8s)
 	}
 	if base == "" {
 		return ""
@@ -2906,7 +2925,7 @@ func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID u
 }
 
 func (s *Service) rewritePreviewHTTPSinkForCluster(ctx context.Context, clusterID uint, httpSink map[string]interface{}) map[string]interface{} {
-	if !s.clusterIsKubernetes(ctx, clusterID) {
+	if len(httpSink) == 0 {
 		return httpSink
 	}
 	cloned := cloneAnyMap(httpSink)

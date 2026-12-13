@@ -22,6 +22,9 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      STX_EXTERNAL_URL: ${STX_EXTERNAL_URL:-}
+      STX_CONSOLE_URL: ${STX_CONSOLE_URL:-}
+      STX_GRPC_EXTERNAL_ADDR: ${STX_GRPC_EXTERNAL_ADDR:-}
     volumes:
       - ${STX_CONFIG_FILE:-../../config.example.yaml}:/opt/stx/config.yaml:ro
       - ./data/stx:/opt/stx/data

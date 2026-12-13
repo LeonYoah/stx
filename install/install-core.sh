@@ -14,8 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# shellcheck shell=bash
-
 : "${STX_DEFAULT_HTTP_PORT:=17800}"
 : "${STX_DEFAULT_FRONTEND_PORT:=17880}"
 : "${STX_DEFAULT_GRPC_PORT:=17890}"
@@ -48,13 +46,75 @@ stx_find_free_port() {
   return 1
 }
 
-stx_guess_host_ip() {
+stx_is_virtual_iface() {
+  local ifname="${1:-}"
+  ifname="${ifname%@*}"
+  case "$ifname" in
+    ""|lo|docker*|br-*|veth*|cni*|flannel*|cali*|kube*|virbr*|tun*|tap*|utun*|wg*|tailscale*)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+stx_is_usable_ipv4() {
+  local ip="${1:-}"
+  case "$ip" in
+    ""|127.*|169.254.*|0.*)
+      return 1
+      ;;
+  esac
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+stx_list_host_ips() {
+  local seen="" cand="" ifname="" default_iface="" ip_val="" route_line="" route_dev=""
+  _stx_emit_ip() {
+    local v="$1"
+    stx_is_usable_ipv4 "$v" || return 0
+    case " $seen " in
+      *" $v "*) return 0 ;;
+    esac
+    seen="${seen:+$seen }$v"
+    echo "$v"
+  }
+
   if command -v ip >/dev/null 2>&1; then
-    ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}'
-    return 0
+    route_line="$(ip -4 route get 1.1.1.1 2>/dev/null || true)"
+    if [[ -n "$route_line" ]]; then
+      route_dev="$(awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' <<<"$route_line")"
+      cand="$(awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' <<<"$route_line")"
+      if [[ -n "$cand" ]] && ! stx_is_virtual_iface "$route_dev"; then
+        _stx_emit_ip "$cand"
+      fi
+    fi
+
+    default_iface="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)"
+    if [[ -n "$default_iface" ]] && ! stx_is_virtual_iface "$default_iface"; then
+      while read -r ip_val; do
+        _stx_emit_ip "$ip_val"
+      done < <(ip -4 -o addr show dev "$default_iface" scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}' || true)
+    fi
+
+    while read -r ifname ip_val; do
+      stx_is_virtual_iface "$ifname" && continue
+      _stx_emit_ip "$ip_val"
+    done < <(ip -4 -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $2, $4}' || true)
   fi
-  if command -v hostname >/dev/null 2>&1; then
-    hostname -I 2>/dev/null | awk '{print $1}'
+
+  if [[ -z "$seen" ]] && command -v hostname >/dev/null 2>&1; then
+    for ip_val in $(hostname -I 2>/dev/null || true); do
+      _stx_emit_ip "$ip_val"
+    done
+  fi
+  unset -f _stx_emit_ip
+}
+
+stx_guess_host_ip() {
+  local first=""
+  first="$(stx_list_host_ips | head -n 1)"
+  if [[ -n "$first" ]]; then
+    echo "$first"
     return 0
   fi
   echo "127.0.0.1"

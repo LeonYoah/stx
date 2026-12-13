@@ -182,8 +182,10 @@ func (s *Service) executeSTXJavaProxyCommand(ctx context.Context, clusterID uint
 	if javaHome := strings.TrimSpace(node.JavaHome); javaHome != "" {
 		params["java_home"] = javaHome
 	}
-	if (commandType == "start" || commandType == "restart") && strings.TrimSpace(s.assetBaseURL) != "" {
-		params["asset_base_url"] = strings.TrimRight(strings.TrimSpace(s.assetBaseURL), "/")
+	if commandType == "start" || commandType == "restart" {
+		if assetBase := s.resolveAssetBaseURL(ctx); assetBase != "" {
+			params["asset_base_url"] = assetBase
+		}
 	}
 	if proxyCfg := clusterInfo.Config.GetSTXJavaProxyConfig(); proxyCfg != nil {
 		if proxyCfg.Port > 0 {

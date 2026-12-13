@@ -8,7 +8,8 @@ mkdir -p stx-docker && cd stx-docker
 curl -fsSL https://v4.gh-proxy.org/https://github.com/LeonYoah/stx/releases/latest/download/stx-docker-compose.tar.gz | tar -xz
 # GitHub 直连：把上面 URL 里的 https://v4.gh-proxy.org/ 去掉
 cd docker
-# SeaTunnel 不在本机时：改包内 config.yaml 的 app.external_url / app.console_url 为其他机器能访问的安装机 IP
+# SeaTunnel 不在本机时，可在 .env 中设置 STX_EXTERNAL_URL=http://<安装机IP>:17880，
+# 或保持默认留空，启动后通过宿主机 IP 打开 Web UI 并在添加主机时一键确认接入地址
 # （该文件由发版脚本从仓库根目录 config.example.yaml 拷出，不要另维护一份 Docker 配置。）
 mkdir -p data
 docker compose up -d

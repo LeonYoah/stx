@@ -142,6 +142,7 @@ func TestLoadConfigAppliesEnvironmentOverrides(t *testing.T) {
 	t.Setenv("STX_SESSION_SECRET", "env-session-secret")
 	t.Setenv("STX_DEFAULT_ADMIN_PASSWORD", "env-admin-password")
 	t.Setenv("STX_EXTERNAL_URL", "https://stx.example.com")
+	t.Setenv("STX_PUBLIC_URL", "https://public.example.com")
 	t.Setenv("STX_CONSOLE_URL", "https://console.example.com")
 	t.Setenv("STX_GRPC_EXTERNAL_ADDR", "10.0.1.5:30890")
 
@@ -157,6 +158,9 @@ func TestLoadConfigAppliesEnvironmentOverrides(t *testing.T) {
 	}
 	if loaded.App.ExternalURL != "https://stx.example.com" {
 		t.Fatalf("expected external_url from STX_EXTERNAL_URL, got %q", loaded.App.ExternalURL)
+	}
+	if loaded.App.PublicURL != "https://public.example.com" {
+		t.Fatalf("expected public_url from STX_PUBLIC_URL, got %q", loaded.App.PublicURL)
 	}
 	if loaded.App.ConsoleURL != "https://console.example.com" {
 		t.Fatalf("expected console_url from STX_CONSOLE_URL, got %q", loaded.App.ConsoleURL)

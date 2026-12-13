@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	urlpkg "net/url"
 	"strconv"
@@ -1263,11 +1264,14 @@ func (s *Service) WriteK8sConfigMapFile(ctx context.Context, cluster *Cluster, f
 }
 
 func IsLoopbackCallbackHost(host string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || host == "localhost" || host == "::1" || host == "[::1]" || host == "0.0.0.0" || host == "::" {
+	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if host == "" || host == "localhost" || host == "::1" || host == "0.0.0.0" || host == "::" {
 		return true
 	}
 	if strings.HasPrefix(host, "127.") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
 		return true
 	}
 	return false

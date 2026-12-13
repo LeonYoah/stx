@@ -33,6 +33,7 @@
 | [平台自监控](./platform-self-monitoring.md) | server HTTP/gRPC/DB/build 指标、Agent 进程上报白名单、平台快照接口与告警模板、外部探活边界 | 已填写 |
 | [内嵌 tsdb 容量与默认值](./embedded-tsdb-capacity.md) | `max_samples` / `sample_limit` 收紧、序列规模基准 | 已填写 |
 | [进程剖析 pprof](./pprof.md) | 本机 loopback 监听、管理员 API/CLI、内嵌 tsdb 接口怎么测 | 已填写 |
+| [外部接入地址解析与防回退](./external-url-resolution.md) | `app.external_url` 留空语义、Agent/回调优先级、Docker/主机/K8s 默认行为与 AST 白名单门禁 | 已填写 |
 | [全局部署模式模型](../guides/deployment-mode-model.md) | Standalone / K8s Session / K8s Application / 规划 YARN 术语、`internal/pkg/infra` 单一真源与双 SA 边界 | 已填写 |
 
 ---
@@ -54,6 +55,7 @@
 - 涉及 server 自指标（`stx_server_*`）、Agent 进程指标（`stx_agent_*`）、`/monitoring/platform` 快照或 `platform_health` 告警模板时，阅读[平台自监控](./platform-self-monitoring.md)。
 - 涉及 `max_samples`、抓取 `sample_limit` 或序列规模基准时，阅读[内嵌 tsdb 容量与默认值](./embedded-tsdb-capacity.md)。
 - 涉及进程剖析、pprof 监听或测量内嵌 tsdb 接口耗时时，阅读[进程剖析 pprof](./pprof.md)。
+- 涉及外部可访问地址、`app.external_url`、`STX_PUBLIC_URL`、Agent 安装接入端点或引擎回调 URL 解析时，阅读[外部接入地址解析与防回退](./external-url-resolution.md)。
 - 新增源文件、方法或用户可见文案时，按[质量规范](./quality-guidelines.md)检查注释、License 头和语言输出。
 
 ## 质量检查

@@ -83,19 +83,19 @@ func k8sOperationSpecs() []OperationSpec {
 			[]InputSpec{},
 		),
 		k8sReadOperation(
-			"host.agent-endpoint.get", []string{"host", "agent-endpoint", "get"}, "Inspect external HTTP and gRPC endpoints used for VM Agent onboarding",
+			"host.agent-endpoint.get", []string{"host", "agent-endpoint", "get"}, "Inspect external HTTP and gRPC endpoints resolved across K8s, Docker, and host deployments",
 			"GET", "/api/v1/hosts/agent-endpoint",
 			[]InputSpec{},
 			"stx host agent-endpoint get",
 		),
 		clusterGeneratedOperation(
-			"host.agent-endpoint.update", []string{"host", "agent-endpoint", "set"}, "Configure or clear runtime external HTTP and gRPC overrides for VM Agent onboarding",
+			"host.agent-endpoint.update", []string{"host", "agent-endpoint", "set"}, "Configure or clear runtime external HTTP and gRPC overrides across K8s, Docker, and host deployments",
 			"PUT", "/api/v1/hosts/agent-endpoint", RiskR1,
-			"更新 Agent 接入地址覆盖值会立即影响后续生成的安装脚本与安装命令。",
+			"更新接入地址覆盖值会立即影响后续生成的 Agent 安装命令、下发参数以及非 K8s 集群事件/预览回调。",
 			"stx host agent-endpoint set --external-url https://stx.example.com --grpc-addr 10.0.1.5:30890 --confirm",
 			[]InputSpec{
-				{Name: "external_url", Flag: "external-url", Location: InputBody, Required: false, Description: "External HTTP(S) base URL reachable by external VMs (empty clears override)"},
-				{Name: "grpc_addr", Flag: "grpc-addr", Location: InputBody, Required: false, Description: "External gRPC host:port reachable by external VMs (empty clears override)"},
+				{Name: "external_url", Flag: "external-url", Location: InputBody, Required: false, Description: "External HTTP(S) base URL reachable by remote VMs (empty clears override)"},
+				{Name: "grpc_addr", Flag: "grpc-addr", Location: InputBody, Required: false, Description: "External gRPC host:port reachable by remote VMs (empty clears override)"},
 			},
 		),
 

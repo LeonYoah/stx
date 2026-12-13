@@ -1245,7 +1245,11 @@
       "k8sEndpointReset": "恢复自动检测",
       "k8sEndpointSaved": "Agent 接入地址已更新",
       "k8sEndpointSaveFailed": "保存 Agent 接入地址失败",
-      "k8sDetailWarning": "当前控制面运行于 Kubernetes 且尚未完成集群外 Agent 接入地址配置，请点击主机「部署 Agent」引导完成暴露与配置。"
+      "k8sDetailWarning": "当前控制面运行于 Kubernetes 且尚未完成集群外 Agent 接入地址配置，请点击主机「部署 Agent」引导完成暴露与配置。",
+      "hostLoopbackTitle": "当前安装地址指向本机回环地址，远端主机无法访问",
+      "hostLoopbackHint": "请使用控制面宿主机局域网 IP 或域名重新打开页面后一键确认，或展开下方手动填写外部可访问地址。",
+      "hostConfirmDetected": "已按当前访问自动推导接入地址：",
+      "hostConfirmSave": "确认保存供后台回调使用"
     },
     "types": {
       "bareMetal": "物理机/虚拟机",

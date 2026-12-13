@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 )
@@ -37,11 +38,6 @@ const agentEndpointSingletonID uint = 1
 const defaultHelmChartOCI = "oci://ghcr.io/leonyoah/charts/stx"
 
 var ErrAgentEndpointInvalid = errors.New("invalid agent endpoint configuration")
-
-var (
-	detectLocalRuntimeForEndpointFn = k8s.DetectLocalRuntime
-	probeLocalGRPCServiceForHostFn  = k8s.ProbeLocalGRPCService
-)
 
 type AgentEndpointSetting struct {
 	ID          uint      `gorm:"primaryKey" json:"id"`
@@ -63,6 +59,7 @@ type AgentEndpointExposeCommands struct {
 type AgentEndpointStatus struct {
 	HTTPURL             string                       `json:"http_url"`
 	HTTPSource          string                       `json:"http_source"`
+	HTTPLoopback        bool                         `json:"http_loopback"`
 	HTTPClusterInternal bool                         `json:"http_cluster_internal"`
 	GRPCAddr            string                       `json:"grpc_addr"`
 	GRPCSource          string                       `json:"grpc_source"`
@@ -89,15 +86,86 @@ type UpdateAgentEndpointRequest struct {
 	GRPCAddr    string `json:"grpc_addr"`
 }
 
-func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string) *AgentEndpointStatus {
-	rt := detectLocalRuntimeForEndpointFn()
-	setting, _ := s.repo.GetAgentEndpointSetting(ctx)
+type resolvedHTTPOrigin struct {
+	httpURL          string
+	httpSource       string
+	suggestedHTTPURL string
+	overrideHTTPURL  string
+	overrideGRPCAddr string
+}
 
-	overrideHTTP := normalizeHTTPOrigin(setting.ExternalURL)
-	overrideGRPC := strings.TrimSpace(setting.GRPCAddr)
+func (s *Service) detectRuntime() k8s.LocalRuntime {
+	if s != nil && s.detectLocalRuntime != nil {
+		return s.detectLocalRuntime()
+	}
+	return k8s.DetectLocalRuntime()
+}
+
+func (s *Service) probeGRPCService(ctx context.Context, rt k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
+	if s != nil && s.probeLocalGRPCService != nil {
+		return s.probeLocalGRPCService(ctx, rt)
+	}
+	return k8s.ProbeLocalGRPCService(ctx, rt)
+}
+
+func (s *Service) resolveHTTPOrigin(ctx context.Context, requestOrigin string) resolvedHTTPOrigin {
+	var setting *AgentEndpointSetting
+	if s != nil && s.repo != nil {
+		setting, _ = s.repo.GetAgentEndpointSetting(ctx)
+	}
+	var overrideHTTP, overrideGRPC string
+	if setting != nil {
+		overrideHTTP = normalizeHTTPOrigin(setting.ExternalURL)
+		overrideGRPC = strings.TrimSpace(setting.GRPCAddr)
+	}
+
 	reqOrigin := normalizeHTTPOrigin(requestOrigin)
+	envHTTP := ""
+	publicHTTP := ""
+	if s != nil {
+		envHTTP = normalizeHTTPOrigin(s.controlPlaneAddr)
+		publicHTTP = normalizeHTTPOrigin(s.publicURL)
+	}
 
-	envHTTP := normalizeHTTPOrigin(s.controlPlaneAddr)
+	result := resolvedHTTPOrigin{
+		overrideHTTPURL:  overrideHTTP,
+		overrideGRPCAddr: overrideGRPC,
+	}
+
+	suggestedSource := ""
+	if reqOrigin != "" && !isLoopbackOrClusterInternalURL(reqOrigin) {
+		result.suggestedHTTPURL = reqOrigin
+		suggestedSource = "request"
+	} else if publicHTTP != "" && !isLoopbackOrClusterInternalURL(publicHTTP) {
+		result.suggestedHTTPURL = publicHTTP
+		suggestedSource = "public_env"
+	}
+
+	switch {
+	case overrideHTTP != "":
+		result.httpURL = overrideHTTP
+		result.httpSource = "override"
+	case envHTTP != "" && !isLoopbackOrClusterInternalURL(envHTTP):
+		result.httpURL = envHTTP
+		result.httpSource = "env"
+	case result.suggestedHTTPURL != "":
+		result.httpURL = result.suggestedHTTPURL
+		result.httpSource = suggestedSource
+	case envHTTP != "":
+		result.httpURL = envHTTP
+		result.httpSource = "env"
+	default:
+		result.httpURL = "http://localhost:17800"
+		result.httpSource = "default"
+	}
+
+	return result
+}
+
+func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string) *AgentEndpointStatus {
+	rt := s.detectRuntime()
+	origin := s.resolveHTTPOrigin(ctx, requestOrigin)
+
 	envGRPC := strings.TrimSpace(s.grpcExternalAddr)
 	grpcPort := s.grpcPort
 	if grpcPort <= 0 {
@@ -105,39 +173,21 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 	}
 
 	status := &AgentEndpointStatus{
-		InKubernetes:     rt.InPod,
-		HelmRelease:      rt.HelmRelease,
-		Namespace:        rt.Namespace,
-		OverrideHTTPURL:  overrideHTTP,
-		OverrideGRPCAddr: overrideGRPC,
+		HTTPURL:             origin.httpURL,
+		HTTPSource:          origin.httpSource,
+		HTTPLoopback:        IsLoopbackURL(origin.httpURL),
+		HTTPClusterInternal: rt.InPod && isLoopbackOrClusterInternalURL(origin.httpURL),
+		InKubernetes:        rt.InPod,
+		HelmRelease:         rt.HelmRelease,
+		Namespace:           rt.Namespace,
+		OverrideHTTPURL:     origin.overrideHTTPURL,
+		OverrideGRPCAddr:    origin.overrideGRPCAddr,
+		SuggestedHTTPURL:    origin.suggestedHTTPURL,
 	}
-
-	if reqOrigin != "" && !isLoopbackOrClusterInternalURL(reqOrigin) {
-		status.SuggestedHTTPURL = reqOrigin
-	}
-
-	switch {
-	case overrideHTTP != "":
-		status.HTTPURL = overrideHTTP
-		status.HTTPSource = "override"
-	case envHTTP != "" && (!rt.InPod || !isClusterInternalURL(envHTTP)):
-		status.HTTPURL = envHTTP
-		status.HTTPSource = "env"
-	case status.SuggestedHTTPURL != "":
-		status.HTTPURL = status.SuggestedHTTPURL
-		status.HTTPSource = "request"
-	case envHTTP != "":
-		status.HTTPURL = envHTTP
-		status.HTTPSource = "env"
-	default:
-		status.HTTPURL = "http://localhost:17800"
-		status.HTTPSource = "default"
-	}
-	status.HTTPClusterInternal = rt.InPod && isLoopbackOrClusterInternalURL(status.HTTPURL)
 
 	var svcStatus k8s.LocalGRPCServiceStatus
 	if rt.InPod {
-		svcStatus = probeLocalGRPCServiceForHostFn(ctx, rt)
+		svcStatus = s.probeGRPCService(ctx, rt)
 		status.ServiceName = svcStatus.ServiceName
 		status.ServiceType = svcStatus.ServiceType
 		status.ServicePort = svcStatus.Port
@@ -148,8 +198,8 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 	}
 
 	switch {
-	case overrideGRPC != "":
-		status.GRPCAddr = overrideGRPC
+	case origin.overrideGRPCAddr != "":
+		status.GRPCAddr = origin.overrideGRPCAddr
 		status.GRPCSource = "override"
 		status.GRPCExposed = true
 	case envGRPC != "":
@@ -196,7 +246,7 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 				"当前 STX gRPC 端口尚未对集群外暴露，外部虚拟机 Agent 无法建立心跳与指令连接。",
 				"The STX gRPC port is not exposed outside Kubernetes yet, so external VM Agents cannot connect.",
 			))
-		} else if svcStatus.ServiceType == "LoadBalancer" && svcStatus.LoadBalancerAddress == "" && overrideGRPC == "" && envGRPC == "" {
+		} else if svcStatus.ServiceType == "LoadBalancer" && svcStatus.LoadBalancerAddress == "" && origin.overrideGRPCAddr == "" && envGRPC == "" {
 			status.Warnings = append(status.Warnings, locale.Pick(
 				ctx,
 				"gRPC LoadBalancer Service 已创建但尚未分配外部地址，请稍后重新检测或手动填写 gRPC 地址。",
@@ -205,9 +255,38 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 			status.GRPCExposed = false
 		}
 		status.NeedsSetup = status.HTTPClusterInternal || !status.GRPCExposed
+	} else if status.HTTPLoopback {
+		status.NeedsSetup = true
+		status.Warnings = append(status.Warnings, locale.Pick(
+			ctx,
+			"当前控制面地址为本机回环地址，远端主机无法访问；请使用宿主机局域网 IP 或域名访问并确认，或手动填写外部地址。",
+			"The control-plane address is loopback and unreachable from remote hosts; open the UI via host IP/domain to confirm, or set an external URL manually.",
+		))
 	}
 
 	return status
+}
+
+func (s *Service) ResolveAgentAssetBaseURL(ctx context.Context) string {
+	if s == nil {
+		return ""
+	}
+	origin := s.resolveHTTPOrigin(ctx, "")
+	if strings.TrimSpace(origin.httpURL) == "" || origin.httpSource == "default" {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(origin.httpURL), "/") + "/api/v1/agent/assets"
+}
+
+func (s *Service) ResolveVMCallbackBaseURL(ctx context.Context) string {
+	if s == nil {
+		return ""
+	}
+	origin := s.resolveHTTPOrigin(ctx, "")
+	if origin.httpSource == "default" {
+		return ""
+	}
+	return origin.httpURL
 }
 
 func (s *Service) UpdateAgentEndpoint(
@@ -341,6 +420,10 @@ func extractHostFromHTTPURL(raw string) string {
 	return strings.TrimSpace(parsed.Hostname())
 }
 
+func IsLoopbackURL(raw string) bool {
+	return cluster.IsLoopbackCallbackHost(extractHostFromHTTPURL(raw))
+}
+
 func isClusterInternalURL(raw string) bool {
 	host := strings.ToLower(extractHostFromHTTPURL(raw))
 	if host == "" {
@@ -350,31 +433,44 @@ func isClusterInternalURL(raw string) bool {
 }
 
 func isLoopbackOrClusterInternalURL(raw string) bool {
-	host := strings.ToLower(extractHostFromHTTPURL(raw))
-	if host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" {
-		return true
-	}
-	return isClusterInternalURL(raw)
+	return IsLoopbackURL(raw) || isClusterInternalURL(raw)
 }
 
-func extractRequestOriginFromHTTP(req *http.Request) string {
+func SanitizeForwardedHost(raw string) string {
+	host := strings.TrimSpace(raw)
+	if host == "" {
+		return ""
+	}
+	if strings.ContainsAny(host, " \t\r\n'\"`$;|&\\<>()/") {
+		return ""
+	}
+	parsed, err := url.Parse("http://" + host)
+	if err != nil || parsed.Host != host || parsed.Hostname() == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return ""
+	}
+	return host
+}
+
+func ExtractRequestOriginFromHeaders(req *http.Request) string {
 	if req == nil {
 		return ""
 	}
-	if origin := strings.TrimSpace(req.Header.Get("Origin")); origin != "" {
-		if parsed, err := url.Parse(origin); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
-			return strings.TrimRight(parsed.Scheme+"://"+parsed.Host, "/")
+	var host string
+	if rawFwd := strings.TrimSpace(req.Header.Get("X-Forwarded-Host")); rawFwd != "" {
+		if idx := strings.Index(rawFwd, ","); idx >= 0 {
+			rawFwd = rawFwd[:idx]
 		}
-	}
-	host := strings.TrimSpace(req.Header.Get("X-Forwarded-Host"))
-	if idx := strings.Index(host, ","); idx >= 0 {
-		host = strings.TrimSpace(host[:idx])
-	}
-	if host == "" {
-		host = strings.TrimSpace(req.Header.Get("X-Original-Host"))
-	}
-	if host == "" {
-		host = strings.TrimSpace(req.Host)
+		host = SanitizeForwardedHost(rawFwd)
+		if host == "" {
+			return ""
+		}
+	} else if rawOrig := strings.TrimSpace(req.Header.Get("X-Original-Host")); rawOrig != "" {
+		host = SanitizeForwardedHost(rawOrig)
+		if host == "" {
+			return ""
+		}
+	} else {
+		host = SanitizeForwardedHost(req.Host)
 	}
 	if host == "" {
 		return ""
@@ -391,4 +487,18 @@ func extractRequestOriginFromHTTP(req *http.Request) string {
 		}
 	}
 	return proto + "://" + host
+}
+
+func extractRequestOriginFromHTTP(req *http.Request) string {
+	if req == nil {
+		return ""
+	}
+	if origin := strings.TrimSpace(req.Header.Get("Origin")); origin != "" {
+		if parsed, err := url.Parse(origin); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil && parsed.Path == "" && parsed.RawQuery == "" && parsed.Fragment == "" {
+			if safeHost := SanitizeForwardedHost(parsed.Host); safeHost != "" {
+				return parsed.Scheme + "://" + safeHost
+			}
+		}
+	}
+	return ExtractRequestOriginFromHeaders(req)
 }

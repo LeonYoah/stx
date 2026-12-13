@@ -44,9 +44,11 @@ type Service struct {
 	grpcExternalAddr string
 	processStartedAt time.Time
 
-	k8sProbeMu      sync.Mutex
-	k8sProbeRunning bool
-	onHostDeleted   func(ctx context.Context, hostID uint)
+	k8sProbeMu            sync.Mutex
+	k8sProbeRunning       bool
+	onHostDeleted         func(ctx context.Context, hostID uint)
+	detectLocalRuntime    func() k8s.LocalRuntime
+	probeLocalGRPCService func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus
 }
 
 func (s *Service) SetOnHostDeleted(fn func(ctx context.Context, hostID uint)) {
@@ -90,14 +92,16 @@ func NewService(repo *Repository, clusterRepo *cluster.Repository, cfg *ServiceC
 	}
 
 	return &Service{
-		repo:             repo,
-		clusterRepo:      clusterRepo,
-		heartbeatTimeout: timeout,
-		controlPlaneAddr: controlPlaneAddr,
-		publicURL:        publicURL,
-		grpcPort:         grpcPort,
-		grpcExternalAddr: grpcExternalAddr,
-		processStartedAt: time.Now(),
+		repo:                  repo,
+		clusterRepo:           clusterRepo,
+		heartbeatTimeout:      timeout,
+		controlPlaneAddr:      controlPlaneAddr,
+		publicURL:             publicURL,
+		grpcPort:              grpcPort,
+		grpcExternalAddr:      grpcExternalAddr,
+		processStartedAt:      time.Now(),
+		detectLocalRuntime:    k8s.DetectLocalRuntime,
+		probeLocalGRPCService: k8s.ProbeLocalGRPCService,
 	}
 }
 

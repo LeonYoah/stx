@@ -368,6 +368,34 @@ chmod +x "$mock_bin/ip"
 listed_ips="$(PATH="$mock_bin:$PATH" stx_list_host_ips | tr '\n' ' ' | sed 's/ *$//')"
 expect_eq "host ip listing skips virtual interfaces and picks default route first" "10.0.0.20 192.168.50.8" "$listed_ips"
 expect_eq "guess host ip uses first listed ip" "10.0.0.20" "$(PATH="$mock_bin:$PATH" stx_guess_host_ip)"
+mapfile -t host_ips_offline < <(PATH="$mock_bin:$PATH" stx_list_host_ips)
+expect_eq "mapfile under pipefail preserves IPs when route get fails" "10.0.0.20 192.168.50.8" "${host_ips_offline[*]:-}"
+rm -rf "$mock_bin"
+
+mock_bin="$(mktemp -d)"
+cat >"$mock_bin/ip" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == "-4 route get 1.1.1.1" ]]; then
+  echo "1.1.1.1 via 100.64.0.1 dev tailscale0 src 100.64.0.5 uid 0"
+  exit 0
+fi
+if [[ "$*" == "-4 route show default" ]]; then
+  echo "default via 10.0.0.1 dev eth0 proto static"
+  exit 0
+fi
+if [[ "$*" == "-4 -o addr show dev eth0 scope global" ]]; then
+  echo "2: eth0    inet 10.0.0.20/24 brd 10.0.0.255 scope global eth0"
+  exit 0
+fi
+if [[ "$*" == "-4 -o addr show scope global" ]]; then
+  echo "6: tailscale0    inet 100.64.0.5/32 scope global tailscale0"
+  echo "2: eth0    inet 10.0.0.20/24 brd 10.0.0.255 scope global eth0"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$mock_bin/ip"
+expect_eq "host ip listing skips virtual route dev like tailscale0" "10.0.0.20" "$(PATH="$mock_bin:$PATH" stx_list_host_ips | tr '\n' ' ' | sed 's/ *$//')"
 rm -rf "$mock_bin"
 
 kd="$(mktemp -d)"

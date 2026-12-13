@@ -2925,7 +2925,7 @@ func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID u
 }
 
 func (s *Service) rewritePreviewHTTPSinkForCluster(ctx context.Context, clusterID uint, httpSink map[string]interface{}) map[string]interface{} {
-	if !s.clusterIsKubernetes(ctx, clusterID) {
+	if len(httpSink) == 0 {
 		return httpSink
 	}
 	cloned := cloneAnyMap(httpSink)

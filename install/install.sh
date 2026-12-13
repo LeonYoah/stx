@@ -377,7 +377,9 @@ mapfile -t host_ip_candidates < <(stx_list_host_ips)
 [[ -z "$def_ip" ]] && def_ip="127.0.0.1"
 STX_EXTERNAL_HOST="$def_ip"
 if [[ -z "$ARG_EXTERNAL_IP" ]] && stx_is_interactive; then
+  prompt_label="对外访问 IP / 域名（Agent 回连与浏览器访问用）[默认 ${def_ip}]:"
   if [[ "${#host_ip_candidates[@]}" -gt 1 ]]; then
+    prompt_label="对外访问 IP / 域名（或输入候选编号，Agent 回连与浏览器访问用）[默认 ${def_ip}]:"
     stx_info "检测到多个可用网卡 IP / multiple usable host IPs detected:"
     for idx in "${!host_ip_candidates[@]}"; do
       mark=""
@@ -386,14 +388,19 @@ if [[ -z "$ARG_EXTERNAL_IP" ]] && stx_is_interactive; then
     done
   fi
   while true; do
-    ans="$(stx_prompt "对外访问 IP / 域名（或输入候选编号，Agent 回连与浏览器访问用）[默认 ${def_ip}]:" "$def_ip")"
-    if [[ "$ans" =~ ^[0-9]+$ ]] && [[ "$ans" -ge 1 ]] && [[ "$ans" -le "${#host_ip_candidates[@]}" ]]; then
-      STX_EXTERNAL_HOST="${host_ip_candidates[$((ans - 1))]}"
-      break
+    ans="$(stx_prompt "$prompt_label" "$def_ip")"
+    if [[ "${#host_ip_candidates[@]}" -gt 1 ]] && [[ "$ans" =~ ^[0-9]+$ ]]; then
+      if [[ "$ans" -ge 1 ]] && [[ "$ans" -le "${#host_ip_candidates[@]}" ]]; then
+        STX_EXTERNAL_HOST="${host_ip_candidates[$((ans - 1))]}"
+        break
+      fi
+      stx_is_interactive || break
+      echo "    候选编号无效，请输入 1-${#host_ip_candidates[@]} / invalid index, enter 1-${#host_ip_candidates[@]}" >/dev/tty
+      continue
     fi
     if [[ "$ans" =~ ^[A-Za-z0-9.:_-]+$ ]]; then STX_EXTERNAL_HOST="$ans"; break; fi
     stx_is_interactive || break
-    echo "    只能包含字母、数字、. : - _ 或候选编号 / letters, digits, . : - _ or index only" >/dev/tty
+    echo "    只能包含字母、数字、. : - _ / letters, digits, . : - _ only" >/dev/tty
   done
 fi
 export STX_EXTERNAL_HOST

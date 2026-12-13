@@ -19,6 +19,7 @@ package host
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -36,22 +37,19 @@ func newAgentEndpointTestService(t *testing.T, controlPlaneAddr string, grpcPort
 	if err := database.AutoMigrate(&Host{}, &AgentEndpointSetting{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
-	return NewService(NewRepository(database), nil, &ServiceConfig{
+	svc := NewService(NewRepository(database), nil, &ServiceConfig{
 		ControlPlaneAddr: controlPlaneAddr,
 		GRPCPort:         grpcPort,
 		GRPCExternalAddr: grpcExternalAddr,
 	})
+	svc.detectLocalRuntime = func() k8s.LocalRuntime {
+		return k8s.LocalRuntime{InPod: false}
+	}
+	return svc
 }
 
 func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
-	origDetect := detectLocalRuntimeForEndpointFn
-	origProbe := probeLocalGRPCServiceForHostFn
-	defer func() {
-		detectLocalRuntimeForEndpointFn = origDetect
-		probeLocalGRPCServiceForHostFn = origProbe
-	}()
-
-	detectLocalRuntimeForEndpointFn = func() k8s.LocalRuntime {
+	k8sRuntime := func() k8s.LocalRuntime {
 		return k8s.LocalRuntime{
 			InPod:           true,
 			Namespace:       "stx-prod",
@@ -61,10 +59,11 @@ func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
 	}
 
 	svc := newAgentEndpointTestService(t, "http://my-stx-backend.stx-prod.svc.cluster.local:17800", 17890, "")
+	svc.detectLocalRuntime = k8sRuntime
 	ctx := context.Background()
 
 	t.Run("default ClusterIP flags setup needed and emits exact helm upgrade commands", func(t *testing.T) {
-		probeLocalGRPCServiceForHostFn = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
+		svc.probeLocalGRPCService = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
 			return k8s.LocalGRPCServiceStatus{
 				ServiceName: "my-stx-backend",
 				Namespace:   "stx-prod",
@@ -86,7 +85,7 @@ func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
 	})
 
 	t.Run("NodePort auto-detects external host and nodePort", func(t *testing.T) {
-		probeLocalGRPCServiceForHostFn = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
+		svc.probeLocalGRPCService = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
 			return k8s.LocalGRPCServiceStatus{
 				ServiceName: "my-stx-grpc",
 				Namespace:   "stx-prod",
@@ -106,7 +105,7 @@ func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
 	})
 
 	t.Run("LoadBalancer auto-detects LB IP", func(t *testing.T) {
-		probeLocalGRPCServiceForHostFn = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
+		svc.probeLocalGRPCService = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
 			return k8s.LocalGRPCServiceStatus{
 				ServiceName:         "my-stx-grpc",
 				Namespace:           "stx-prod",
@@ -141,16 +140,7 @@ func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
 		}
 	})
 
-	t.Run("K8s public_env suggests external URL when request is loopback", func(t *testing.T) {
-		probeLocalGRPCServiceForHostFn = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
-			return k8s.LocalGRPCServiceStatus{
-				ServiceName: "my-stx-grpc",
-				Namespace:   "stx-prod",
-				ServiceType: "ClusterIP",
-				Port:        17890,
-				Exposed:     false,
-			}
-		}
+	t.Run("K8s public_env suggests external URL when request is loopback and asset base skips gRPC probe", func(t *testing.T) {
 		database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 		if err != nil {
 			t.Fatalf("open sqlite: %v", err)
@@ -163,6 +153,24 @@ func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
 			PublicURL:        "https://stx-ingress.corp.com",
 			GRPCPort:         17890,
 		})
+		pubSvc.detectLocalRuntime = k8sRuntime
+		probeCalls := 0
+		pubSvc.probeLocalGRPCService = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
+			probeCalls++
+			return k8s.LocalGRPCServiceStatus{
+				ServiceName: "my-stx-grpc",
+				Namespace:   "stx-prod",
+				ServiceType: "ClusterIP",
+				Port:        17890,
+				Exposed:     false,
+			}
+		}
+		if assetURL := pubSvc.ResolveAgentAssetBaseURL(ctx); assetURL != "https://stx-ingress.corp.com/api/v1/agent/assets" {
+			t.Fatalf("expected public_env asset base url, got %q", assetURL)
+		}
+		if probeCalls != 0 {
+			t.Fatalf("ResolveAgentAssetBaseURL must not trigger K8s gRPC probe, got %d call(s)", probeCalls)
+		}
 		st := pubSvc.ResolveAgentEndpoint(ctx, "http://127.0.0.1:17880")
 		if st.HTTPURL != "https://stx-ingress.corp.com" || st.HTTPSource != "public_env" || st.SuggestedHTTPURL != "https://stx-ingress.corp.com" {
 			t.Fatalf("expected public_env resolution, got %+v", st)
@@ -174,13 +182,6 @@ func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
 }
 
 func TestResolveAgentEndpointNonKubernetesAndCallbacks(t *testing.T) {
-	origDetect := detectLocalRuntimeForEndpointFn
-	defer func() { detectLocalRuntimeForEndpointFn = origDetect }()
-
-	detectLocalRuntimeForEndpointFn = func() k8s.LocalRuntime {
-		return k8s.LocalRuntime{InPod: false}
-	}
-
 	ctx := context.Background()
 
 	t.Run("loopback env falls back to non-loopback request origin", func(t *testing.T) {
@@ -226,4 +227,38 @@ func TestResolveAgentEndpointNonKubernetesAndCallbacks(t *testing.T) {
 			t.Fatalf("expected dynamic VM callback url, got %q", got)
 		}
 	})
+}
+
+func TestExtractRequestOriginFromHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		fwdHost   string
+		fwdProto  string
+		origin    string
+		want      string
+	}{
+		{name: "valid ipv4 with port", fwdHost: "10.0.0.8:17880", want: "http://10.0.0.8:17880"},
+		{name: "valid ipv6 loopback with port", fwdHost: "[::1]:17880", want: "http://[::1]:17880"},
+		{name: "valid domain with https", fwdHost: "stx.corp.example.com", fwdProto: "https", want: "https://stx.corp.example.com"},
+		{name: "reject command substitution", fwdHost: "evil.com/$(id)", want: ""},
+		{name: "reject semicolon injection", fwdHost: "evil.com;rm -rf /", want: ""},
+		{name: "reject userinfo smuggling", fwdHost: "user@evil.com", want: ""},
+		{name: "valid origin header wins", origin: "https://stx.corp.example.com", fwdHost: "10.0.0.8:17880", want: "https://stx.corp.example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest("GET", "/api/v1/hosts/agent-endpoint", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.fwdHost != "" {
+				req.Header.Set("X-Forwarded-Host", tc.fwdHost)
+			}
+			if tc.fwdProto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.fwdProto)
+			}
+			if got := extractRequestOriginFromHTTP(req); got != tc.want {
+				t.Fatalf("extractRequestOriginFromHTTP() = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

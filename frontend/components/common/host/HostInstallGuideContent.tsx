@@ -87,6 +87,8 @@ function detectBrowserOrigin(): string {
     !lower ||
     lower === 'localhost' ||
     lower === '127.0.0.1' ||
+    lower.startsWith('127.') ||
+    lower === '0.0.0.0' ||
     lower === '::1' ||
     lower === '[::1]' ||
     lower.endsWith('.svc') ||
@@ -243,6 +245,23 @@ export function HostInstallGuideContent({
       : endpointStatus?.expose_commands?.node_port || '';
   const hasManualOverride = Boolean(
     endpointStatus?.override_http_url || endpointStatus?.override_grpc_addr,
+  );
+
+  const renderManualToggleButton = (testId: string) => (
+    <button
+      type='button'
+      onClick={() => setManualOpen((prev) => !prev)}
+      className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
+      data-testid={testId}
+    >
+      <span>{t('host.installGuide.k8sManualToggle')}</span>
+      <ChevronDown
+        className={cn(
+          'size-3.5 transition-transform',
+          manualOpen && 'rotate-180',
+        )}
+      />
+    </button>
   );
 
   const renderManualOverrideForm = () => (
@@ -467,20 +486,7 @@ export function HostInstallGuideContent({
           ) : null}
 
           <div>
-            <button
-              type='button'
-              onClick={() => setManualOpen((prev) => !prev)}
-              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
-              data-testid='k8s-endpoint-manual-toggle'
-            >
-              <span>{t('host.installGuide.k8sManualToggle')}</span>
-              <ChevronDown
-                className={cn(
-                  'size-3.5 transition-transform',
-                  manualOpen && 'rotate-180',
-                )}
-              />
-            </button>
+            {renderManualToggleButton('k8s-endpoint-manual-toggle')}
             {manualOpen ? renderManualOverrideForm() : null}
           </div>
         </div>
@@ -494,20 +500,7 @@ export function HostInstallGuideContent({
               <span>HTTP: {endpointStatus.http_url}</span>
               <span>gRPC: {endpointStatus.grpc_addr}</span>
             </div>
-            <button
-              type='button'
-              onClick={() => setManualOpen((prev) => !prev)}
-              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
-              data-testid='k8s-endpoint-manual-toggle'
-            >
-              <span>{t('host.installGuide.k8sManualToggle')}</span>
-              <ChevronDown
-                className={cn(
-                  'size-3.5 transition-transform',
-                  manualOpen && 'rotate-180',
-                )}
-              />
-            </button>
+            {renderManualToggleButton('k8s-endpoint-manual-toggle')}
           </div>
           {manualOpen ? renderManualOverrideForm() : null}
         </div>
@@ -522,20 +515,7 @@ export function HostInstallGuideContent({
               <span className='h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0' />
               <span>{t('host.installGuide.hostLoopbackTitle')}</span>
             </div>
-            <button
-              type='button'
-              onClick={() => setManualOpen((prev) => !prev)}
-              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
-              data-testid='host-endpoint-manual-toggle'
-            >
-              <span>{t('host.installGuide.k8sManualToggle')}</span>
-              <ChevronDown
-                className={cn(
-                  'size-3.5 transition-transform',
-                  manualOpen && 'rotate-180',
-                )}
-              />
-            </button>
+            {renderManualToggleButton('host-endpoint-manual-toggle')}
           </div>
           <p className='text-[11px] text-muted-foreground leading-relaxed'>
             {t('host.installGuide.hostLoopbackHint')}
@@ -584,26 +564,18 @@ export function HostInstallGuideContent({
                 variant='outline'
                 size='sm'
                 disabled={savingEndpoint}
-                onClick={() => void handleSaveEndpoint(suggestedOrigin, '')}
+                onClick={() =>
+                  void handleSaveEndpoint(
+                    suggestedOrigin,
+                    endpointStatus.override_grpc_addr || '',
+                  )
+                }
                 className='h-7 px-2.5 text-xs'
                 data-testid='host-endpoint-confirm-save'
               >
                 {t('host.installGuide.hostConfirmSave')}
               </Button>
-              <button
-                type='button'
-                onClick={() => setManualOpen((prev) => !prev)}
-                className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
-                data-testid='host-endpoint-manual-toggle'
-              >
-                <span>{t('host.installGuide.k8sManualToggle')}</span>
-                <ChevronDown
-                  className={cn(
-                    'size-3.5 transition-transform',
-                    manualOpen && 'rotate-180',
-                  )}
-                />
-              </button>
+              {renderManualToggleButton('host-endpoint-manual-toggle')}
             </div>
           </div>
           {manualOpen ? renderManualOverrideForm() : null}
@@ -618,20 +590,7 @@ export function HostInstallGuideContent({
               <span>HTTP: {endpointStatus.http_url}</span>
               <span>gRPC: {endpointStatus.grpc_addr}</span>
             </div>
-            <button
-              type='button'
-              onClick={() => setManualOpen((prev) => !prev)}
-              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
-              data-testid='host-endpoint-manual-toggle'
-            >
-              <span>{t('host.installGuide.k8sManualToggle')}</span>
-              <ChevronDown
-                className={cn(
-                  'size-3.5 transition-transform',
-                  manualOpen && 'rotate-180',
-                )}
-              />
-            </button>
+            {renderManualToggleButton('host-endpoint-manual-toggle')}
           </div>
           {manualOpen ? renderManualOverrideForm() : null}
         </div>

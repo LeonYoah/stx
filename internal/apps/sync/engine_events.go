@@ -199,14 +199,6 @@ func newEventTokenNonce() (string, error) {
 	return hex.EncodeToString(buffer), nil
 }
 
-func engineEventsURL(clusterID uint) string {
-	base := strings.TrimRight(strings.TrimSpace(config.GetExternalURL()), "/")
-	if base == "" {
-		return ""
-	}
-	return normalizeCallbackBase(base) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
-}
-
 var _ clusterapp.K8sEventChannelPreparer = (*Service)(nil)
 
 func (s *Service) isKubernetesApplicationTemplate(ctx context.Context, clusterID uint) bool {
@@ -340,8 +332,6 @@ func (s *Service) toEventChannelStatus(ctx context.Context, clusterID uint, chan
 	defaultURL := ""
 	if defaultBase != "" {
 		defaultURL = normalizeCallbackBase(defaultBase) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
-	} else {
-		defaultURL = engineEventsURL(clusterID)
 	}
 	status := &EventChannelStatus{
 		ClusterID:  clusterID,

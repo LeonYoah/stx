@@ -269,7 +269,7 @@ func Serve() {
 			if extURL := config.GetExternalURL(); extURL == "" {
 				logger.Info(context.Background(), "app.external_url is empty; using automatic runtime endpoint detection (set STX_EXTERNAL_URL or confirm in Web UI for remote hosts and async callbacks)")
 			} else if host.IsLoopbackURL(extURL) {
-				logger.WarnF(context.Background(), "app.external_url is set to loopback (%s); remote hosts and containers cannot reach it — set STX_EXTERNAL_URL or confirm in Web UI", extURL)
+				logger.WarnF(context.Background(), "app.external_url is set to loopback (%s); remote hosts and containers cannot reach it; set STX_EXTERNAL_URL or confirm in Web UI", extURL)
 			}
 			hostHandler := host.NewHandler(hostService, auditRepo)
 			hostHandler.SetExecutionService(executionService)

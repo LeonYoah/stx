@@ -508,6 +508,46 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 	}
 	gotBareURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
 	if !strings.HasPrefix(gotBareURL, "http://127.0.0.1:17800/api/v1/sync/preview/collect?") {
-		t.Fatalf("expected bare-metal loopback url preserved, got %q", gotBareURL)
+		t.Fatalf("expected bare-metal loopback url preserved when no callback provider is configured, got %q", gotBareURL)
+	}
+
+	service.SetControlPlaneCallbackBaseURLProvider(func(_ context.Context, isK8s bool) string {
+		if isK8s {
+			return "http://stx-backend.stx.svc.cluster.local:17800"
+		}
+		return "http://10.0.0.8:17880"
+	})
+	if _, err := service.PreviewTask(ctx, bareTask.ID, 1, nil); err != nil {
+		t.Fatalf("PreviewTask bare with callback provider: %v", err)
+	}
+	gotRewrittenBareURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
+	if !strings.HasPrefix(gotRewrittenBareURL, "http://10.0.0.8:17880/api/v1/sync/preview/collect?") {
+		t.Fatalf("expected bare-metal loopback url rewritten via callback provider, got %q", gotRewrittenBareURL)
+	}
+
+	bareExplicitTask, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "bare-preview-explicit-url",
+		ClusterID:     2,
+		Mode:          string(TaskModeBatch),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+		Definition: JSONMap{
+			"execution_mode": "cluster",
+			"preview_http_sink": map[string]interface{}{
+				"url": "http://10.20.0.9:17800/api/v1/sync/preview/collect",
+			},
+		},
+	}, 1)
+	if err != nil {
+		t.Fatalf("create bare explicit task: %v", err)
+	}
+	if _, err := service.PreviewTask(ctx, bareExplicitTask.ID, 1, nil); err != nil {
+		t.Fatalf("PreviewTask bare explicit: %v", err)
+	}
+	gotBareExplicitURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
+	if !strings.HasPrefix(gotBareExplicitURL, "http://10.20.0.9:17800/api/v1/sync/preview/collect?") {
+		t.Fatalf("expected bare-metal explicit non-loopback url preserved, got %q", gotBareExplicitURL)
 	}
 }

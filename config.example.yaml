@@ -23,9 +23,6 @@ app:
   env: "development" # development, testing, production
   # 默认避开 80/8000/9000 等常见占用端口。/ Defaults avoid common ports like 80/8000/9000.
   addr: ":17800"  # 监听地址，":17800" 表示监听所有网卡
-  # 外部访问 URL（Agent 回连和引擎回调地址）。留空表示按部署环境或浏览器访问地址自动推导；
-  # 若有固定入口（例如 http://10.0.0.10:17800 或 https://stx.example.com），也可显式填写或通过 STX_EXTERNAL_URL 覆盖。
-  # External URL for Agent callbacks and engine events. Leave empty for auto-detection, or set explicitly / override via STX_EXTERNAL_URL.
   external_url: ""
   # Web UI 地址，告警通知里的作业链接用它拼（{console_url}/sync?task=&job=）。
   # Web UI origin for job links in alert notifications.

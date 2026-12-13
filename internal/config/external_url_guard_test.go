@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -37,12 +38,11 @@ func TestExternalURLDirectReadsStayWithinAllowlist(t *testing.T) {
 	internalDir := filepath.Join(repoRoot, "internal")
 
 	allowlist := map[string]bool{
-		"internal/config/config.go":              true,
-		"internal/router/router.go":              true,
-		"internal/tlsbootstrap/bootstrap.go":     true,
-		"internal/apps/cluster/k8s_precheck.go":  true,
-		"internal/apps/sync/engine_events.go":    true,
-		"internal/apps/sync/service.go":          true,
+		"internal/config/config.go":             true,
+		"internal/router/router.go":             true,
+		"internal/tlsbootstrap/bootstrap.go":    true,
+		"internal/apps/cluster/k8s_precheck.go": true,
+		"internal/apps/sync/service.go":         true,
 	}
 
 	var violations []string
@@ -74,12 +74,12 @@ func TestExternalURLDirectReadsStayWithinAllowlist(t *testing.T) {
 			}
 			if sel.Sel != nil && sel.Sel.Name == "GetExternalURL" {
 				pos := fset.Position(sel.Pos())
-				violations = append(violations, rel+":"+itoa(pos.Line)+" calls GetExternalURL directly")
+				violations = append(violations, rel+":"+strconv.Itoa(pos.Line)+" calls GetExternalURL directly")
 			}
 			if sel.Sel != nil && sel.Sel.Name == "ExternalURL" {
 				if sub, ok := sel.X.(*ast.SelectorExpr); ok && sub.Sel != nil && sub.Sel.Name == "App" {
 					pos := fset.Position(sel.Pos())
-					violations = append(violations, rel+":"+itoa(pos.Line)+" reads App.ExternalURL directly")
+					violations = append(violations, rel+":"+strconv.Itoa(pos.Line)+" reads App.ExternalURL directly")
 				}
 			}
 			return true
@@ -92,18 +92,4 @@ func TestExternalURLDirectReadsStayWithinAllowlist(t *testing.T) {
 	if len(violations) > 0 {
 		t.Fatalf("direct reads of config.GetExternalURL/App.ExternalURL outside allowlist:\n%s\nUse host.Service endpoint resolvers (ResolveAgentEndpoint, ResolveAgentAssetBaseURL, ResolveVMCallbackBaseURL) or wire through router.go.", strings.Join(violations, "\n"))
 	}
-}
-
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	return string(buf[i:])
 }

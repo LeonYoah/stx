@@ -311,4 +311,38 @@ describe('HostInstallGuideContent K8s endpoint onboarding', () => {
     });
     await screen.findByTestId('host-agent-endpoint-ready');
   });
+
+  it('preserves existing override_grpc_addr when confirming detected origin', async () => {
+    hostService.getInstallCommandSafe.mockResolvedValue({
+      success: true,
+      data: {
+        command: 'curl -sSL http://10.0.0.8:17880/api/v1/agent/install.sh | bash',
+        endpoint: {
+          http_url: 'http://10.0.0.8:17880',
+          http_source: 'request',
+          http_loopback: false,
+          http_cluster_internal: false,
+          grpc_addr: '10.0.0.8:30890',
+          grpc_source: 'override',
+          grpc_exposed: true,
+          in_kubernetes: false,
+          override_http_url: '',
+          override_grpc_addr: '10.0.0.8:30890',
+          suggested_http_url: 'http://10.0.0.8:17880',
+          needs_setup: false,
+        },
+      },
+    });
+
+    render(<HostInstallGuideContent host={sampleHost()} />);
+    await screen.findByTestId('host-agent-endpoint-confirm');
+    fireEvent.click(screen.getByTestId('host-endpoint-confirm-save'));
+
+    await waitFor(() => {
+      expect(hostService.updateAgentEndpointSafe).toHaveBeenCalledWith({
+        external_url: 'http://10.0.0.8:17880',
+        grpc_addr: '10.0.0.8:30890',
+      });
+    });
+  });
 });

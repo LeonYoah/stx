@@ -238,16 +238,23 @@ func (s *Service) cpLibDir() string {
 }
 
 func (s *Service) proxyJarsFor(target string) []string {
+	globPattern := func(dir string) []string {
+		var out []string
+		for _, pattern := range []string{"stx-java-proxy-*.jar", "stx-preview-sink*.jar"} {
+			matches, _ := filepath.Glob(filepath.Join(dir, pattern))
+			out = append(out, matches...)
+		}
+		return out
+	}
 	if dir, err := s.versionStagingDir(target); err == nil {
-		if jars, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-java-proxy-*.jar")); len(jars) > 0 {
+		if jars := globPattern(filepath.Join(dir, "lib")); len(jars) > 0 {
 			return jars
 		}
-		if jars, _ := filepath.Glob(filepath.Join(dir, "stx-java-proxy-*.jar")); len(jars) > 0 {
+		if jars := globPattern(dir); len(jars) > 0 {
 			return jars
 		}
 	}
-	jars, _ := filepath.Glob(filepath.Join(s.cpLibDir(), "stx-java-proxy-*.jar"))
-	return jars
+	return globPattern(s.cpLibDir())
 }
 
 func sha256File(path string) (string, error) {
@@ -1179,4 +1186,139 @@ func (s *Service) planAgentsDryRun(ctx context.Context, taskID, target string) s
 	}
 	s.mu.Unlock()
 	return locale.Pick(ctx, fmt.Sprintf("演练模式：未实际应用，%d/%d 个 Agent 将会升级", would, len(nodes)), fmt.Sprintf("dry-run: nothing applied; %d/%d agent(s) would be upgraded", would, len(nodes)))
+}
+
+func (s *Service) syncStagedPreviewSinkJars(target string) []string {
+	if s == nil || s.mockMode || strings.TrimSpace(target) == "" {
+		return nil
+	}
+	dir, err := s.versionStagingDir(target)
+	if err != nil {
+		return nil
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-preview-sink*.jar"))
+	if len(matches) == 0 {
+		matches, _ = filepath.Glob(filepath.Join(dir, "stx-preview-sink*.jar"))
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	sort.Strings(matches)
+	dstDir := s.cpLibDir()
+	if mkErr := os.MkdirAll(dstDir, 0o755); mkErr != nil {
+		logger.Warn(context.Background(), "self-upgrade create lib dir for preview sink failed", zap.String("lib_dir", dstDir), zap.Error(mkErr))
+		return nil
+	}
+	var synced []string
+	for _, src := range matches {
+		srcSum, sumErr := sha256File(src)
+		if sumErr != nil {
+			logger.Warn(context.Background(), "self-upgrade hash staged preview sink jar failed", zap.String("src", src), zap.Error(sumErr))
+			continue
+		}
+		dst := filepath.Join(dstDir, filepath.Base(src))
+		if dstSum, dstErr := sha256File(dst); dstErr == nil && dstSum == srcSum {
+			continue
+		}
+		tmp := dst + ".new"
+		if cpErr := copyFile(src, tmp); cpErr != nil {
+			_ = os.Remove(tmp)
+			logger.Warn(context.Background(), "self-upgrade copy preview sink jar failed", zap.String("dst", dst), zap.Error(cpErr))
+			continue
+		}
+		_ = os.Chmod(tmp, 0o644)
+		if rnErr := os.Rename(tmp, dst); rnErr != nil {
+			_ = os.Remove(tmp)
+			logger.Warn(context.Background(), "self-upgrade install preview sink jar failed", zap.String("dst", dst), zap.Error(rnErr))
+			continue
+		}
+		synced = append(synced, dst)
+	}
+	return synced
+}
+
+func (s *Service) pushPreviewSinkJars(ctx context.Context, n FleetNode, target string, jars []string, fleet AgentFleet, opts RolloutOptions) error {
+	remotes := make([]string, 0, len(jars))
+	for _, jar := range jars {
+		sum, err := sha256File(jar)
+		if err != nil {
+			return err
+		}
+		key := fmt.Sprintf("%s-%s-%s", strings.TrimSuffix(filepath.Base(jar), ".jar"), stxversion.Normalize(target), sum[:12])
+		remote, err := fleet.TransferFile(ctx, n.AgentID, key, jar, sum)
+		if err != nil {
+			return err
+		}
+		remotes = append(remotes, remote)
+	}
+	params := map[string]string{
+		"sub_command":     subCommandAgentUpdateProxyJars,
+		"jar_paths":       strings.Join(remotes, ","),
+		"restart_running": "false",
+	}
+	if len(n.InstallDirs) > 0 {
+		params["install_dirs"] = strings.Join(n.InstallDirs, ",")
+	}
+	_, err := fleet.SendUpgradeCommand(ctx, n.AgentID, params, opts.CommandTimeout)
+	return err
+}
+
+func (s *Service) postRestartBackfillPreviewSink(target string, syncedJars []string) {
+	defer s.taskWg.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	for i := 0; i < 6; i++ {
+		reconciler := s.k8sProxyReconciler()
+		fleet, _ := s.fleetAndOptions()
+		if reconciler != nil && fleet != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if reconciler := s.k8sProxyReconciler(); reconciler != nil {
+		kUpdated, kSkipped, kFailed, kErr := reconciler(ctx)
+		if kErr != nil || kFailed > 0 {
+			logger.Warn(ctx, "self-upgrade post-restart k8s preview sink reconcile completed with issues",
+				zap.Int("updated", kUpdated),
+				zap.Int("skipped", kSkipped),
+				zap.Int("failed", kFailed),
+				zap.Error(kErr),
+			)
+		} else {
+			logger.Info(ctx, "self-upgrade post-restart k8s preview sink reconcile completed",
+				zap.Int("updated", kUpdated),
+				zap.Int("skipped", kSkipped),
+				zap.Int("failed", kFailed),
+			)
+		}
+	}
+
+	fleet, opts := s.fleetAndOptions()
+	if fleet == nil || len(syncedJars) == 0 {
+		return
+	}
+	nodes, err := fleet.ListNodes(ctx)
+	if err != nil {
+		logger.Warn(ctx, "self-upgrade post-restart preview sink agent backfill failed to list nodes", zap.Error(err))
+		return
+	}
+	for _, n := range nodes {
+		if !n.Online || strings.TrimSpace(n.AgentID) == "" {
+			continue
+		}
+		if pushErr := s.pushPreviewSinkJars(ctx, n, target, syncedJars, fleet, opts); pushErr != nil {
+			logger.Warn(ctx, "self-upgrade post-restart preview sink agent backfill failed",
+				zap.Uint("host_id", n.HostID),
+				zap.String("agent_id", n.AgentID),
+				zap.Error(pushErr),
+			)
+			continue
+		}
+		logger.Info(ctx, "self-upgrade post-restart preview sink agent backfill succeeded",
+			zap.Uint("host_id", n.HostID),
+			zap.String("agent_id", n.AgentID),
+		)
+	}
 }

@@ -175,6 +175,7 @@ jobs:
             dist/releases/stx-agent-linux-arm64
             dist/releases/stx-java-proxy-v2.jar
             dist/releases/stx-java-proxy-v3.jar
+            dist/releases/stx-preview-sink.jar
             dist/releases/frontend-standalone-linux-amd64.tar.gz
             dist/releases/stx-upgrade-*-linux-amd64.tar.gz
             dist/releases/stx-upgrade-linux-amd64.tar.gz

@@ -31,6 +31,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -526,4 +527,560 @@ func TestReconcileManagedK8sJavaProxies_emptyVersionUsesV2Epoch(t *testing.T) {
 	if dep.Spec.Template.ObjectMeta.Annotations[testProxySHAAnnotation] != shaV2 {
 		t.Fatalf("expected v2 epoch sha %q for empty version, got %q", shaV2, dep.Spec.Template.ObjectMeta.Annotations[testProxySHAAnnotation])
 	}
+}
+
+func TestReconcileManagedK8sPreviewSinks(t *testing.T) {
+	ctx := context.Background()
+	jarOld := []byte("preview-sink-jar-v1")
+	jarNew := []byte("preview-sink-jar-v2")
+	client := fake.NewSimpleClientset()
+
+	seedSessionSTS := func(ns, code, name string, replicas int32, mounted bool, jarBytes []byte) {
+		t.Helper()
+		podSpec := corev1.PodSpec{
+			Containers: []corev1.Container{{
+				Name:  name,
+				Image: "apache/seatunnel:3.1.0",
+			}},
+		}
+		if mounted {
+			cmName := k8s.PreviewSinkConfigMapName(code)
+			podSpec.Volumes = []corev1.Volume{{
+				Name: k8s.PreviewSinkJarVolumeName,
+				VolumeSource: corev1.VolumeSource{
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						LocalObjectReference: corev1.LocalObjectReference{Name: cmName},
+					},
+				},
+			}}
+			podSpec.Containers[0].VolumeMounts = []corev1.VolumeMount{{
+				Name:      k8s.PreviewSinkJarVolumeName,
+				MountPath: k8s.PreviewSinkJarMountDir,
+				ReadOnly:  true,
+			}}
+			cm := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      cmName,
+					Namespace: ns,
+					Labels: map[string]string{
+						k8s.LabelManagedByKey:   k8s.LabelManagedByValue,
+						k8s.LabelClusterCodeKey: code,
+					},
+					Annotations: map[string]string{
+						testProxySHAAnnotation: sha256HexBytes(jarBytes),
+					},
+				},
+				BinaryData: map[string][]byte{k8s.PreviewSinkJarFileKey: jarBytes},
+			}
+			if _, err := client.CoreV1().ConfigMaps(ns).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
+				t.Fatalf("seed cm %s/%s: %v", ns, cmName, err)
+			}
+		}
+		sts := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: ns,
+				Labels: map[string]string{
+					k8s.LabelManagedByKey:   k8s.LabelManagedByValue,
+					k8s.LabelClusterCodeKey: code,
+				},
+			},
+			Spec: appsv1.StatefulSetSpec{
+				Replicas: &replicas,
+				Template: corev1.PodTemplateSpec{Spec: podSpec},
+			},
+		}
+		if _, err := client.AppsV1().StatefulSets(ns).Create(ctx, sts, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("seed sts %s/%s: %v", ns, name, err)
+		}
+	}
+
+	seedSessionSTS("sess-ns", "stale1", "stale1-master-hybrid", 2, true, jarOld)
+	seedSessionSTS("sess-ns", "fresh1", "fresh1-master-hybrid", 2, true, jarNew)
+	seedSessionSTS("sess-ns", "legacy1", "legacy1-master-hybrid", 2, false, nil)
+	seedSessionSTS("sess-ns", "adopt1", "adopt1-master", 1, false, nil)
+
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+
+	host1 := uint(1)
+	createCluster := func(item *Cluster) {
+		t.Helper()
+		if err := repo.Create(ctx, item); err != nil {
+			t.Fatalf("create cluster %s: %v", item.ClusterCode, err)
+		}
+	}
+
+	createCluster(&Cluster{
+		Name:        "stale1",
+		ClusterCode: "stale1",
+		Version:     "3.1.0",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		K8sHostID:   &host1,
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":           1,
+				"namespace":         "sess-ns",
+				"deployment_mode":   "hybrid",
+				"management_source": "stx_deployed",
+			},
+		},
+	})
+	createCluster(&Cluster{
+		Name:        "fresh1",
+		ClusterCode: "fresh1",
+		Version:     "3.1.0",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		K8sHostID:   &host1,
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":           1,
+				"namespace":         "sess-ns",
+				"deployment_mode":   "hybrid",
+				"management_source": "stx_deployed",
+			},
+		},
+	})
+	createCluster(&Cluster{
+		Name:        "legacy1",
+		ClusterCode: "legacy1",
+		Version:     "3.1.0",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		K8sHostID:   &host1,
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":           1,
+				"namespace":         "sess-ns",
+				"deployment_mode":   "hybrid",
+				"management_source": "stx_deployed",
+			},
+		},
+	})
+	createCluster(&Cluster{
+		Name:        "adopt1",
+		ClusterCode: "adopt1",
+		Version:     "3.1.0",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sSession),
+		K8sHostID:   &host1,
+		Config: ClusterConfig{
+			"kubernetes": map[string]interface{}{
+				"host_id":              1,
+				"namespace":            "sess-ns",
+				"management_source":    "adopted",
+				"master_workload_name": "adopt1-master",
+			},
+		},
+	})
+	createCluster(&Cluster{
+		Name:        "apptpl",
+		ClusterCode: "apptpl",
+		Version:     "3.1.0",
+		Status:      ClusterStatusRunning,
+		InfraType:   string(infra.TypeK8sAppTemplate),
+		K8sHostID:   &host1,
+		Config: ClusterConfig{
+			"kubernetes_application": map[string]interface{}{
+				"host_id":   1,
+				"namespace": "app-ns",
+			},
+		},
+	})
+
+	mgr := newFakeK8sManager(client)
+	svc := &Service{repo: repo}
+	svc.SetK8sDependencies(mgr, nil, nil)
+	svc.SetK8sPreviewSinkJarLoader(func(_ string) ([]byte, error) {
+		return jarNew, nil
+	})
+
+	client.ClearActions()
+	updated, skipped, failed, err := svc.ReconcileManagedK8sPreviewSinks(ctx)
+	if err != nil {
+		t.Fatalf("ReconcileManagedK8sPreviewSinks error: %v", err)
+	}
+	if updated != 1 || skipped != 2 || failed != 0 {
+		t.Fatalf("got updated=%d skipped=%d failed=%d, want 1/2/0", updated, skipped, failed)
+	}
+	for _, act := range client.Actions() {
+		if act.GetVerb() != "get" && act.GetResource().Resource == "statefulsets" {
+			t.Fatalf("reconcile must never mutate StatefulSets, saw %s", act.GetVerb())
+		}
+	}
+
+	staleCM, err := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("stale1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get stale1 cm: %v", err)
+	}
+	if staleCM.Annotations[testProxySHAAnnotation] != sha256HexBytes(jarNew) {
+		t.Fatalf("expected stale1 configmap refreshed to new sha, got %q", staleCM.Annotations[testProxySHAAnnotation])
+	}
+	if _, getErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("legacy1"), metav1.GetOptions{}); !apierrors.IsNotFound(getErr) {
+		t.Fatalf("expected legacy unmounted cluster not to get configmap on reconcile, got err=%v", getErr)
+	}
+	if _, getErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("adopt1"), metav1.GetOptions{}); !apierrors.IsNotFound(getErr) {
+		t.Fatalf("expected adopted cluster not to get preview sink configmap, got err=%v", getErr)
+	}
+
+	client.ClearActions()
+	updated2, skipped2, failed2, err2 := svc.ReconcileManagedK8sPreviewSinks(ctx)
+	if err2 != nil {
+		t.Fatalf("second reconcile error: %v", err2)
+	}
+	if updated2 != 0 || skipped2 != 3 || failed2 != 0 {
+		t.Fatalf("second reconcile got updated=%d skipped=%d failed=%d, want 0/3/0", updated2, skipped2, failed2)
+	}
+	for _, act := range client.Actions() {
+		if act.GetVerb() != "get" {
+			t.Fatalf("expected zero write actions on second reconcile, saw %s on %s", act.GetVerb(), act.GetResource().Resource)
+		}
+	}
+}
+
+func TestK8sMaintenanceAttachesPreviewSink(t *testing.T) {
+	ctx := context.Background()
+	jarBytes := []byte("preview-sink-jar-maintenance")
+	newLegacyClient := func(code string) *fake.Clientset {
+		stsName := code + "-master-hybrid"
+		replicas := int32(2)
+		return fake.NewSimpleClientset(&appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      stsName,
+				Namespace: "sess-ns",
+				Labels: map[string]string{
+					k8s.LabelManagedByKey:   k8s.LabelManagedByValue,
+					k8s.LabelClusterCodeKey: code,
+				},
+			},
+			Spec: appsv1.StatefulSetSpec{
+				Replicas: &replicas,
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{
+							Name:  stsName,
+							Image: "apache/seatunnel:3.1.0",
+						}},
+					},
+				},
+			},
+		})
+	}
+	hasMount := func(sts *appsv1.StatefulSet) bool {
+		for _, m := range sts.Spec.Template.Spec.Containers[0].VolumeMounts {
+			if m.Name == k8s.PreviewSinkJarVolumeName && m.MountPath == k8s.PreviewSinkJarMountDir {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("rollout restart attaches preview sink to legacy cluster", func(t *testing.T) {
+		client := newLegacyClient("roll1")
+		db, cleanup := setupServiceTestDB(t)
+		defer cleanup()
+		repo := NewRepository(db)
+		host1 := uint(1)
+		c := &Cluster{
+			Name:        "roll1",
+			ClusterCode: "roll1",
+			Version:     "3.1.0",
+			Status:      ClusterStatusRunning,
+			InfraType:   string(infra.TypeK8sSession),
+			K8sHostID:   &host1,
+			Config: ClusterConfig{
+				"kubernetes": map[string]interface{}{
+					"host_id":              1,
+					"namespace":            "sess-ns",
+					"deployment_mode":      "hybrid",
+					"management_source":    "stx_deployed",
+					"hybrid_workload_name": "roll1-master-hybrid",
+				},
+			},
+		}
+		if err := repo.Create(ctx, c); err != nil {
+			t.Fatalf("create cluster: %v", err)
+		}
+		svc := &Service{repo: repo}
+		svc.SetK8sDependencies(newFakeK8sManager(client), nil, nil)
+		svc.SetK8sPreviewSinkJarLoader(func(_ string) ([]byte, error) { return jarBytes, nil })
+
+		if err := svc.RolloutRestartK8s(ctx, c, ""); err != nil {
+			t.Fatalf("RolloutRestartK8s error: %v", err)
+		}
+		if _, cmErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("roll1"), metav1.GetOptions{}); cmErr != nil {
+			t.Fatalf("expected ConfigMap created on RolloutRestartK8s: %v", cmErr)
+		}
+		sts, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "roll1-master-hybrid", metav1.GetOptions{})
+		if !hasMount(sts) {
+			t.Fatalf("expected StatefulSet mounted on RolloutRestartK8s")
+		}
+	})
+
+	t.Run("full-form noop cpu plus replica scale does not mutate pod template while cpu change attaches", func(t *testing.T) {
+		client := newLegacyClient("scale1")
+		stsInit, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "scale1-master-hybrid", metav1.GetOptions{})
+		q2 := resource.MustParse("2")
+		stsInit.Spec.Template.Spec.Containers[0].Resources = corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: q2},
+			Limits:   corev1.ResourceList{corev1.ResourceCPU: q2},
+		}
+		_, _ = client.AppsV1().StatefulSets("sess-ns").Update(ctx, stsInit, metav1.UpdateOptions{})
+
+		db, cleanup := setupServiceTestDB(t)
+		defer cleanup()
+		repo := NewRepository(db)
+		host1 := uint(1)
+		c := &Cluster{
+			Name:        "scale1",
+			ClusterCode: "scale1",
+			Version:     "3.1.0",
+			Status:      ClusterStatusRunning,
+			InfraType:   string(infra.TypeK8sSession),
+			K8sHostID:   &host1,
+			Config: ClusterConfig{
+				"kubernetes": map[string]interface{}{
+					"host_id":              1,
+					"namespace":            "sess-ns",
+					"deployment_mode":      "hybrid",
+					"management_source":    "stx_deployed",
+					"hybrid_workload_name": "scale1-master-hybrid",
+					"java_proxy":           map[string]interface{}{"mode": "disabled"},
+				},
+			},
+		}
+		if err := repo.Create(ctx, c); err != nil {
+			t.Fatalf("create cluster: %v", err)
+		}
+		svc := &Service{repo: repo}
+		svc.SetK8sDependencies(newFakeK8sManager(client), nil, nil)
+		svc.SetK8sPreviewSinkJarLoader(func(_ string) ([]byte, error) { return jarBytes, nil })
+
+		replicas := 3
+		sameCPU := "2"
+		if _, err := svc.UpdateK8sWorkloadSpec(ctx, c, &k8s.SessionWorkloadSpecUpdate{
+			Hybrid: &k8s.SessionRoleWorkloadUpdate{Replicas: &replicas, CPU: &sameCPU},
+		}); err != nil {
+			t.Fatalf("full-form noop UpdateK8sWorkloadSpec error: %v", err)
+		}
+		if _, cmErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("scale1"), metav1.GetOptions{}); !apierrors.IsNotFound(cmErr) {
+			t.Fatalf("expected no ConfigMap on full-form noop scale, got err=%v", cmErr)
+		}
+		sts, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "scale1-master-hybrid", metav1.GetOptions{})
+		if hasMount(sts) {
+			t.Fatalf("expected no PodTemplate mount on full-form noop scale")
+		}
+
+		cpu := "4"
+		if _, err := svc.UpdateK8sWorkloadSpec(ctx, c, &k8s.SessionWorkloadSpecUpdate{
+			Hybrid: &k8s.SessionRoleWorkloadUpdate{CPU: &cpu},
+		}); err != nil {
+			t.Fatalf("cpu UpdateK8sWorkloadSpec error: %v", err)
+		}
+		if _, cmErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("scale1"), metav1.GetOptions{}); cmErr != nil {
+			t.Fatalf("expected ConfigMap created on CPU update: %v", cmErr)
+		}
+		stsAfter, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "scale1-master-hybrid", metav1.GetOptions{})
+		if !hasMount(stsAfter) {
+			t.Fatalf("expected StatefulSet mounted on CPU update")
+		}
+	})
+
+	t.Run("separated worker-only cpu update mounts worker without touching master", func(t *testing.T) {
+		q2 := resource.MustParse("2")
+		masterReplicas := int32(1)
+		workerReplicas := int32(2)
+		mkSTS := func(name string, rep int32) *appsv1.StatefulSet {
+			return &appsv1.StatefulSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      name,
+					Namespace: "sess-ns",
+					Labels: map[string]string{
+						k8s.LabelManagedByKey:   k8s.LabelManagedByValue,
+						k8s.LabelClusterCodeKey: "sepmod",
+					},
+				},
+				Spec: appsv1.StatefulSetSpec{
+					Replicas: &rep,
+					Template: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{{
+								Name:  name,
+								Image: "apache/seatunnel:3.1.0",
+								Resources: corev1.ResourceRequirements{
+									Requests: corev1.ResourceList{corev1.ResourceCPU: q2},
+									Limits:   corev1.ResourceList{corev1.ResourceCPU: q2},
+								},
+							}},
+						},
+					},
+				},
+			}
+		}
+		client := fake.NewSimpleClientset(
+			mkSTS("sepmod-master", masterReplicas),
+			mkSTS("sepmod-worker", workerReplicas),
+		)
+
+		db, cleanup := setupServiceTestDB(t)
+		defer cleanup()
+		repo := NewRepository(db)
+		host1 := uint(1)
+		c := &Cluster{
+			Name:        "sepmod",
+			ClusterCode: "sepmod",
+			Version:     "3.1.0",
+			Status:      ClusterStatusRunning,
+			InfraType:   string(infra.TypeK8sSession),
+			K8sHostID:   &host1,
+			Config: ClusterConfig{
+				"kubernetes": map[string]interface{}{
+					"host_id":              1,
+					"namespace":            "sess-ns",
+					"deployment_mode":      "separated",
+					"management_source":    "stx_deployed",
+					"master_workload_name": "sepmod-master",
+					"worker_workload_name": "sepmod-worker",
+					"java_proxy":           map[string]interface{}{"mode": "disabled"},
+				},
+			},
+		}
+		if err := repo.Create(ctx, c); err != nil {
+			t.Fatalf("create cluster: %v", err)
+		}
+		svc := &Service{repo: repo}
+		svc.SetK8sDependencies(newFakeK8sManager(client), nil, nil)
+		svc.SetK8sPreviewSinkJarLoader(func(_ string) ([]byte, error) { return jarBytes, nil })
+
+		client.ClearActions()
+		cpu4 := "4"
+		if _, err := svc.UpdateK8sWorkloadSpec(ctx, c, &k8s.SessionWorkloadSpecUpdate{
+			Worker: &k8s.SessionRoleWorkloadUpdate{CPU: &cpu4},
+		}); err != nil {
+			t.Fatalf("worker cpu UpdateK8sWorkloadSpec error: %v", err)
+		}
+		masterSTS, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "sepmod-master", metav1.GetOptions{})
+		workerSTS, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "sepmod-worker", metav1.GetOptions{})
+		if hasMount(masterSTS) {
+			t.Fatalf("expected master statefulset not mounted when only worker cpu changed")
+		}
+		if !hasMount(workerSTS) {
+			t.Fatalf("expected worker statefulset mounted when worker cpu changed")
+		}
+	})
+
+	t.Run("operation start only attaches when replicas is zero", func(t *testing.T) {
+		client := newLegacyClient("start1")
+		db, cleanup := setupServiceTestDB(t)
+		defer cleanup()
+		repo := NewRepository(db)
+		host1 := uint(1)
+		c := &Cluster{
+			Name:        "start1",
+			ClusterCode: "start1",
+			Version:     "3.1.0",
+			Status:      ClusterStatusRunning,
+			InfraType:   string(infra.TypeK8sSession),
+			K8sHostID:   &host1,
+			Config: ClusterConfig{
+				"kubernetes": map[string]interface{}{
+					"host_id":              1,
+					"namespace":            "sess-ns",
+					"deployment_mode":      "hybrid",
+					"management_source":    "stx_deployed",
+					"hybrid_workload_name": "start1-master-hybrid",
+					"hybrid_replicas":      2,
+				},
+			},
+		}
+		if err := repo.Create(ctx, c); err != nil {
+			t.Fatalf("create cluster: %v", err)
+		}
+		svc := &Service{repo: repo}
+		svc.SetK8sDependencies(newFakeK8sManager(client), nil, nil)
+		svc.SetK8sPreviewSinkJarLoader(func(_ string) ([]byte, error) { return jarBytes, nil })
+
+		if _, err := svc.executeK8sLifecycleOperation(ctx, c, OperationStart); err != nil {
+			t.Fatalf("idempotent OperationStart error: %v", err)
+		}
+		if _, cmErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("start1"), metav1.GetOptions{}); !apierrors.IsNotFound(cmErr) {
+			t.Fatalf("expected no ConfigMap when starting already-running cluster, got err=%v", cmErr)
+		}
+		stsRunning, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "start1-master-hybrid", metav1.GetOptions{})
+		if hasMount(stsRunning) {
+			t.Fatalf("expected no mount when starting already-running cluster")
+		}
+
+		zero := int32(0)
+		stsRunning.Spec.Replicas = &zero
+		_, _ = client.AppsV1().StatefulSets("sess-ns").Update(ctx, stsRunning, metav1.UpdateOptions{})
+
+		if _, err := svc.executeK8sLifecycleOperation(ctx, c, OperationStart); err != nil {
+			t.Fatalf("stopped OperationStart error: %v", err)
+		}
+		if _, cmErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("start1"), metav1.GetOptions{}); cmErr != nil {
+			t.Fatalf("expected ConfigMap created when starting stopped cluster: %v", cmErr)
+		}
+		stsStarted, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "start1-master-hybrid", metav1.GetOptions{})
+		if !hasMount(stsStarted) {
+			t.Fatalf("expected mount added when starting stopped cluster")
+		}
+	})
+
+	t.Run("upgrade image skips attach when target image matches current image", func(t *testing.T) {
+		client := newLegacyClient("img1")
+		stsInit, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "img1-master-hybrid", metav1.GetOptions{})
+		stsInit.Generation = 1
+		stsInit.Status = appsv1.StatefulSetStatus{
+			ObservedGeneration: 1,
+			Replicas:           2,
+			UpdatedReplicas:    2,
+			ReadyReplicas:      2,
+		}
+		_, _ = client.AppsV1().StatefulSets("sess-ns").Update(ctx, stsInit, metav1.UpdateOptions{})
+
+		db, cleanup := setupServiceTestDB(t)
+		defer cleanup()
+		repo := NewRepository(db)
+		host1 := uint(1)
+		c := &Cluster{
+			Name:        "img1",
+			ClusterCode: "img1",
+			Version:     "3.1.0",
+			Status:      ClusterStatusRunning,
+			InfraType:   string(infra.TypeK8sSession),
+			K8sHostID:   &host1,
+			Config: ClusterConfig{
+				"kubernetes": map[string]interface{}{
+					"host_id":              1,
+					"namespace":            "sess-ns",
+					"deployment_mode":      "hybrid",
+					"management_source":    "stx_deployed",
+					"image":                "apache/seatunnel:3.1.0",
+					"hybrid_workload_name": "img1-master-hybrid",
+					"java_proxy":           map[string]interface{}{"mode": "disabled"},
+				},
+			},
+		}
+		if err := repo.Create(ctx, c); err != nil {
+			t.Fatalf("create cluster: %v", err)
+		}
+		svc := &Service{repo: repo}
+		svc.SetK8sDependencies(newFakeK8sManager(client), nil, nil)
+		svc.SetK8sPreviewSinkJarLoader(func(_ string) ([]byte, error) { return jarBytes, nil })
+
+		if err := svc.UpgradeK8sImage(ctx, c, "apache/seatunnel:3.1.0", "3.1.0"); err != nil {
+			t.Fatalf("same-image UpgradeK8sImage error: %v", err)
+		}
+		if _, cmErr := client.CoreV1().ConfigMaps("sess-ns").Get(ctx, k8s.PreviewSinkConfigMapName("img1"), metav1.GetOptions{}); !apierrors.IsNotFound(cmErr) {
+			t.Fatalf("expected no ConfigMap on identical image upgrade, got err=%v", cmErr)
+		}
+		stsAfter, _ := client.AppsV1().StatefulSets("sess-ns").Get(ctx, "img1-master-hybrid", metav1.GetOptions{})
+		if hasMount(stsAfter) {
+			t.Fatalf("expected no mount on identical image upgrade")
+		}
+	})
 }

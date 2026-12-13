@@ -118,6 +118,7 @@ type SessionResourceNames struct {
 
 	RegistryCredentialSecret string
 	StorageCredentialSecret  string
+	PreviewSinkJarConfigMap  string
 }
 
 func ResourceNamesFor(clusterCode string) *SessionResourceNames {
@@ -132,16 +133,17 @@ func ResourceNamesFor(clusterCode string) *SessionResourceNames {
 		RoleBinding:              clusterCode,
 		RegistryCredentialSecret: "stx-regcred-" + clusterCode,
 		StorageCredentialSecret:  clusterCode + "-storage-credentials",
+		PreviewSinkJarConfigMap:  PreviewSinkConfigMapName(clusterCode),
 	}
 }
 
 type DeployOptions struct {
-	Config      *SessionConfig
-	ClusterCode string
-	ClusterID   uint
-
-	CreateRBAC  bool
-	EventReport *ApplicationEventReportConfig
+	Config              *SessionConfig
+	ClusterCode         string
+	ClusterID           uint
+	CreateRBAC          bool
+	EventReport         *ApplicationEventReportConfig
+	PreviewSinkJarBytes []byte
 }
 
 type DeployResult struct {
@@ -189,6 +191,12 @@ func (s *SessionManager) DeployConfigMap(ctx context.Context, opts *DeployOption
 		return nil, err
 	}
 	track("configmap", names.ConfigMap)
+	if len(opts.PreviewSinkJarBytes) > 0 {
+		if _, err := ensurePreviewSinkJarConfigMap(ctx, clientset, ns, names.PreviewSinkJarConfigMap, code, opts.ClusterID, opts.PreviewSinkJarBytes); err != nil {
+			return nil, err
+		}
+		track("configmap", names.PreviewSinkJarConfigMap)
+	}
 	return result, nil
 }
 
@@ -217,18 +225,19 @@ func (s *SessionManager) DeployWorkloads(ctx context.Context, opts *DeployOption
 	track("service", names.ClusterSvc)
 	track("service", names.MasterSvc)
 
+	mountPreviewSink := len(opts.PreviewSinkJarBytes) > 0
 	if cfg.IsHybrid() {
-		if err := ensureSessionStatefulSet(ctx, clientset, cfg, names, code, opts.ClusterID, "hybrid", opts.CreateRBAC); err != nil {
+		if err := ensureSessionStatefulSet(ctx, clientset, cfg, names, code, opts.ClusterID, "hybrid", opts.CreateRBAC, mountPreviewSink); err != nil {
 			return nil, err
 		}
 		track("statefulset", names.MasterSTS+"-hybrid")
 		return result, nil
 	}
-	if err := ensureSessionStatefulSet(ctx, clientset, cfg, names, code, opts.ClusterID, "master", opts.CreateRBAC); err != nil {
+	if err := ensureSessionStatefulSet(ctx, clientset, cfg, names, code, opts.ClusterID, "master", opts.CreateRBAC, mountPreviewSink); err != nil {
 		return nil, err
 	}
 	track("statefulset", names.MasterSTS)
-	if err := ensureSessionStatefulSet(ctx, clientset, cfg, names, code, opts.ClusterID, "worker", opts.CreateRBAC); err != nil {
+	if err := ensureSessionStatefulSet(ctx, clientset, cfg, names, code, opts.ClusterID, "worker", opts.CreateRBAC, mountPreviewSink); err != nil {
 		return nil, err
 	}
 	track("statefulset", names.WorkerSTS)
@@ -787,7 +796,7 @@ exec /opt/seatunnel/bin/seatunnel-cluster.sh -r ` + engineRoleArg(role)
 	return []string{"/bin/bash", "-c", script}
 }
 
-func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint, role string, createRBAC bool) error {
+func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interface, cfg *SessionConfig, names *SessionResourceNames, code string, clusterID uint, role string, createRBAC bool, mountPreviewSink bool) error {
 	var stsName string
 	var replicas int
 	var req ResourceRequirement
@@ -853,6 +862,10 @@ func ensureSessionStatefulSet(ctx context.Context, clientset kubernetes.Interfac
 			Name:      "checkpoint-data",
 			MountPath: "/tmp/seatunnel",
 		})
+	}
+	if mountPreviewSink {
+		volumes = append(volumes, previewSinkVolume(names.PreviewSinkJarConfigMap))
+		volumeMounts = append(volumeMounts, previewSinkVolumeMount())
 	}
 
 	volumeClaimTemplates := []corev1.PersistentVolumeClaim{}
@@ -1267,6 +1280,16 @@ func (s *SessionManager) Uninstall(ctx context.Context, cfg *SessionConfig, clus
 			return nil
 		}
 		return clientset.CoreV1().ConfigMaps(ns).Delete(ctx, proxyJarCM, metav1.DeleteOptions{})
+	}, nil)
+	deleteOne("configmap/"+names.PreviewSinkJarConfigMap, func() error {
+		obj, err := clientset.CoreV1().ConfigMaps(ns).Get(ctx, names.PreviewSinkJarConfigMap, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if !isOwnedByCluster(obj.Labels, clusterCode) {
+			return nil
+		}
+		return clientset.CoreV1().ConfigMaps(ns).Delete(ctx, names.PreviewSinkJarConfigMap, metav1.DeleteOptions{})
 	}, nil)
 	if len(forbidden) > 0 {
 		msg := fmt.Errorf("%w (%s); scaled workloads to 0 where permitted — run manually: %s",

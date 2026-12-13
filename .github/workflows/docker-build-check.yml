@@ -28,6 +28,8 @@ on:
       - 'agent/go.mod'
       - 'agent/go.sum'
       - 'tools/stx-java-proxy/**'
+      - 'tools/stx-preview-sink/**'
+      - 'scripts/check-preview-sink-jar.sh'
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
       - 'frontend/next.config.*'
@@ -64,6 +66,8 @@ on:
       - 'agent/go.mod'
       - 'agent/go.sum'
       - 'tools/stx-java-proxy/**'
+      - 'tools/stx-preview-sink/**'
+      - 'scripts/check-preview-sink-jar.sh'
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
       - 'frontend/next.config.*'
@@ -245,6 +249,7 @@ jobs:
             dist/releases/stx-agent-linux-*
             dist/releases/stx-java-proxy-v2.jar*
             dist/releases/stx-java-proxy-v3.jar*
+            dist/releases/stx-preview-sink*.jar*
             dist/releases/frontend-standalone-linux-*.tar.gz*
             dist/releases/SHA256SUMS
           if-no-files-found: error

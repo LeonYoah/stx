@@ -408,6 +408,7 @@ func managedModels() []interface{} {
 		&syncapp.PreviewSession{},
 		&syncapp.PreviewTable{},
 		&syncapp.PreviewRow{},
+		&syncapp.PreviewSchemaEvent{},
 		&syncapp.SchedulerConnection{},
 		&syncapp.TaskSchedulerBinding{},
 	}

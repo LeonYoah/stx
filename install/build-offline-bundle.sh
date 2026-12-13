@@ -159,6 +159,7 @@ if [[ -n "$FROM_RELEASE" ]]; then
   for epoch in v2 v3; do
     fetch_release_asset "$FROM_RELEASE" "stx-java-proxy-${epoch}.jar" "$SRC_DIR/stx-java-proxy-${epoch}.jar"
   done
+  fetch_release_asset "$FROM_RELEASE" "stx-preview-sink.jar" "$SRC_DIR/stx-preview-sink.jar" false || true
   fetch_release_asset "$FROM_RELEASE" "stx-java-proxy.sh" "$SRC_DIR/stx-java-proxy.sh" false || true
 else
   [[ -d "$FROM_DIR" ]] || { echo "[ERROR] --from-dir $FROM_DIR not found (run install/package-release.sh first)" >&2; exit 1; }
@@ -251,6 +252,10 @@ build_variant() {
   copy_or_link "$fe" "$dir/packages/frontend-standalone-${VERSION}-linux-$arch.tar.gz"
   copy_or_link "$SRC_DIR/stx-java-proxy-v2.jar" "$dir/packages/stx-java-proxy-v2.jar"
   copy_or_link "$SRC_DIR/stx-java-proxy-v3.jar" "$dir/packages/stx-java-proxy-v3.jar"
+  for preview_jar in "$SRC_DIR"/stx-preview-sink*.jar; do
+    [[ -f "$preview_jar" ]] || continue
+    copy_or_link "$preview_jar" "$dir/packages/$(basename "$preview_jar")"
+  done
   copy_or_link "$node_tar" "$dir/packages/$node_asset"
   chmod +x "$dir/packages/stx-linux-$arch" "$dir/packages/stx-agent-linux-$arch" 2>/dev/null || true
 

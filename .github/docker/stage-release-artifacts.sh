@@ -66,11 +66,12 @@ done
 stx_bin="stx-linux-${arch}"
 agent_bins="stx-agent-linux-amd64 stx-agent-linux-arm64"
 proxy_jars="stx-java-proxy-v2.jar stx-java-proxy-v3.jar"
+preview_sink_jar="stx-preview-sink.jar"
 frontend_tar="frontend-standalone-linux-${arch}.tar.gz"
 
 required=""
 if [ "$want_backend" = "true" ]; then
-  required="$required $stx_bin $agent_bins $proxy_jars"
+  required="$required $stx_bin $agent_bins $proxy_jars $preview_sink_jar"
 fi
 if [ "$want_frontend" = "true" ]; then
   required="$required $frontend_tar"
@@ -108,8 +109,11 @@ if [ "$want_backend" = "true" ]; then
   for name in $proxy_jars; do
     cp "$releases_dir/$name" "$out_dir/lib/$name"
   done
-  # actions/upload-artifact 不保留可执行位，这里统一补齐。
-  # actions/upload-artifact drops the executable bit; restore it here.
+  for jar_path in "$releases_dir"/stx-preview-sink*.jar; do
+    if [ -s "$jar_path" ]; then
+      cp "$jar_path" "$out_dir/lib/$(basename "$jar_path")"
+    fi
+  done
   chmod 0755 "$out_dir/stx" "$out_dir"/lib/agent/*
   chmod 0644 "$out_dir"/lib/*.jar
 fi

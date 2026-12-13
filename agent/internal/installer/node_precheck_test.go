@@ -110,3 +110,25 @@ func TestCleanupDirectoryContentsKeepsDirectory(t *testing.T) {
 		t.Fatalf("expected parent directory to remain, got error %v", err)
 	}
 }
+
+func TestStatPathExpandsHomeDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	libDir := filepath.Join(home, ".stx", "agent", "lib")
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(libDir, "stx-preview-sink.jar")
+	if err := os.WriteFile(target, []byte("jar-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := StatPath("~/.stx/agent/lib/stx-preview-sink.jar")
+	if err != nil {
+		t.Fatalf("StatPath: %v", err)
+	}
+	if !got.Exists || got.IsDir || got.Path != target || got.SizeBytes != int64(len("jar-bytes")) {
+		t.Fatalf("unexpected StatPath result: %+v", got)
+	}
+}
+

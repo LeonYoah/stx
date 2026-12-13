@@ -237,6 +237,14 @@ public class StxJavaProxyServer {
                     }
                 });
         httpServer.createContext(
+                "/api/v1/config/preview/unified",
+                new JsonPostHandler() {
+                    @Override
+                    protected Object handleRequest(Map<String, Object> request) {
+                        return previewConfigService.deriveUnifiedPreview(request);
+                    }
+                });
+        httpServer.createContext(
                 "/api/v1/config/preview/source",
                 new JsonPostHandler() {
                     @Override

@@ -234,7 +234,6 @@ async function assertOK(
     try {
       body = await response.text();
     } catch {
-      // ignore
     }
     throw new Error(
       `${label} failed: HTTP ${response.status()}${body ? ` ${body}` : ''}`,
@@ -500,7 +499,7 @@ function buildWorkbenchTaskDefinition(
 ): SyncTaskDefinition {
   const next: SyncTaskDefinition = {...(definition || {})};
   next.preview_mode =
-    typeof next.preview_mode === 'string' ? next.preview_mode : 'source';
+    typeof next.preview_mode === 'string' ? next.preview_mode : 'unified';
   next.preview_output_format =
     typeof next.preview_output_format === 'string'
       ? next.preview_output_format

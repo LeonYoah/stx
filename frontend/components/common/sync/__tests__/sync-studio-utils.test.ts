@@ -1085,6 +1085,42 @@ describe('formatSyncUserFacingError', () => {
     expect(formatted.action?.href).toBe('/plugins?q=http');
   });
 
+  it('classifies preview_sink_incompatible error_code and message marker', () => {
+    const byCode = Object.assign(new Error('submit failed'), {
+      errorCode: 'preview_sink_incompatible',
+    });
+    const formattedByCode = formatSyncUserFacingError(byCode, 'Default Title', t, {
+      preview: true,
+    });
+    expect(formattedByCode.category).toBe('runtime');
+    expect(formattedByCode.title).toBe('previewSinkIncompatibleTitle');
+    expect(formattedByCode.suggestion).toBe('previewSinkIncompatibleSuggestion');
+
+    const byMessage = new Error(
+      'sync: preview sink jar is incompatible with the cluster SeaTunnel version',
+    );
+    const formattedByMessage = formatSyncUserFacingError(
+      byMessage,
+      'Default Title',
+      t,
+      {preview: true},
+    );
+    expect(formattedByMessage.category).toBe('runtime');
+    expect(formattedByMessage.title).toBe('previewSinkIncompatibleTitle');
+  });
+
+  it('sets preview_mode to unified in buildTaskPayloadFromEditor', () => {
+    const payload = buildTaskPayloadFromEditor(
+      {
+        ...EMPTY_EDITOR,
+        name: 'legacy-task',
+        definition: {preview_mode: 'source'},
+      },
+      [],
+    );
+    expect(payload.definition?.preview_mode).toBe('unified');
+  });
+
   it('uses the preview-specific description for the injected Http sink', () => {
     const raw = "Unable to create a sink for identifier 'Http'";
     const formatted = formatSyncUserFacingError(raw, 'Default Title', t, {

@@ -1626,7 +1626,7 @@ export function buildTaskPayloadFromEditor(
       custom_variable_types: fromVariableTypes(customVariableRows),
       execution_mode: getExecutionMode(editor.definition),
       observability: getObservabilityMode(editor.definition),
-      preview_mode: 'source',
+      preview_mode: 'unified',
       preview_output_format: 'hocon',
       preview_row_limit:
         Number(toObject(editor.definition).preview_row_limit) > 0
@@ -2312,6 +2312,19 @@ export function formatSyncUserFacingError(
     .trim();
 
   if (
+    errorCode === 'preview_sink_incompatible' ||
+    /PREVIEW_SINK_INCOMPATIBLE|preview sink jar is incompatible/i.test(rawMessage)
+  ) {
+    return {
+      title: t('previewSinkIncompatibleTitle'),
+      description: cleanMessage || rawMessage,
+      category: 'runtime',
+      suggestion: t('previewSinkIncompatibleSuggestion'),
+      raw: rawMessage,
+    };
+  }
+
+  if (
     errorCode === 'connector_init_failed' ||
     /is installed on the cluster but the engine failed to initialize/i.test(
       rawMessage,
@@ -2818,7 +2831,6 @@ export function getTaskJobCleanup(
     canceled_retention_days: num('canceled_retention_days'),
     failed_retention_days: num('failed_retention_days'),
     max_instances_per_task: num('max_instances_per_task') ?? 0,
-    // 与后端一致：缺省时按默认值保底。/ Matches the backend: a missing value falls back to the default.
     min_keep_per_task: num('min_keep_per_task') ?? DEFAULT_JOB_CLEANUP_MIN_KEEP,
   };
 }

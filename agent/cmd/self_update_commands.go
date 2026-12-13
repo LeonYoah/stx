@@ -35,39 +35,27 @@ import (
 )
 
 const (
-	// subCommandAgentSelfUpdate 用已传输到本机的新二进制替换自身并重启。
-	// subCommandAgentSelfUpdate replaces the agent with an already transferred binary and restarts.
-	subCommandAgentSelfUpdate = "agent_self_update"
-	// subCommandAgentSelfRollback 恢复上一次自升级留下的备份并重启。
-	// subCommandAgentSelfRollback restores the backup left by the last self-update and restarts.
-	subCommandAgentSelfRollback = "agent_self_rollback"
-	// subCommandAgentUpdateProxyJars 更新本机 stx-java-proxy jar（带备份，不重启运行中的 proxy）。
-	// subCommandAgentUpdateProxyJars updates local stx-java-proxy jars (with backup, running proxies untouched).
-	subCommandAgentUpdateProxyJars = "agent_update_proxy_jars"
-	// subCommandAgentRollbackProxyJars 用 .bak 恢复 proxy jar，并重启运行中的 proxy。
-	// subCommandAgentRollbackProxyJars restores proxy jars from .bak and restarts running proxies.
+	subCommandAgentSelfUpdate        = "agent_self_update"
+	subCommandAgentSelfRollback      = "agent_self_rollback"
+	subCommandAgentUpdateProxyJars   = "agent_update_proxy_jars"
 	subCommandAgentRollbackProxyJars = "agent_rollback_proxy_jars"
 )
 
 var (
-	// selfUpdateRestartDelay 给命令响应留出回传时间后再 exec。
-	// selfUpdateRestartDelay leaves time for the command response to reach the Control Plane before exec.
 	selfUpdateRestartDelay = 2 * time.Second
 
-	// 测试钩子 / test hooks
-	selfUpdateApply    = selfupdate.Apply
-	selfUpdateRestart  = selfupdate.Restart
-	selfUpdateRollback = selfupdate.RollbackAndRestart
-	selfUpdateRestore  = selfupdate.RestoreFile
-	selfUpdateHasBak   = selfupdate.HasBackup
-	proxyLibDirs       = installer.STXJavaProxyLibDirs
-	proxyRestartFn     = installer.RestartRunningSTXJavaProxies
-	proxyRunningJarsFn = installer.RunningSTXJavaProxyJars
-	scheduleAfter      = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
+	selfUpdateApply          = selfupdate.Apply
+	selfUpdateRestart        = selfupdate.Restart
+	selfUpdateRollback       = selfupdate.RollbackAndRestart
+	selfUpdateRestore        = selfupdate.RestoreFile
+	selfUpdateHasBak         = selfupdate.HasBackup
+	proxyLibDirs             = installer.STXJavaProxyLibDirs
+	previewSinkDefaultLibDir = installer.DefaultSTXJavaProxyLibDir
+	proxyRestartFn           = installer.RestartRunningSTXJavaProxies
+	proxyRunningJarsFn       = installer.RunningSTXJavaProxyJars
+	scheduleAfter            = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 )
 
-// markRegistered 在注册成功后调用一次，确认自升级试运行。
-// markRegistered is called after a successful registration and confirms a self-upgrade trial.
 func (a *Agent) markRegistered() {
 	if a.registeredCh == nil {
 		return
@@ -115,8 +103,6 @@ func (a *Agent) handleAgentSelfUpdate(ctx context.Context, cmd *pb.CommandReques
 	scheduleAfter(selfUpdateRestartDelay, func() {
 		defer a.selfUpdateMu.Unlock()
 		if err := selfUpdateRestart(res); err != nil {
-			// exec 失败：恢复旧二进制文件，继续以旧版本运行，CP 会看到版本未变化。
-			// exec failed: restore the old binary file and keep running as the old version; the CP sees no version change.
 			logger.ErrorF(context.Background(), "[SelfUpdate] exec new binary failed: %v; restoring backup", err)
 			if _, rerr := selfUpdateRestore(res.Backup); rerr != nil {
 				logger.ErrorF(context.Background(), "[SelfUpdate] restore backup failed: %v", rerr)
@@ -147,7 +133,6 @@ func (a *Agent) handleAgentSelfRollback(ctx context.Context, cmd *pb.CommandRequ
 	return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil
 }
 
-// proxyJarUpdateResult 是 stx-java-proxy jar 更新/回滚结果。/ proxyJarUpdateResult reports a proxy jar update or rollback.
 type proxyJarUpdateResult struct {
 	TargetDir string                         `json:"target_dir,omitempty"`
 	Updated   []string                       `json:"updated,omitempty"`
@@ -158,8 +143,6 @@ type proxyJarUpdateResult struct {
 	Restarts  []installer.ProxyRestartResult `json:"restarts,omitempty"`
 }
 
-// resolveProxyJarDir 返回本机已存在 stx-java-proxy jar 的目录；没有安装 proxy 时返回空。
-// resolveProxyJarDir returns the directory that already holds stx-java-proxy jars; empty when no proxy is installed.
 func resolveProxyJarDir() string {
 	for _, dir := range proxyLibDirs() {
 		matches, _ := filepath.Glob(filepath.Join(dir, "stx-java-proxy-*.jar"))
@@ -173,6 +156,33 @@ func resolveProxyJarDir() string {
 	return ""
 }
 
+func resolveExistingPreviewSinkDir() string {
+	for _, dir := range proxyLibDirs() {
+		matches, _ := filepath.Glob(filepath.Join(dir, "stx-preview-sink*.jar"))
+		if len(matches) > 0 {
+			if abs, err := filepath.Abs(dir); err == nil {
+				return abs
+			}
+			return dir
+		}
+	}
+	return ""
+}
+
+func resolvePreviewSinkInstallDir() string {
+	if existing := resolveExistingPreviewSinkDir(); existing != "" {
+		return existing
+	}
+	dir := strings.TrimSpace(previewSinkDefaultLibDir())
+	if dir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
+}
+
 func (a *Agent) proxyInstallDirs(cmd *pb.CommandRequest) []string {
 	dirs := splitCSV(cmd.Parameters["install_dirs"])
 	if a.config != nil && a.config.SeaTunnel.InstallDir != "" {
@@ -181,9 +191,6 @@ func (a *Agent) proxyInstallDirs(cmd *pb.CommandRequest) []string {
 	return dirs
 }
 
-// proxyJarDestinations 返回某个新 jar 需要写入的所有位置：默认 proxy 目录，以及运行中 proxy 实际加载的同名 jar。
-// proxyJarDestinations returns every place a new jar must be written: the default proxy dir and the same-named jar a
-// running proxy actually loads.
 func proxyJarDestinations(targetDir, base string, running []string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -216,18 +223,40 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 	installDirs := a.proxyInstallDirs(cmd)
 	running := proxyRunningJarsFn(ctx, installDirs)
 	result := proxyJarUpdateResult{TargetDir: resolveProxyJarDir()}
-	if result.TargetDir == "" && len(running) == 0 {
-		result.Skipped = true
-		result.Reason = "no stx-java-proxy installation found on this node"
-		out, _ := json.Marshal(result)
-		return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil
+	hasProxyInstallation := result.TargetDir != "" || len(running) > 0
+	if !hasProxyInstallation {
+		previewOnly := make([]string, 0, len(jars))
+		for _, src := range jars {
+			if isPreviewSinkJarName(filepath.Base(src)) {
+				previewOnly = append(previewOnly, src)
+			}
+		}
+		if len(previewOnly) == 0 {
+			result.Skipped = true
+			result.Reason = "no stx-java-proxy installation found on this node"
+			out, _ := json.Marshal(result)
+			return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil
+		}
+		fallbackDir := resolvePreviewSinkInstallDir()
+		if fallbackDir == "" {
+			result.Skipped = true
+			result.Reason = "no stx-java-proxy installation found on this node"
+			out, _ := json.Marshal(result)
+			return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil
+		}
+		if mkErr := os.MkdirAll(fallbackDir, 0o755); mkErr != nil {
+			err := fmt.Errorf("create preview sink dir %s: %w", fallbackDir, mkErr)
+			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
+		}
+		result.TargetDir = fallbackDir
+		jars = previewOnly
 	}
+
 	type change struct {
 		dst      string
 		backedUp bool
 	}
 	var changes []change
-	// 部分失败时撤销已做的替换 / undo the replacements done so far on a partial failure
 	undo := func() error {
 		var firstErr error
 		for i := len(changes) - 1; i >= 0; i-- {
@@ -239,7 +268,7 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 	}
 	for _, src := range jars {
 		base := filepath.Base(src)
-		if !strings.HasPrefix(base, "stx-java-proxy-") || !strings.HasSuffix(base, ".jar") {
+		if !isManagedSupportJarName(base) {
 			_ = undo()
 			err := fmt.Errorf("unexpected proxy jar name %q", base)
 			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
@@ -263,18 +292,31 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 			}
 		}
 	}
-	logger.InfoF(ctx, "[SelfUpdate] Updated %d stx-java-proxy jar(s) in %s", len(result.Updated), result.TargetDir)
-	if cmd.Parameters["restart_running"] == "true" {
-		// 只重启 stx-java-proxy 进程；SeaTunnel/Hazelcast 进程不在处理范围内。
-		// Only stx-java-proxy processes are restarted; SeaTunnel/Hazelcast processes are out of scope.
+	logger.InfoF(ctx, "[SelfUpdate] Updated %d support jar(s) in %s", len(result.Updated), result.TargetDir)
+	if hasProxyInstallation && cmd.Parameters["restart_running"] == "true" {
 		result.Restarts = proxyRestartFn(ctx, installDirs, undo)
 	}
 	out, _ := json.Marshal(result)
 	return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil
 }
 
-// restoreProxyJar 用 .bak 恢复 jar；替换前不存在的 jar 直接删除。
-// restoreProxyJar restores a jar from .bak; a jar that did not exist before the replacement is removed.
+func isPreviewSinkJarName(base string) bool {
+	if !strings.HasSuffix(base, ".jar") {
+		return false
+	}
+	return base == "stx-preview-sink.jar" || strings.HasPrefix(base, "stx-preview-sink-")
+}
+
+func isManagedSupportJarName(base string) bool {
+	if !strings.HasSuffix(base, ".jar") {
+		return false
+	}
+	if isPreviewSinkJarName(base) {
+		return true
+	}
+	return strings.HasPrefix(base, "stx-java-proxy-")
+}
+
 func restoreProxyJar(dst string, backedUp bool) error {
 	if !backedUp {
 		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
@@ -285,17 +327,22 @@ func restoreProxyJar(dst string, backedUp bool) error {
 	return selfupdate.OverwriteFile(dst+".bak", dst, 0o644)
 }
 
-// handleAgentRollbackProxyJars 用 .bak 恢复本机 proxy jar（默认目录与运行中 proxy 使用的 jar），并重启运行中的 proxy。
-// handleAgentRollbackProxyJars restores local proxy jars from .bak (default dir and jars used by running proxies) and
-// restarts running proxies.
 func (a *Agent) handleAgentRollbackProxyJars(ctx context.Context, cmd *pb.CommandRequest) (*pb.CommandResponse, error) {
 	installDirs := a.proxyInstallDirs(cmd)
 	running := proxyRunningJarsFn(ctx, installDirs)
-	result := proxyJarUpdateResult{TargetDir: resolveProxyJarDir()}
+	proxyDir := resolveProxyJarDir()
+	hasProxyInstallation := proxyDir != "" || len(running) > 0
+	targetDir := proxyDir
+	if targetDir == "" {
+		targetDir = resolveExistingPreviewSinkDir()
+	}
+	result := proxyJarUpdateResult{TargetDir: targetDir}
 	var candidates []string
 	if result.TargetDir != "" {
-		matches, _ := filepath.Glob(filepath.Join(result.TargetDir, "stx-java-proxy-*.jar"))
-		candidates = append(candidates, matches...)
+		for _, pattern := range []string{"stx-java-proxy-*.jar", "stx-preview-sink*.jar"} {
+			matches, _ := filepath.Glob(filepath.Join(result.TargetDir, pattern))
+			candidates = append(candidates, matches...)
+		}
 	}
 	candidates = append(candidates, running...)
 	seen := map[string]bool{}
@@ -316,7 +363,7 @@ func (a *Agent) handleAgentRollbackProxyJars(ctx context.Context, cmd *pb.Comman
 	if len(result.Restored) == 0 {
 		result.Skipped = true
 		result.Reason = "no proxy jar backup on this node"
-	} else {
+	} else if hasProxyInstallation {
 		result.Restarts = proxyRestartFn(ctx, installDirs, nil)
 	}
 	out, _ := json.Marshal(result)

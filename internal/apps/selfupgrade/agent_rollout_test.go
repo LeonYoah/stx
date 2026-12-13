@@ -18,6 +18,7 @@
 package selfupgrade
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -26,6 +27,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	stxversion "github.com/LeonYoah/stx/internal/version"
 )
 
 type fakeFleet struct {
@@ -606,6 +609,174 @@ func TestRolloutProxyJarsWithK8sProxyReconciler(t *testing.T) {
 		}
 		if proxyStep.Status != StepSucceeded || !strings.Contains(proxyStep.Message, "k8s companion proxies: 3 updated, 1 skipped, 0 failed") {
 			t.Fatalf("unexpected proxy step: %+v", proxyStep)
+		}
+	})
+
+	t.Run("proxyJarsFor includes stx-preview-sink jar alongside proxy jars", func(t *testing.T) {
+		dir := t.TempDir()
+		libDir := filepath.Join(dir, "lib")
+		agentLibDir := filepath.Join(libDir, "agent")
+		if err := os.MkdirAll(agentLibDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"stx-java-proxy-v2.jar", "stx-java-proxy-v3.jar", "stx-preview-sink.jar"} {
+			if err := os.WriteFile(filepath.Join(libDir, name), []byte(name), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := NewService(filepath.Join(dir, "data"))
+		s.agentLibDir = agentLibDir
+		jars := s.proxyJarsFor("1.6.1")
+		joined := strings.Join(jars, ",")
+		if !strings.Contains(joined, "stx-java-proxy-v2.jar") || !strings.Contains(joined, "stx-preview-sink.jar") {
+			t.Fatalf("expected both proxy and preview sink jars, got %v", jars)
+		}
+	})
+}
+
+func TestFinishRestartBackfillsStagedPreviewSinkJars(t *testing.T) {
+	oldVer := stxversion.Version
+	t.Cleanup(func() { stxversion.Version = oldVer })
+	stxversion.Version = "1.7.0"
+
+	newServiceForFinish := func(t *testing.T, root string) *Service {
+		t.Helper()
+		s := NewService(filepath.Join(root, "data"))
+		s.mockMode = false
+		s.agentLibDir = filepath.Join(root, "runtime", "lib", "agent")
+		if err := os.MkdirAll(s.agentLibDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	seedActiveRestart := func(t *testing.T, s *Service, taskID, target string) {
+		t.Helper()
+		task := &TaskState{
+			ID:            taskID,
+			TargetVersion: target,
+			Status:        StatusUpgrading,
+			Steps: []StepState{
+				{Code: StepRestart, Status: StepRunning},
+				{Code: StepVerify, Status: StepPending},
+			},
+		}
+		s.mu.Lock()
+		s.task = task
+		s.mu.Unlock()
+		if err := writeJSONFile(s.activeTaskPath(), task); err != nil {
+			t.Fatalf("write active task: %v", err)
+		}
+	}
+
+	t.Run("legacy upgrade backfills missing jar and triggers non-restarting reconcile", func(t *testing.T) {
+		root := t.TempDir()
+		s := newServiceForFinish(t, root)
+		stagedLib := filepath.Join(s.stagingDir, "v1.7.0", "lib")
+		if err := os.MkdirAll(stagedLib, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		jarBytes := []byte("preview-sink-jar-1.7.0")
+		if err := os.WriteFile(filepath.Join(stagedLib, "stx-preview-sink.jar"), jarBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		fleet := newFakeFleet(
+			FleetNode{HostID: 1, HostName: "n1", AgentID: "a1", Version: "1.7.0", Online: true, InstallDirs: []string{"/opt/seatunnel"}},
+			FleetNode{HostID: 2, HostName: "n2", AgentID: "a2", Version: "1.6.0", Online: false},
+		)
+		var k8sCalls int
+		s.SetK8sProxyReconciler(func(_ context.Context) (int, int, int, error) {
+			k8sCalls++
+			return 1, 0, 0, nil
+		})
+		s.SetAgentFleet(fleet)
+
+		seedActiveRestart(t, s, "task-backfill-1", "1.7.0")
+		s.finishRestart("task-backfill-1", &restartPlan{
+			TaskID:        "task-backfill-1",
+			FromVersion:   "1.6.0",
+			TargetVersion: "1.7.0",
+		}, &restartResult{Status: restartOutcomeSucceeded})
+		s.taskWg.Wait()
+
+		gotBytes, err := os.ReadFile(filepath.Join(s.cpLibDir(), "stx-preview-sink.jar"))
+		if err != nil {
+			t.Fatalf("expected backfilled preview sink jar in cpLibDir: %v", err)
+		}
+		if !bytes.Equal(gotBytes, jarBytes) {
+			t.Fatalf("unexpected backfilled jar bytes: %q", gotBytes)
+		}
+		if k8sCalls != 1 {
+			t.Fatalf("k8s reconciler calls = %d, want 1", k8sCalls)
+		}
+		fleet.mu.Lock()
+		defer fleet.mu.Unlock()
+		if len(fleet.transfers) != 1 || fleet.transfers[0] != "a1:stx-preview-sink.jar" {
+			t.Fatalf("unexpected transfers = %+v", fleet.transfers)
+		}
+		if len(fleet.commands) != 1 {
+			t.Fatalf("commands = %d, want 1", len(fleet.commands))
+		}
+		cmd := fleet.commands[0]
+		if cmd["sub_command"] != subCommandAgentUpdateProxyJars || cmd["restart_running"] != "false" {
+			t.Fatalf("unexpected agent backfill command: %+v", cmd)
+		}
+	})
+
+	t.Run("already synced jar skips duplicate backfill", func(t *testing.T) {
+		root := t.TempDir()
+		s := newServiceForFinish(t, root)
+		stagedLib := filepath.Join(s.stagingDir, "v1.7.0", "lib")
+		if err := os.MkdirAll(stagedLib, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		jarBytes := []byte("preview-sink-jar-1.7.0")
+		if err := os.WriteFile(filepath.Join(stagedLib, "stx-preview-sink.jar"), jarBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(s.cpLibDir(), "stx-preview-sink.jar"), jarBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		fleet := newFakeFleet(FleetNode{HostID: 1, HostName: "n1", AgentID: "a1", Version: "1.7.0", Online: true})
+		var k8sCalls int
+		s.SetK8sProxyReconciler(func(_ context.Context) (int, int, int, error) {
+			k8sCalls++
+			return 0, 1, 0, nil
+		})
+		s.SetAgentFleet(fleet)
+
+		seedActiveRestart(t, s, "task-noop-1", "1.7.0")
+		s.finishRestart("task-noop-1", &restartPlan{
+			TaskID:        "task-noop-1",
+			FromVersion:   "1.7.0-rc1",
+			TargetVersion: "1.7.0",
+		}, &restartResult{Status: restartOutcomeSucceeded})
+		s.taskWg.Wait()
+
+		if k8sCalls != 0 {
+			t.Fatalf("expected zero k8s reconciler calls when jar already synced, got %d", k8sCalls)
+		}
+		fleet.mu.Lock()
+		defer fleet.mu.Unlock()
+		if len(fleet.commands) != 0 || len(fleet.transfers) != 0 {
+			t.Fatalf("expected zero agent commands/transfers when already synced, got cmd=%+v tx=%+v", fleet.commands, fleet.transfers)
+		}
+	})
+
+	t.Run("package without preview sink jar returns empty", func(t *testing.T) {
+		root := t.TempDir()
+		s := newServiceForFinish(t, root)
+		stagedLib := filepath.Join(s.stagingDir, "v1.7.0", "lib")
+		if err := os.MkdirAll(stagedLib, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stagedLib, "stx-java-proxy-v3.jar"), []byte("proxy"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if synced := s.syncStagedPreviewSinkJars("1.7.0"); len(synced) != 0 {
+			t.Fatalf("expected no synced jars when staged package omits preview sink, got %+v", synced)
 		}
 	})
 }

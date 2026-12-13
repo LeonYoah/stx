@@ -18,10 +18,12 @@
 package installer
 
 import (
+	"archive/zip"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,28 +34,17 @@ import (
 )
 
 const (
-	// stxJavaProxyAssetBaseEnvVar is an optional Control Plane asset base
-	// (…/api/v1/agent/assets) used to pull script/jar when local copies are missing.
-	// stxJavaProxyAssetBaseEnvVar 是可选的控制面资产基址（…/api/v1/agent/assets），
-	// 本地缺少脚本/jar 时用于拉取。
-	stxJavaProxyAssetBaseEnvVar = "STX_JAVA_PROXY_ASSET_BASE"
-
-	// stxJavaProxyControlPlaneLibDir is the default Control Plane lib dir on co-located hosts.
-	// stxJavaProxyControlPlaneLibDir 是同机部署时控制面默认 lib 目录。
-	stxJavaProxyControlPlaneLibDir = "/opt/stx/lib"
-
-	// stxJavaProxyControlPlaneScriptsDir is the default Control Plane scripts dir on co-located hosts.
-	// stxJavaProxyControlPlaneScriptsDir 是同机部署时控制面默认 scripts 目录。
+	stxJavaProxyAssetBaseEnvVar        = "STX_JAVA_PROXY_ASSET_BASE"
+	stxJavaProxyControlPlaneLibDir     = "/opt/stx/lib"
 	stxJavaProxyControlPlaneScriptsDir = "/opt/stx/scripts"
 )
 
 var stxJavaProxyAssetHTTPClient = &http.Client{Timeout: 60 * time.Second}
 
-// EnsureSTXJavaProxySupportAssets makes sure the Agent home has the launcher script and the
-// epoch jar for seatunnelVersion. It first copies from local Control Plane install paths when
-// present, then downloads from assetBaseURL (or STX_JAVA_PROXY_ASSET_BASE) when still missing.
-// EnsureSTXJavaProxySupportAssets 确保 Agent 主目录具备启动脚本与 seatunnelVersion 对应代际 jar。
-// 优先从同机控制面安装目录拷贝；仍缺时再从 assetBaseURL（或环境变量 STX_JAVA_PROXY_ASSET_BASE）下载。
+func DefaultSTXJavaProxyLibDir() string {
+	return filepath.Join(resolveSTXJavaProxyHome(""), "lib")
+}
+
 func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelVersion, assetBaseURL string) error {
 	home := resolveSTXJavaProxyHome(installDir)
 	scriptName := seatunnelmeta.STXJavaProxyScriptFileName
@@ -73,11 +64,6 @@ func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelV
 		base = strings.TrimRight(strings.TrimSpace(os.Getenv(stxJavaProxyAssetBaseEnvVar)), "/")
 	}
 
-	// 脚本是可选资产：默认 Go 直启不再使用它；有本地副本或资产基址时顺带保留（兼容旧 Agent 与人工使用），
-	// 缺失或下载失败只记告警，不阻塞启动。
-	// The script is an optional asset: the default direct-Java launch no longer uses it; when a local copy
-	// or asset base exists it is still staged (legacy agents / manual use), but a missing script or a failed
-	// download only logs a warning and never blocks startup.
 	if !fileExists(scriptDest) {
 		if copied := copyFirstExistingFile([]string{
 			filepath.Join(stxJavaProxyControlPlaneScriptsDir, scriptName),
@@ -105,8 +91,6 @@ func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelV
 		if copied := copyFirstExistingFile(localJarCandidates, jarDest); copied {
 			logger.InfoF(ctx, "[stx-java-proxy] staged jar from local path to %s", jarDest)
 		} else if base != "" {
-			// Prefer filename-style URL (same shape as .sh); fall back to ?version= for older control planes.
-			// 优先文件名路径（与 .sh 一致）；旧控制面再回退 ?version=。
 			epoch := seatunnelmeta.ProxyEpochForVersion(seatunnelVersion)
 			urls := []string{
 				base + "/" + jarName,
@@ -128,13 +112,77 @@ func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelV
 		}
 	}
 
-	// jar 是直启的核心必需项：所有来源都拿不到时必须报错（调用方会降级为告警，真正的阻塞在解析阶段）。
-	// The jar is the core requirement for direct launch: when every source misses it this is an error
-	// (callers degrade it to a warning; the real block happens at jar resolution).
 	if !fileExists(jarDest) {
 		return fmt.Errorf("stx-java-proxy jar %s is unavailable under %s", jarName, filepath.Dir(jarDest))
 	}
+
+	ensureOptionalPreviewSinkAssets(ctx, installDir, filepath.Dir(jarDest), seatunnelVersion, base)
 	return nil
+}
+
+func ensureOptionalPreviewSinkAssets(ctx context.Context, installDir, libDir, seatunnelVersion, assetBase string) {
+	candidates := seatunnelmeta.PreviewSinkJarCandidates(seatunnelVersion)
+	for _, candidate := range candidates {
+		if isValidZipFile(filepath.Join(libDir, candidate)) {
+			return
+		}
+	}
+	for _, candidate := range candidates {
+		dest := filepath.Join(libDir, candidate)
+		localCandidates := []string{
+			filepath.Join(stxJavaProxyControlPlaneLibDir, candidate),
+			filepath.Join("/opt/stx/default-lib", candidate),
+			filepath.Join(installDir, "lib", candidate),
+		}
+		if copied := copyFirstValidZipFile(localCandidates, dest); copied {
+			logger.InfoF(ctx, "[stx-preview-sink] staged optional jar from local path to %s", dest)
+			return
+		}
+	}
+	if assetBase == "" {
+		return
+	}
+	dest := filepath.Join(libDir, seatunnelmeta.PreviewSinkDefaultJarName)
+	downloadURL := assetBase + "/" + seatunnelmeta.PreviewSinkDefaultJarName
+	if trimmedVer := strings.TrimSpace(seatunnelVersion); trimmedVer != "" {
+		downloadURL += "?version=" + url.QueryEscape(trimmedVer)
+	}
+	if err := downloadSTXJavaProxyAsset(ctx, downloadURL, dest); err != nil {
+		logger.WarnF(ctx, "[stx-preview-sink] optional jar unavailable: %v", err)
+		return
+	}
+	if !isValidZipFile(dest) {
+		_ = os.Remove(dest)
+		logger.WarnF(ctx, "[stx-preview-sink] downloaded optional jar is not a valid zip archive, removed %s", dest)
+		return
+	}
+	logger.InfoF(ctx, "[stx-preview-sink] downloaded optional jar to %s", dest)
+}
+
+func isValidZipFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return false
+	}
+	reader, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	_ = reader.Close()
+	return true
+}
+
+func copyFirstValidZipFile(candidates []string, dest string) bool {
+	for _, src := range candidates {
+		if !isValidZipFile(src) {
+			continue
+		}
+		if err := copyFileContents(src, dest); err != nil {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func copyFirstExistingFile(candidates []string, dest string) bool {
@@ -156,19 +204,33 @@ func copyFileContents(src, dest string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	out, err := os.CreateTemp(filepath.Dir(dest), ".tmp-*")
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	tmp := out.Name()
 	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
-func downloadSTXJavaProxyAsset(ctx context.Context, url, dest string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func downloadSTXJavaProxyAsset(ctx context.Context, assetURL, dest string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
 		return err
 	}
@@ -179,13 +241,13 @@ func downloadSTXJavaProxyAsset(ctx context.Context, url, dest string) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("GET %s -> %d: %s", url, resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("GET %s -> %d: %s", assetURL, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	tmp := dest + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	out, err := os.CreateTemp(filepath.Dir(dest), ".tmp-*")
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
 	_, copyErr := io.Copy(out, resp.Body)
 	closeErr := out.Close()
 	if copyErr != nil {
@@ -195,6 +257,10 @@ func downloadSTXJavaProxyAsset(ctx context.Context, url, dest string) error {
 	if closeErr != nil {
 		_ = os.Remove(tmp)
 		return closeErr
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		_ = os.Remove(tmp)

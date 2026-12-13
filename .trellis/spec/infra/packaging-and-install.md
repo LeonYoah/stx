@@ -113,12 +113,13 @@ $INSTALL_DIR/bin/{start,stop,status}.sh
 $INSTALL_DIR/scripts/stx-java-proxy.sh  # required; served via GET /api/v1/agent/assets/stx-java-proxy.sh
 $INSTALL_DIR/lib/stx-java-proxy-v2.jar  # required; GET .../assets/stx-java-proxy-v2.jar and ?version=v2
 $INSTALL_DIR/lib/stx-java-proxy-v3.jar  # required; GET .../assets/stx-java-proxy-v3.jar and ?version=v3
+$INSTALL_DIR/lib/stx-preview-sink.jar   # required; GET .../assets/stx-preview-sink.jar (version-compat check + DDL preview)
 $INSTALL_DIR/runtime/node/bin/node      # optional
 $INSTALL_DIR/data/tsdb                  # 内置监控数据（observability.storage.dir 默认值）
 $INSTALL_DIR/observability/             # 仅旧版本升级残留：安装脚本只提示、不删除；stop.sh 停掉其中有 pid 文件的旧进程
 ```
 
-离线 `packages/` 布局必须含 `stx-java-proxy-v2.jar` / `stx-java-proxy-v3.jar`；`install.sh` 缺 jar 或脚本时必须失败，不得静默跳过（DEF-R2-1）。
+离线 `packages/` 布局必须含 `stx-java-proxy-v2.jar` / `stx-java-proxy-v3.jar`；`install.sh` 缺 jar 或脚本时必须失败，不得静默跳过（DEF-R2-1）。新增运行期伴生资产跨版本分发与自升级连续性要求见 [跨版本升级与运行期伴生资产连续性规范](../guides/upgrade-and-asset-continuity.md)。
 
 `bin/start.sh` / `stop.sh` 只启停 STX 前后端；旧的 `--observability <mode>` 参数接受并忽略（旧 systemd 单元可能还带着）。
 `install.sh` / `install-online.sh` 不再接受旧的 `--with-observability`、`--prometheus-port`、`--alertmanager-port`、`--grafana-port`（按 unknown option 报错退出；属破坏性升级，旧命令需删参）。

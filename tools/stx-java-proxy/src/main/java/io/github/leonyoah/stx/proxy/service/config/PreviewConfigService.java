@@ -29,18 +29,22 @@ import io.github.leonyoah.stx.proxy.model.ProxyNode;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
 
+import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -49,6 +53,7 @@ public class PreviewConfigService {
     private static final String PREVIEW_SOURCE_DATASET_PREFIX = "__st_preview_source_";
     private static final String PREVIEW_TRANSFORM_DATASET_PREFIX = "__st_preview_transform_";
     private static final String PREVIEW_HTTP_PLUGIN = "Http";
+    private static final String PREVIEW_DEDICATED_PLUGIN = "StxPreview";
     private static final String PREVIEW_METADATA_PLUGIN = "Metadata";
     private static final String PREVIEW_METADATA_OUTPUT = "__st_preview_rows";
 
@@ -64,16 +69,30 @@ public class PreviewConfigService {
         this.configResourceService = new ConfigResourceService(jobConfigSupportService);
     }
 
+    public Map<String, Object> deriveUnifiedPreview(Map<String, Object> request) {
+        JobConfigContext context = jobConfigSupportService.parseJobContext(request, true);
+        boolean hasSource = hasExplicitSelection(request, "sourceNodeId", "sourceIndex");
+        boolean hasTransform = hasExplicitSelection(request, "transformNodeId", "transformIndex");
+        if (hasSource && hasTransform) {
+            throw new ProxyException(
+                    400, "Cannot specify both source and transform selection in unified preview");
+        }
+        if (hasSource) {
+            return deriveSourcePreview(request);
+        }
+        if (hasTransform) {
+            return deriveTransformPreview(request);
+        }
+        return deriveWholeGraphPreview(request, context, "unified_preview");
+    }
+
     public Map<String, Object> deriveSourcePreview(Map<String, Object> request) {
-        // 数据抽样预览配置推导仅需提取节点拓扑结构，跳过远程 Catalog 连接探测。
-        // Source preview config derivation only needs node graph topology, skipping remote catalog
-        // probes.
         JobConfigContext context = jobConfigSupportService.parseJobContext(request, true);
         boolean explicitSourceSelection =
-                ProxyRequestUtils.getOptionalString(request, "sourceNodeId") != null
-                        || request.get("sourceIndex") != null;
-        if (!explicitSourceSelection && context.getSources().size() > 1) {
-            return deriveWholeGraphPreview(request, context);
+                hasExplicitSelection(request, "sourceNodeId", "sourceIndex");
+        if (!explicitSourceSelection
+                && (!context.getTransforms().isEmpty() || context.getSources().size() > 1)) {
+            return deriveWholeGraphPreview(request, context, "graph_preview");
         }
         int sourceIndex =
                 resolveNodeIndex(
@@ -88,17 +107,10 @@ public class PreviewConfigService {
         List<Map<String, Object>> sources =
                 Collections.singletonList(
                         normalizeSourceConfig(context.getSources().get(sourceIndex), sourceOutput));
-        String metadataOutput =
-                ProxyRequestUtils.getOptionalString(request, "metadataOutputDataset");
-        if (metadataOutput == null) {
-            metadataOutput = PREVIEW_METADATA_OUTPUT;
-        }
-        List<Map<String, Object>> transforms =
-                Collections.singletonList(
-                        buildMetadataTransform(
-                                sourceOutput, metadataOutput, resolveMetadataFields(request)));
+        List<Map<String, Object>> transforms = new ArrayList<>();
         List<Map<String, Object>> sinks =
-                Collections.singletonList(buildHttpSink(request, metadataOutput));
+                Collections.singletonList(
+                        wirePreviewOutputSink(request, sourceOutput, transforms, null));
 
         return buildPreviewResponse(
                 "source_preview",
@@ -112,9 +124,6 @@ public class PreviewConfigService {
     }
 
     public Map<String, Object> deriveTransformPreview(Map<String, Object> request) {
-        // Transform 抽样预览配置推导仅需提取节点拓扑结构，跳过远程 Catalog 连接探测。
-        // Transform preview config derivation only needs node graph topology, skipping remote
-        // catalog probes.
         JobConfigContext context = jobConfigSupportService.parseJobContext(request, true);
         if (context.getTransforms().isEmpty()) {
             throw new ProxyException(400, "Transform preview requires at least one transform");
@@ -164,19 +173,10 @@ public class PreviewConfigService {
                             normalizedOutputs));
         }
 
-        String metadataOutput =
-                ProxyRequestUtils.getOptionalString(request, "metadataOutputDataset");
-        if (metadataOutput == null) {
-            metadataOutput = PREVIEW_METADATA_OUTPUT;
-        }
-        transforms.add(
-                buildMetadataTransform(
-                        normalizedOutputs.get(targetNodeId),
-                        metadataOutput,
-                        resolveMetadataFields(request)));
-
         List<Map<String, Object>> sinks =
-                Collections.singletonList(buildHttpSink(request, metadataOutput));
+                Collections.singletonList(
+                        wirePreviewOutputSink(
+                                request, normalizedOutputs.get(targetNodeId), transforms, null));
 
         return buildPreviewResponse(
                 "transform_preview",
@@ -223,11 +223,14 @@ public class PreviewConfigService {
         response.put("config", derivedRoot);
         response.put("graph", derivedDag.getGraph());
         response.put("simpleGraph", derivedDag.isSimpleGraph());
+        response.put(
+                "preview_sink_mode",
+                useDedicatedPreviewSink(request) ? "stx_preview" : "http_fallback");
         return response;
     }
 
     private Map<String, Object> deriveWholeGraphPreview(
-            Map<String, Object> request, JobConfigContext context) {
+            Map<String, Object> request, JobConfigContext context, String mode) {
         List<Map<String, Object>> sources = new ArrayList<>();
         for (Config source : context.getSources()) {
             sources.add(configToMutableMap(source));
@@ -238,23 +241,48 @@ public class PreviewConfigService {
         }
 
         LinkedHashSet<String> terminalDatasets = new LinkedHashSet<>();
-        for (ProxyNode node : context.getGraph().getNodes()) {
-            if (node.getKind() != NodeKind.SINK) {
-                continue;
+        if (context.isSimpleGraph() && sources.size() == 1 && transforms.size() <= 1) {
+            Map<String, Object> sourceMap = sources.get(0);
+            String sourceOutput =
+                    firstNonEmptyString(sourceMap, "plugin_output", "result_table_name");
+            if (sourceOutput == null) {
+                sourceOutput = PREVIEW_SOURCE_DATASET_PREFIX + "0";
+                sourceMap.put("plugin_output", sourceOutput);
             }
-            terminalDatasets.addAll(node.getInputDatasets());
-        }
-        if (terminalDatasets.isEmpty()) {
+            if (transforms.size() == 1) {
+                Map<String, Object> transformMap = transforms.get(0);
+                if (!hasNonEmptyDatasetInput(transformMap)) {
+                    transformMap.put("plugin_input", Collections.singletonList(sourceOutput));
+                }
+                String transformOutput =
+                        firstNonEmptyString(transformMap, "plugin_output", "result_table_name");
+                if (transformOutput == null) {
+                    transformOutput = PREVIEW_TRANSFORM_DATASET_PREFIX + "0";
+                    transformMap.put("plugin_output", transformOutput);
+                }
+                terminalDatasets.add(transformOutput);
+            } else {
+                terminalDatasets.add(sourceOutput);
+            }
+        } else {
             for (ProxyNode node : context.getGraph().getNodes()) {
-                if (node.getKind() == NodeKind.TRANSFORM && node.getOutputDataset() != null) {
-                    terminalDatasets.add(node.getOutputDataset());
+                if (node.getKind() != NodeKind.SINK) {
+                    continue;
+                }
+                terminalDatasets.addAll(node.getInputDatasets());
+            }
+            if (terminalDatasets.isEmpty()) {
+                for (ProxyNode node : context.getGraph().getNodes()) {
+                    if (node.getKind() == NodeKind.TRANSFORM && node.getOutputDataset() != null) {
+                        terminalDatasets.add(node.getOutputDataset());
+                    }
                 }
             }
-        }
-        if (terminalDatasets.isEmpty()) {
-            for (ProxyNode node : context.getGraph().getNodes()) {
-                if (node.getKind() == NodeKind.SOURCE && node.getOutputDataset() != null) {
-                    terminalDatasets.add(node.getOutputDataset());
+            if (terminalDatasets.isEmpty()) {
+                for (ProxyNode node : context.getGraph().getNodes()) {
+                    if (node.getKind() == NodeKind.SOURCE && node.getOutputDataset() != null) {
+                        terminalDatasets.add(node.getOutputDataset());
+                    }
                 }
             }
         }
@@ -266,16 +294,14 @@ public class PreviewConfigService {
         List<Map<String, Object>> sinks = new ArrayList<>();
         int metadataIndex = 0;
         for (String dataset : terminalDatasets) {
-            String metadataOutput = PREVIEW_METADATA_OUTPUT + "_" + metadataIndex;
-            previewTransforms.add(
-                    buildMetadataTransform(
-                            dataset, metadataOutput, resolveMetadataFields(request)));
-            sinks.add(buildHttpSink(request, metadataOutput));
+            sinks.add(
+                    wirePreviewOutputSink(
+                            request, dataset, previewTransforms, Integer.valueOf(metadataIndex)));
             metadataIndex++;
         }
 
         return buildPreviewResponse(
-                "graph_preview", context, "all", -1, sources, previewTransforms, sinks, request);
+                mode, context, "all", -1, sources, previewTransforms, sinks, request);
     }
 
     private String renderPreviewConfig(Map<String, Object> derivedRoot, String outputFormat) {
@@ -583,6 +609,81 @@ public class PreviewConfigService {
         throw new ProxyException(500, "Unable to match incoming edge for dataset: " + inputDataset);
     }
 
+    private boolean hasExplicitSelection(
+            Map<String, Object> request, String nodeField, String indexField) {
+        return ProxyRequestUtils.getOptionalString(request, nodeField) != null
+                || request.get(indexField) != null;
+    }
+
+    private Map<String, Object> wirePreviewOutputSink(
+            Map<String, Object> request,
+            String inputDataset,
+            List<Map<String, Object>> transforms,
+            Integer suffixIndex) {
+        if (useDedicatedPreviewSink(request)) {
+            return buildDedicatedPreviewSink(request, inputDataset);
+        }
+        String metadataOutput =
+                ProxyRequestUtils.getOptionalString(request, "metadataOutputDataset");
+        if (metadataOutput == null) {
+            metadataOutput =
+                    suffixIndex == null
+                            ? PREVIEW_METADATA_OUTPUT
+                            : PREVIEW_METADATA_OUTPUT + "_" + suffixIndex;
+        } else if (suffixIndex != null) {
+            metadataOutput = metadataOutput + "_" + suffixIndex;
+        }
+        transforms.add(
+                buildMetadataTransform(
+                        inputDataset, metadataOutput, resolveMetadataFields(request)));
+        return buildHttpSink(request, metadataOutput);
+    }
+
+    private boolean useDedicatedPreviewSink(Map<String, Object> request) {
+        Map<String, Object> previewSink = ProxyRequestUtils.getMap(request, "previewSink");
+        if (previewSink.isEmpty()) {
+            return false;
+        }
+        Object enabled = previewSink.get("enabled");
+        if (enabled instanceof Boolean && !((Boolean) enabled)) {
+            return false;
+        }
+        if (enabled instanceof String && "false".equalsIgnoreCase(((String) enabled).trim())) {
+            return false;
+        }
+        String url = ProxyRequestUtils.getOptionalString(previewSink, "url");
+        return url != null && !url.trim().isEmpty();
+    }
+
+    private Map<String, Object> buildDedicatedPreviewSink(
+            Map<String, Object> request, String inputDataset) {
+        Map<String, Object> previewSink = ProxyRequestUtils.getMap(request, "previewSink");
+        String url = ProxyRequestUtils.getOptionalString(previewSink, "url");
+        if (url == null || url.trim().isEmpty()) {
+            throw new ProxyException(400, "Preview derivation requires previewSink.url");
+        }
+        validateHttpCallbackUrl(url.trim());
+        Integer previewRowLimit = resolvePreviewRowLimit(request);
+        Object explicitRowLimit = previewSink.get("row_limit");
+        Integer parsedExplicitLimit = parsePositiveRowLimit(explicitRowLimit);
+        if (parsedExplicitLimit != null) {
+            previewRowLimit = parsedExplicitLimit;
+        }
+        Map<String, Object> sinkConfig = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : previewSink.entrySet()) {
+            String key = entry.getKey();
+            if ("jarPath".equals(key) || "jar_path".equals(key) || "enabled".equals(key)) {
+                continue;
+            }
+            sinkConfig.put(key, deepCopy(entry.getValue()));
+        }
+        sinkConfig.put("plugin_name", PREVIEW_DEDICATED_PLUGIN);
+        sinkConfig.put("plugin_input", Collections.singletonList(inputDataset));
+        sinkConfig.put("url", injectPreviewQuery(url, request, previewRowLimit));
+        sinkConfig.put("row_limit", previewRowLimit);
+        return sinkConfig;
+    }
+
     private Map<String, Object> buildMetadataTransform(
             String inputDataset, String outputDataset, Map<String, Object> metadataFields) {
         Map<String, Object> metadataTransform = new LinkedHashMap<>();
@@ -761,13 +862,162 @@ public class PreviewConfigService {
 
     private void applyEnvOverrides(Map<String, Object> root, Map<String, Object> request) {
         Map<String, Object> envOverrides = ProxyRequestUtils.getMap(request, "envOverrides");
-        if (envOverrides.isEmpty()) {
+        String previewJarUri = resolvePreviewSinkJarUri(request);
+        if (envOverrides.isEmpty() && previewJarUri == null) {
             return;
         }
         Map<String, Object> env =
                 root.containsKey("env") ? toMutableMap(root.get("env")) : new LinkedHashMap<>();
-        mergeMaps(env, envOverrides);
+        if (!envOverrides.isEmpty()) {
+            mergeMaps(env, envOverrides);
+        }
+        if (previewJarUri != null) {
+            mergeEnvJarUri(env, previewJarUri);
+        }
         root.put("env", env);
+    }
+
+    private String resolvePreviewSinkJarUri(Map<String, Object> request) {
+        if (!useDedicatedPreviewSink(request)) {
+            return null;
+        }
+        Map<String, Object> previewSink = ProxyRequestUtils.getMap(request, "previewSink");
+        String jarPath = ProxyRequestUtils.getOptionalString(previewSink, "jarPath");
+        if (jarPath == null) {
+            jarPath = ProxyRequestUtils.getOptionalString(previewSink, "jar_path");
+        }
+        if (jarPath == null || jarPath.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = jarPath.trim();
+        if (trimmed.indexOf(';') >= 0
+                || trimmed.indexOf('\r') >= 0
+                || trimmed.indexOf('\n') >= 0
+                || trimmed.indexOf('\0') >= 0) {
+            throw new ProxyException(400, "Invalid previewSink.jarPath");
+        }
+        if (trimmed.contains("://")) {
+            URI uri;
+            try {
+                uri = URI.create(trimmed);
+            } catch (IllegalArgumentException e) {
+                throw new ProxyException(400, "Invalid previewSink.jarPath URI", e);
+            }
+            if (!"file".equalsIgnoreCase(uri.getScheme())) {
+                throw new ProxyException(400, "previewSink.jarPath URI must use the file scheme");
+            }
+            String uriPath = uri.getPath();
+            if (uriPath == null
+                    || uriPath.trim().isEmpty()
+                    || hasParentTraversal(uriPath)
+                    || !uriPath.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                throw new ProxyException(
+                        400, "previewSink.jarPath must point to a .jar file without ..");
+            }
+            return uri.toString();
+        }
+        if (hasParentTraversal(trimmed) || !trimmed.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            throw new ProxyException(
+                    400, "previewSink.jarPath must point to a .jar file without ..");
+        }
+        try {
+            return Paths.get(trimmed).toAbsolutePath().normalize().toUri().toString();
+        } catch (RuntimeException e) {
+            throw new ProxyException(400, "Invalid previewSink.jarPath", e);
+        }
+    }
+
+    private static boolean hasParentTraversal(String rawPath) {
+        String normalized = rawPath.replace('\\', '/');
+        for (String segment : normalized.split("/")) {
+            if ("..".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void validateHttpCallbackUrl(String rawUrl) {
+        try {
+            URI uri = URI.create(rawUrl);
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                throw new ProxyException(400, "previewSink.url must use http or https scheme");
+            }
+        } catch (IllegalArgumentException e) {
+            throw new ProxyException(400, "Invalid previewSink.url", e);
+        }
+    }
+
+    private static Integer parsePositiveRowLimit(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        int parsed;
+        if (raw instanceof Number) {
+            parsed = ((Number) raw).intValue();
+        } else {
+            try {
+                parsed = Integer.parseInt(String.valueOf(raw).trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        if (parsed <= 0) {
+            return null;
+        }
+        return Math.min(parsed, 10000);
+    }
+
+    private static String firstNonEmptyString(Map<String, Object> map, String... keys) {
+        for (String key : keys) {
+            Object raw = map.get(key);
+            if (raw instanceof String && !((String) raw).trim().isEmpty()) {
+                return ((String) raw).trim();
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasNonEmptyDatasetInput(Map<String, Object> map) {
+        for (String key : Arrays.asList("plugin_input", "source_table_name")) {
+            Object raw = map.get(key);
+            if (raw instanceof String && !((String) raw).trim().isEmpty()) {
+                return true;
+            }
+            if (raw instanceof Collection<?> && !((Collection<?>) raw).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void mergeEnvJarUri(Map<String, Object> env, String jarUri) {
+        LinkedHashSet<String> jars = new LinkedHashSet<>();
+        Object existing = env.get("jars");
+        if (existing instanceof String) {
+            addJarTokens(jars, (String) existing);
+        } else if (existing instanceof List) {
+            for (Object item : (List<?>) existing) {
+                if (item != null) {
+                    addJarTokens(jars, String.valueOf(item));
+                }
+            }
+        }
+        jars.add(jarUri);
+        env.put("jars", String.join(";", jars));
+    }
+
+    private void addJarTokens(LinkedHashSet<String> target, String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return;
+        }
+        for (String part : raw.split("[;,]")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                target.add(trimmed);
+            }
+        }
     }
 
     @SuppressWarnings("unchecked")

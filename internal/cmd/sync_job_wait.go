@@ -220,7 +220,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 			if err := renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON); err != nil {
 				return err
 			}
-			if status == "success" {
+			if status == "success" || isPreviewTruncatedSuccess(operationID, status, job) {
 				return nil
 			}
 			message := strings.TrimSpace(job.ErrorMessage)
@@ -294,6 +294,18 @@ func jobLogsPath(id uint, offset string, limitBytes int) string {
 		path += "&offset=" + url.QueryEscape(offset)
 	}
 	return path
+}
+
+func isPreviewTruncatedSuccess(operationID, status string, job syncJobWaitResult) bool {
+	if status != "canceled" && status != "cancelled" {
+		return false
+	}
+	isPreview := operationID == "sync.task.preview" || strings.EqualFold(strings.TrimSpace(job.RunType), "preview")
+	if !isPreview || job.ResultPreview == nil {
+		return false
+	}
+	truncated, ok := job.ResultPreview["preview_truncated"].(bool)
+	return ok && truncated
 }
 
 func isSyncJobTerminal(status string) bool {

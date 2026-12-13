@@ -34,18 +34,12 @@ interface ReceiveRequestBody {
   [key: string]: string | number | boolean | null | undefined;
 }
 
-/**
- * 获取客户端IP地址
- */
 function getClientIP(request: NextRequest): string {
   const forwardedFor = request.headers.get('x-forwarded-for');
   const realIp = request.headers.get('x-real-ip');
   return forwardedFor?.split(',')[0]?.trim() || realIp || 'unknown';
 }
 
-/**
- * 格式化错误信息
- */
 function formatErrorMessage(error: unknown, fallbackMessage: string): string {
   if (IS_DEVELOPMENT && error instanceof Error) {
     return `${fallbackMessage}: ${error.message}`;
@@ -53,9 +47,6 @@ function formatErrorMessage(error: unknown, fallbackMessage: string): string {
   return fallbackMessage;
 }
 
-/**
- * 验证hCaptcha令牌
- */
 async function verifyCaptcha(
   token: string,
   remoteip?: string,
@@ -82,7 +73,6 @@ async function verifyCaptcha(
     if (!data.success) {
       const errorCodes = data['error-codes'] || [];
 
-      // 根据错误代码返回用户友好的错误信息
       if (errorCodes.includes('missing-input-response')) {
         return {success: false, error: '请完成人机验证'};
       }
@@ -108,9 +98,6 @@ async function verifyCaptcha(
   }
 }
 
-/**
- * 处理领取请求
- */
 async function handleReceiveRequest(
   request: NextRequest,
   pathname: string,
@@ -118,10 +105,8 @@ async function handleReceiveRequest(
   const clientIP = getClientIP(request);
 
   try {
-    // 解析请求体
     const body: ReceiveRequestBody = await request.json().catch(() => ({}));
 
-    // 验证必要参数
     if (!body.captcha_token) {
       return NextResponse.json(
         {error_msg: '缺少必要的验证信息'},
@@ -129,7 +114,6 @@ async function handleReceiveRequest(
       );
     }
 
-    // 验证hCaptcha
     const captchaResult = await verifyCaptcha(body.captcha_token, clientIP);
     if (!captchaResult.success) {
       return NextResponse.json(
@@ -138,8 +122,6 @@ async function handleReceiveRequest(
       );
     }
 
-    // 准备转发到后端的请求
-     
     const {captcha_token: _captchaToken, ...backendBody} = body;
     const backendUrl = `${resolveBackendBaseURL()}${pathname}`;
 
@@ -177,16 +159,10 @@ async function handleReceiveRequest(
   }
 }
 
-/**
- * 检查是否为领取请求
- */
 function isReceiveRequest(pathname: string, method: string): boolean {
   return pathname.includes('/receive') && method === 'POST';
 }
 
-/**
- * 中间件主函数
- */
 export async function middleware(request: NextRequest) {
   const {pathname} = request.nextUrl;
 
@@ -194,19 +170,32 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 处理领取请求
   if (isReceiveRequest(pathname, request.method)) {
     return handleReceiveRequest(request, pathname);
   }
 
-  // 运行时把 /api 转到后端，避免 next.config rewrite 在构建期写死 127.0.0.1。
-  // Rewrite /api to the backend at runtime so Docker env is not baked at build.
   const backend = resolveBackendBaseURL();
   const destination = new URL(
     `${pathname}${request.nextUrl.search}`,
     `${backend}/`,
   );
-  return NextResponse.rewrite(destination);
+  const requestHeaders = new Headers(request.headers);
+  const host = request.headers.get('host') || request.nextUrl.host;
+  if (!requestHeaders.get('x-forwarded-host') && host) {
+    requestHeaders.set('x-forwarded-host', host);
+  }
+  const proto = request.nextUrl.protocol.replace(/:$/, '');
+  if (
+    !requestHeaders.get('x-forwarded-proto') &&
+    (proto === 'http' || proto === 'https')
+  ) {
+    requestHeaders.set('x-forwarded-proto', proto);
+  }
+  return NextResponse.rewrite(destination, {
+    request: {
+      headers: requestHeaders,
+    },
+  });
 }
 
 export const config = {

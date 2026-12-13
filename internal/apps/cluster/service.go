@@ -171,6 +171,7 @@ type Service struct {
 	hostProvider             HostProvider
 	heartbeatTimeout         time.Duration
 	assetBaseURL             string
+	assetBaseURLProvider     func(context.Context) string
 	agentSender              AgentCommandSender
 	configAgentClient        ConfigAgentClient
 	runtimeConfigStore       runtimeConfigStore
@@ -189,8 +190,9 @@ type Service struct {
 }
 
 type ServiceConfig struct {
-	HeartbeatTimeout time.Duration
-	AssetBaseURL     string
+	HeartbeatTimeout     time.Duration
+	AssetBaseURL         string
+	AssetBaseURLProvider func(context.Context) string
 }
 
 type K8sEventChannelSettings struct {
@@ -214,19 +216,31 @@ func (s *Service) SetK8sEventChannelEnabler(enabler K8sEventChannelEnabler) {
 func NewService(repo *Repository, hostProvider HostProvider, cfg *ServiceConfig) *Service {
 	timeout := 30 * time.Second
 	assetBase := ""
+	var assetBaseProvider func(context.Context) string
 	if cfg != nil {
 		if cfg.HeartbeatTimeout > 0 {
 			timeout = cfg.HeartbeatTimeout
 		}
 		assetBase = strings.TrimSpace(cfg.AssetBaseURL)
+		assetBaseProvider = cfg.AssetBaseURLProvider
 	}
 
 	return &Service{
-		repo:             repo,
-		hostProvider:     hostProvider,
-		heartbeatTimeout: timeout,
-		assetBaseURL:     assetBase,
+		repo:                 repo,
+		hostProvider:         hostProvider,
+		heartbeatTimeout:     timeout,
+		assetBaseURL:         assetBase,
+		assetBaseURLProvider: assetBaseProvider,
 	}
+}
+
+func (s *Service) resolveAssetBaseURL(ctx context.Context) string {
+	if s.assetBaseURLProvider != nil {
+		if dynamic := strings.TrimRight(strings.TrimSpace(s.assetBaseURLProvider(ctx)), "/"); dynamic != "" {
+			return dynamic
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(s.assetBaseURL), "/")
 }
 
 func (s *Service) SetAgentCommandSender(sender AgentCommandSender) {

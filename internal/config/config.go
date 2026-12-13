@@ -163,6 +163,9 @@ func applyEnvironmentOverrides(c *configModel) {
 	if externalURL := os.Getenv("STX_EXTERNAL_URL"); externalURL != "" {
 		c.App.ExternalURL = externalURL
 	}
+	if publicURL := os.Getenv("STX_PUBLIC_URL"); publicURL != "" {
+		c.App.PublicURL = publicURL
+	}
 	if consoleURL := os.Getenv("STX_CONSOLE_URL"); consoleURL != "" {
 		c.App.ConsoleURL = consoleURL
 	}
@@ -324,12 +327,14 @@ func validateConfig(c *configModel) error {
 	if err := validatePprofConfig(c.App.Pprof); err != nil {
 		return err
 	}
+	if err := validateOptionalHTTPURL("app.external_url", c.App.ExternalURL); err != nil {
+		return err
+	}
+	if err := validateOptionalHTTPURL("app.public_url", c.App.PublicURL); err != nil {
+		return err
+	}
 	if !c.Observability.Enabled {
 		return nil
-	}
-
-	if err := validateRequiredHTTPURL("app.external_url", c.App.ExternalURL); err != nil {
-		return err
 	}
 
 	if strings.TrimSpace(c.Observability.Storage.Dir) == "" {
@@ -375,10 +380,10 @@ func validatePprofConfig(p PprofConfig) error {
 	return nil
 }
 
-func validateRequiredHTTPURL(name, raw string) error {
+func validateOptionalHTTPURL(name, raw string) error {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return fmt.Errorf("%s is required when observability.enabled=true", name)
+		return nil
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
@@ -491,11 +496,17 @@ func GetGRPCConfig() GRPCConfig {
 }
 
 func GetExternalURL() string {
-	if Config.App.ExternalURL != "" {
-		return Config.App.ExternalURL
+	if Config == nil {
+		return ""
 	}
+	return strings.TrimRight(strings.TrimSpace(Config.App.ExternalURL), "/")
+}
 
-	return ""
+func GetPublicURL() string {
+	if Config == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(Config.App.PublicURL), "/")
 }
 
 func GetConsoleURL() string {

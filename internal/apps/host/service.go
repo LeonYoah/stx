@@ -39,6 +39,7 @@ type Service struct {
 	clusterRepo      *cluster.Repository
 	heartbeatTimeout time.Duration
 	controlPlaneAddr string
+	publicURL        string
 	grpcPort         int
 	grpcExternalAddr string
 	processStartedAt time.Time
@@ -62,13 +63,15 @@ func (s *Service) SetGRPCConfig(port int, externalAddr string) {
 type ServiceConfig struct {
 	HeartbeatTimeout time.Duration
 	ControlPlaneAddr string
+	PublicURL        string
 	GRPCPort         int
 	GRPCExternalAddr string
 }
 
 func NewService(repo *Repository, clusterRepo *cluster.Repository, cfg *ServiceConfig) *Service {
 	timeout := DefaultHeartbeatTimeout
-	controlPlaneAddr := "localhost:17800"
+	controlPlaneAddr := ""
+	publicURL := ""
 	grpcPort := 17890
 	grpcExternalAddr := ""
 
@@ -76,9 +79,8 @@ func NewService(repo *Repository, clusterRepo *cluster.Repository, cfg *ServiceC
 		if cfg.HeartbeatTimeout > 0 {
 			timeout = cfg.HeartbeatTimeout
 		}
-		if cfg.ControlPlaneAddr != "" {
-			controlPlaneAddr = cfg.ControlPlaneAddr
-		}
+		controlPlaneAddr = strings.TrimSpace(cfg.ControlPlaneAddr)
+		publicURL = strings.TrimSpace(cfg.PublicURL)
 		if cfg.GRPCPort > 0 {
 			grpcPort = cfg.GRPCPort
 		}
@@ -92,6 +94,7 @@ func NewService(repo *Repository, clusterRepo *cluster.Repository, cfg *ServiceC
 		clusterRepo:      clusterRepo,
 		heartbeatTimeout: timeout,
 		controlPlaneAddr: controlPlaneAddr,
+		publicURL:        publicURL,
 		grpcPort:         grpcPort,
 		grpcExternalAddr: grpcExternalAddr,
 		processStartedAt: time.Now(),

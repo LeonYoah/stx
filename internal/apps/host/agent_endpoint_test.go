@@ -140,4 +140,90 @@ func TestResolveAgentEndpointKubernetesAutoDetectAndOverride(t *testing.T) {
 			t.Fatalf("unexpected overridden status: %+v", updated)
 		}
 	})
+
+	t.Run("K8s public_env suggests external URL when request is loopback", func(t *testing.T) {
+		probeLocalGRPCServiceForHostFn = func(context.Context, k8s.LocalRuntime) k8s.LocalGRPCServiceStatus {
+			return k8s.LocalGRPCServiceStatus{
+				ServiceName: "my-stx-grpc",
+				Namespace:   "stx-prod",
+				ServiceType: "ClusterIP",
+				Port:        17890,
+				Exposed:     false,
+			}
+		}
+		database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		if err := database.AutoMigrate(&Host{}, &AgentEndpointSetting{}); err != nil {
+			t.Fatalf("automigrate: %v", err)
+		}
+		pubSvc := NewService(NewRepository(database), nil, &ServiceConfig{
+			ControlPlaneAddr: "http://my-stx-backend.stx-prod.svc.cluster.local:17800",
+			PublicURL:        "https://stx-ingress.corp.com",
+			GRPCPort:         17890,
+		})
+		st := pubSvc.ResolveAgentEndpoint(ctx, "http://127.0.0.1:17880")
+		if st.HTTPURL != "https://stx-ingress.corp.com" || st.HTTPSource != "public_env" || st.SuggestedHTTPURL != "https://stx-ingress.corp.com" {
+			t.Fatalf("expected public_env resolution, got %+v", st)
+		}
+		if st.HTTPClusterInternal || !st.NeedsSetup {
+			t.Fatalf("expected HTTPClusterInternal=false and NeedsSetup=true (grpc ClusterIP), got %+v", st)
+		}
+	})
+}
+
+func TestResolveAgentEndpointNonKubernetesAndCallbacks(t *testing.T) {
+	origDetect := detectLocalRuntimeForEndpointFn
+	defer func() { detectLocalRuntimeForEndpointFn = origDetect }()
+
+	detectLocalRuntimeForEndpointFn = func() k8s.LocalRuntime {
+		return k8s.LocalRuntime{InPod: false}
+	}
+
+	ctx := context.Background()
+
+	t.Run("loopback env falls back to non-loopback request origin", func(t *testing.T) {
+		svc := newAgentEndpointTestService(t, "http://127.0.0.1:17800", 17890, "")
+		st := svc.ResolveAgentEndpoint(ctx, "http://10.0.0.8:17880")
+		if st.HTTPURL != "http://10.0.0.8:17880" || st.HTTPSource != "request" || st.HTTPLoopback || st.NeedsSetup {
+			t.Fatalf("expected request origin resolution without needs_setup, got %+v", st)
+		}
+		if st.SuggestedHTTPURL != "http://10.0.0.8:17880" || st.GRPCAddr != "10.0.0.8:17890" {
+			t.Fatalf("expected derived grpc and suggested url, got %+v", st)
+		}
+	})
+
+	t.Run("empty env with loopback request falls back to default and sets needs_setup", func(t *testing.T) {
+		svc := newAgentEndpointTestService(t, "", 17890, "")
+		st := svc.ResolveAgentEndpoint(ctx, "http://localhost:17880")
+		if st.HTTPURL != "http://localhost:17800" || st.HTTPSource != "default" || !st.HTTPLoopback || !st.NeedsSetup {
+			t.Fatalf("expected default loopback with needs_setup, got %+v", st)
+		}
+		if len(st.Warnings) == 0 {
+			t.Fatalf("expected loopback warning, got none")
+		}
+		if got := svc.ResolveAgentAssetBaseURL(ctx); got != "" {
+			t.Fatalf("default loopback should yield empty asset base url, got %q", got)
+		}
+		if got := svc.ResolveVMCallbackBaseURL(ctx); got != "" {
+			t.Fatalf("empty env with no override should yield empty callback base, got %q", got)
+		}
+	})
+
+	t.Run("DB override updates ResolveAgentAssetBaseURL and ResolveVMCallbackBaseURL", func(t *testing.T) {
+		svc := newAgentEndpointTestService(t, "http://127.0.0.1:17800", 17890, "")
+		if got := svc.ResolveVMCallbackBaseURL(ctx); got != "http://127.0.0.1:17800" {
+			t.Fatalf("expected loopback env fallback when no override, got %q", got)
+		}
+		if _, err := svc.UpdateAgentEndpoint(ctx, &UpdateAgentEndpointRequest{ExternalURL: "http://10.0.0.8:17880"}, 1, ""); err != nil {
+			t.Fatalf("update override: %v", err)
+		}
+		if got := svc.ResolveAgentAssetBaseURL(ctx); got != "http://10.0.0.8:17880/api/v1/agent/assets" {
+			t.Fatalf("expected dynamic asset base url, got %q", got)
+		}
+		if got := svc.ResolveVMCallbackBaseURL(ctx); got != "http://10.0.0.8:17880" {
+			t.Fatalf("expected dynamic VM callback url, got %q", got)
+		}
+	})
 }

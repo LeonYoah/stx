@@ -273,8 +273,8 @@ auth / 内置数据库 Secret 在升级中保持不变，登录态与数据不�
 | `postgresql.nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `{}` | PostgreSQL pod 调度约束 |
 | `auth.existingSecret` | `""` | 自带 session/admin 凭据 Secret |
 | `auth.sessionSecretKey` / `adminPasswordKey` | `session-secret` / `admin-password` | 上述 Secret 键名 |
-| `app.externalURL` | `""`（默认集群内 DNS 指向后端） | 后端可达地址，写入 `STX_EXTERNAL_URL` |
-| `app.consoleURL` | `""` | 控制台地址，写入 `STX_CONSOLE_URL` |
+| `app.externalURL` | `""`（默认集群内 DNS 指向后端） | 后端集群内回调地址，写入 `STX_EXTERNAL_URL` |
+| `app.consoleURL` | `""`（开启 `ingress.enabled` 且设 `ingress.host` 时自动推导） | 控制台外部访问地址，写入 `STX_CONSOLE_URL`；开启 Ingress 时同步推导 `STX_PUBLIC_URL` 供外部主机接入建议，不覆盖 `STX_EXTERNAL_URL` |
 | `service.type` | `ClusterIP` | 前端/合一 Service 类型 |
 | `service.frontendPort` | `17880` | Service 暴露端口 |
 | `service.nodePort` | `""` | NodePort 模式下指定端口 |

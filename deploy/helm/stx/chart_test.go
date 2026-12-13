@@ -1077,3 +1077,47 @@ func TestChartExtendedWorkloadAndServiceValues(t *testing.T) {
 		t.Fatal("allInOne missing backend.extraEnv STX_EXTRA")
 	}
 }
+
+func TestChartIngressDerivesPublicAndConsoleURLs(t *testing.T) {
+	noIngress := renderChart(t)
+	noIngressCtr := containerOf(t, podSpecOf(t, findDocMap(t, noIngress, "Deployment", "stx-backend")), "containers")
+	noIngressEnv := envMapOf(t, noIngressCtr)
+	if noIngressEnv["STX_EXTERNAL_URL"] != "http://stx-backend.stx.svc.cluster.local:17800" {
+		t.Fatalf("unexpected default STX_EXTERNAL_URL: %q", noIngressEnv["STX_EXTERNAL_URL"])
+	}
+	if _, ok := noIngressEnv["STX_PUBLIC_URL"]; ok {
+		t.Fatalf("STX_PUBLIC_URL must not be set when ingress is disabled")
+	}
+	if _, ok := noIngressEnv["STX_CONSOLE_URL"]; ok {
+		t.Fatalf("STX_CONSOLE_URL must not be set when ingress is disabled and app.consoleURL is empty")
+	}
+
+	httpIngress := renderChart(t, "--set", "ingress.enabled=true", "--set", "ingress.host=stx.corp.internal")
+	httpCtr := containerOf(t, podSpecOf(t, findDocMap(t, httpIngress, "Deployment", "stx-backend")), "containers")
+	httpEnv := envMapOf(t, httpCtr)
+	if httpEnv["STX_EXTERNAL_URL"] != "http://stx-backend.stx.svc.cluster.local:17800" {
+		t.Fatalf("ingress must preserve cluster-internal STX_EXTERNAL_URL, got %q", httpEnv["STX_EXTERNAL_URL"])
+	}
+	if httpEnv["STX_PUBLIC_URL"] != "http://stx.corp.internal" {
+		t.Fatalf("expected HTTP STX_PUBLIC_URL, got %q", httpEnv["STX_PUBLIC_URL"])
+	}
+	if httpEnv["STX_CONSOLE_URL"] != "http://stx.corp.internal" {
+		t.Fatalf("expected derived HTTP STX_CONSOLE_URL, got %q", httpEnv["STX_CONSOLE_URL"])
+	}
+
+	tlsOverride := renderChart(t,
+		"--set", "ingress.enabled=true",
+		"--set", "ingress.host=stx.corp.internal",
+		"--set", "ingress.tls[0].secretName=stx-tls",
+		"--set", "ingress.tls[0].hosts[0]=stx.corp.internal",
+		"--set", "app.consoleURL=https://custom-console.corp.internal",
+	)
+	tlsCtr := containerOf(t, podSpecOf(t, findDocMap(t, tlsOverride, "Deployment", "stx-backend")), "containers")
+	tlsEnv := envMapOf(t, tlsCtr)
+	if tlsEnv["STX_PUBLIC_URL"] != "https://stx.corp.internal" {
+		t.Fatalf("expected HTTPS STX_PUBLIC_URL, got %q", tlsEnv["STX_PUBLIC_URL"])
+	}
+	if tlsEnv["STX_CONSOLE_URL"] != "https://custom-console.corp.internal" {
+		t.Fatalf("expected explicit app.consoleURL override, got %q", tlsEnv["STX_CONSOLE_URL"])
+	}
+}

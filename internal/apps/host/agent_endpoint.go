@@ -63,6 +63,7 @@ type AgentEndpointExposeCommands struct {
 type AgentEndpointStatus struct {
 	HTTPURL             string                       `json:"http_url"`
 	HTTPSource          string                       `json:"http_source"`
+	HTTPLoopback        bool                         `json:"http_loopback"`
 	HTTPClusterInternal bool                         `json:"http_cluster_internal"`
 	GRPCAddr            string                       `json:"grpc_addr"`
 	GRPCSource          string                       `json:"grpc_source"`
@@ -98,6 +99,7 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 	reqOrigin := normalizeHTTPOrigin(requestOrigin)
 
 	envHTTP := normalizeHTTPOrigin(s.controlPlaneAddr)
+	publicHTTP := normalizeHTTPOrigin(s.publicURL)
 	envGRPC := strings.TrimSpace(s.grpcExternalAddr)
 	grpcPort := s.grpcPort
 	if grpcPort <= 0 {
@@ -112,20 +114,25 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 		OverrideGRPCAddr: overrideGRPC,
 	}
 
+	suggestedSource := ""
 	if reqOrigin != "" && !isLoopbackOrClusterInternalURL(reqOrigin) {
 		status.SuggestedHTTPURL = reqOrigin
+		suggestedSource = "request"
+	} else if publicHTTP != "" && !isLoopbackOrClusterInternalURL(publicHTTP) {
+		status.SuggestedHTTPURL = publicHTTP
+		suggestedSource = "public_env"
 	}
 
 	switch {
 	case overrideHTTP != "":
 		status.HTTPURL = overrideHTTP
 		status.HTTPSource = "override"
-	case envHTTP != "" && (!rt.InPod || !isClusterInternalURL(envHTTP)):
+	case envHTTP != "" && !isLoopbackOrClusterInternalURL(envHTTP):
 		status.HTTPURL = envHTTP
 		status.HTTPSource = "env"
 	case status.SuggestedHTTPURL != "":
 		status.HTTPURL = status.SuggestedHTTPURL
-		status.HTTPSource = "request"
+		status.HTTPSource = suggestedSource
 	case envHTTP != "":
 		status.HTTPURL = envHTTP
 		status.HTTPSource = "env"
@@ -133,6 +140,7 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 		status.HTTPURL = "http://localhost:17800"
 		status.HTTPSource = "default"
 	}
+	status.HTTPLoopback = IsLoopbackURL(status.HTTPURL)
 	status.HTTPClusterInternal = rt.InPod && isLoopbackOrClusterInternalURL(status.HTTPURL)
 
 	var svcStatus k8s.LocalGRPCServiceStatus
@@ -205,9 +213,46 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 			status.GRPCExposed = false
 		}
 		status.NeedsSetup = status.HTTPClusterInternal || !status.GRPCExposed
+	} else if status.HTTPLoopback {
+		status.NeedsSetup = true
+		status.Warnings = append(status.Warnings, locale.Pick(
+			ctx,
+			"当前控制面地址为本机回环地址，远端主机无法访问；请使用宿主机局域网 IP 或域名访问并确认，或手动填写外部地址。",
+			"The control-plane address is loopback and unreachable from remote hosts; open the UI via host IP/domain to confirm, or set an external URL manually.",
+		))
 	}
 
 	return status
+}
+
+func (s *Service) ResolveAgentAssetBaseURL(ctx context.Context) string {
+	st := s.ResolveAgentEndpoint(ctx, "")
+	if st == nil || strings.TrimSpace(st.HTTPURL) == "" || st.HTTPSource == "default" {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(st.HTTPURL), "/") + "/api/v1/agent/assets"
+}
+
+func (s *Service) ResolveVMCallbackBaseURL(ctx context.Context) string {
+	if s == nil {
+		return ""
+	}
+	if s.repo != nil {
+		if setting, err := s.repo.GetAgentEndpointSetting(ctx); err == nil && setting != nil {
+			if overrideHTTP := normalizeHTTPOrigin(setting.ExternalURL); overrideHTTP != "" {
+				return overrideHTTP
+			}
+		}
+	}
+	envHTTP := normalizeHTTPOrigin(s.controlPlaneAddr)
+	if envHTTP != "" && !isLoopbackOrClusterInternalURL(envHTTP) {
+		return envHTTP
+	}
+	publicHTTP := normalizeHTTPOrigin(s.publicURL)
+	if publicHTTP != "" && !isLoopbackOrClusterInternalURL(publicHTTP) {
+		return publicHTTP
+	}
+	return envHTTP
 }
 
 func (s *Service) UpdateAgentEndpoint(
@@ -341,6 +386,17 @@ func extractHostFromHTTPURL(raw string) string {
 	return strings.TrimSpace(parsed.Hostname())
 }
 
+func IsLoopbackURL(raw string) bool {
+	host := strings.ToLower(strings.Trim(extractHostFromHTTPURL(raw), "[]"))
+	if host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
 func isClusterInternalURL(raw string) bool {
 	host := strings.ToLower(extractHostFromHTTPURL(raw))
 	if host == "" {
@@ -350,11 +406,7 @@ func isClusterInternalURL(raw string) bool {
 }
 
 func isLoopbackOrClusterInternalURL(raw string) bool {
-	host := strings.ToLower(extractHostFromHTTPURL(raw))
-	if host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" {
-		return true
-	}
-	return isClusterInternalURL(raw)
+	return IsLoopbackURL(raw) || isClusterInternalURL(raw)
 }
 
 func extractRequestOriginFromHTTP(req *http.Request) string {

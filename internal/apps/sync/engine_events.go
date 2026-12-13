@@ -267,12 +267,16 @@ func (s *Service) resolveK8sCallbackOverride(ctx context.Context, clusterID uint
 }
 
 func (s *Service) resolveEngineEventsURL(ctx context.Context, clusterID uint) string {
+	isK8s := s.isKubernetesClusterForEvents(ctx, clusterID)
 	base := ""
-	if s.isKubernetesClusterForEvents(ctx, clusterID) {
+	if isK8s {
 		base = strings.TrimRight(s.resolveK8sCallbackOverride(ctx, clusterID), "/")
 	}
 	if base == "" {
-		return engineEventsURL(clusterID)
+		base = s.resolveDefaultCallbackBaseURL(ctx, isK8s)
+	}
+	if base == "" {
+		return ""
 	}
 	return normalizeCallbackBase(base) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
 }
@@ -331,15 +335,23 @@ func (s *Service) toEventChannelStatus(ctx context.Context, clusterID uint, chan
 	infraSupported := s.clusterSupportsEventChannel(ctx, clusterID)
 	versionSupported := seatunnel.SupportsJobStateEvents(version)
 	isAppTemplate := s.isKubernetesApplicationTemplate(ctx, clusterID)
+	isK8s := s.isKubernetesClusterForEvents(ctx, clusterID)
+	defaultBase := s.resolveDefaultCallbackBaseURL(ctx, isK8s)
+	defaultURL := ""
+	if defaultBase != "" {
+		defaultURL = normalizeCallbackBase(defaultBase) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+	} else {
+		defaultURL = engineEventsURL(clusterID)
+	}
 	status := &EventChannelStatus{
 		ClusterID:  clusterID,
 		State:      EventChannelStateDisabled,
 		URL:        s.resolveEngineEventsURL(ctx, clusterID),
-		DefaultURL: engineEventsURL(clusterID),
+		DefaultURL: defaultURL,
 		Version:    version,
 		Supported:  infraSupported && versionSupported,
 	}
-	if s.isKubernetesClusterForEvents(ctx, clusterID) {
+	if isK8s {
 		status.IsKubernetes = true
 		status.STXCallbackURL = s.resolveK8sCallbackOverride(ctx, clusterID)
 	}

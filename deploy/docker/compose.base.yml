@@ -22,6 +22,11 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      # 可选：留空时由 Web UI 首次添加主机或事件通道时自动推导或确认，也可在 .env 中覆盖。
+      # Optional: leave empty for Web UI browser-origin detection/confirmation, or override via .env.
+      STX_EXTERNAL_URL: ${STX_EXTERNAL_URL:-}
+      STX_CONSOLE_URL: ${STX_CONSOLE_URL:-}
+      STX_GRPC_EXTERNAL_ADDR: ${STX_GRPC_EXTERNAL_ADDR:-}
     volumes:
       - ${STX_CONFIG_FILE:-../../config.example.yaml}:/opt/stx/config.yaml:ro
       - ./data/stx:/opt/stx/data

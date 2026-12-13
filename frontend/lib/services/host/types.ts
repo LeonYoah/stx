@@ -283,6 +283,7 @@ export interface AgentEndpointExposeCommands {
 export interface AgentEndpointStatus {
   http_url: string;
   http_source: string;
+  http_loopback?: boolean;
   http_cluster_internal: boolean;
   grpc_addr: string;
   grpc_source: string;

@@ -27,22 +27,55 @@ func TestValidateConfig_ObservabilityDisabled(t *testing.T) {
 	}
 }
 
-func TestValidateConfig_MissingExternalURL(t *testing.T) {
+func TestValidateConfig_EmptyExternalURLAllowed(t *testing.T) {
 	c := &configModel{}
 	c.Observability.Enabled = true
+	fillEmbeddedObservabilityDefaults(c)
 
-	if err := validateConfig(c); err == nil {
-		t.Fatalf("expected validation error when app.external_url is empty")
+	if err := validateConfig(c); err != nil {
+		t.Fatalf("expected nil error when app.external_url is empty, got: %v", err)
 	}
 }
 
-// fillEmbeddedObservabilityDefaults 补齐内嵌 tsdb 的必填字段（与 setDefaults 的产物一致），
-// 让直造 configModel 的校验测试不用逐个抄默认值。
-// fillEmbeddedObservabilityDefaults fills the embedded-tsdb required fields (mirroring what
-// setDefaults produces) so validation tests that build configModel directly need not repeat them.
+func TestValidateConfig_InvalidExternalAndPublicURL(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(c *configModel)
+	}{
+		{
+			name: "invalid external_url scheme",
+			mutate: func(c *configModel) {
+				c.App.ExternalURL = "ftp://stx.example.com"
+			},
+		},
+		{
+			name: "external_url missing host",
+			mutate: func(c *configModel) {
+				c.App.ExternalURL = "http://"
+			},
+		},
+		{
+			name: "invalid public_url scheme",
+			mutate: func(c *configModel) {
+				c.App.PublicURL = "stx.example.com:17800"
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &configModel{}
+			c.Observability.Enabled = false
+			tc.mutate(c)
+			if err := validateConfig(c); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+}
+
 func fillEmbeddedObservabilityDefaults(c *configModel) {
 	c.Observability.Storage.Dir = "data/tsdb"
-	// retention 缺省留空即合法（不按时间删除）。/ An empty retention is valid by default (no time-based deletion).
 	c.Observability.ScrapeInterval = "15s"
 	c.Observability.EvalInterval = "15s"
 	c.Observability.QueryTimeout = "8s"
@@ -61,8 +94,6 @@ func TestValidateConfig_RemoteObservabilityHappyPath(t *testing.T) {
 	}
 }
 
-// TestValidateConfig_EmbeddedObservabilityInvalid 覆盖内嵌存储与查询参数的校验失败路径。
-// TestValidateConfig_EmbeddedObservabilityInvalid covers the embedded storage/query validation failures.
 func TestValidateConfig_EmbeddedObservabilityInvalid(t *testing.T) {
 	newValid := func() *configModel {
 		c := &configModel{}

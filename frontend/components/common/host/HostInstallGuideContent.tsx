@@ -511,6 +511,130 @@ export function HostInstallGuideContent({
           </div>
           {manualOpen ? renderManualOverrideForm() : null}
         </div>
+      ) : endpointStatus &&
+        (endpointStatus.http_loopback || endpointStatus.needs_setup) ? (
+        <div
+          className='rounded-[var(--radius-control)] border-y-[0.5px] border-amber-500/35 bg-amber-500/5 px-3.5 py-3 space-y-2.5 text-xs'
+          data-testid='host-agent-endpoint-setup'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300'>
+              <span className='h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0' />
+              <span>{t('host.installGuide.hostLoopbackTitle')}</span>
+            </div>
+            <button
+              type='button'
+              onClick={() => setManualOpen((prev) => !prev)}
+              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
+              data-testid='host-endpoint-manual-toggle'
+            >
+              <span>{t('host.installGuide.k8sManualToggle')}</span>
+              <ChevronDown
+                className={cn(
+                  'size-3.5 transition-transform',
+                  manualOpen && 'rotate-180',
+                )}
+              />
+            </button>
+          </div>
+          <p className='text-[11px] text-muted-foreground leading-relaxed'>
+            {t('host.installGuide.hostLoopbackHint')}
+          </p>
+          {suggestedOrigin ? (
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              disabled={savingEndpoint}
+              onClick={() =>
+                void handleSaveEndpoint(
+                  suggestedOrigin,
+                  endpointStatus.override_grpc_addr || '',
+                )
+              }
+              className='h-7 px-2.5 text-xs'
+              data-testid='host-endpoint-apply-origin'
+            >
+              {t('host.installGuide.k8sUseCurrentOrigin', {
+                origin: suggestedOrigin,
+              })}
+            </Button>
+          ) : null}
+          {manualOpen ? renderManualOverrideForm() : null}
+        </div>
+      ) : endpointStatus &&
+        !endpointStatus.override_http_url &&
+        (endpointStatus.http_source === 'request' ||
+          endpointStatus.http_source === 'public_env') &&
+        suggestedOrigin ? (
+        <div
+          className='border-y-[0.5px] border-border/70 py-2.5 space-y-2 text-xs'
+          data-testid='host-agent-endpoint-confirm'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground'>
+              <span>{t('host.installGuide.hostConfirmDetected')}</span>
+              <span className='font-mono tabular-nums text-foreground'>
+                {suggestedOrigin}
+              </span>
+            </div>
+            <div className='flex items-center gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={savingEndpoint}
+                onClick={() => void handleSaveEndpoint(suggestedOrigin, '')}
+                className='h-7 px-2.5 text-xs'
+                data-testid='host-endpoint-confirm-save'
+              >
+                {t('host.installGuide.hostConfirmSave')}
+              </Button>
+              <button
+                type='button'
+                onClick={() => setManualOpen((prev) => !prev)}
+                className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
+                data-testid='host-endpoint-manual-toggle'
+              >
+                <span>{t('host.installGuide.k8sManualToggle')}</span>
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 transition-transform',
+                    manualOpen && 'rotate-180',
+                  )}
+                />
+              </button>
+            </div>
+          </div>
+          {manualOpen ? renderManualOverrideForm() : null}
+        </div>
+      ) : endpointStatus && hasManualOverride ? (
+        <div
+          className='border-y-[0.5px] border-border/70 py-2 space-y-2 text-xs'
+          data-testid='host-agent-endpoint-ready'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground font-mono tabular-nums'>
+              <span>HTTP: {endpointStatus.http_url}</span>
+              <span>gRPC: {endpointStatus.grpc_addr}</span>
+            </div>
+            <button
+              type='button'
+              onClick={() => setManualOpen((prev) => !prev)}
+              className='inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline'
+              data-testid='host-endpoint-manual-toggle'
+            >
+              <span>{t('host.installGuide.k8sManualToggle')}</span>
+              <ChevronDown
+                className={cn(
+                  'size-3.5 transition-transform',
+                  manualOpen && 'rotate-180',
+                )}
+              />
+            </button>
+          </div>
+          {manualOpen ? renderManualOverrideForm() : null}
+        </div>
       ) : null}
 
       <div className='rounded-lg border border-primary/20 bg-primary/5 p-3.5 space-y-2.5'>

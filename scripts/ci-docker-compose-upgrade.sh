@@ -350,7 +350,9 @@ wait_for_ext_agent_online() {
 prepare_compose_workspace() {
   mkdir -p "$COMPOSE_DIR/data/stx" "$COMPOSE_DIR/data/stx-lib/packages" "$COMPOSE_DIR/data/stx-lib/plugins"
 
-  sed -E "s|^([[:space:]]*default_admin_password:[[:space:]]*).*|\1\"${ADMIN_PASSWORD}\"|" \
+  sed -E \
+    -e "s|^([[:space:]]*default_admin_password:[[:space:]]*).*|\1\"${ADMIN_PASSWORD}\"|" \
+    -e "s|^([[:space:]]*external_url:[[:space:]]*).*|\1\"http://127.0.0.1:17800\"|" \
     "$ROOT_DIR/config.example.yaml" >"$COMPOSE_DIR/config.yaml"
 
   printf 'ci-user-seatunnel-package-%s\n' "$COMPOSE_PROJECT" >"$COMPOSE_DIR/data/stx-lib/packages/seatunnel-ci-sentinel.tar.gz"

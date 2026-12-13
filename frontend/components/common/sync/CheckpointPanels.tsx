@@ -267,6 +267,7 @@ export function PreviewWorkspacePanel({
   const schemaChanges = activeDataset?.schema_changes || [];
   const schemaChangeCount =
     activeDataset?.schema_change_count ?? schemaChanges.length;
+  const schemaMismatchCount = activeDataset?.schema_mismatch_count ?? 0;
   const hasSchemaChanges = schemaChangeCount > 0 || schemaChanges.length > 0;
   const isLoadingDdl =
     Boolean(loading) && schemaChangeCount > 0 && schemaChanges.length === 0;
@@ -326,6 +327,7 @@ export function PreviewWorkspacePanel({
                 const datasetDdlCount =
                   dataset.schema_change_count ??
                   (dataset.schema_changes || []).length;
+                const datasetMismatchCount = dataset.schema_mismatch_count ?? 0;
                 return (
                   <Tooltip key={dataset.name}>
                     <TooltipTrigger asChild>
@@ -339,6 +341,14 @@ export function PreviewWorkspacePanel({
                       >
                         <span className='w-0 flex-1 truncate'>{dataset.name}</span>
                         <span className='flex shrink-0 items-center gap-1'>
+                          {datasetMismatchCount > 0 ? (
+                            <TriangleAlert
+                              className='h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400'
+                              aria-label={t('previewSchemaMismatchBadge', {
+                                count: datasetMismatchCount,
+                              })}
+                            />
+                          ) : null}
                           {datasetDdlCount > 0 ? (
                             <span className='rounded bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] leading-none text-amber-700 tabular-nums dark:text-amber-300'>
                               {t('previewDdlBadgeCount', {
@@ -459,6 +469,14 @@ export function PreviewWorkspacePanel({
           </div>
         ) : null}
         <TableLoadingBar loading={Boolean(loading)} />
+        {resolvedView === 'data' && schemaMismatchCount > 0 ? (
+          <div className='shrink-0 flex items-start gap-1.5 border-b border-amber-500/20 bg-amber-500/5 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300'>
+            <TriangleAlert className='mt-0.5 h-3.5 w-3.5 shrink-0' aria-hidden='true' />
+            <span className='min-w-0 break-words'>
+              {t('previewSchemaMismatchBanner', {count: schemaMismatchCount})}
+            </span>
+          </div>
+        ) : null}
         {resolvedView === 'ddl' ? (
           schemaChanges.length > 0 ? (
             <div className='min-h-0 flex-1 overflow-auto'>
@@ -575,6 +593,11 @@ export function PreviewWorkspacePanel({
             {schemaChangeCount > 0 ? (
               <span className='text-muted-foreground'>
                 {t('previewSchemaChangeCount', {count: schemaChangeCount})}
+              </span>
+            ) : null}
+            {schemaMismatchCount > 0 ? (
+              <span className='text-amber-700 dark:text-amber-300'>
+                {t('previewSchemaMismatchCount', {count: schemaMismatchCount})}
               </span>
             ) : null}
           </div>

@@ -1871,8 +1871,13 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 				if session.TotalSchemaChanges < 0 {
 					session.TotalSchemaChanges = 0
 				}
+				session.SchemaMismatchCount -= table.SchemaMismatchCount
+				if session.SchemaMismatchCount < 0 {
+					session.SchemaMismatchCount = 0
+				}
 				table.RowCount = 0
 				table.SchemaChangeCount = 0
+				table.SchemaMismatchCount = 0
 				if err := tx.DeletePreviewRowsByTableID(ctx, table.ID); err != nil {
 					return err
 				}
@@ -1916,15 +1921,16 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 		}
 		datasets := toDatasetSlice(instance.ResultPreview["datasets"])
 		dataset := JSONMap{
-			"name":                datasetName,
-			"catalog":             cloneAnyMap(req.Catalog),
-			"columns":             columns,
-			"rows":                acceptedRows,
-			"page":                normalizePositive(req.Page, 1),
-			"page_size":           normalizePositive(req.PageSize, len(acceptedRows)),
-			"total":               normalizePositive(req.Total, len(acceptedRows)),
-			"schema_change_count": table.SchemaChangeCount,
-			"updated_at":          time.Now().Format(time.RFC3339),
+			"name":                  datasetName,
+			"catalog":               cloneAnyMap(req.Catalog),
+			"columns":               columns,
+			"rows":                  acceptedRows,
+			"page":                  normalizePositive(req.Page, 1),
+			"page_size":             normalizePositive(req.PageSize, len(acceptedRows)),
+			"total":                 normalizePositive(req.Total, len(acceptedRows)),
+			"schema_change_count":   table.SchemaChangeCount,
+			"schema_mismatch_count": table.SchemaMismatchCount,
+			"updated_at":            time.Now().Format(time.RFC3339),
 		}
 		replaced := false
 		for idx, item := range datasets {
@@ -1959,6 +1965,7 @@ func (s *Service) CollectPreview(ctx context.Context, req *PreviewCollectRequest
 		instance.ResultPreview["preview_total_rows"] = session.TotalRows
 		instance.ResultPreview["preview_table_count"] = session.TableCount
 		instance.ResultPreview["preview_total_schema_changes"] = session.TotalSchemaChanges
+		instance.ResultPreview["preview_schema_mismatch_count"] = session.SchemaMismatchCount
 		instance.ResultPreview["preview_truncated"] = session.Truncated
 		return tx.UpdateJobInstance(ctx, instance)
 	}); err != nil {
@@ -2111,6 +2118,10 @@ func (s *Service) collectPreviewEvents(
 				})
 				table.RowCount += 1
 				session.TotalRows += 1
+				if event.SchemaMismatch {
+					table.SchemaMismatchCount += 1
+					session.SchemaMismatchCount += 1
+				}
 				rowsByTableKey[key] = append(rowsByTableKey[key], rowData)
 			}
 		}
@@ -2158,15 +2169,16 @@ func (s *Service) collectPreviewEvents(
 					existingRows := mapRowsValue(item["rows"])
 					combinedRows := trimPreviewRows(append(existingRows, acceptedTableRows...), rowLimit)
 					datasets[idx] = JSONMap{
-						"name":                table.TablePath,
-						"catalog":             cloneAnyMap(req.Catalog),
-						"columns":             append([]string{}, table.Columns...),
-						"rows":                combinedRows,
-						"page":                1,
-						"page_size":           len(combinedRows),
-						"total":               len(combinedRows),
-						"schema_change_count": table.SchemaChangeCount,
-						"updated_at":          time.Now().Format(time.RFC3339),
+						"name":                  table.TablePath,
+						"catalog":               cloneAnyMap(req.Catalog),
+						"columns":               append([]string{}, table.Columns...),
+						"rows":                  combinedRows,
+						"page":                  1,
+						"page_size":             len(combinedRows),
+						"total":                 len(combinedRows),
+						"schema_change_count":   table.SchemaChangeCount,
+						"schema_mismatch_count": table.SchemaMismatchCount,
+						"updated_at":            time.Now().Format(time.RFC3339),
 					}
 					replaced = true
 					break
@@ -2175,15 +2187,16 @@ func (s *Service) collectPreviewEvents(
 			if !replaced {
 				combinedRows := trimPreviewRows(acceptedTableRows, rowLimit)
 				datasets = append(datasets, JSONMap{
-					"name":                table.TablePath,
-					"catalog":             cloneAnyMap(req.Catalog),
-					"columns":             append([]string{}, table.Columns...),
-					"rows":                combinedRows,
-					"page":                1,
-					"page_size":           len(combinedRows),
-					"total":               len(combinedRows),
-					"schema_change_count": table.SchemaChangeCount,
-					"updated_at":          time.Now().Format(time.RFC3339),
+					"name":                  table.TablePath,
+					"catalog":               cloneAnyMap(req.Catalog),
+					"columns":               append([]string{}, table.Columns...),
+					"rows":                  combinedRows,
+					"page":                  1,
+					"page_size":             len(combinedRows),
+					"total":                 len(combinedRows),
+					"schema_change_count":   table.SchemaChangeCount,
+					"schema_mismatch_count": table.SchemaMismatchCount,
+					"updated_at":            time.Now().Format(time.RFC3339),
 				})
 			}
 		}
@@ -2200,6 +2213,7 @@ func (s *Service) collectPreviewEvents(
 		instance.ResultPreview["preview_total_rows"] = session.TotalRows
 		instance.ResultPreview["preview_table_count"] = session.TableCount
 		instance.ResultPreview["preview_total_schema_changes"] = session.TotalSchemaChanges
+		instance.ResultPreview["preview_schema_mismatch_count"] = session.SchemaMismatchCount
 		instance.ResultPreview["preview_truncated"] = session.Truncated
 		return tx.UpdateJobInstance(ctx, instance)
 	}); err != nil {

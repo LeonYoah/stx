@@ -424,4 +424,59 @@ describe('PreviewWorkspacePanel', () => {
     expect(screen.queryByText('Fallback warning')).toBeNull();
     expect(screen.getByRole('table')).toBeTruthy();
   });
+
+  it('shows schema mismatch banner, dataset icon, and footer count only when mismatches exist', () => {
+    renderPreview({
+      datasets: [
+        {
+          name: 'db.t1',
+          columns: ['id', 'name', '__extra_col_2'],
+          rows: [{id: 1, name: 'alpha', __extra_col_2: 'extra'}],
+          page_size: 20,
+          total: 1,
+          schema_mismatch_count: 2,
+        },
+      ],
+    });
+    expect(
+      screen.getByText(
+        zh.workbenchStudio.previewSchemaMismatchBanner.replace('{count}', '2'),
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByLabelText(
+        zh.workbenchStudio.previewSchemaMismatchBadge.replace('{count}', '2'),
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        zh.workbenchStudio.previewSchemaMismatchCount.replace('{count}', '2'),
+      ),
+    ).toBeTruthy();
+  });
+
+  it('hides schema mismatch indicators when count is zero', () => {
+    renderPreview({
+      datasets: [
+        {
+          name: 'db.t1',
+          columns: ['id', 'name'],
+          rows: [{id: 1, name: 'alpha'}],
+          page_size: 20,
+          total: 1,
+          schema_mismatch_count: 0,
+        },
+      ],
+    });
+    expect(
+      screen.queryByText(
+        zh.workbenchStudio.previewSchemaMismatchBanner.replace('{count}', '0'),
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByLabelText(
+        zh.workbenchStudio.previewSchemaMismatchBadge.replace('{count}', '0'),
+      ),
+    ).toBeNull();
+  });
 });

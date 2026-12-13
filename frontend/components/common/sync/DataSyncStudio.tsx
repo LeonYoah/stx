@@ -1170,6 +1170,7 @@ export function DataSyncStudio() {
                 : [],
             total: table.row_count,
             schema_change_count: table.schema_change_count || 0,
+            schema_mismatch_count: table.schema_mismatch_count || 0,
             schema_changes:
               table.schema_changes ||
               (table.table_path === previewSnapshot.selected_table?.table_path

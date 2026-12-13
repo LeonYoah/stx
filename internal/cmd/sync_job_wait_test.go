@@ -301,3 +301,69 @@ func TestPullAndEmitJobLogsDeduplicatesUnpaginatedAndStaticCursor(t *testing.T) 
 		}
 	}
 }
+
+func TestIsPreviewTruncatedSuccess(t *testing.T) {
+	if !isPreviewTruncatedSuccess("sync.task.preview", "canceled", syncJobWaitResult{
+		ResultPreview: map[string]interface{}{"preview_truncated": true},
+	}) {
+		t.Fatal("expected canceled preview with preview_truncated=true to succeed")
+	}
+	if isPreviewTruncatedSuccess("sync.task.preview", "canceled", syncJobWaitResult{
+		ResultPreview: map[string]interface{}{"preview_truncated": false},
+	}) {
+		t.Fatal("expected canceled preview without truncation to remain failure")
+	}
+	if isPreviewTruncatedSuccess("sync.task.submit", "canceled", syncJobWaitResult{
+		RunType:       "run",
+		ResultPreview: map[string]interface{}{"preview_truncated": true},
+	}) {
+		t.Fatal("expected non-preview submit operation not to treat truncated as success")
+	}
+}
+
+func TestSyncTaskPreviewWaitTreatsTruncatedCancelAsSuccess(t *testing.T) {
+	runCase := func(t *testing.T, truncated bool, wantExit int) {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Content-Type", "application/json")
+			switch request.URL.Path {
+			case "/api/v1/capabilities":
+				writeSyncCapabilities(t, writer, "sync.task.preview", "R2")
+			case "/api/v1/sync/tasks/7/preview":
+				_ = json.NewEncoder(writer).Encode(map[string]any{
+					"data": map[string]any{"id": 61, "task_id": 7, "run_type": "preview", "status": "running"},
+				})
+			case "/api/v1/sync/jobs/61":
+				_ = json.NewEncoder(writer).Encode(map[string]any{
+					"data": map[string]any{
+						"id":       61,
+						"task_id":  7,
+						"run_type": "preview",
+						"status":   "canceled",
+						"result_preview": map[string]any{
+							"preview_truncated": truncated,
+						},
+					},
+				})
+			case "/api/v1/sync/jobs/61/logs":
+				_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"logs": "", "next_offset": ""}})
+			default:
+				t.Fatalf("unexpected path: %s", request.URL.Path)
+			}
+		}))
+		defer server.Close()
+
+		store := newExecutionTestStore(t, server.URL, "test-token")
+		_, stderr, exitCode := runSyncCommand(t, store, "sync", "task", "preview", "7", "--mode", "unified", "--row-limit", "20", "--wait", "--no-follow-logs", "--confirm")
+		if exitCode != wantExit {
+			t.Fatalf("truncated=%v exitCode=%d want=%d stderr=%s", truncated, exitCode, wantExit, stderr)
+		}
+	}
+
+	t.Run("truncated cancel succeeds", func(t *testing.T) {
+		runCase(t, true, 0)
+	})
+	t.Run("non-truncated cancel fails", func(t *testing.T) {
+		runCase(t, false, 10)
+	})
+}

@@ -549,23 +549,24 @@ func (v *GlobalVariable) MaskSecret() *GlobalVariable {
 // PreviewSession stores one incremental preview session snapshot.
 // PreviewSession 存储一次增量预览会话快照。
 type PreviewSession struct {
-	ID             uint       `json:"id" gorm:"primaryKey;autoIncrement"`
-	JobInstanceID  uint       `json:"job_instance_id" gorm:"uniqueIndex;not null"`
-	TaskID         uint       `json:"task_id" gorm:"index;not null"`
-	PlatformJobID  string     `json:"platform_job_id" gorm:"size:32;index"`
-	EngineJobID    string     `json:"engine_job_id" gorm:"size:255;index"`
-	RowLimit       int        `json:"row_limit" gorm:"not null;default:100"`
-	TimeoutMinutes int        `json:"timeout_minutes" gorm:"not null;default:10"`
-	Status         string     `json:"status" gorm:"size:32;not null;default:collecting;index"`
-	TotalRows          int        `json:"total_rows" gorm:"not null;default:0"`
-	TableCount         int        `json:"table_count" gorm:"not null;default:0"`
-	TotalSchemaChanges int        `json:"total_schema_changes" gorm:"not null;default:0"`
-	Truncated          bool       `json:"truncated" gorm:"not null;default:false"`
-	LastError          string     `json:"last_error" gorm:"type:text"`
-	StartedAt          *time.Time `json:"started_at"`
-	FinishedAt         *time.Time `json:"finished_at" gorm:"index"`
-	CreatedAt          time.Time  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt          time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	ID                  uint       `json:"id" gorm:"primaryKey;autoIncrement"`
+	JobInstanceID       uint       `json:"job_instance_id" gorm:"uniqueIndex;not null"`
+	TaskID              uint       `json:"task_id" gorm:"index;not null"`
+	PlatformJobID       string     `json:"platform_job_id" gorm:"size:32;index"`
+	EngineJobID         string     `json:"engine_job_id" gorm:"size:255;index"`
+	RowLimit            int        `json:"row_limit" gorm:"not null;default:100"`
+	TimeoutMinutes      int        `json:"timeout_minutes" gorm:"not null;default:10"`
+	Status              string     `json:"status" gorm:"size:32;not null;default:collecting;index"`
+	TotalRows           int        `json:"total_rows" gorm:"not null;default:0"`
+	TableCount          int        `json:"table_count" gorm:"not null;default:0"`
+	TotalSchemaChanges  int        `json:"total_schema_changes" gorm:"not null;default:0"`
+	SchemaMismatchCount int        `json:"schema_mismatch_count" gorm:"not null;default:0"`
+	Truncated           bool       `json:"truncated" gorm:"not null;default:false"`
+	LastError           string     `json:"last_error" gorm:"type:text"`
+	StartedAt           *time.Time `json:"started_at"`
+	FinishedAt          *time.Time `json:"finished_at" gorm:"index"`
+	CreatedAt           time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt           time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 func (PreviewSession) TableName() string {
@@ -573,15 +574,16 @@ func (PreviewSession) TableName() string {
 }
 
 type PreviewTable struct {
-	ID                uint            `json:"id" gorm:"primaryKey;autoIncrement"`
-	SessionID         uint            `json:"session_id" gorm:"not null;index:idx_sync_preview_tables_session_path,priority:1"`
-	TablePath         string          `json:"table_path" gorm:"size:512;not null;index:idx_sync_preview_tables_session_path,priority:2"`
-	DisplayName       string          `json:"display_name" gorm:"size:512"`
-	Columns           JSONStringSlice `json:"columns" gorm:"type:json"`
-	RowCount          int             `json:"row_count" gorm:"not null;default:0"`
-	SchemaChangeCount int             `json:"schema_change_count" gorm:"not null;default:0"`
-	CreatedAt         time.Time       `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt         time.Time       `json:"updated_at" gorm:"autoUpdateTime"`
+	ID                  uint            `json:"id" gorm:"primaryKey;autoIncrement"`
+	SessionID           uint            `json:"session_id" gorm:"not null;index:idx_sync_preview_tables_session_path,priority:1"`
+	TablePath           string          `json:"table_path" gorm:"size:512;not null;index:idx_sync_preview_tables_session_path,priority:2"`
+	DisplayName         string          `json:"display_name" gorm:"size:512"`
+	Columns             JSONStringSlice `json:"columns" gorm:"type:json"`
+	RowCount            int             `json:"row_count" gorm:"not null;default:0"`
+	SchemaChangeCount   int             `json:"schema_change_count" gorm:"not null;default:0"`
+	SchemaMismatchCount int             `json:"schema_mismatch_count" gorm:"not null;default:0"`
+	CreatedAt           time.Time       `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt           time.Time       `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 func (PreviewTable) TableName() string {

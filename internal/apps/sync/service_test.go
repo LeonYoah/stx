@@ -37,18 +37,18 @@ import (
 )
 
 type stubConfigToolClient struct {
-	webuiResp     *ConfigToolWebUIDAGResponse
-	webuiErr      error
-	dagResp       *ConfigToolDAGResponse
-	dagErr        error
-	validateResp  *ConfigToolValidateResponse
-	validateErr   error
-	unifiedResp   *ConfigToolPreviewResponse
-	unifiedErr    error
-	sourceResp    *ConfigToolPreviewResponse
-	sourceErr     error
-	transformResp *ConfigToolPreviewResponse
-	transformErr  error
+	webuiResp        *ConfigToolWebUIDAGResponse
+	webuiErr         error
+	dagResp          *ConfigToolDAGResponse
+	dagErr           error
+	validateResp     *ConfigToolValidateResponse
+	validateErr      error
+	unifiedResp      *ConfigToolPreviewResponse
+	unifiedErr       error
+	sourceResp       *ConfigToolPreviewResponse
+	sourceErr        error
+	transformResp    *ConfigToolPreviewResponse
+	transformErr     error
 	lastDAGReq       *ConfigToolContentRequest
 	lastWebUIReq     *ConfigToolContentRequest
 	lastValidReq     *ConfigToolValidateRequest
@@ -56,7 +56,7 @@ type stubConfigToolClient struct {
 	lastSourceReq    *ConfigToolPreviewRequest
 	lastTransformReq *ConfigToolPreviewRequest
 	streamEvents     []ConfigToolStreamEvent
-	streamBlock   chan struct{}
+	streamBlock      chan struct{}
 }
 
 func (s *stubConfigToolClient) InspectDAG(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolContentRequest) (*ConfigToolDAGResponse, error) {
@@ -3099,5 +3099,107 @@ func TestCollectPreviewEventsPreservesUnionColumnsDDLAndCleanup(t *testing.T) {
 	}
 	if remainingEvents != 0 {
 		t.Fatalf("expected 0 remaining PreviewSchemaEvent after DeleteTask, got %d", remainingEvents)
+	}
+}
+
+func TestCollectPreviewEventsTracksSchemaMismatchCountsWithoutPollutingColumns(t *testing.T) {
+	ctx := context.Background()
+	service := newTestSyncService(t)
+	folder, err := service.CreateTask(ctx, &CreateTaskRequest{
+		NodeType: string(TaskNodeTypeFolder),
+		Name:     "mismatch-preview-folder",
+	}, 1)
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+	task, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID:      &folder.ID,
+		NodeType:      string(TaskNodeTypeFile),
+		Name:          "mismatch-preview.conf",
+		ClusterID:     1,
+		Mode:          string(TaskModeStreaming),
+		ContentFormat: string(ContentFormatHOCON),
+		Content:       "env { job.mode = \"STREAMING\" }\nsource { MySQL-CDC {} }\nsink { Console {} }",
+		Definition:    JSONMap{"preview_row_limit": 2},
+	}, 1)
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	now := time.Now().UTC()
+	instance := &JobInstance{
+		TaskID:        task.ID,
+		TaskVersion:   1,
+		ClusterID:     1,
+		RunType:       RunTypePreview,
+		PlatformJobID: "stx-mismatch-preview-1",
+		EngineJobID:   "engine-mismatch-1",
+		Status:        JobStatusRunning,
+		ResultPreview: JSONMap{"preview_sink_mode": previewSinkModeDedicated},
+		StartedAt:     &now,
+		CreatedBy:     1,
+	}
+	if err := service.repo.CreateJobInstance(ctx, instance); err != nil {
+		t.Fatalf("create job instance: %v", err)
+	}
+	if err := service.ensurePreviewSession(ctx, task, instance, &PreviewTaskRequest{RowLimit: 2}); err != nil {
+		t.Fatalf("ensurePreviewSession: %v", err)
+	}
+
+	req := &PreviewCollectRequest{
+		PlatformJobID: "stx-mismatch-preview-1",
+		Events: []PreviewCollectEvent{
+			{
+				Type:           "row",
+				TableID:        "db.orders",
+				RowKind:        "+I",
+				Columns:        []string{"id", "name", "__extra_col_2"},
+				Data:           map[string]interface{}{"id": 1, "name": "alice", "__extra_col_2": "overflow"},
+				SchemaMismatch: true,
+			},
+			{
+				Type:           "row",
+				TableID:        "db.orders",
+				RowKind:        "+I",
+				Columns:        []string{"id", "name"},
+				Data:           map[string]interface{}{"id": 2, "name": "bob"},
+				SchemaMismatch: false,
+			},
+			{
+				Type:           "row",
+				TableID:        "db.orders",
+				RowKind:        "+I",
+				Columns:        []string{"id", "name", "__extra_col_2"},
+				Data:           map[string]interface{}{"id": 3, "name": "dropped", "__extra_col_2": "ignored"},
+				SchemaMismatch: true,
+			},
+		},
+	}
+	normalizePreviewCollectRequest(req, nil)
+	if err := service.CollectPreview(ctx, req); err != nil {
+		t.Fatalf("CollectPreview events: %v", err)
+	}
+
+	snap, err := service.GetPreviewSnapshot(ctx, instance.ID, "db.orders")
+	if err != nil {
+		t.Fatalf("GetPreviewSnapshot: %v", err)
+	}
+	if snap.SchemaMismatchCount != 1 {
+		t.Fatalf("expected snapshot schema_mismatch_count=1, got %d", snap.SchemaMismatchCount)
+	}
+	if len(snap.Tables) != 1 || snap.Tables[0].SchemaMismatchCount != 1 {
+		t.Fatalf("expected table schema_mismatch_count=1, got %+v", snap.Tables)
+	}
+	if snap.SelectedTable == nil || snap.SelectedTable.SchemaMismatchCount != 1 {
+		t.Fatalf("expected selected_table schema_mismatch_count=1, got %+v", snap.SelectedTable)
+	}
+	for _, col := range snap.SelectedTable.Columns {
+		if col == "schema_mismatch" {
+			t.Fatalf("columns must not include synthetic schema_mismatch key: %v", snap.SelectedTable.Columns)
+		}
+	}
+	for _, row := range snap.SelectedTable.Rows {
+		if _, exists := row["schema_mismatch"]; exists {
+			t.Fatalf("row data must not include synthetic schema_mismatch key: %+v", row)
+		}
 	}
 }

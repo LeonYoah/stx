@@ -43,9 +43,9 @@ import (
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
-	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
+	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 	"github.com/LeonYoah/stx/internal/seatunnel"
@@ -1576,11 +1576,12 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 		}
 		cols := append([]string{}, table.Columns...)
 		tableData = append(tableData, &PreviewTableData{
-			ID:                table.ID,
-			TablePath:         table.TablePath,
-			Columns:           cols,
-			RowCount:          table.RowCount,
-			SchemaChangeCount: table.SchemaChangeCount,
+			ID:                  table.ID,
+			TablePath:           table.TablePath,
+			Columns:             cols,
+			RowCount:            table.RowCount,
+			SchemaChangeCount:   table.SchemaChangeCount,
+			SchemaMismatchCount: table.SchemaMismatchCount,
 		})
 		if selected == nil {
 			selected = table
@@ -1638,30 +1639,32 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 			schemaChangeCount = len(selectedSchemaChanges)
 		}
 		selectedData = &PreviewTableData{
-			ID:                selected.ID,
-			TablePath:         selected.TablePath,
-			Columns:           append([]string{}, selectedCols...),
-			RowCount:          selected.RowCount,
-			Rows:              selectedRows,
-			SchemaChangeCount: schemaChangeCount,
-			SchemaChanges:     selectedSchemaChanges,
+			ID:                  selected.ID,
+			TablePath:           selected.TablePath,
+			Columns:             append([]string{}, selectedCols...),
+			RowCount:            selected.RowCount,
+			Rows:                selectedRows,
+			SchemaChangeCount:   schemaChangeCount,
+			SchemaMismatchCount: selected.SchemaMismatchCount,
+			SchemaChanges:       selectedSchemaChanges,
 		}
 	}
 	snapshot := &PreviewSnapshot{
-		SessionID:          session.ID,
-		JobInstanceID:      jobID,
-		PlatformJobID:      session.PlatformJobID,
-		EngineJobID:        session.EngineJobID,
-		Status:             session.Status,
-		RowLimit:           session.RowLimit,
-		TimeoutMinutes:     session.TimeoutMinutes,
-		TotalRows:          session.TotalRows,
-		TableCount:         session.TableCount,
-		TotalSchemaChanges: session.TotalSchemaChanges,
-		PreviewSinkMode:    strings.TrimSpace(stringValue(instance.ResultPreview, "preview_sink_mode")),
-		Truncated:          session.Truncated,
-		Tables:             tableData,
-		SelectedTable:      selectedData,
+		SessionID:           session.ID,
+		JobInstanceID:       jobID,
+		PlatformJobID:       session.PlatformJobID,
+		EngineJobID:         session.EngineJobID,
+		Status:              session.Status,
+		RowLimit:            session.RowLimit,
+		TimeoutMinutes:      session.TimeoutMinutes,
+		TotalRows:           session.TotalRows,
+		TableCount:          session.TableCount,
+		TotalSchemaChanges:  session.TotalSchemaChanges,
+		SchemaMismatchCount: session.SchemaMismatchCount,
+		PreviewSinkMode:     strings.TrimSpace(stringValue(instance.ResultPreview, "preview_sink_mode")),
+		Truncated:           session.Truncated,
+		Tables:              tableData,
+		SelectedTable:       selectedData,
 	}
 	if len(tableData) == 0 {
 		snapshot.EmptyReason = "no_preview_rows"
@@ -1676,6 +1679,9 @@ func (s *Service) GetPreviewSnapshot(ctx context.Context, jobID uint, tablePath 
 		snapshot.Warnings = stringSliceValue(instance.ResultPreview, "warnings")
 		if snapshot.TotalSchemaChanges == 0 {
 			snapshot.TotalSchemaChanges = intValueOrZero(instance.ResultPreview, "preview_total_schema_changes")
+		}
+		if snapshot.SchemaMismatchCount == 0 {
+			snapshot.SchemaMismatchCount = intValueOrZero(instance.ResultPreview, "preview_schema_mismatch_count")
 		}
 		if len(schemaOrder) > 0 {
 			previewChanged := false

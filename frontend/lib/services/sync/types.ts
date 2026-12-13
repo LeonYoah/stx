@@ -235,6 +235,7 @@ export interface SyncPreviewDataset {
   page_size?: number;
   total?: number;
   schema_change_count?: number;
+  schema_mismatch_count?: number;
   schema_changes?: SyncPreviewSchemaChange[];
   updated_at?: string;
 }
@@ -246,6 +247,7 @@ export interface SyncPreviewTableSnapshot {
   row_count: number;
   rows?: SyncJSON[];
   schema_change_count?: number;
+  schema_mismatch_count?: number;
   schema_changes?: SyncPreviewSchemaChange[];
 }
 
@@ -260,6 +262,7 @@ export interface SyncPreviewSnapshot {
   total_rows: number;
   table_count: number;
   total_schema_changes?: number;
+  schema_mismatch_count?: number;
   preview_sink_mode?: string;
   truncated: boolean;
   injected_script?: string;

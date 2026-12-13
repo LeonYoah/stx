@@ -29,22 +29,24 @@ import io.github.leonyoah.stx.proxy.model.ProxyNode;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
 
+import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-
-import static org.apache.seatunnel.api.table.factory.FactoryUtil.DEFAULT_ID;
 
 public class PreviewConfigService {
 
@@ -69,10 +71,16 @@ public class PreviewConfigService {
 
     public Map<String, Object> deriveUnifiedPreview(Map<String, Object> request) {
         JobConfigContext context = jobConfigSupportService.parseJobContext(request, true);
-        if (hasExplicitSelection(request, "sourceNodeId", "sourceIndex")) {
+        boolean hasSource = hasExplicitSelection(request, "sourceNodeId", "sourceIndex");
+        boolean hasTransform = hasExplicitSelection(request, "transformNodeId", "transformIndex");
+        if (hasSource && hasTransform) {
+            throw new ProxyException(
+                    400, "Cannot specify both source and transform selection in unified preview");
+        }
+        if (hasSource) {
             return deriveSourcePreview(request);
         }
-        if (hasExplicitSelection(request, "transformNodeId", "transformIndex")) {
+        if (hasTransform) {
             return deriveTransformPreview(request);
         }
         return deriveWholeGraphPreview(request, context, "unified_preview");
@@ -215,6 +223,9 @@ public class PreviewConfigService {
         response.put("config", derivedRoot);
         response.put("graph", derivedDag.getGraph());
         response.put("simpleGraph", derivedDag.isSimpleGraph());
+        response.put(
+                "preview_sink_mode",
+                useDedicatedPreviewSink(request) ? "stx_preview" : "http_fallback");
         return response;
     }
 
@@ -230,37 +241,50 @@ public class PreviewConfigService {
         }
 
         LinkedHashSet<String> terminalDatasets = new LinkedHashSet<>();
-        for (ProxyNode node : context.getGraph().getNodes()) {
-            if (node.getKind() != NodeKind.SINK) {
-                continue;
+        if (context.isSimpleGraph() && sources.size() == 1 && transforms.size() <= 1) {
+            Map<String, Object> sourceMap = sources.get(0);
+            String sourceOutput =
+                    firstNonEmptyString(sourceMap, "plugin_output", "result_table_name");
+            if (sourceOutput == null) {
+                sourceOutput = PREVIEW_SOURCE_DATASET_PREFIX + "0";
+                sourceMap.put("plugin_output", sourceOutput);
             }
-            terminalDatasets.addAll(node.getInputDatasets());
-        }
-        if (terminalDatasets.isEmpty()) {
+            if (transforms.size() == 1) {
+                Map<String, Object> transformMap = transforms.get(0);
+                if (!hasNonEmptyDatasetInput(transformMap)) {
+                    transformMap.put("plugin_input", Collections.singletonList(sourceOutput));
+                }
+                String transformOutput =
+                        firstNonEmptyString(transformMap, "plugin_output", "result_table_name");
+                if (transformOutput == null) {
+                    transformOutput = PREVIEW_TRANSFORM_DATASET_PREFIX + "0";
+                    transformMap.put("plugin_output", transformOutput);
+                }
+                terminalDatasets.add(transformOutput);
+            } else {
+                terminalDatasets.add(sourceOutput);
+            }
+        } else {
             for (ProxyNode node : context.getGraph().getNodes()) {
-                if (node.getKind() == NodeKind.TRANSFORM && node.getOutputDataset() != null) {
-                    terminalDatasets.add(node.getOutputDataset());
+                if (node.getKind() != NodeKind.SINK) {
+                    continue;
+                }
+                terminalDatasets.addAll(node.getInputDatasets());
+            }
+            if (terminalDatasets.isEmpty()) {
+                for (ProxyNode node : context.getGraph().getNodes()) {
+                    if (node.getKind() == NodeKind.TRANSFORM && node.getOutputDataset() != null) {
+                        terminalDatasets.add(node.getOutputDataset());
+                    }
                 }
             }
-        }
-        if (terminalDatasets.isEmpty()) {
-            for (ProxyNode node : context.getGraph().getNodes()) {
-                if (node.getKind() == NodeKind.SOURCE && node.getOutputDataset() != null) {
-                    terminalDatasets.add(node.getOutputDataset());
+            if (terminalDatasets.isEmpty()) {
+                for (ProxyNode node : context.getGraph().getNodes()) {
+                    if (node.getKind() == NodeKind.SOURCE && node.getOutputDataset() != null) {
+                        terminalDatasets.add(node.getOutputDataset());
+                    }
                 }
             }
-        }
-        if (sources.size() == 1
-                && transforms.isEmpty()
-                && !sources.get(0).containsKey("plugin_output")
-                && !sources.get(0).containsKey("result_table_name")
-                && (terminalDatasets.isEmpty()
-                        || (terminalDatasets.size() == 1
-                                && terminalDatasets.contains(DEFAULT_ID)))) {
-            String sourceOutput = PREVIEW_SOURCE_DATASET_PREFIX + "0";
-            sources.get(0).put("plugin_output", sourceOutput);
-            terminalDatasets.clear();
-            terminalDatasets.add(sourceOutput);
         }
         if (terminalDatasets.isEmpty()) {
             throw new ProxyException(400, "Preview graph has no terminal dataset to collect");
@@ -638,10 +662,12 @@ public class PreviewConfigService {
         if (url == null || url.trim().isEmpty()) {
             throw new ProxyException(400, "Preview derivation requires previewSink.url");
         }
+        validateHttpCallbackUrl(url.trim());
         Integer previewRowLimit = resolvePreviewRowLimit(request);
         Object explicitRowLimit = previewSink.get("row_limit");
-        if (explicitRowLimit instanceof Number && ((Number) explicitRowLimit).intValue() > 0) {
-            previewRowLimit = Math.min(((Number) explicitRowLimit).intValue(), 10000);
+        Integer parsedExplicitLimit = parsePositiveRowLimit(explicitRowLimit);
+        if (parsedExplicitLimit != null) {
+            previewRowLimit = parsedExplicitLimit;
         }
         Map<String, Object> sinkConfig = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : previewSink.entrySet()) {
@@ -864,13 +890,106 @@ public class PreviewConfigService {
             return null;
         }
         String trimmed = jarPath.trim();
+        if (trimmed.indexOf(';') >= 0
+                || trimmed.indexOf('\r') >= 0
+                || trimmed.indexOf('\n') >= 0
+                || trimmed.indexOf('\0') >= 0) {
+            throw new ProxyException(400, "Invalid previewSink.jarPath");
+        }
         if (trimmed.contains("://")) {
-            return trimmed;
+            URI uri;
+            try {
+                uri = URI.create(trimmed);
+            } catch (IllegalArgumentException e) {
+                throw new ProxyException(400, "Invalid previewSink.jarPath URI", e);
+            }
+            if (!"file".equalsIgnoreCase(uri.getScheme())) {
+                throw new ProxyException(400, "previewSink.jarPath URI must use the file scheme");
+            }
+            String uriPath = uri.getPath();
+            if (uriPath == null
+                    || uriPath.trim().isEmpty()
+                    || hasParentTraversal(uriPath)
+                    || !uriPath.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                throw new ProxyException(
+                        400, "previewSink.jarPath must point to a .jar file without ..");
+            }
+            return uri.toString();
         }
-        if (trimmed.startsWith("/")) {
-            return "file://" + trimmed;
+        if (hasParentTraversal(trimmed) || !trimmed.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            throw new ProxyException(
+                    400, "previewSink.jarPath must point to a .jar file without ..");
         }
-        return "file:///" + trimmed;
+        try {
+            return Paths.get(trimmed).toAbsolutePath().normalize().toUri().toString();
+        } catch (RuntimeException e) {
+            throw new ProxyException(400, "Invalid previewSink.jarPath", e);
+        }
+    }
+
+    private static boolean hasParentTraversal(String rawPath) {
+        String normalized = rawPath.replace('\\', '/');
+        for (String segment : normalized.split("/")) {
+            if ("..".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void validateHttpCallbackUrl(String rawUrl) {
+        try {
+            URI uri = URI.create(rawUrl);
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                throw new ProxyException(400, "previewSink.url must use http or https scheme");
+            }
+        } catch (IllegalArgumentException e) {
+            throw new ProxyException(400, "Invalid previewSink.url", e);
+        }
+    }
+
+    private static Integer parsePositiveRowLimit(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        int parsed;
+        if (raw instanceof Number) {
+            parsed = ((Number) raw).intValue();
+        } else {
+            try {
+                parsed = Integer.parseInt(String.valueOf(raw).trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        if (parsed <= 0) {
+            return null;
+        }
+        return Math.min(parsed, 10000);
+    }
+
+    private static String firstNonEmptyString(Map<String, Object> map, String... keys) {
+        for (String key : keys) {
+            Object raw = map.get(key);
+            if (raw instanceof String && !((String) raw).trim().isEmpty()) {
+                return ((String) raw).trim();
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasNonEmptyDatasetInput(Map<String, Object> map) {
+        for (String key : Arrays.asList("plugin_input", "source_table_name")) {
+            Object raw = map.get(key);
+            if (raw instanceof String && !((String) raw).trim().isEmpty()) {
+                return true;
+            }
+            if (raw instanceof Collection<?> && !((Collection<?>) raw).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void mergeEnvJarUri(Map<String, Object> env, String jarUri) {

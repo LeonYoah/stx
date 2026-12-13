@@ -526,7 +526,7 @@ build_stx_preview_sink_jar() {
   echo "building stx-preview-sink jar ..."
   (
     cd "$ROOT_DIR"
-    mvn -q -f "$sink_project_dir/pom.xml" clean test package
+    mvn -q -f "$sink_project_dir/pom.xml" clean package
   )
   local built_sink_jar="$sink_target_dir/stx-preview-sink.jar"
   if [[ ! -f "$built_sink_jar" ]]; then

@@ -24,7 +24,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
@@ -58,21 +60,8 @@ func (s *Service) resolvePreviewSinkSpec(
 		isLocal = taskExecutionMode(task) == "local"
 	}
 
-	if s.clusterIsKubernetes(ctx, clusterID) && explicitJar == "" {
-		return resolvedPreviewSinkSpec{
-			Mode: previewSinkModeFallback,
-			Warnings: []string{
-				locale.Pick(
-					ctx,
-					"K8s 集群未配置 preview_sink_jar，已自动回退到 HTTP 预览模式（不含 DDL 事件）",
-					"K8s cluster has no preview_sink_jar configured; falling back to HTTP preview mode (DDL events omitted)",
-				),
-			},
-		}
-	}
-
 	clusterVersion := s.resolveClusterVersionForPreview(ctx, clusterID)
-	manifest := readLocalPreviewSinkManifest()
+	manifest := readLocalPreviewSinkManifest(clusterVersion, explicitJar)
 	compat := seatunnel.EvaluatePreviewSinkCompatibility(clusterVersion, manifest)
 	if !compat.Supported {
 		return resolvedPreviewSinkSpec{
@@ -98,7 +87,51 @@ func (s *Service) resolvePreviewSinkSpec(
 
 	jarPath := explicitJar
 	if jarPath == "" {
-		jarPath = s.resolvePreviewSinkJarPathForTarget(ctx, task, clusterID, clusterVersion, isLocal)
+		if s.clusterIsKubernetes(ctx, clusterID) {
+			k8sJarPath, mountState, isSTXDeployed := s.resolveK8sPreviewSinkJarPath(ctx, clusterID)
+			if k8sJarPath != "" {
+				jarPath = k8sJarPath
+			} else {
+				switch {
+				case mountState == k8s.PreviewSinkMountRollingOut:
+					warnings = append(warnings, locale.Pick(
+						ctx,
+						"K8s 集群正在同步挂载 stx-preview-sink.jar，本次已自动回退到 HTTP 预览模式（不含 DDL 事件）",
+						"K8s cluster is rolling out the stx-preview-sink.jar mount; falling back to HTTP preview mode (DDL events omitted)",
+					))
+				case isSTXDeployed:
+					warnings = append(warnings, locale.Pick(
+						ctx,
+						"存量 K8s 集群尚未挂载 stx-preview-sink.jar，已自动回退到 HTTP 预览模式（不含 DDL 事件）；可在维护窗口执行滚动重启或升级后自动补挂",
+						"Existing K8s cluster has not mounted stx-preview-sink.jar yet; falling back to HTTP preview mode (DDL events omitted). Rollout-restart or upgrade the cluster in a maintenance window to attach it automatically.",
+					))
+				default:
+					warnings = append(warnings, locale.Pick(
+						ctx,
+						"K8s 集群未挂载或未配置 preview_sink_jar，已自动回退到 HTTP 预览模式（不含 DDL 事件）",
+						"K8s cluster has no stx-preview-sink.jar mounted or preview_sink_jar configured; falling back to HTTP preview mode (DDL events omitted)",
+					))
+				}
+				return resolvedPreviewSinkSpec{
+					Mode:     previewSinkModeFallback,
+					Warnings: warnings,
+				}
+			}
+		} else {
+			var partialMissing bool
+			jarPath, partialMissing = s.resolvePreviewSinkJarPathForTarget(ctx, task, clusterID, clusterVersion, isLocal)
+			if jarPath == "" && partialMissing {
+				warnings = append(warnings, locale.Pick(
+					ctx,
+					"集群部分节点缺少 stx-preview-sink.jar（例如纯 Worker 节点尚未同步），已自动回退到 HTTP 预览模式（不含 DDL 事件）",
+					"Some cluster nodes are missing stx-preview-sink.jar (for example worker-only nodes); falling back to HTTP preview mode (DDL events omitted)",
+				))
+				return resolvedPreviewSinkSpec{
+					Mode:     previewSinkModeFallback,
+					Warnings: warnings,
+				}
+			}
+		}
 	}
 	if jarPath == "" {
 		warnings = append(warnings, locale.Pick(
@@ -144,13 +177,42 @@ func (s *Service) resolveClusterVersionForPreview(ctx context.Context, clusterID
 	return ""
 }
 
+func (s *Service) resolveK8sPreviewSinkJarPath(ctx context.Context, clusterID uint) (string, k8s.SessionPreviewSinkMountState, bool) {
+	if s == nil || clusterID == 0 {
+		return "", k8s.PreviewSinkMountAbsent, false
+	}
+	clusterObj := s.getClusterByID(ctx, clusterID)
+	if clusterObj == nil {
+		return "", k8s.PreviewSinkMountAbsent, false
+	}
+	cfg := clusterObj.K8sSessionConfig()
+	if cfg == nil {
+		return "", k8s.PreviewSinkMountAbsent, false
+	}
+	isSTXDeployed := cfg.ManagementSource == k8s.ManagementSourceSTXDeployed
+	k8sMgr := s.resolveK8sManager()
+	if k8sMgr == nil {
+		return "", k8s.PreviewSinkMountAbsent, isSTXDeployed
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	state, err := k8s.NewSessionManager(k8sMgr).CheckSessionPreviewSinkMount(probeCtx, cfg, clusterObj.EffectiveClusterCode())
+	if err != nil {
+		return "", k8s.PreviewSinkMountAbsent, isSTXDeployed
+	}
+	if state == k8s.PreviewSinkMountReady {
+		return k8s.PreviewSinkJarMountPath, state, isSTXDeployed
+	}
+	return "", state, isSTXDeployed
+}
+
 func (s *Service) resolvePreviewSinkJarPathForTarget(
 	ctx context.Context,
 	task *Task,
 	clusterID uint,
 	clusterVersion string,
 	isLocal bool,
-) string {
+) (string, bool) {
 	fileNames := seatunnel.PreviewSinkJarCandidates(clusterVersion)
 	if s != nil && s.agentSender != nil && s.executionTargetResolver != nil && clusterID > 0 {
 		var def JSONMap
@@ -158,32 +220,64 @@ func (s *Service) resolvePreviewSinkJarPathForTarget(
 			def = task.Definition
 		}
 		if targets, err := s.executionTargetResolver.ResolveExecutionTargets(ctx, clusterID, def); err == nil {
+			seenAgents := make(map[string]struct{}, len(targets))
+			uniqueTargets := make([]*ExecutionTarget, 0, len(targets))
 			for _, target := range targets {
-				if target == nil || strings.TrimSpace(target.AgentID) == "" {
+				if target == nil {
 					continue
 				}
-				for _, fileName := range fileNames {
-					for _, candidate := range previewSinkRemotePathCandidates(target.InstallDir, fileName) {
-						if resolved, ok := s.statRemoteFile(ctx, target.AgentID, candidate); ok {
-							return resolved
+				agentID := strings.TrimSpace(target.AgentID)
+				if agentID == "" {
+					continue
+				}
+				if _, dup := seenAgents[agentID]; dup {
+					continue
+				}
+				seenAgents[agentID] = struct{}{}
+				uniqueTargets = append(uniqueTargets, target)
+			}
+			if len(uniqueTargets) == 0 {
+				return "", false
+			}
+			primary := uniqueTargets[0]
+			foundOnPrimary := false
+			for _, fileName := range fileNames {
+				for _, candidate := range previewSinkRemotePathCandidates(primary.InstallDir, fileName) {
+					resolved, ok := s.statRemoteFile(ctx, primary.AgentID, candidate)
+					if !ok {
+						continue
+					}
+					foundOnPrimary = true
+					allMatch := true
+					for _, peer := range uniqueTargets[1:] {
+						if _, peerOK := s.statRemoteFile(ctx, peer.AgentID, resolved); !peerOK {
+							allMatch = false
+							break
 						}
+					}
+					if allMatch {
+						return resolved, false
 					}
 				}
 			}
+			return "", foundOnPrimary
 		}
-		return ""
+		return "", false
 	}
 	if isLocal {
 		for _, fileName := range fileNames {
 			for _, dir := range localPreviewSinkLibDirs() {
 				candidate := filepath.Join(dir, fileName)
 				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-					return candidate
+					if absPath, absErr := filepath.Abs(candidate); absErr == nil {
+						return absPath, false
+					}
+					return candidate, false
 				}
 			}
 		}
 	}
-	return ""
+	return "", false
 }
 
 func previewSinkRemotePathCandidates(installDir, fileName string) []string {
@@ -235,14 +329,23 @@ func (s *Service) statRemoteFile(ctx context.Context, agentID, path string) (str
 	return resolved, true
 }
 
-func readLocalPreviewSinkManifest() *seatunnel.PreviewSinkManifest {
-	for _, dir := range localPreviewSinkLibDirs() {
-		candidate := filepath.Join(dir, seatunnel.PreviewSinkDefaultJarName)
-		if info, err := os.Stat(candidate); err != nil || info.IsDir() {
-			continue
+func readLocalPreviewSinkManifest(clusterVersion, explicitJar string) *seatunnel.PreviewSinkManifest {
+	if trimmed := strings.TrimSpace(explicitJar); trimmed != "" {
+		if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
+			if manifest, readErr := seatunnel.ReadPreviewSinkManifest(trimmed); readErr == nil && manifest != nil {
+				return manifest
+			}
 		}
-		if manifest, err := seatunnel.ReadPreviewSinkManifest(candidate); err == nil && manifest != nil {
-			return manifest
+	}
+	for _, fileName := range seatunnel.PreviewSinkJarCandidates(clusterVersion) {
+		for _, dir := range localPreviewSinkLibDirs() {
+			candidate := filepath.Join(dir, fileName)
+			if info, err := os.Stat(candidate); err != nil || info.IsDir() {
+				continue
+			}
+			if manifest, err := seatunnel.ReadPreviewSinkManifest(candidate); err == nil && manifest != nil {
+				return manifest
+			}
 		}
 	}
 	return nil

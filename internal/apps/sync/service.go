@@ -98,6 +98,7 @@ type Service struct {
 	appBackends         []ApplicationBackend
 	k8sClientManager    *k8s.ClientManager
 	taskSubmitLocks     gosync.Map
+	previewCollectLocks gosync.Map
 	appEndpointProbe    appEndpointProber
 	appFastReconcile    appFastReconcileTracker
 	activeJobs          activeJobSnapshotState
@@ -2941,14 +2942,35 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 			fallbackReq := *req
 			fallbackReq.PreviewSink = nil
 			sinkSpec.Mode = previewSinkModeFallback
-			sinkSpec.Warnings = mergePreviewWarnings(sinkSpec.Warnings, []string{
-				locale.Pick(
-					ctx,
-					"当前节点 stx-java-proxy 暂不支持 unified 预览接口，已自动回退到 HTTP 预览模式",
-					"Cluster stx-java-proxy does not support the unified preview endpoint yet; falling back to HTTP preview mode",
-				),
-			})
-			resp, err = s.configToolClient.DeriveSourcePreview(ctx, endpoint, &fallbackReq)
+			switch {
+			case strings.TrimSpace(fallbackReq.TransformNodeID) != "" || fallbackReq.TransformIndex != nil:
+				sinkSpec.Warnings = mergePreviewWarnings(sinkSpec.Warnings, []string{
+					locale.Pick(
+						ctx,
+						"当前节点 stx-java-proxy 暂不支持 unified 预览接口，已自动回退到 HTTP 预览模式",
+						"Cluster stx-java-proxy does not support the unified preview endpoint yet; falling back to HTTP preview mode",
+					),
+				})
+				resp, err = s.configToolClient.DeriveTransformPreview(ctx, endpoint, &fallbackReq)
+			case previewContentHasTransforms(fallbackReq.Content, fallbackReq.ContentFormat):
+				return nil, "", nil, fmt.Errorf(
+					"sync: %s",
+					locale.Pick(
+						ctx,
+						"当前节点 stx-java-proxy 版本过旧，不支持 unified 预览；任务包含 Transform 节点，请先升级 stx-java-proxy 后再试",
+						"Cluster stx-java-proxy is too old to support unified preview for tasks with transforms; please upgrade stx-java-proxy and retry",
+					),
+				)
+			default:
+				sinkSpec.Warnings = mergePreviewWarnings(sinkSpec.Warnings, []string{
+					locale.Pick(
+						ctx,
+						"当前节点 stx-java-proxy 暂不支持 unified 预览接口，已自动回退到 HTTP 预览模式",
+						"Cluster stx-java-proxy does not support the unified preview endpoint yet; falling back to HTTP preview mode",
+					),
+				})
+				resp, err = s.configToolClient.DeriveSourcePreview(ctx, endpoint, &fallbackReq)
+			}
 		}
 	case "source":
 		resp, err = s.configToolClient.DeriveSourcePreview(ctx, endpoint, req)
@@ -2964,11 +2986,87 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 		return nil, "", nil, fmt.Errorf("sync: preview derive returned empty content")
 	}
 	resp.Warnings = mergePreviewWarnings(sinkSpec.Warnings, resp.Warnings)
-	if sinkSpec.Mode != "" {
-		resp.PreviewSinkMode = sinkSpec.Mode
+	if strings.TrimSpace(resp.PreviewSinkMode) == "" {
+		if previewContentUsesDedicatedSink(resp.Content, resp.ContentFormat) {
+			resp.PreviewSinkMode = previewSinkModeDedicated
+		} else {
+			resp.PreviewSinkMode = previewSinkModeFallback
+		}
 	}
 	resp.Content = rewritePluginIOKeysForLegacy(resp.Content, s.usesLegacyPluginIOKeys(ctx, task.ClusterID))
 	return []byte(resp.Content), normalizeSubmitFormat(resp.ContentFormat), resp, nil
+}
+
+func (s *Service) lockPreviewSession(sessionID uint) func() {
+	if s == nil || sessionID == 0 {
+		return func() {}
+	}
+	val, _ := s.previewCollectLocks.LoadOrStore(sessionID, &gosync.Mutex{})
+	mu := val.(*gosync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+func previewContentHasTransforms(content, format string) bool {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(format), string(ContentFormatJSON)) || strings.HasPrefix(trimmed, "{") {
+		var root map[string]interface{}
+		if err := json.Unmarshal([]byte(trimmed), &root); err == nil {
+			switch val := root["transform"].(type) {
+			case []interface{}:
+				return len(val) > 0
+			case map[string]interface{}:
+				return len(val) > 0
+			default:
+				return false
+			}
+		}
+	}
+	section := extractTopLevelSection(trimmed, "transform")
+	if section == "" {
+		return false
+	}
+	openIdx := strings.IndexByte(section, '{')
+	closeIdx := strings.LastIndexByte(section, '}')
+	if openIdx < 0 || closeIdx <= openIdx {
+		return false
+	}
+	inner := section[openIdx+1 : closeIdx]
+	for _, line := range strings.Split(inner, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func previewContentUsesDedicatedSink(content, format string) bool {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(format), string(ContentFormatJSON)) || strings.HasPrefix(trimmed, "{") {
+		var root map[string]interface{}
+		if err := json.Unmarshal([]byte(trimmed), &root); err == nil {
+			if sinks, ok := root["sink"].([]interface{}); ok {
+				for _, item := range sinks {
+					m, ok := item.(map[string]interface{})
+					if !ok {
+						continue
+					}
+					if strings.EqualFold(strings.TrimSpace(stringValue(JSONMap(m), "plugin_name")), "StxPreview") {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return strings.Contains(trimmed, "StxPreview {") || strings.Contains(trimmed, "StxPreview{")
 }
 
 func isConfigToolNotFoundError(err error) bool {

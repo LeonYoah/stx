@@ -37,17 +37,19 @@ import org.apache.seatunnel.api.table.schema.event.AlterTableChangeColumnEvent;
 import org.apache.seatunnel.api.table.schema.event.AlterTableColumnsEvent;
 import org.apache.seatunnel.api.table.schema.event.AlterTableDropColumnEvent;
 import org.apache.seatunnel.api.table.schema.event.AlterTableModifyColumnEvent;
+import org.apache.seatunnel.api.table.schema.event.AlterTableNameEvent;
 import org.apache.seatunnel.api.table.type.BasicType;
 import org.apache.seatunnel.api.table.type.RowKind;
 import org.apache.seatunnel.api.table.type.SeaTunnelRow;
 
+import com.sun.net.httpserver.HttpServer;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import com.sun.net.httpserver.HttpServer;
-
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
@@ -62,6 +64,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 class StxPreviewSinkUnitTest {
 
@@ -257,6 +261,85 @@ class StxPreviewSinkUnitTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void testQuietPeriodPeriodicFlushAndRenameFallback() throws Exception {
+        List<String> bodies = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch flushLatch = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/collect",
+                exchange -> {
+                    byte[] raw;
+                    try (InputStream in = exchange.getRequestBody()) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        byte[] buf = new byte[256];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                        }
+                        raw = out.toByteArray();
+                    }
+                    bodies.add(new String(raw, StandardCharsets.UTF_8));
+                    flushLatch.countDown();
+                    byte[] ok = "{\"error_msg\":\"\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, ok.length);
+                    exchange.getResponseBody().write(ok);
+                    exchange.close();
+                });
+        server.start();
+        StxPreviewSinkWriter previewWriter = null;
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/collect";
+            CatalogTable table = sampleCatalogTable();
+            previewWriter =
+                    new StxPreviewSinkWriter(
+                            table, url, Collections.emptyMap(), 20, 10, 100L, 3000, 3000);
+
+            SeaTunnelRow row = new SeaTunnelRow(new Object[] {1L, "quiet"});
+            row.setRowKind(RowKind.INSERT);
+            previewWriter.write(row);
+
+            Assertions.assertTrue(
+                    flushLatch.await(3, TimeUnit.SECONDS),
+                    "expected buffered row to flush during quiet period");
+            Assertions.assertTrue(bodies.get(0).contains("\"quiet\""));
+
+            TableIdentifier renamed =
+                    TableIdentifier.of("default", TablePath.of("shop", "users_v2"));
+            previewWriter.applySchemaChange(
+                    new AlterTableNameEvent(table.getTableId(), renamed));
+
+            SeaTunnelRow postRename = new SeaTunnelRow(new Object[] {2L, "after_rename"});
+            previewWriter.write(postRename);
+            previewWriter.close();
+
+            String joined = String.join("\n", bodies);
+            Assertions.assertTrue(joined.contains("\"new_table\":\"shop.users_v2\""));
+            Assertions.assertTrue(joined.contains("\"table_id\":\"shop.users_v2\""));
+        } finally {
+            if (previewWriter != null) {
+                previewWriter.close();
+            }
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void testJsonWriterHandlesSqlDateTimeAndHttpPosterRejectsNonHttpScheme() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("sql_date", java.sql.Date.valueOf("2026-12-12"));
+        payload.put("sql_time", java.sql.Time.valueOf("23:55:00"));
+        payload.put("util_date", new java.util.Date(0L));
+        String json = StxPreviewJsonWriter.toJson(payload);
+        Assertions.assertTrue(json.contains("\"sql_date\":\"2026-12-12\""));
+        Assertions.assertTrue(json.contains("\"sql_time\":\"23:55:00\""));
+        Assertions.assertTrue(json.contains("\"util_date\":\"1970-01-01T00:00:00Z\""));
+
+        StxPreviewHttpPoster badPoster =
+                new StxPreviewHttpPoster("file:///tmp/evil", Collections.emptyMap(), 1000, 1000);
+        Assertions.assertThrows(IOException.class, () -> badPoster.postJson("{}"));
     }
 
     private static CatalogTable sampleCatalogTable() {

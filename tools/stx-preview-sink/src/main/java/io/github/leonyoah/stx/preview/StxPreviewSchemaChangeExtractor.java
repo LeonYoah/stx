@@ -219,7 +219,8 @@ final class StxPreviewSchemaChangeExtractor {
         }
         if (event instanceof AlterTableNameEvent) {
             AlterTableNameEvent rename = (AlterTableNameEvent) event;
-            if (rename.getNewTableIdentifier() != null) {
+            if (rename.getNewTableIdentifier() != null
+                    && rename.getNewTableIdentifier().toTablePath() != null) {
                 detail.put("new_table", rename.getNewTableIdentifier().toTablePath().toString());
             }
             return detail;

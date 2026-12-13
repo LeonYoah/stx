@@ -47,7 +47,7 @@ func installSelfUpdateHooks(t *testing.T) *selfUpdateHooks {
 	t.Helper()
 	h := &selfUpdateHooks{hasBackup: true}
 	oApply, oRestart, oRollback, oRestore, oHas, oSched, oDirs := selfUpdateApply, selfUpdateRestart, selfUpdateRollback, selfUpdateRestore, selfUpdateHasBak, scheduleAfter, proxyLibDirs
-	oProxyRestart, oRunningJars := proxyRestartFn, proxyRunningJarsFn
+	oProxyRestart, oRunningJars, oPreviewDir := proxyRestartFn, proxyRunningJarsFn, previewSinkDefaultLibDir
 	proxyRunningJarsFn = func(context.Context, []string) []string { return nil }
 	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
 		t.Fatal("proxy restart must only run when restart_running=true")
@@ -67,7 +67,7 @@ func installSelfUpdateHooks(t *testing.T) *selfUpdateHooks {
 	scheduleAfter = func(d time.Duration, fn func()) { h.scheduled = append(h.scheduled, fn) }
 	t.Cleanup(func() {
 		selfUpdateApply, selfUpdateRestart, selfUpdateRollback, selfUpdateRestore, selfUpdateHasBak, scheduleAfter, proxyLibDirs = oApply, oRestart, oRollback, oRestore, oHas, oSched, oDirs
-		proxyRestartFn, proxyRunningJarsFn = oProxyRestart, oRunningJars
+		proxyRestartFn, proxyRunningJarsFn, previewSinkDefaultLibDir = oProxyRestart, oRunningJars, oPreviewDir
 	})
 	return h
 }
@@ -96,11 +96,9 @@ func TestAgentSelfUpdateSchedulesRestartAfterReply(t *testing.T) {
 	if err := json.Unmarshal([]byte(resp.Output), &out); err != nil || out.ToVersion != "9.9.9" {
 		t.Fatalf("output = %s", resp.Output)
 	}
-	// 重启必须在回复之后（延迟调度），而不是在处理函数内同步执行。
 	if h.restarted || len(h.scheduled) != 1 {
 		t.Fatalf("restart must be deferred; restarted=%v scheduled=%d", h.restarted, len(h.scheduled))
 	}
-	// 并发的第二次自升级被拒绝。
 	if resp, _ := a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentSelfUpdate, map[string]string{"target_version": "9.9.9"}), nil); resp.Status != pb.CommandStatus_FAILED {
 		t.Fatalf("concurrent self-update should be rejected")
 	}
@@ -177,7 +175,6 @@ func TestAgentUpdateProxyJars(t *testing.T) {
 	src := filepath.Join(srcDir, "stx-java-proxy-v3.jar")
 	_ = os.WriteFile(src, []byte("new"), 0o644)
 
-	// 未安装 proxy：跳过 / no proxy installed: skipped
 	empty := t.TempDir()
 	proxyLibDirs = func() []string { return []string{empty} }
 	resp, err := a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{"jar_paths": src}), nil)
@@ -206,9 +203,6 @@ func TestAgentUpdateProxyJars(t *testing.T) {
 	}
 }
 
-// 更新 jar 并重启运行中的 proxy：运行中 proxy 实际加载的 jar 也会被替换；重启失败时的回滚回调能恢复原 jar。
-// Updating jars with restart_running also replaces the jar a running proxy loads, and the rollback callback handed
-// to the restart restores the original jars.
 func TestAgentUpdateProxyJarsRestartsRunningProxy(t *testing.T) {
 	installSelfUpdateHooks(t)
 	a := &Agent{}
@@ -254,10 +248,32 @@ func TestAgentUpdateProxyJarsRestartsRunningProxy(t *testing.T) {
 	if b, _ := os.ReadFile(runningJar); string(b) != "old-running" {
 		t.Fatalf("rollback must restore the running jar, got %q", b)
 	}
+
+	previewSrc := filepath.Join(srcDir, "stx-preview-sink.jar")
+	_ = os.WriteFile(previewSrc, []byte("new-preview-sink"), 0o644)
+	previewInstalled := filepath.Join(installed, "stx-preview-sink.jar")
+	_ = os.WriteFile(previewInstalled, []byte("old-preview-sink"), 0o644)
+	proxyRestartFn = func(ctx context.Context, dirs []string, rollback func() error) []installer.ProxyRestartResult {
+		return nil
+	}
+	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
+		"jar_paths": previewSrc, "restart_running": "false",
+	}), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("preview sink update failed: resp=%+v err=%v", resp, err)
+	}
+	if b, _ := os.ReadFile(previewInstalled); string(b) != "new-preview-sink" {
+		t.Fatalf("expected updated stx-preview-sink.jar, got %q", b)
+	}
+	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentRollbackProxyJars, nil), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("preview sink rollback failed: resp=%+v err=%v", resp, err)
+	}
+	if b, _ := os.ReadFile(previewInstalled); string(b) != "old-preview-sink" {
+		t.Fatalf("expected rolled-back stx-preview-sink.jar, got %q", b)
+	}
 }
 
-// 回滚 proxy jar：用 .bak 恢复并重启运行中的 proxy；没有备份时跳过且不重启。
-// Rolling back proxy jars restores .bak and restarts running proxies; without backups it is skipped with no restart.
 func TestAgentRollbackProxyJars(t *testing.T) {
 	installSelfUpdateHooks(t)
 	a := &Agent{}
@@ -296,7 +312,69 @@ func TestMarkRegisteredIsIdempotent(t *testing.T) {
 	default:
 		t.Fatal("registeredCh should be closed")
 	}
-	(&Agent{}).markRegistered() // nil channel must not panic
+	(&Agent{}).markRegistered()
+}
+
+func TestAgentUpdateAndRollbackPreviewSinkOnWorkerOnlyNode(t *testing.T) {
+	installSelfUpdateHooks(t)
+	a := &Agent{}
+	srcDir := t.TempDir()
+	proxySrc := filepath.Join(srcDir, "stx-java-proxy-v3.jar")
+	previewSrc := filepath.Join(srcDir, "stx-preview-sink.jar")
+	_ = os.WriteFile(proxySrc, []byte("proxy-v3"), 0o644)
+	_ = os.WriteFile(previewSrc, []byte("preview-v1"), 0o644)
+
+	workerLibDir := filepath.Join(t.TempDir(), "worker-agent", "lib")
+	proxyLibDirs = func() []string { return []string{workerLibDir} }
+	previewSinkDefaultLibDir = func() string { return workerLibDir }
+	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
+		t.Fatal("proxyRestartFn must not run on worker-only node")
+		return nil
+	}
+
+	resp, err := a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
+		"jar_paths":       proxySrc + "," + previewSrc,
+		"restart_running": "true",
+	}), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("worker preview sink install failed: resp=%+v err=%v", resp, err)
+	}
+	if b, readErr := os.ReadFile(filepath.Join(workerLibDir, "stx-preview-sink.jar")); readErr != nil || string(b) != "preview-v1" {
+		t.Fatalf("expected preview sink installed into workerLibDir, got err=%v bytes=%q", readErr, b)
+	}
+	if _, statErr := os.Stat(filepath.Join(workerLibDir, "stx-java-proxy-v3.jar")); !os.IsNotExist(statErr) {
+		t.Fatalf("worker-only node must not receive stx-java-proxy-v3.jar, got statErr=%v", statErr)
+	}
+
+	_ = os.WriteFile(previewSrc, []byte("preview-v2"), 0o644)
+	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
+		"jar_paths":       previewSrc,
+		"restart_running": "false",
+	}), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("worker preview sink upgrade failed: resp=%+v err=%v", resp, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(workerLibDir, "stx-preview-sink.jar")); string(b) != "preview-v2" {
+		t.Fatalf("expected updated preview-v2, got %q", b)
+	}
+
+	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentRollbackProxyJars, nil), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("worker preview sink rollback failed: resp=%+v err=%v", resp, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(workerLibDir, "stx-preview-sink.jar")); string(b) != "preview-v1" {
+		t.Fatalf("expected rolled-back preview-v1, got %q", b)
+	}
+
+	emptyDir := t.TempDir()
+	proxyLibDirs = func() []string { return []string{emptyDir} }
+	previewSinkDefaultLibDir = func() string { return filepath.Join(emptyDir, "unused") }
+	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
+		"jar_paths": proxySrc,
+	}), nil)
+	if err != nil || !strings.Contains(resp.Output, `"skipped":true`) {
+		t.Fatalf("expected skip when only proxy jar pushed to worker-only node, got resp=%+v err=%v", resp, err)
+	}
 }
 
 func currentVersionForTest() string { return selfupdate.NormalizeVersion(stxversionVersion()) }

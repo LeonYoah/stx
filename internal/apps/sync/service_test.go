@@ -49,12 +49,13 @@ type stubConfigToolClient struct {
 	sourceErr     error
 	transformResp *ConfigToolPreviewResponse
 	transformErr  error
-	lastDAGReq    *ConfigToolContentRequest
-	lastWebUIReq  *ConfigToolContentRequest
-	lastValidReq  *ConfigToolValidateRequest
-	lastUnifiedReq *ConfigToolPreviewRequest
-	lastSourceReq *ConfigToolPreviewRequest
-	streamEvents  []ConfigToolStreamEvent
+	lastDAGReq       *ConfigToolContentRequest
+	lastWebUIReq     *ConfigToolContentRequest
+	lastValidReq     *ConfigToolValidateRequest
+	lastUnifiedReq   *ConfigToolPreviewRequest
+	lastSourceReq    *ConfigToolPreviewRequest
+	lastTransformReq *ConfigToolPreviewRequest
+	streamEvents     []ConfigToolStreamEvent
 	streamBlock   chan struct{}
 }
 
@@ -114,6 +115,7 @@ func (s *stubConfigToolClient) DeriveSourcePreview(ctx context.Context, endpoint
 }
 
 func (s *stubConfigToolClient) DeriveTransformPreview(ctx context.Context, endpoint *ConfigToolEndpoint, req *ConfigToolPreviewRequest) (*ConfigToolPreviewResponse, error) {
+	s.lastTransformReq = req
 	return s.transformResp, s.transformErr
 }
 

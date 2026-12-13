@@ -40,9 +40,11 @@ func TestReadPreviewSinkManifest(t *testing.T) {
 	_, err = w.Write([]byte(
 		"Manifest-Version: 1.0\r\n" +
 			"Stx-Preview-Sink-Version: 1.0.\r\n 0\r\n" +
-			"Stx-Min-SeaTunnel-Version: 2.3.9\r\n" +
+			"stx-min-seatunnel-version: 2.3.9\r\n" +
 			"Stx-Max-Tested-SeaTunnel-Version: 3.1.0\r\n" +
-			"Stx-Bytecode-Release: 8\r\n"))
+			"Stx-Bytecode-Release: 8\r\n\r\n" +
+			"Name: io/github/leonyoah/stx/preview/Ignored.class\r\n" +
+			"Stx-Min-SeaTunnel-Version: 9.9.9\r\n"))
 	if err != nil {
 		t.Fatalf("write manifest: %v", err)
 	}
@@ -78,8 +80,17 @@ func TestPreviewSinkJarCandidates(t *testing.T) {
 	if got := PreviewSinkJarCandidates("3.1.0"); !reflect.DeepEqual(got, []string{"stx-preview-sink-v3.jar", "stx-preview-sink.jar"}) {
 		t.Fatalf("3.1.0 candidates = %v", got)
 	}
+	if got := PreviewSinkJarCandidates("V3.1.0"); !reflect.DeepEqual(got, []string{"stx-preview-sink-v3.jar", "stx-preview-sink.jar"}) {
+		t.Fatalf("V3.1.0 candidates = %v", got)
+	}
+	if got := PreviewSinkJarCandidates("dev"); !reflect.DeepEqual(got, []string{"stx-preview-sink.jar"}) {
+		t.Fatalf("dev candidates = %v", got)
+	}
 	if got := PreviewSinkJarCandidates(""); !reflect.DeepEqual(got, []string{"stx-preview-sink.jar"}) {
 		t.Fatalf("empty candidates = %v", got)
+	}
+	if _, ok := parseSemverTuple("2.3.9.bad"); ok {
+		t.Fatalf("expected 4-segment version to fail parsing")
 	}
 }
 

@@ -4178,6 +4178,7 @@ export function DataSyncStudio() {
         : 10;
     const nextDefinition = {
       ...editor.definition,
+      preview_mode: 'unified',
       preview_row_limit: normalizedRowLimit,
       preview_timeout_minutes: normalizedTimeoutMinutes,
     };
@@ -4192,7 +4193,8 @@ export function DataSyncStudio() {
       ...baseDraft,
       definition: {
         ...toObject(baseDraft.definition),
-        ...nextDefinition,
+        preview_row_limit: normalizedRowLimit,
+        preview_timeout_minutes: normalizedTimeoutMinutes,
       },
     };
     if (!beginPendingAction('preview')) {

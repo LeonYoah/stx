@@ -66,11 +66,12 @@ done
 stx_bin="stx-linux-${arch}"
 agent_bins="stx-agent-linux-amd64 stx-agent-linux-arm64"
 proxy_jars="stx-java-proxy-v2.jar stx-java-proxy-v3.jar"
+preview_sink_jar="stx-preview-sink.jar"
 frontend_tar="frontend-standalone-linux-${arch}.tar.gz"
 
 required=""
 if [ "$want_backend" = "true" ]; then
-  required="$required $stx_bin $agent_bins $proxy_jars"
+  required="$required $stx_bin $agent_bins $proxy_jars $preview_sink_jar"
 fi
 if [ "$want_frontend" = "true" ]; then
   required="$required $frontend_tar"

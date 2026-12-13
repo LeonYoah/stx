@@ -1018,3 +1018,36 @@ func TestDownloadPreviewSinkEpochJar(t *testing.T) {
 		t.Fatalf("invalid epoch status = %d, want 400", w400.Code)
 	}
 }
+
+func TestDownloadPreviewSinkJarDefaultHandlerResolvesFallbackDir(t *testing.T) {
+	root := t.TempDir()
+	workDir := filepath.Join(root, "sub", "cwd")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fallbackLib := filepath.Join(root, "lib")
+	if err := os.MkdirAll(fallbackLib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fallbackLib, seatunnelmeta.PreviewSinkDefaultJarName), []byte("fallback-preview-jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(workDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	handler := NewHandler(nil)
+	router := setupTestRouter(handler)
+	req, _ := http.NewRequest("GET", "/api/v1/agent/assets/stx-preview-sink.jar", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.String() != "fallback-preview-jar" {
+		t.Fatalf("expected fallback resolution under default handler, got %d %q", w.Code, w.Body.String())
+	}
+}

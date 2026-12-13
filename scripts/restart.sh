@@ -934,15 +934,19 @@ if $DO_BUILD && $RUN_BACKEND; then
       echo "      未找到任何 stx-java-proxy 薄 jar，跳过同步."
     fi
     if [[ -f "tools/stx-preview-sink/pom.xml" ]]; then
-      mvn -q -f tools/stx-preview-sink/pom.xml -DskipTests package
-      preview_sink_jar="tools/stx-preview-sink/target/stx-preview-sink.jar"
-      if [[ -f "$preview_sink_jar" ]]; then
-        cp -f "$preview_sink_jar" "lib/stx-preview-sink.jar"
-        echo "      已同步 stx-preview-sink jar 到 lib/stx-preview-sink.jar."
-        if [[ -d "$AGENT_PROXY_LIB_DIR" ]]; then
-          cp -f "$preview_sink_jar" "$AGENT_PROXY_LIB_DIR/stx-preview-sink.jar"
-          echo "      已同步 stx-preview-sink jar 到 $AGENT_PROXY_LIB_DIR/stx-preview-sink.jar."
+      if mvn -f tools/stx-preview-sink/pom.xml -DskipTests package >/tmp/stx-preview-sink-build.log 2>&1; then
+        preview_sink_jar="tools/stx-preview-sink/target/stx-preview-sink.jar"
+        if [[ -f "$preview_sink_jar" ]]; then
+          cp -f "$preview_sink_jar" "lib/stx-preview-sink.jar"
+          echo "      已同步 stx-preview-sink jar 到 lib/stx-preview-sink.jar."
+          if [[ -d "$AGENT_PROXY_LIB_DIR" ]]; then
+            cp -f "$preview_sink_jar" "$AGENT_PROXY_LIB_DIR/stx-preview-sink.jar"
+            echo "      已同步 stx-preview-sink jar 到 $AGENT_PROXY_LIB_DIR/stx-preview-sink.jar."
+          fi
         fi
+      else
+        echo "      警告: stx-preview-sink 构建失败（将保留现有 jar 或回退 HTTP 预览），日志如下:"
+        tail -n 20 /tmp/stx-preview-sink-build.log || true
       fi
     fi
   else

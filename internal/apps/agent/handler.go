@@ -418,7 +418,7 @@ func (h *Handler) resolveSTXJavaProxyJarAsset(version string) (string, string, e
 		return versionedPath, filepath.Base(versionedPath), nil
 	}
 
-	if baseDir == "./lib" || baseDir == "/opt/stx/lib" {
+	if baseDir == "lib" || baseDir == "./lib" || baseDir == "/opt/stx/lib" {
 		candidates := []string{
 			filepath.Join("/opt/stx/lib", requestedJarName),
 			filepath.Join("/opt/stx/default-lib", requestedJarName),
@@ -514,7 +514,7 @@ func (h *Handler) resolvePreviewSinkJarAsset(fileName string) (string, bool) {
 	if info, err := os.Stat(primary); err == nil && !info.IsDir() {
 		return primary, true
 	}
-	if baseDir == "./lib" || baseDir == "/opt/stx/lib" {
+	if baseDir == "lib" || baseDir == "./lib" || baseDir == "/opt/stx/lib" {
 		fallbacks := []string{
 			filepath.Join("/opt/stx/lib", cleanName),
 			filepath.Join("/opt/stx/default-lib", cleanName),

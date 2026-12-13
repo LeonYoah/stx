@@ -190,6 +190,7 @@ type Service struct {
 	k8sManager               *k8s.ClientManager
 	k8sEventChannelEnabler   K8sEventChannelEnabler
 	k8sJarLoader             k8s.ProxyJarLoader
+	k8sPreviewSinkJarLoader  k8s.PreviewSinkJarLoader
 	k8sHostTypeChecker       K8sHostTypeChecker
 }
 

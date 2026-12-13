@@ -21,6 +21,7 @@ import org.apache.seatunnel.api.table.type.SeaTunnelRow;
 
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.temporal.TemporalAccessor;
 import java.util.Base64;
 import java.util.Collection;
@@ -84,8 +85,12 @@ final class StxPreviewJsonWriter {
             appendString(sb, value.toString());
             return;
         }
+        if (value instanceof java.sql.Date || value instanceof java.sql.Time) {
+            appendString(sb, value.toString());
+            return;
+        }
         if (value instanceof Date) {
-            appendString(sb, ((Date) value).toInstant().toString());
+            appendString(sb, Instant.ofEpochMilli(((Date) value).getTime()).toString());
             return;
         }
         if (value instanceof SeaTunnelRow) {

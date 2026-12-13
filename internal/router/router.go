@@ -302,6 +302,31 @@ func Serve() {
 				}
 				return data, nil
 			}
+			k8sPreviewSinkJarLoader := func(clusterVersion string) ([]byte, error) {
+				dirs := make([]string, 0, 5)
+				if exePath, exeErr := os.Executable(); exeErr == nil {
+					dirs = append(dirs, filepath.Join(filepath.Dir(exePath), "lib"))
+				}
+				dirs = append(dirs, "lib", "/opt/stx/lib", "/opt/stx/default-lib", "./default-lib")
+				candidates := seatunnel.PreviewSinkJarCandidates(clusterVersion)
+				var lastErr error
+				for _, fileName := range candidates {
+					for _, dir := range dirs {
+						candidate := filepath.Join(dir, fileName)
+						data, readErr := os.ReadFile(candidate)
+						if readErr == nil && len(data) > 0 {
+							return data, nil
+						}
+						if readErr != nil && !os.IsNotExist(readErr) {
+							lastErr = readErr
+						}
+					}
+				}
+				if lastErr != nil {
+					return nil, fmt.Errorf("read preview sink jar (%v): %w", candidates, lastErr)
+				}
+				return nil, fmt.Errorf("preview sink jar (%v) not found in lib dirs", candidates)
+			}
 			k8sHostTypeChecker := func(ctx context.Context, hostID uint) (bool, error) {
 				h, err := hostRepo.GetByID(ctx, hostID)
 				if err != nil {
@@ -353,6 +378,7 @@ func Serve() {
 				AssetBaseURLProvider: hostService.ResolveAgentAssetBaseURL,
 			})
 			clusterService.SetK8sDependencies(k8sClientManager, k8sJarLoader, k8sHostTypeChecker)
+			clusterService.SetK8sPreviewSinkJarLoader(k8sPreviewSinkJarLoader)
 			hostHandler.SetAdoptedK8sWorkloadLookup(func(ctx context.Context, hostID uint, namespace string) (map[string]host.AdoptedRef, error) {
 				workloads, err := clusterService.AdoptedK8sWorkloads(ctx, hostID, namespace)
 				if err != nil {
@@ -378,13 +404,21 @@ func Serve() {
 				updated, skipped, failed, err := clusterService.ReconcileManagedK8sJavaProxies(reconcileCtx)
 				if err != nil {
 					logger.WarnF(reconcileCtx, "[API] startup k8s java proxy reconcile failed: updated=%d skipped=%d failed=%d err=%v", updated, skipped, failed, err)
-					return
-				}
-				if failed > 0 {
+				} else if failed > 0 {
 					logger.WarnF(reconcileCtx, "[API] startup k8s java proxy reconcile finished with failures: updated=%d skipped=%d failed=%d", updated, skipped, failed)
+				} else {
+					logger.InfoF(reconcileCtx, "[API] startup k8s java proxy reconcile finished: updated=%d skipped=%d failed=%d", updated, skipped, failed)
+				}
+				psUpdated, psSkipped, psFailed, psErr := clusterService.ReconcileManagedK8sPreviewSinks(reconcileCtx)
+				if psErr != nil {
+					logger.WarnF(reconcileCtx, "[API] startup k8s preview sink reconcile failed: updated=%d skipped=%d failed=%d err=%v", psUpdated, psSkipped, psFailed, psErr)
 					return
 				}
-				logger.InfoF(reconcileCtx, "[API] startup k8s java proxy reconcile finished: updated=%d skipped=%d failed=%d", updated, skipped, failed)
+				if psFailed > 0 {
+					logger.WarnF(reconcileCtx, "[API] startup k8s preview sink reconcile finished with failures: updated=%d skipped=%d failed=%d", psUpdated, psSkipped, psFailed)
+					return
+				}
+				logger.InfoF(reconcileCtx, "[API] startup k8s preview sink reconcile finished: updated=%d skipped=%d failed=%d", psUpdated, psSkipped, psFailed)
 			}()
 			bindEngineLocationLookup(clusterService)
 			overviewService.SetClusterStatusProvider(clusterService)
@@ -886,6 +920,7 @@ func Serve() {
 			syncEngineClient := syncapp.NewSeaTunnelEngineClient()
 			syncService.SetEngineClient(syncEngineClient)
 			syncService.SetApplicationClusterProvider(clusterService)
+			syncService.SetK8sClientManager(k8sClientManager)
 			syncService.RegisterApplicationBackend(syncapp.NewK8sApplicationBackend(k8sClientManager, syncEngineClient))
 			k8sResourceCollector.SetAppJobResourceRecorder(func(recCtx context.Context, sample monitoringapp.K8sAppJobResourceSample) {
 				pods := make([]syncapp.K8sAppPodUsage, 0, len(sample.Pods))
@@ -1244,7 +1279,14 @@ func Serve() {
 			}
 
 			selfUpgradeService := selfupgrade.NewService("./data")
-			selfUpgradeService.SetK8sProxyReconciler(clusterService.ReconcileManagedK8sJavaProxies)
+			selfUpgradeService.SetK8sProxyReconciler(func(recCtx context.Context) (int, int, int, error) {
+				u1, s1, f1, err1 := clusterService.ReconcileManagedK8sJavaProxies(recCtx)
+				u2, s2, f2, err2 := clusterService.ReconcileManagedK8sPreviewSinks(recCtx)
+				if err1 != nil {
+					return u1 + u2, s1 + s2, f1 + f2, err1
+				}
+				return u1 + u2, s1 + s2, f1 + f2, err2
+			})
 			if agentManager != nil {
 
 				selfUpgradeService.SetAgentFleet(&selfUpgradeFleetAdapter{manager: agentManager, hostService: hostService, installDirs: clusterInstallDirsLookup(clusterService)})

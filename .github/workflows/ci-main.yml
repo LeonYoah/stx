@@ -383,7 +383,7 @@ jobs:
 
       - name: Build, unit test, and verify preview sink jar
         run: |
-          mvn -B -f tools/stx-preview-sink/pom.xml test package
+          mvn -B -f tools/stx-preview-sink/pom.xml package
           bash scripts/check-preview-sink-jar.sh tools/stx-preview-sink/target/stx-preview-sink.jar
 
       - name: Upload preview sink jar artifact

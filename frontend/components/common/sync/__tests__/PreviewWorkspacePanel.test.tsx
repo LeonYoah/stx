@@ -292,5 +292,136 @@ describe('PreviewWorkspacePanel', () => {
     expect(screen.getByText('ALTER_TABLE_DROP_COLUMNS')).toBeTruthy();
     expect(screen.getByText('legacy_flag')).toBeTruthy();
     expect(screen.getByText(zh.workbenchStudio.previewDdlBeforeFirstRow)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('preview-view-data'));
+    expect(screen.getByText(zh.workbenchStudio.previewDdlEmptyDataFallback)).toBeTruthy();
+  });
+
+  it('shows loading state instead of false empty DDL and keeps row counts consistent while switching tables', () => {
+    renderPreview({
+      loading: true,
+      selectedDatasetName: 'db.t2',
+      datasets: [
+        {
+          name: 'db.t2',
+          columns: [],
+          rows: [],
+          page_size: 20,
+          total: 5,
+          schema_change_count: 2,
+          schema_changes: [],
+        },
+      ],
+    });
+
+    expect(screen.getByText(zh.workbenchStudio.preparingPreview)).toBeTruthy();
+    expect(screen.queryByText(zh.workbenchStudio.previewDdlEmptyDataFallback)).toBeNull();
+    expect(
+      screen.getByText(zh.workbenchStudio.previewRowCount.replace('{count}', '5')),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('preview-view-ddl'));
+    expect(screen.queryByText(zh.workbenchStudio.previewNoSchemaChanges)).toBeNull();
+    expect(screen.getByText(zh.workbenchStudio.preparingPreview)).toBeTruthy();
+  });
+
+  it('shows previewDdlEmptyDataFallback in PreviewDataTable when columns exist but rows are empty', () => {
+    renderPreview({
+      selectedDatasetName: 'db.t_cols',
+      datasets: [
+        {
+          name: 'db.t_cols',
+          columns: ['id', 'name'],
+          rows: [],
+          page_size: 20,
+          total: 0,
+          schema_change_count: 1,
+          schema_changes: [
+            {
+              id: 12,
+              event_index: 1,
+              after_row_index: 0,
+              schema_version: 2,
+              event_type: 'ADD_COLUMN',
+              statement: 'ALTER TABLE db.t_cols ADD COLUMN name VARCHAR(64)',
+              before_columns: ['id'],
+              after_columns: ['id', 'name'],
+            },
+          ],
+        },
+      ],
+    });
+
+    fireEvent.click(screen.getByTestId('preview-view-data'));
+    expect(screen.getByText(zh.workbenchStudio.previewDdlEmptyDataFallback)).toBeTruthy();
+    expect(screen.queryByText(zh.workbenchStudio.noPreviewDataFallback)).toBeNull();
+  });
+
+  it('resets viewOverride and warningsExpanded when switching to another preview job', () => {
+    const job1 = previewJob();
+    const job2 = {...previewJob(), id: 42};
+    const datasets: SyncPreviewDataset[] = [
+      {
+        name: 'db.t1',
+        columns: ['id'],
+        rows: [{id: 1}],
+        page_size: 20,
+        total: 1,
+        schema_change_count: 1,
+        schema_changes: [
+          {
+            id: 15,
+            event_index: 1,
+            after_row_index: 1,
+            schema_version: 2,
+            event_type: 'ADD_COLUMN',
+            statement: 'ALTER TABLE db.t1 ADD COLUMN tag VARCHAR(16)',
+            before_columns: ['id'],
+            after_columns: ['id', 'tag'],
+          },
+        ],
+      },
+    ];
+    const snapshot = previewSnapshot({warnings: ['Fallback warning']});
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <PreviewWorkspacePanel
+          job={job1}
+          previewSnapshot={snapshot}
+          datasets={datasets}
+          selectedDatasetName='db.t1'
+          loading={false}
+          monacoTheme='vs-dark'
+          onSelectDataset={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('preview-view-ddl'));
+    expect(screen.getByText('ADD_COLUMN')).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: zh.workbenchStudio.previewWarningsButton.replace('{count}', '1'),
+      }),
+    );
+    expect(screen.getByText('Fallback warning')).toBeTruthy();
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <PreviewWorkspacePanel
+          job={job2}
+          previewSnapshot={snapshot}
+          datasets={datasets}
+          selectedDatasetName='db.t1'
+          loading={false}
+          monacoTheme='vs-dark'
+          onSelectDataset={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(screen.queryByText('ADD_COLUMN')).toBeNull();
+    expect(screen.queryByText('Fallback warning')).toBeNull();
+    expect(screen.getByRole('table')).toBeTruthy();
   });
 });

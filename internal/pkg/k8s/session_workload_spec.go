@@ -78,6 +78,7 @@ type SessionWorkloadSpecUpdate struct {
 	Tolerations        *[]Toleration              `json:"tolerations,omitempty"`
 	MasterTolerations  *[]Toleration              `json:"master_tolerations,omitempty"`
 	WorkerTolerations  *[]Toleration              `json:"worker_tolerations,omitempty"`
+	PreviewSinkAttach  *PreviewSinkAttachSpec     `json:"-"`
 }
 
 type workloadSnapshot struct {
@@ -596,6 +597,7 @@ type roleWorkloadPatch struct {
 	tolerations          []Toleration
 	forceRollout         bool
 	configHash           string
+	previewSink          *PreviewSinkAttachSpec
 }
 
 func applyWorkloadPatchToPodSpec(workloadName string, podTemplate *corev1.PodTemplateSpec, patch roleWorkloadPatch) (bool, error) {
@@ -724,6 +726,23 @@ func patchLiveWorkload(ctx context.Context, clientset kubernetes.Interface, ns s
 			podChanged, applyErr := applyWorkloadPatchToPodSpec(patch.name, &sts.Spec.Template, patch)
 			if applyErr != nil {
 				return applyErr
+			}
+			if podChanged && patch.previewSink != nil && isOwnedByCluster(sts.Labels, patch.previewSink.ClusterCode) {
+				cmName := PreviewSinkConfigMapName(patch.previewSink.ClusterCode)
+				if !podSpecHasPreviewSinkMount(&sts.Spec.Template.Spec, cmName, patch.name) {
+					_, cmErr := ensurePreviewSinkJarConfigMap(
+						ctx,
+						clientset,
+						ns,
+						cmName,
+						patch.previewSink.ClusterCode,
+						patch.previewSink.ClusterID,
+						patch.previewSink.JarBytes,
+					)
+					if cmErr == nil {
+						ensurePreviewSinkVolumeOnPodSpec(&sts.Spec.Template.Spec, cmName, patch.name)
+					}
+				}
 			}
 			if !mutated && !podChanged {
 				return nil
@@ -999,9 +1018,16 @@ func (s *SessionManager) UpdateWorkloadSpec(ctx context.Context, cfg *SessionCon
 		}
 	}
 
+	attachPreviewSink := isSTXDeployed &&
+		req.PreviewSinkAttach != nil &&
+		len(req.PreviewSinkAttach.JarBytes) > 0 &&
+		strings.TrimSpace(req.PreviewSinkAttach.ClusterCode) != ""
 	for i := range workloadPatches {
 		if configHash != "" && workloadPatches[i].forceRollout && isSTXDeployed {
 			workloadPatches[i].configHash = configHash
+		}
+		if attachPreviewSink {
+			workloadPatches[i].previewSink = req.PreviewSinkAttach
 		}
 		if err := patchLiveWorkload(ctx, clientset, cfg.Namespace, workloadPatches[i]); err != nil {
 			return nil, err

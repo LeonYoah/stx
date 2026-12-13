@@ -42,32 +42,40 @@ final class StxPreviewHttpPoster {
     }
 
     void postJson(String jsonBody) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setConnectTimeout(connectTimeoutMs);
-        conn.setReadTimeout(readTimeoutMs);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-        if (headers != null) {
-            for (Map.Entry<String, String> entry : headers.entrySet()) {
-                if (entry.getKey() != null && entry.getValue() != null) {
-                    conn.setRequestProperty(entry.getKey(), entry.getValue());
+        URL parsedUrl = new URL(url);
+        String protocol = parsedUrl.getProtocol();
+        if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
+            throw new IOException("STX preview callback requires http or https URL: " + protocol);
+        }
+        HttpURLConnection conn = (HttpURLConnection) parsedUrl.openConnection();
+        try {
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            if (headers != null) {
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        conn.setRequestProperty(entry.getKey(), entry.getValue());
+                    }
                 }
             }
-        }
-        byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
-        conn.setFixedLengthStreamingMode(payload.length);
-        try (OutputStream out = conn.getOutputStream()) {
-            out.write(payload);
-            out.flush();
-        }
-        int status = conn.getResponseCode();
-        InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-        String responseBody = readTruncated(stream, 1024);
-        conn.disconnect();
-        if (status < 200 || status >= 300) {
-            throw new IOException(
-                    "STX preview callback failed with status " + status + ": " + responseBody);
+            byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(payload);
+                out.flush();
+            }
+            int status = conn.getResponseCode();
+            InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String responseBody = readTruncated(stream, 1024);
+            if (status < 200 || status >= 300) {
+                throw new IOException(
+                        "STX preview callback failed with status " + status + ": " + responseBody);
+            }
+        } finally {
+            conn.disconnect();
         }
     }
 

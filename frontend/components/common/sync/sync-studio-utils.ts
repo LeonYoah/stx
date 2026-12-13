@@ -2313,7 +2313,7 @@ export function formatSyncUserFacingError(
 
   if (
     errorCode === 'preview_sink_incompatible' ||
-    /PREVIEW_SINK_INCOMPATIBLE/i.test(rawMessage)
+    /PREVIEW_SINK_INCOMPATIBLE|preview sink jar is incompatible/i.test(rawMessage)
   ) {
     return {
       title: t('previewSinkIncompatibleTitle'),
@@ -2831,7 +2831,6 @@ export function getTaskJobCleanup(
     canceled_retention_days: num('canceled_retention_days'),
     failed_retention_days: num('failed_retention_days'),
     max_instances_per_task: num('max_instances_per_task') ?? 0,
-    // 与后端一致：缺省时按默认值保底。/ Matches the backend: a missing value falls back to the default.
     min_keep_per_task: num('min_keep_per_task') ?? DEFAULT_JOB_CLEANUP_MIN_KEEP,
   };
 }

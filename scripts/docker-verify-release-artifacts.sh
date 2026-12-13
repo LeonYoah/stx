@@ -41,13 +41,9 @@ case "$KIND" in
       "stx-agent-linux-arm64=/opt/stx/default-lib/agent/stx-agent-linux-arm64"
       "stx-java-proxy-v2.jar=/opt/stx/lib/stx-java-proxy-v2.jar"
       "stx-java-proxy-v3.jar=/opt/stx/lib/stx-java-proxy-v3.jar"
+      "stx-preview-sink.jar=/opt/stx/lib/stx-preview-sink.jar"
+      "stx-preview-sink.jar=/opt/stx/default-lib/stx-preview-sink.jar"
     )
-    if [[ -f "$RELEASES_DIR/stx-preview-sink.jar" ]]; then
-      pairs+=(
-        "stx-preview-sink.jar=/opt/stx/lib/stx-preview-sink.jar"
-        "stx-preview-sink.jar=/opt/stx/default-lib/stx-preview-sink.jar"
-      )
-    fi
     [[ "$KIND" == "all-in-one" ]] && frontend_dir="/opt/stx/frontend"
     ;;
   frontend)

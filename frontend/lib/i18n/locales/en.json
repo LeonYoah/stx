@@ -7400,7 +7400,7 @@
     "connectorInitFailedTitle": "Connector failed to initialize",
     "connectorInitFailedSuggestion": "The connector is installed, but the engine could not initialize it — usually a datasource connectivity, credential, or permission problem. The engine REST reply only carries the outer error; the real cause lives in the cluster Master log. Check the datasource connection settings or inspect the Master log.",
     "previewSinkIncompatibleTitle": "Preview collector plugin is incompatible with this engine",
-    "previewSinkIncompatibleSuggestion": "The running cluster cannot load the bundled preview collector plugin. Configure a compatible preview plugin jar path on the task or align the cluster and distribution versions before retrying.",
+    "previewSinkIncompatibleSuggestion": "The running cluster cannot load the bundled preview collector plugin. Upgrade or split stx-preview-sink, set preview_sink_jar in the task definition JSON or CLI, or align the cluster and distribution versions before retrying.",
     "connectorType": {
       "source": "source",
       "sink": "sink",

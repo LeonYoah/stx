@@ -234,7 +234,6 @@ async function assertOK(
     try {
       body = await response.text();
     } catch {
-      // ignore
     }
     throw new Error(
       `${label} failed: HTTP ${response.status()}${body ? ` ${body}` : ''}`,

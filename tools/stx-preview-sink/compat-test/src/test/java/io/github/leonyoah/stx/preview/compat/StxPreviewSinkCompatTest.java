@@ -190,7 +190,6 @@ class StxPreviewSinkCompatTest {
             postDrop.setRowKind(RowKind.INSERT);
             writer.write(postDrop);
             writer.prepareCommit();
-            writer.close();
 
             String combined = String.join("\n", payloads);
             Assertions.assertTrue(combined.contains("\"row_kind\":\"+I\""));
@@ -205,10 +204,15 @@ class StxPreviewSinkCompatTest {
             Assertions.assertTrue(combined.contains("\"title\":\"title3\""));
 
             payloads.clear();
-            boolean exercisedEpoch3 = exerciseOptionalEpoch3Events(schemaWriter, tableId, table);
-            if (exercisedEpoch3) {
+            int exercisedMask = exerciseOptionalEpoch3Events(schemaWriter, tableId, table);
+            writer.close();
+            if ((exercisedMask & 1) != 0) {
                 String epoch3Combined = String.join("\n", payloads);
-                Assertions.assertTrue(epoch3Combined.contains("\"event_type\":\"ALTER_TABLE_COMMENT\""));
+                Assertions.assertTrue(
+                        epoch3Combined.contains("\"event_type\":\"ALTER_TABLE_COMMENT\""));
+            }
+            if ((exercisedMask & 2) != 0) {
+                String epoch3Combined = String.join("\n", payloads);
                 Assertions.assertTrue(epoch3Combined.contains("\"is_restore\":true"));
             }
         } finally {
@@ -216,10 +220,10 @@ class StxPreviewSinkCompatTest {
         }
     }
 
-    private static boolean exerciseOptionalEpoch3Events(
+    private static int exerciseOptionalEpoch3Events(
             SupportSchemaEvolutionSinkWriter writer, TableIdentifier tableId, CatalogTable table)
             throws Exception {
-        boolean exercised = false;
+        int mask = 0;
         try {
             Class<?> commentClazz =
                     Class.forName(
@@ -230,7 +234,7 @@ class StxPreviewSinkCompatTest {
             SchemaChangeEvent commentEvent =
                     (SchemaChangeEvent) ctor.newInstance(tableId, null, "table comment");
             writer.applySchemaChange(commentEvent);
-            exercised = true;
+            mask |= 1;
         } catch (ClassNotFoundException ignored) {
         }
 
@@ -241,10 +245,10 @@ class StxPreviewSinkCompatTest {
             Constructor<?> ctor = restoreClazz.getConstructor(CatalogTable.class);
             SchemaChangeEvent restoreEvent = (SchemaChangeEvent) ctor.newInstance(table);
             writer.applySchemaChange(restoreEvent);
-            exercised = true;
+            mask |= 2;
         } catch (ClassNotFoundException ignored) {
         }
-        return exercised;
+        return mask;
     }
 
     private static CatalogTable createSampleTable() {

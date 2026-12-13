@@ -57,6 +57,10 @@ func (s *Service) SetK8sDependencies(mgr *k8s.ClientManager, jarLoader k8s.Proxy
 	s.k8sHostTypeChecker = hostTypeChecker
 }
 
+func (s *Service) SetK8sPreviewSinkJarLoader(loader k8s.PreviewSinkJarLoader) {
+	s.k8sPreviewSinkJarLoader = loader
+}
+
 type K8sHostTypeChecker func(ctx context.Context, hostID uint) (isK8s bool, err error)
 
 type K8sClusterCreateRequest struct {
@@ -422,6 +426,15 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 			ClusterCode: cluster.EffectiveClusterCode(),
 			ClusterID:   cluster.ID,
 			CreateRBAC:  createRBAC,
+		}
+		if s.k8sPreviewSinkJarLoader != nil {
+			jarBytes, loadErr := s.k8sPreviewSinkJarLoader(effectiveVersion)
+			if loadErr != nil {
+				logger.WarnF(ctx, "[k8s-deploy] load preview sink jar failed for cluster code=%s version=%s: %v",
+					cluster.EffectiveClusterCode(), effectiveVersion, loadErr)
+			} else if len(jarBytes) > 0 {
+				deployOpts.PreviewSinkJarBytes = jarBytes
+			}
 		}
 		failDeploy := func(deployErr error) (*CreateKubernetesResult, error) {
 			cleanupErr := cleanupFailedK8sDeploy(ctx, s.k8sManager, cfg, cluster.EffectiveClusterCode())
@@ -841,6 +854,7 @@ func (s *Service) RolloutRestartK8s(ctx context.Context, cluster *Cluster, compo
 	if err != nil {
 		return err
 	}
+	s.attachK8sPreviewSinkOnMaintenance(ctx, cluster, cfg, "", component)
 	ops := k8s.NewSessionManager(s.k8sManager)
 	return ops.RolloutRestart(ctx, cfg, component)
 }
@@ -887,8 +901,22 @@ func (s *Service) UpdateK8sWorkloadSpec(ctx context.Context, cluster *Cluster, r
 		}
 	}
 
+	effectiveReq := *req
+	if cfg.ManagementSource == k8s.ManagementSourceSTXDeployed && s.k8sPreviewSinkJarLoader != nil {
+		jarBytes, loadErr := s.k8sPreviewSinkJarLoader(strings.TrimSpace(cluster.Version))
+		if loadErr != nil {
+			logger.WarnF(ctx, "[k8s-maintenance] load preview sink jar failed for cluster id=%d code=%s version=%s: %v",
+				cluster.ID, cluster.EffectiveClusterCode(), strings.TrimSpace(cluster.Version), loadErr)
+		} else if len(jarBytes) > 0 {
+			effectiveReq.PreviewSinkAttach = &k8s.PreviewSinkAttachSpec{
+				ClusterCode: cluster.EffectiveClusterCode(),
+				ClusterID:   cluster.ID,
+				JarBytes:    jarBytes,
+			}
+		}
+	}
 	ops := k8s.NewSessionManager(s.k8sManager)
-	updated, err := ops.UpdateWorkloadSpec(ctx, cfg, req)
+	updated, err := ops.UpdateWorkloadSpec(ctx, cfg, &effectiveReq)
 	if err != nil {
 		return nil, err
 	}
@@ -1039,6 +1067,9 @@ func (s *Service) UpgradeK8sImage(ctx context.Context, cluster *Cluster, image s
 	}
 	cfg.Image = originalImage
 
+	if strings.TrimSpace(image) != "" && strings.TrimSpace(image) != strings.TrimSpace(originalImage) {
+		s.attachK8sPreviewSinkOnMaintenance(ctx, cluster, cfg, resolvedVersion, "")
+	}
 	ops := k8s.NewSessionManager(s.k8sManager)
 	if err := ops.UpgradeImage(ctx, cfg, image); err != nil {
 		return fail(err)
@@ -1777,6 +1808,7 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 
 	switch operation {
 	case OperationRestart:
+		s.attachK8sPreviewSinkOnMaintenance(ctx, cluster, cfg, "", "")
 		if err := ops.RolloutRestart(ctx, cfg, ""); err != nil {
 			return nil, err
 		}
@@ -1835,6 +1867,9 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 				hybridTarget = 1
 			}
 			if cfg.HybridWorkloadName != "" {
+				if cur, curErr := ops.GetReplicas(ctx, cfg, "hybrid"); curErr == nil && cur == 0 {
+					s.attachK8sPreviewSinkOnMaintenance(ctx, cluster, cfg, "", "hybrid")
+				}
 				if err := ops.Scale(ctx, cfg, "hybrid", hybridTarget); err != nil {
 					return nil, err
 				}
@@ -1849,11 +1884,17 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 				workerTarget = 1
 			}
 			if cfg.MasterWorkloadName != "" {
+				if cur, curErr := ops.GetReplicas(ctx, cfg, "master"); curErr == nil && cur == 0 {
+					s.attachK8sPreviewSinkOnMaintenance(ctx, cluster, cfg, "", "master")
+				}
 				if err := ops.Scale(ctx, cfg, "master", masterTarget); err != nil {
 					return nil, err
 				}
 			}
 			if cfg.WorkerWorkloadName != "" {
+				if cur, curErr := ops.GetReplicas(ctx, cfg, "worker"); curErr == nil && cur == 0 {
+					s.attachK8sPreviewSinkOnMaintenance(ctx, cluster, cfg, "", "worker")
+				}
 				if err := ops.Scale(ctx, cfg, "worker", workerTarget); err != nil {
 					return nil, err
 				}
@@ -1868,6 +1909,29 @@ func (s *Service) executeK8sLifecycleOperation(ctx context.Context, cluster *Clu
 		return result, nil
 	}
 	return nil, fmt.Errorf("cluster: unsupported operation %q for kubernetes cluster", operation)
+}
+
+func (s *Service) attachK8sPreviewSinkOnMaintenance(ctx context.Context, cluster *Cluster, cfg *k8s.SessionConfig, versionOverride string, role string) {
+	if s == nil || cluster == nil || cfg == nil || s.k8sManager == nil || s.k8sPreviewSinkJarLoader == nil {
+		return
+	}
+	if cfg.ManagementSource != k8s.ManagementSourceSTXDeployed {
+		return
+	}
+	effectiveVersion := strings.TrimSpace(versionOverride)
+	if effectiveVersion == "" {
+		effectiveVersion = strings.TrimSpace(cluster.Version)
+	}
+	jarBytes, loadErr := s.k8sPreviewSinkJarLoader(effectiveVersion)
+	if loadErr != nil {
+		logger.WarnF(ctx, "[k8s-maintenance] load preview sink jar failed for cluster id=%d code=%s version=%s: %v",
+			cluster.ID, cluster.EffectiveClusterCode(), effectiveVersion, loadErr)
+		return
+	}
+	if _, attachErr := k8s.NewSessionManager(s.k8sManager).AttachSessionPreviewSink(ctx, cfg, cluster.EffectiveClusterCode(), cluster.ID, jarBytes, role); attachErr != nil {
+		logger.WarnF(ctx, "[k8s-maintenance] attach preview sink failed for cluster id=%d code=%s: %v",
+			cluster.ID, cluster.EffectiveClusterCode(), attachErr)
+	}
 }
 
 func (s *Service) ensureK8sRegistryCredential(ctx context.Context, cfg *k8s.SessionConfig, cluster *Cluster) error {

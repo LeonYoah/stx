@@ -93,24 +93,27 @@ func parsePreviewSinkManifestContent(raw string) *PreviewSinkManifest {
 	attrs := make(map[string]string, len(unfolded))
 	for _, line := range unfolded {
 		if strings.TrimSpace(line) == "" {
+			if len(attrs) > 0 {
+				break
+			}
 			continue
 		}
 		idx := strings.IndexByte(line, ':')
 		if idx <= 0 {
 			continue
 		}
-		key := strings.TrimSpace(line[:idx])
+		key := strings.ToLower(strings.TrimSpace(line[:idx]))
 		val := strings.TrimSpace(line[idx+1:])
 		if key != "" {
 			attrs[key] = val
 		}
 	}
 	manifest := &PreviewSinkManifest{
-		Version:                   attrs["Stx-Preview-Sink-Version"],
-		MinSeaTunnelVersion:       attrs["Stx-Min-SeaTunnel-Version"],
-		MaxTestedSeaTunnelVersion: attrs["Stx-Max-Tested-SeaTunnel-Version"],
+		Version:                   attrs["stx-preview-sink-version"],
+		MinSeaTunnelVersion:       attrs["stx-min-seatunnel-version"],
+		MaxTestedSeaTunnelVersion: attrs["stx-max-tested-seatunnel-version"],
 	}
-	if rawRelease := strings.TrimSpace(attrs["Stx-Bytecode-Release"]); rawRelease != "" {
+	if rawRelease := strings.TrimSpace(attrs["stx-bytecode-release"]); rawRelease != "" {
 		if parsed, err := strconv.Atoi(rawRelease); err == nil {
 			manifest.BytecodeRelease = parsed
 		}
@@ -123,7 +126,16 @@ func PreviewSinkJarCandidates(seaTunnelVersion string) []string {
 	if trimmed == "" {
 		return []string{PreviewSinkDefaultJarName}
 	}
-	epoch := strings.TrimSpace(ProxyEpochForVersion(trimmed))
+	normalized := trimmed
+	if strings.HasPrefix(normalized, "V") {
+		normalized = "v" + normalized[1:]
+	}
+	if _, ok := parseSemverTuple(normalized); !ok &&
+		!strings.EqualFold(normalized, STXJavaProxyEpochV2) &&
+		!strings.EqualFold(normalized, STXJavaProxyEpochV3) {
+		return []string{PreviewSinkDefaultJarName}
+	}
+	epoch := strings.TrimSpace(ProxyEpochForVersion(strings.ToLower(normalized)))
 	if epoch == "" {
 		return []string{PreviewSinkDefaultJarName}
 	}
@@ -181,7 +193,7 @@ func parseSemverTuple(raw string) ([3]int, bool) {
 		trimmed = trimmed[:dash]
 	}
 	parts := strings.Split(trimmed, ".")
-	if len(parts) < 2 {
+	if len(parts) < 2 || len(parts) > 3 {
 		return out, false
 	}
 	for i := 0; i < 3 && i < len(parts); i++ {

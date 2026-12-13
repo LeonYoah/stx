@@ -67,6 +67,8 @@ jobs:
 
           override = os.environ.get("INPUT_VERSION", "").strip()
           if override:
+              if not re.fullmatch(r"[0-9A-Za-z._-]+", override):
+                  raise SystemExit(f"invalid seatunnel_version override: {override!r}")
               version = override
           else:
               url = "https://repo1.maven.org/maven2/org/apache/seatunnel/seatunnel-api/maven-metadata.xml"
@@ -90,7 +92,9 @@ jobs:
           PY
 
       - name: Run compat test against target SeaTunnel version
+        env:
+          SEATUNNEL_COMPAT_VERSION: ${{ steps.resolve.outputs.version }}
         run: |
           mvn -B -f tools/stx-preview-sink/compat-test/pom.xml test \
-            -Dseatunnel.compat.version=${{ steps.resolve.outputs.version }} \
-            -Dstx.preview.sink.jar=${{ github.workspace }}/tools/stx-preview-sink/target/stx-preview-sink.jar
+            "-Dseatunnel.compat.version=${SEATUNNEL_COMPAT_VERSION}" \
+            "-Dstx.preview.sink.jar=${{ github.workspace }}/tools/stx-preview-sink/target/stx-preview-sink.jar"

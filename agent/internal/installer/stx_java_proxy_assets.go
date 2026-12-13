@@ -18,10 +18,12 @@
 package installer
 
 import (
+	"archive/zip"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +40,10 @@ const (
 )
 
 var stxJavaProxyAssetHTTPClient = &http.Client{Timeout: 60 * time.Second}
+
+func DefaultSTXJavaProxyLibDir() string {
+	return filepath.Join(resolveSTXJavaProxyHome(""), "lib")
+}
 
 func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelVersion, assetBaseURL string) error {
 	home := resolveSTXJavaProxyHome(installDir)
@@ -115,29 +121,68 @@ func EnsureSTXJavaProxySupportAssets(ctx context.Context, installDir, seatunnelV
 }
 
 func ensureOptionalPreviewSinkAssets(ctx context.Context, installDir, libDir, seatunnelVersion, assetBase string) {
-	for _, candidate := range seatunnelmeta.PreviewSinkJarCandidates(seatunnelVersion) {
-		dest := filepath.Join(libDir, candidate)
-		if fileExists(dest) {
-			continue
+	candidates := seatunnelmeta.PreviewSinkJarCandidates(seatunnelVersion)
+	for _, candidate := range candidates {
+		if isValidZipFile(filepath.Join(libDir, candidate)) {
+			return
 		}
+	}
+	for _, candidate := range candidates {
+		dest := filepath.Join(libDir, candidate)
 		localCandidates := []string{
 			filepath.Join(stxJavaProxyControlPlaneLibDir, candidate),
 			filepath.Join("/opt/stx/default-lib", candidate),
 			filepath.Join(installDir, "lib", candidate),
 		}
-		if copied := copyFirstExistingFile(localCandidates, dest); copied {
+		if copied := copyFirstValidZipFile(localCandidates, dest); copied {
 			logger.InfoF(ctx, "[stx-preview-sink] staged optional jar from local path to %s", dest)
-			continue
+			return
 		}
-		if assetBase == "" {
-			continue
-		}
-		if err := downloadSTXJavaProxyAsset(ctx, assetBase+"/"+candidate, dest); err != nil {
-			logger.WarnF(ctx, "[stx-preview-sink] optional jar %s unavailable: %v", candidate, err)
-			continue
-		}
-		logger.InfoF(ctx, "[stx-preview-sink] downloaded optional jar to %s", dest)
 	}
+	if assetBase == "" {
+		return
+	}
+	dest := filepath.Join(libDir, seatunnelmeta.PreviewSinkDefaultJarName)
+	downloadURL := assetBase + "/" + seatunnelmeta.PreviewSinkDefaultJarName
+	if trimmedVer := strings.TrimSpace(seatunnelVersion); trimmedVer != "" {
+		downloadURL += "?version=" + url.QueryEscape(trimmedVer)
+	}
+	if err := downloadSTXJavaProxyAsset(ctx, downloadURL, dest); err != nil {
+		logger.WarnF(ctx, "[stx-preview-sink] optional jar unavailable: %v", err)
+		return
+	}
+	if !isValidZipFile(dest) {
+		_ = os.Remove(dest)
+		logger.WarnF(ctx, "[stx-preview-sink] downloaded optional jar is not a valid zip archive, removed %s", dest)
+		return
+	}
+	logger.InfoF(ctx, "[stx-preview-sink] downloaded optional jar to %s", dest)
+}
+
+func isValidZipFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return false
+	}
+	reader, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	_ = reader.Close()
+	return true
+}
+
+func copyFirstValidZipFile(candidates []string, dest string) bool {
+	for _, src := range candidates {
+		if !isValidZipFile(src) {
+			continue
+		}
+		if err := copyFileContents(src, dest); err != nil {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func copyFirstExistingFile(candidates []string, dest string) bool {
@@ -159,19 +204,33 @@ func copyFileContents(src, dest string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	out, err := os.CreateTemp(filepath.Dir(dest), ".tmp-*")
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	tmp := out.Name()
 	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
-func downloadSTXJavaProxyAsset(ctx context.Context, url, dest string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func downloadSTXJavaProxyAsset(ctx context.Context, assetURL, dest string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
 		return err
 	}
@@ -182,13 +241,13 @@ func downloadSTXJavaProxyAsset(ctx context.Context, url, dest string) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("GET %s -> %d: %s", url, resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("GET %s -> %d: %s", assetURL, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	tmp := dest + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	out, err := os.CreateTemp(filepath.Dir(dest), ".tmp-*")
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
 	_, copyErr := io.Copy(out, resp.Body)
 	closeErr := out.Close()
 	if copyErr != nil {
@@ -198,6 +257,10 @@ func downloadSTXJavaProxyAsset(ctx context.Context, url, dest string) error {
 	if closeErr != nil {
 		_ = os.Remove(tmp)
 		return closeErr
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		_ = os.Remove(tmp)

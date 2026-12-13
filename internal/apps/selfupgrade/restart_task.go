@@ -291,6 +291,10 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 		s.latestVersion = plan.TargetVersion
 		s.stage.Message = "upgrade completed successfully"
 		s.recordHistoryLocked(s.historyRecordLocked(plan.FromVersion, StatusSucceeded, "", "", ""))
+		syncedJars := s.syncStagedPreviewSinkJars(plan.TargetVersion)
+		if len(syncedJars) > 0 {
+			s.taskWg.Add(1)
+		}
 		s.mu.Unlock()
 		logger.Info(context.Background(), "self-upgrade control plane restart succeeded",
 			zap.String("task_id", taskID),
@@ -298,6 +302,14 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 			zap.String("current_version", cur),
 			zap.String("step_status", stepStatus),
 		)
+		if len(syncedJars) > 0 {
+			logger.Info(context.Background(), "self-upgrade synced missing preview sink jars after restart",
+				zap.String("task_id", taskID),
+				zap.String("target_version", plan.TargetVersion),
+				zap.Strings("synced_preview_sink_jars", syncedJars),
+			)
+			go s.postRestartBackfillPreviewSink(plan.TargetVersion, syncedJars)
+		}
 		return
 	}
 

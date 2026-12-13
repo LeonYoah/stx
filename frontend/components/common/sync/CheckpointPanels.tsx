@@ -30,6 +30,7 @@ import {
   HardDrive,
   Loader2,
   Minus,
+  Plus,
   TriangleAlert,
   Zap,
 } from 'lucide-react';
@@ -38,7 +39,6 @@ import {
   AnimatedClock3Icon as Clock3,
   AnimatedEyeIcon as Eye,
   AnimatedLayersIcon as Layers,
-  AnimatedPlusIcon as Plus,
   AnimatedRefreshCwIcon as RefreshCw,
   AnimatedRotateCcwIcon as RotateCcw,
   AnimatedSparklesIcon as Sparkles,
@@ -242,8 +242,9 @@ export function PreviewWorkspacePanel({
 }) {
   const t = useTranslations('workbenchStudio');
   const [previewScriptOpen, setPreviewScriptOpen] = useState(false);
-  const [warningsExpanded, setWarningsExpanded] = useState(false);
+  const [warningsExpandedJobId, setWarningsExpandedJobId] = useState<number | null>(null);
   const [viewOverride, setViewOverride] = useState<{
+    jobId: number;
     dataset: string;
     view: 'data' | 'ddl';
   } | null>(null);
@@ -262,16 +263,22 @@ export function PreviewWorkspacePanel({
     null;
   const columns = activeDataset?.columns || [];
   const rows = (activeDataset?.rows || []) as Array<Record<string, unknown>>;
+  const activeRowCount = activeDataset?.total ?? rows.length;
   const schemaChanges = activeDataset?.schema_changes || [];
   const schemaChangeCount =
     activeDataset?.schema_change_count ?? schemaChanges.length;
   const hasSchemaChanges = schemaChangeCount > 0 || schemaChanges.length > 0;
+  const isLoadingDdl =
+    Boolean(loading) && schemaChangeCount > 0 && schemaChanges.length === 0;
   const activeDatasetName = activeDataset?.name || '';
+  const warningsExpanded = warningsExpandedJobId === job.id;
   const resolvedView: 'data' | 'ddl' = !hasSchemaChanges
     ? 'data'
-    : viewOverride && viewOverride.dataset === activeDatasetName
+    : viewOverride &&
+        viewOverride.jobId === job.id &&
+        viewOverride.dataset === activeDatasetName
       ? viewOverride.view
-      : rows.length === 0 && schemaChanges.length > 0
+      : activeRowCount === 0 && hasSchemaChanges
         ? 'ddl'
         : 'data';
   const warnings = (previewSnapshot?.warnings || []).filter(
@@ -293,7 +300,6 @@ export function PreviewWorkspacePanel({
       : hasSchemaChanges
         ? t('previewDdlEmptyDataFallback')
         : t('noPreviewDataFallback');
-  const showSkeleton = Boolean(loading) && columns.length === 0 && !hasSchemaChanges;
 
   return (
     <div className='studio-preview-split'>
@@ -325,14 +331,13 @@ export function PreviewWorkspacePanel({
                     <TooltipTrigger asChild>
                       <button
                         type='button'
-                        title={dataset.name}
                         className='studio-preview-split__dataset'
                         data-selected={
                           dataset.name === activeDataset?.name ? 'true' : undefined
                         }
                         onClick={() => onSelectDataset(dataset.name)}
                       >
-                        <span className='min-w-0 truncate'>{dataset.name}</span>
+                        <span className='w-0 flex-1 truncate'>{dataset.name}</span>
                         <span className='flex shrink-0 items-center gap-1'>
                           {datasetDdlCount > 0 ? (
                             <span className='rounded bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] leading-none text-amber-700 tabular-nums dark:text-amber-300'>
@@ -384,6 +389,7 @@ export function PreviewWorkspacePanel({
                 value={resolvedView}
                 onValueChange={(next) =>
                   setViewOverride({
+                    jobId: job.id,
                     dataset: activeDatasetName,
                     view: next === 'ddl' ? 'ddl' : 'data',
                   })
@@ -395,7 +401,7 @@ export function PreviewWorkspacePanel({
                     testId: 'preview-view-data',
                     accessory: (
                       <span className='ml-1 font-mono text-[10px] opacity-75 tabular-nums'>
-                        {rows.length}
+                        {activeRowCount}
                       </span>
                     ),
                   },
@@ -420,7 +426,11 @@ export function PreviewWorkspacePanel({
                 variant='ghost'
                 aria-expanded={warningsExpanded}
                 className='h-7 gap-1 px-2 text-xs text-amber-700 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200'
-                onClick={() => setWarningsExpanded((prev) => !prev)}
+                onClick={() =>
+                  setWarningsExpandedJobId((prev) =>
+                    prev === job.id ? null : job.id,
+                  )
+                }
               >
                 <TriangleAlert className='h-3.5 w-3.5 shrink-0' />
                 <span>{t('previewWarningsButton', {count: warnings.length})}</span>
@@ -440,8 +450,8 @@ export function PreviewWorkspacePanel({
         </div>
         {warningsExpanded && warnings.length > 0 ? (
           <div className='shrink-0 space-y-1 border-b border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-300'>
-            {warnings.map((warning) => (
-              <div key={warning} className='flex items-start gap-1.5'>
+            {warnings.map((warning, index) => (
+              <div key={`${warning}-${index}`} className='flex items-start gap-1.5'>
                 <TriangleAlert className='mt-0.5 h-3.5 w-3.5 shrink-0' />
                 <span className='min-w-0 break-words'>{warning}</span>
               </div>
@@ -451,7 +461,7 @@ export function PreviewWorkspacePanel({
         <TableLoadingBar loading={Boolean(loading)} />
         {resolvedView === 'ddl' ? (
           schemaChanges.length > 0 ? (
-            <ScrollArea className='min-h-0 flex-1'>
+            <div className='min-h-0 flex-1 overflow-auto'>
               <div className='divide-y divide-border/60'>
                 {schemaChanges.map((change) => {
                   const diff = diffPreviewSchemaColumns(change);
@@ -503,20 +513,20 @@ export function PreviewWorkspacePanel({
                           {diff.added.map((col) => (
                             <span
                               key={`add-${col}`}
-                              aria-label={`${t('previewDdlAddedColumns')}: ${col}`}
                               className='inline-flex items-center gap-1 rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] text-emerald-700 dark:text-emerald-300'
                             >
-                              <Plus className='h-3 w-3 shrink-0' />
+                              <Plus className='h-3 w-3 shrink-0' aria-hidden='true' />
+                              <span className='sr-only'>{`${t('previewDdlAddedColumns')}: `}</span>
                               <span>{col}</span>
                             </span>
                           ))}
                           {diff.dropped.map((col) => (
                             <span
                               key={`drop-${col}`}
-                              aria-label={`${t('previewDdlDroppedColumns')}: ${col}`}
                               className='inline-flex items-center gap-1 rounded border border-rose-500/20 bg-rose-500/10 px-1.5 py-0.5 font-mono text-[11px] text-rose-700 dark:text-rose-300'
                             >
-                              <Minus className='h-3 w-3 shrink-0' />
+                              <Minus className='h-3 w-3 shrink-0' aria-hidden='true' />
+                              <span className='sr-only'>{`${t('previewDdlDroppedColumns')}: `}</span>
                               <span>{col}</span>
                             </span>
                           ))}
@@ -524,7 +534,7 @@ export function PreviewWorkspacePanel({
                       ) : null}
                       {change.statement ? (
                         <div className='flex items-start justify-between gap-2 rounded-md border border-border/50 bg-muted/40 px-2.5 py-1.5'>
-                          <pre className='min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-foreground'>
+                          <pre className='min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-xs leading-relaxed text-foreground'>
                             {change.statement}
                           </pre>
                           <CopyButton
@@ -540,24 +550,28 @@ export function PreviewWorkspacePanel({
                   );
                 })}
               </div>
-            </ScrollArea>
+            </div>
+          ) : isLoadingDdl ? (
+            <StudioTableEmpty>{t('preparingPreview')}</StudioTableEmpty>
           ) : (
             <StudioTableEmpty>{t('previewNoSchemaChanges')}</StudioTableEmpty>
           )
-        ) : columns.length > 0 || showSkeleton ? (
+        ) : columns.length > 0 ? (
           <PreviewDataTable
             key={activeDataset?.name || ''}
             columns={columns}
             rows={rows}
             loading={loading}
-            emptyMessage={t('noPreviewDataFallback')}
+            emptyMessage={previewEmptyMessage}
           />
+        ) : loading ? (
+          <StudioTableEmpty>{t('preparingPreview')}</StudioTableEmpty>
         ) : (
           <StudioTableEmpty>{previewEmptyMessage}</StudioTableEmpty>
         )}
         <StudioTableFooter>
           <div className='flex flex-wrap items-center gap-3 font-mono tabular-nums'>
-            <span>{t('previewRowCount', {count: rows.length})}</span>
+            <span>{t('previewRowCount', {count: activeRowCount})}</span>
             {schemaChangeCount > 0 ? (
               <span className='text-muted-foreground'>
                 {t('previewSchemaChangeCount', {count: schemaChangeCount})}

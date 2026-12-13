@@ -25,6 +25,10 @@ if [[ ! -f "$JAR_PATH" ]]; then
   echo "::error::stx-preview-sink jar not found at $JAR_PATH" >&2
   exit 1
 fi
+if [[ ! -d "$SRC_DIR" ]]; then
+  echo "::error::stx-preview-sink source dir not found at $SRC_DIR" >&2
+  exit 1
+fi
 
 forbidden_patterns=(
   'org\.apache\.seatunnel\.shade\.'
@@ -45,9 +49,8 @@ for pat in "${forbidden_patterns[@]}"; do
 done
 
 python3 - "$JAR_PATH" <<'PY'
-import io
 import os
-import subprocess
+import struct
 import sys
 import zipfile
 
@@ -71,13 +74,25 @@ with zipfile.ZipFile(jar_path, "r") as zf:
     if "META-INF/MANIFEST.MF" not in names:
         raise SystemExit(f"missing META-INF/MANIFEST.MF in {jar_path}")
     manifest_text = zf.read("META-INF/MANIFEST.MF").decode("utf-8")
-    present_keys = set()
+    attrs = {}
+    last_key = None
     for line in manifest_text.splitlines():
-        if ":" in line and not line.startswith(" "):
-            present_keys.add(line.split(":", 1)[0].strip())
-    missing_keys = sorted(required_manifest - present_keys)
-    if missing_keys:
-        raise SystemExit(f"missing manifest attributes in {jar_path}: {missing_keys}")
+        if not line.strip():
+            if attrs:
+                break
+            continue
+        if line.startswith(" ") and last_key is not None:
+            attrs[last_key] += line[1:]
+            continue
+        if ":" in line:
+            k, v = line.split(":", 1)
+            last_key = k.strip()
+            attrs[last_key] = v.strip()
+    missing_or_empty = sorted(k for k in required_manifest if not attrs.get(k, "").strip())
+    if missing_or_empty:
+        raise SystemExit(f"missing or empty manifest attributes in {jar_path}: {missing_or_empty}")
+    if attrs.get("Stx-Bytecode-Release") != "8":
+        raise SystemExit(f"unexpected Stx-Bytecode-Release={attrs.get('Stx-Bytecode-Release')!r} in {jar_path}")
 
     class_entries = [n for n in names if n.endswith(".class")]
     if not class_entries:
@@ -86,24 +101,16 @@ with zipfile.ZipFile(jar_path, "r") as zf:
     if unexpected:
         raise SystemExit(f"unexpected third-party/non-preview classes bundled in jar: {unexpected}")
 
-for cls_entry in class_entries:
-    class_name = cls_entry[:-6].replace("/", ".")
-    proc = subprocess.run(
-        ["javap", "-v", "-cp", jar_path, class_name],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    major = None
-    for line in proc.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("major version:"):
-            major = int(line.split(":", 1)[1].strip())
-            break
-    if major is None:
-        raise SystemExit(f"could not determine class major version for {class_name}")
-    if major > 52:
-        raise SystemExit(f"{class_name} has class major version {major} (> 52 / Java 8)")
+    for cls_entry in class_entries:
+        class_name = cls_entry[:-6].replace("/", ".")
+        header = zf.read(cls_entry)[:8]
+        if len(header) < 8:
+            raise SystemExit(f"truncated class file {class_name}")
+        magic, _minor, major = struct.unpack(">IHH", header)
+        if magic != 0xCAFEBABE:
+            raise SystemExit(f"invalid classfile magic for {class_name}: {hex(magic)}")
+        if major > 52:
+            raise SystemExit(f"{class_name} has class major version {major} (> 52 / Java 8)")
 
 print(f"[check-preview-sink-jar] OK: {len(class_entries)} classes verified (<= Java 8 / 52), SPI & manifest intact: {jar_path}")
 PY

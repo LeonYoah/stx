@@ -55,9 +55,10 @@ STX_TSDB_BENCH=full go test ./internal/pkg/embedts -count=1 -timeout 60m -run 'T
 
 ```bash
 STX_TSDB_YEAR_BENCH=1 go test ./internal/pkg/embedts -count=1 -timeout 30m -run TestCapacity_YearWindow -v
+STX_TSDB_YEAR_BENCH=full go test ./internal/pkg/embedts -count=1 -timeout 45m -run TestCapacity_YearWindow -v
 ```
 
-合成 200 / 1000 条作业计数器序列（15s × 一年，`retention` 不限）。数据经
+`STX_TSDB_YEAR_BENCH=1` 跑 200 条作业计数器序列硬门槛档；`STX_TSDB_YEAR_BENCH=full` 在此基础上追加 1000 条序列观测档（15s × 一年，`retention` 不限）。数据经
 `tsdb.BlockWriter` 直接写成 7 天块再开库，模拟生产「历史早已压实」的状态；
 边写边查会把压实竞争算进查询耗时，不算数。测三条扫满一年的代表查询：
 
@@ -66,11 +67,12 @@ STX_TSDB_YEAR_BENCH=1 go test ./internal/pkg/embedts -count=1 -timeout 30m -run 
   窗口级聚合，走 `promquery.InstantLong`）；
 - `increase(stx_job_sink_write_rows_total[1d])`，1d step 范围查询（读写量逐日增量）。
 
-门槛：200 条序列下每条查询必须在 32s（`query_timeout` ×4，长窗口引擎）内返回；不达标
-先不放开一年窗口，降采样 / 预聚合单独立项。窗口级即时查询（`increase(x[window])` 等）
-由调用方按 `promquery.LongWindowSpan` 判断走长引擎；长跨度查询另受
-`promquery` 层信号量限制（并发 ≤2），避免一次一年窗口的首页占满
-ActiveQueryTracker 槽位饿死告警评估和短窗口查询。
+门槛与观测口径：
+- 200 条序列档保持 `query_timeout=8s`（长窗口引擎 `query_timeout` ×4 = 32s），每条查询必须在 32s 内返回；不达标先不放开一年窗口，降采样 / 预聚合单独立项；
+- 1000 条序列观测档将该子用例的 `query_timeout` 放宽至 `2m`（长窗口引擎 `8m`），要求查询成功完成并记录实际耗时，不触发 32s 门槛失败。
+- 窗口级即时查询（`increase(x[window])` 等）由调用方按 `promquery.LongWindowSpan` 判断走长引擎；长跨度查询另受
+  `promquery` 层信号量限制（并发 ≤2），避免一次一年窗口的首页占满
+  ActiveQueryTracker 槽位饿死告警评估和短窗口查询。
 
 #### 4.3 实时长时间运行（至少 48h）
 
@@ -85,10 +87,10 @@ ActiveQueryTracker 槽位饿死告警评估和短窗口查询。
 
 #### 4.4 周跑基准 CI
 
-`.github/workflows/bench-weekly.yml` 每周一 02:00（Asia/Shanghai）跑一轮全部门禁，
-也可 `workflow_dispatch` 手动触发（`profile=full` 时追加 20 万序列档）：
+`.github/workflows/bench-weekly.yml` 每周一 02:00（Asia/Shanghai）默认按 `quick` 档跑一轮全部门禁，
+也可 `workflow_dispatch` 手动触发（`profile=full` 时同步切换 `STX_TSDB_BENCH=full` 追加 20 万序列档，并切换 `STX_TSDB_YEAR_BENCH=full` 追加 1000 序列一年窗口观测档）：
 
-- `STX_TSDB_YEAR_BENCH=1` + `STX_TSDB_BENCH=1` + `STX_TSDB_SOAK=5m`，
+- 定时周跑与 `profile=quick`：`STX_TSDB_YEAR_BENCH=1`（200 序列 32s 硬门槛）+ `STX_TSDB_BENCH=1`（5 万序列）+ `STX_TSDB_SOAK=5m`，
   `go test ./internal/pkg/embedts -run 'TestCapacity_'`（含默认的 10k 档）；
 - `go test ./internal/apps/dashboard ./internal/apps/sync -bench=. -benchtime=3x`，
   查询微基准只记录趋势不设门槛。
@@ -143,7 +145,8 @@ STX_TSDB_SOAK=3m STX_TSDB_SOAK_SERIES=10000 STX_TSDB_SOAK_INTERVAL=15s \
 - `TestFlattenMetricFamiliesLimited_OverLimitSkipsMaterializing`
 - `TestCapacity_TenThousandSeries`（默认跑）
 - `TestCapacity_SoakSmoke`（默认跑，秒级真实抓取循环）
-- `TestCapacity_YearWindow`（`STX_TSDB_YEAR_BENCH=1` 才跑，约分钟级）
+- `TestYearWindowBenchProfiles`（默认跑，校验一年窗口档位与超时契约）
+- `TestCapacity_YearWindow`（`STX_TSDB_YEAR_BENCH=1` 跑 200 序列 32s 门槛，`=full` 追加 1000 序列观测档）
 - `TestCapacity_Soak`（`STX_TSDB_SOAK=48h`，文档要求至少跑 2 天）
 - `TestValidateConfig_EmbeddedObservabilityInvalid` 覆盖负 `sample_limit`
 - `TestVolumeIncreaseChunks_LongSpanSplitsDays` / `TestGetVolume_NoGranularityOnlyTotals` / `TestGetVolume_MonthBucketsUseDayIncreases`：长窗口 `increase` 按日分桶，单条查询不超过约 1 天

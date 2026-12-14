@@ -17,13 +17,11 @@ name: Weekly TSDB Benchmarks
 
 on:
   schedule:
-    # 每周一 02:00 (Asia/Shanghai) = 周日 18:00 UTC，避开工作时段。
-    # Weekly at Monday 02:00 Asia/Shanghai (Sunday 18:00 UTC), off-peak.
     - cron: '0 18 * * 0'
   workflow_dispatch:
     inputs:
       profile:
-        description: '容量档位：quick=5 万序列，full=5 万+20 万序列 / capacity profile: quick=50k series, full=50k+200k'
+        description: 'Capacity profile: quick=50k + 200-series year gate, full=50k+200k + 200/1000-series year bench'
         required: false
         default: 'quick'
         type: choice
@@ -46,18 +44,12 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # 容量门槛测试：一年窗口基准（~3min）+ 大 profile（5 万序列）+ 5 分钟 soak。
-      # Capacity gates: year-window bench (~3min) + larger profiles (50k series) + 5min soak.
       - name: Capacity gates (year window, larger profiles, soak)
         env:
-          STX_TSDB_YEAR_BENCH: '1'
+          STX_TSDB_YEAR_BENCH: ${{ inputs.profile == 'full' && 'full' || '1' }}
           STX_TSDB_BENCH: ${{ inputs.profile == 'full' && 'full' || '1' }}
           STX_TSDB_SOAK: '5m'
         run: go test ./internal/pkg/embedts -run 'TestCapacity_' -count=1 -v -timeout 45m
 
-      # 查询微基准：dashboard/sync 的 Benchmark* 用 b.ResetTimer 隔离了播种耗时，
-      # 跑 3 次迭代拿趋势数据，只做记录不设门槛。
-      # Query micro-benchmarks: Benchmark* in dashboard/sync isolate seeding via
-      # b.ResetTimer; 3 iterations for trend data, recorded but not gated.
       - name: Query benchmarks (dashboard, sync)
         run: go test ./internal/apps/dashboard ./internal/apps/sync -run='^$' -bench=. -benchtime=3x -count=1 -timeout 15m

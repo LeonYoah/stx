@@ -457,21 +457,26 @@ func (TaskVersion) TableName() string {
 	return "sync_task_versions"
 }
 
-// JobInstance stores one preview/run/recover execution instance.
-// JobInstance 存储一次预览/运行/恢复执行实例。
 type JobInstance struct {
-	ID                      uint            `json:"id" gorm:"primaryKey;autoIncrement"`
+	ID                      uint            `json:"id" gorm:"primaryKey;autoIncrement;index:idx_sync_jobs_sort_started_id,priority:2;index:idx_sync_jobs_task_sort_started_id,priority:3;index:idx_sync_jobs_status_sort_started_id,priority:3;index:idx_sync_jobs_cluster_sort_started_id,priority:3;index:idx_sync_jobs_read_total_id,priority:2;index:idx_sync_jobs_write_total_id,priority:2;index:idx_sync_jobs_read_rate_id,priority:2;index:idx_sync_jobs_write_rate_id,priority:2;index:idx_sync_jobs_source_job_name_id,priority:3"`
 	ExecutionID             string          `json:"execution_id" gorm:"size:36;index"`
-	TaskID                  uint            `json:"task_id" gorm:"not null;index:idx_sync_jobs_task_status_id,priority:1;index:idx_sync_jobs_task_run_created,priority:1"`
+	TaskID                  uint            `json:"task_id" gorm:"not null;index:idx_sync_jobs_task_status_id,priority:1;index:idx_sync_jobs_task_run_created,priority:1;index:idx_sync_jobs_task_sort_started_id,priority:1"`
 	TaskVersion             int             `json:"task_version" gorm:"not null"`
 	RunType                 RunType         `json:"run_type" gorm:"size:20;not null;index:idx_sync_jobs_task_run_created,priority:2;index:idx_sync_jobs_cluster_status_run,priority:3"`
 	PlatformJobID           string          `json:"platform_job_id" gorm:"size:32;index"`
 	EngineJobID             string          `json:"engine_job_id" gorm:"size:255;index;index:idx_cluster_engine_job,priority:2"`
 	RecoveredFromInstanceID *uint           `json:"recovered_from_instance_id,omitempty"`
-	Status                  JobStatus       `json:"status" gorm:"size:20;default:pending;index:idx_sync_jobs_status_updated,priority:1;index:idx_sync_jobs_status_finished,priority:1;index:idx_sync_jobs_task_status_id,priority:2;index:idx_sync_jobs_cluster_status_run,priority:2;index:idx_sync_jobs_extref_status,priority:2"`
-	ClusterID               uint            `json:"cluster_id" gorm:"index:idx_cluster_engine_job,priority:1;index:idx_sync_jobs_cluster_status_run,priority:1"`
+	Status                  JobStatus       `json:"status" gorm:"size:20;default:pending;index:idx_sync_jobs_status_updated,priority:1;index:idx_sync_jobs_status_finished,priority:1;index:idx_sync_jobs_task_status_id,priority:2;index:idx_sync_jobs_cluster_status_run,priority:2;index:idx_sync_jobs_extref_status,priority:2;index:idx_sync_jobs_status_sort_started_id,priority:1"`
+	ClusterID               uint            `json:"cluster_id" gorm:"index:idx_cluster_engine_job,priority:1;index:idx_sync_jobs_cluster_status_run,priority:1;index:idx_sync_jobs_cluster_sort_started_id,priority:1"`
 	JobMode                 string          `json:"-" gorm:"size:20"`
-	Source                  JobSource       `json:"source" gorm:"size:20;not null;default:'stx'"`
+	Source                  JobSource       `json:"source" gorm:"size:20;not null;default:'stx';index:idx_sync_jobs_source_job_name_id,priority:1"`
+	JobName                 string          `json:"-" gorm:"size:255;index:idx_sync_jobs_source_job_name_id,priority:2"`
+	LongJobName             *string         `json:"-" gorm:"type:text"`
+	SortStartedAt           *time.Time      `json:"-" gorm:"index:idx_sync_jobs_sort_started_id,priority:1;index:idx_sync_jobs_task_sort_started_id,priority:2;index:idx_sync_jobs_status_sort_started_id,priority:2;index:idx_sync_jobs_cluster_sort_started_id,priority:2"`
+	ReadTotal               *float64        `json:"-" gorm:"index:idx_sync_jobs_read_total_id,priority:1"`
+	WriteTotal              *float64        `json:"-" gorm:"index:idx_sync_jobs_write_total_id,priority:1"`
+	ReadRate                *float64        `json:"-" gorm:"index:idx_sync_jobs_read_rate_id,priority:1"`
+	WriteRate               *float64        `json:"-" gorm:"index:idx_sync_jobs_write_rate_id,priority:1"`
 	TaskDeletedAt           *time.Time      `json:"task_deleted_at,omitempty"`
 	LastSyncedAt            *time.Time      `json:"last_synced_at,omitempty"`
 	SyncState               JobSyncState    `json:"sync_state" gorm:"size:20;default:unknown"`

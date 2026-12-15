@@ -2325,12 +2325,12 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 				s.archiveApplicationTerminalSnapshots(ctx, instance, "")
 				s.untrackFastReconcileAppJob(instance.ID)
 			}
-			_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested, JobStatusCancelling, JobStatusDoingSavepoint}, map[string]any{
+			_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested, JobStatusCancelling, JobStatusDoingSavepoint}, applyJobDerivedUpdates(instance, map[string]any{
 				"status":         instance.Status,
 				"finished_at":    instance.FinishedAt,
 				"result_preview": instance.ResultPreview,
 				"error_message":  "",
-			})
+			}))
 			_ = s.syncExecutionFromJob(ctx, instance)
 			return instance, nil
 		}
@@ -2338,11 +2338,11 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 	}
 	previousStatus := instance.Status
 	s.applyCancelDeadline(ctx, instance, time.Now().UTC())
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, map[string]any{
+	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, applyJobDerivedUpdates(instance, map[string]any{
 		"status":         JobStatusCancelRequested,
 		"error_message":  "",
 		"result_preview": instance.ResultPreview,
-	}); err != nil {
+	})); err != nil {
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, id)
 		}
@@ -2426,12 +2426,12 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		instance.ResultPreview[cancelOutcomeKey] = cancelOutcomeUnknown
 		instance.ResultPreview[cancelErrorKey] = audit.RedactText(stopUnknownErr.Error())
 	}
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested}, map[string]any{
+	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested}, applyJobDerivedUpdates(instance, map[string]any{
 		"status":         instance.Status,
 		"finished_at":    instance.FinishedAt,
 		"result_preview": instance.ResultPreview,
 		"error_message":  "",
-	}); err != nil {
+	})); err != nil {
 
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, id)
@@ -2448,11 +2448,11 @@ func (s *Service) restoreJobAfterCancelFailure(ctx context.Context, instance *Jo
 	if instance == nil {
 		return
 	}
-	_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested}, map[string]any{
+	_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested}, applyJobDerivedUpdates(instance, map[string]any{
 		"status":        previousStatus,
 		"error_message": "cancel request failed",
 		"finished_at":   nil,
-	})
+	}))
 	instance.Status = previousStatus
 	instance.ErrorMessage = "cancel request failed"
 	instance.FinishedAt = nil
@@ -3996,9 +3996,9 @@ func (s *Service) RecordK8sAppResourcePeak(
 	}
 	summary["last_sampled_at"] = tsStr
 	job.ResultPreview[k8sResourceSummaryKey] = summary
-	_ = s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{
+	_ = s.repo.UpdateJobSyncMetadata(ctx, job.ID, applyJobDerivedUpdates(job, map[string]any{
 		"result_preview": job.ResultPreview,
-	})
+	}))
 }
 
 func k8sResourcePodPoints(pods []K8sAppPodUsage) []any {

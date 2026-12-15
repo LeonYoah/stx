@@ -479,12 +479,12 @@ func (s *Service) refreshLocalJob(ctx context.Context, instance *JobInstance) (*
 			instance.ErrorMessage = strings.TrimSpace(status.Message)
 		}
 	}
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, map[string]any{
+	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, applyJobDerivedUpdates(instance, map[string]any{
 		"status":         instance.Status,
 		"result_preview": instance.ResultPreview,
 		"error_message":  instance.ErrorMessage,
 		"finished_at":    instance.FinishedAt,
-	}); err != nil {
+	})); err != nil {
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, instance.ID)
 		}

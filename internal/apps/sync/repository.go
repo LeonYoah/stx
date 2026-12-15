@@ -471,7 +471,122 @@ func jobListSelectColumns(dialect string) []string {
 		jobListSubmitSpecSelect(dialect) + " AS submit_spec",
 	}
 }
+
+func jobMetricSortColumn(sortKey string) string {
+	switch strings.ToLower(strings.TrimSpace(sortKey)) {
+	case jobListSortReadTotal:
+		return "read_total"
+	case jobListSortWriteTotal:
+		return "write_total"
+	case jobListSortReadRate:
+		return "read_rate"
+	case jobListSortWriteRate, jobListSortRate:
+		return "write_rate"
+	default:
+		return ""
+	}
+}
+
+func (r *Repository) listJobsByMetric(ctx context.Context, filter *JobFilter, column string) ([]*JobInstance, int64, error) {
+	var counts struct {
+		Total        int64
+		NonNullTotal int64
+	}
+	countQuery := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
+	if err := countQuery.Select("COUNT(*) AS total, COUNT(" + column + ") AS non_null_total").Scan(&counts).Error; err != nil {
+		return nil, 0, err
+	}
+	if counts.Total == 0 {
+		return []*JobInstance{}, 0, nil
+	}
+
+	direction := "DESC"
+	if strings.EqualFold(filter.Order, "asc") {
+		direction = "ASC"
+	}
+	selectCols := jobListSelectColumns(r.db.Dialector.Name())
+
+	size := filter.Size
+	offset := 0
+	if size > 0 && filter.Page > 1 {
+		if int64(filter.Page-1) > counts.Total/int64(size) {
+			return []*JobInstance{}, counts.Total, nil
+		}
+		offset = (filter.Page - 1) * size
+	}
+	if size > 0 && int64(offset) >= counts.Total {
+		return []*JobInstance{}, counts.Total, nil
+	}
+
+	var items []*JobInstance
+	if counts.NonNullTotal > 0 && (size <= 0 || int64(offset) < counts.NonNullTotal) {
+		q := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true).
+			Where(column + " IS NOT NULL").
+			Order(column + " " + direction).
+			Order("id DESC").
+			Select(selectCols)
+		if size > 0 {
+			q = q.Offset(offset).Limit(size)
+		}
+		if err := q.Find(&items).Error; err != nil {
+			return nil, 0, err
+		}
+	}
+
+	needNull := false
+	nullOffset := 0
+	nullLimit := 0
+	if size <= 0 {
+		needNull = counts.Total > counts.NonNullTotal
+	} else if int64(offset) >= counts.NonNullTotal {
+		needNull = true
+		nullOffset = offset - int(counts.NonNullTotal)
+		nullLimit = size
+	} else if len(items) < size && counts.Total > counts.NonNullTotal {
+		needNull = true
+		nullOffset = 0
+		nullLimit = size - len(items)
+	}
+
+	if needNull {
+		var nullItems []*JobInstance
+		q := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true).
+			Where(column + " IS NULL").
+			Order("id DESC").
+			Select(selectCols)
+		if size > 0 {
+			q = q.Offset(nullOffset).Limit(nullLimit)
+		}
+		if err := q.Find(&nullItems).Error; err != nil {
+			return nil, 0, err
+		}
+		if len(items) == 0 {
+			items = nullItems
+		} else if len(nullItems) > 0 {
+			seen := make(map[uint]struct{}, len(items))
+			for _, item := range items {
+				seen[item.ID] = struct{}{}
+			}
+			for _, item := range nullItems {
+				if _, exists := seen[item.ID]; !exists {
+					items = append(items, item)
+				}
+			}
+		}
+	}
+
+	if items == nil {
+		items = []*JobInstance{}
+	}
+	return items, counts.Total, nil
+}
+
 func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
+	if filter != nil {
+		if column := jobMetricSortColumn(filter.Sort); column != "" {
+			return r.listJobsByMetric(ctx, filter, column)
+		}
+	}
 	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
 
 	var total int64
@@ -582,11 +697,61 @@ func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter 
 	if filter.ClusterID > 0 {
 		query = query.Where("cluster_id = ?", filter.ClusterID)
 	}
-	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
-		taskIDs := r.db.WithContext(ctx).Model(&Task{}).Select("id").Where("LOWER(name) LIKE LOWER(?)", "%"+keyword+"%")
-		query = query.Where("(task_id IN (?) OR engine_job_id = ? OR platform_job_id = ?)", taskIDs, keyword, keyword)
+	return r.applyJobKeywordFilter(ctx, query, filter)
+}
+
+func escapeJobLikePattern(keyword string) string {
+	return "%" + strings.NewReplacer("!", "!!", "_", "!_", "%", "!%").Replace(keyword) + "%"
+}
+
+func (r *Repository) applyJobKeywordFilter(ctx context.Context, query *gorm.DB, filter *JobFilter) *gorm.DB {
+	keyword := strings.TrimSpace(filter.Keyword)
+	if keyword == "" {
+		return query
 	}
-	return query
+	pattern := escapeJobLikePattern(keyword)
+	if filter.TaskID > 0 || filter.JobID > 0 || len(filter.IDs) > 0 {
+		if filter.Source == JobSourceExternal {
+			return query.Where(
+				"(LOWER(COALESCE(long_job_name, job_name)) LIKE LOWER(?) ESCAPE '!' OR engine_job_id = ? OR platform_job_id = ?)",
+				pattern, keyword, keyword,
+			)
+		}
+		taskIDs := r.db.WithContext(ctx).Model(&Task{}).Select("id").Where("LOWER(name) LIKE LOWER(?) ESCAPE '!'", pattern)
+		if filter.TaskID > 0 {
+			taskIDs = taskIDs.Where("id = ?", filter.TaskID)
+		}
+		return query.Where(
+			"(LOWER(COALESCE(long_job_name, job_name)) LIKE LOWER(?) ESCAPE '!' OR task_id IN (?) OR engine_job_id = ? OR platform_job_id = ?)",
+			pattern, taskIDs, keyword, keyword,
+		)
+	}
+
+	branches := make([]string, 0, 5)
+	args := make([]any, 0, 7)
+	branches = append(branches, "SELECT id FROM sync_job_instances WHERE engine_job_id = ?")
+	args = append(args, keyword)
+	branches = append(branches, "SELECT id FROM sync_job_instances WHERE platform_job_id = ?")
+	args = append(args, keyword)
+	if filter.Source != "" {
+		branches = append(branches, "SELECT id FROM sync_job_instances WHERE source = ? AND job_name <> '' AND LOWER(job_name) LIKE LOWER(?) ESCAPE '!'")
+		args = append(args, filter.Source, pattern)
+	} else {
+		branches = append(branches, "SELECT id FROM sync_job_instances WHERE job_name <> '' AND LOWER(job_name) LIKE LOWER(?) ESCAPE '!'")
+		args = append(args, pattern)
+	}
+	sources := []JobSource{JobSourceSTX, JobSourceExternal}
+	if filter.Source != "" {
+		sources = []JobSource{filter.Source}
+	}
+	branches = append(branches, "SELECT id FROM sync_job_instances WHERE source IN ? AND job_name = '' AND LOWER(long_job_name) LIKE LOWER(?) ESCAPE '!'")
+	args = append(args, sources, pattern)
+	if filter.Source != JobSourceExternal {
+		branches = append(branches, "SELECT j.id FROM sync_job_instances AS j INNER JOIN sync_tasks AS t ON j.task_id = t.id WHERE LOWER(t.name) LIKE LOWER(?) ESCAPE '!'")
+		args = append(args, pattern)
+	}
+
+	return query.Where("id IN (SELECT id FROM ("+strings.Join(branches, " UNION ")+") AS kw_jobs)", args...)
 }
 
 func applyJobListOrder(query *gorm.DB, filter *JobFilter) *gorm.DB {
@@ -600,14 +765,12 @@ func applyJobListOrder(query *gorm.DB, filter *JobFilter) *gorm.DB {
 		direction = "ASC"
 	}
 
-	startedExpr := "COALESCE(started_at, created_at)"
 	switch sortKey {
 	case jobListSortAttention:
-		return query.Order(jobAttentionOrderExpr()).Order(startedExpr + " DESC").Order("id DESC")
+		return query.Order(jobAttentionOrderExpr()).Order("sort_started_at DESC").Order("id DESC")
 	case jobListSortStartedAt:
-		return query.Order(startedExpr + " " + direction).Order("id " + direction)
+		return query.Order("sort_started_at " + direction).Order("id " + direction)
 	case jobListSortFinishedAt:
-
 		return query.Order("CASE WHEN finished_at IS NULL THEN 1 ELSE 0 END").
 			Order("finished_at " + direction).Order("id " + direction)
 	case jobListSortDuration:
@@ -616,19 +779,18 @@ func applyJobListOrder(query *gorm.DB, filter *JobFilter) *gorm.DB {
 	case jobListSortCreatedAt:
 		return query.Order("created_at " + direction).Order("id " + direction)
 	default:
-		return query.Order("created_at DESC")
+		return query.Order("created_at DESC").Order("id DESC")
 	}
 }
 
 func jobDurationOrderExpr(dialect string) string {
 	switch dialect {
 	case "mysql":
-		return "TIMESTAMPDIFF(SECOND, COALESCE(started_at, created_at), COALESCE(finished_at, NOW()))"
+		return "TIMESTAMPDIFF(SECOND, sort_started_at, COALESCE(finished_at, NOW()))"
 	case "postgres":
-		return "EXTRACT(EPOCH FROM (COALESCE(finished_at, NOW()) - COALESCE(started_at, created_at)))"
+		return "EXTRACT(EPOCH FROM (COALESCE(finished_at, NOW()) - sort_started_at))"
 	default:
-
-		return "julianday(COALESCE(finished_at, CURRENT_TIMESTAMP)) - julianday(COALESCE(started_at, created_at))"
+		return "julianday(COALESCE(finished_at, CURRENT_TIMESTAMP)) - julianday(sort_started_at)"
 	}
 }
 
@@ -771,9 +933,33 @@ func (r *Repository) ListRecentTerminalJobInstances(ctx context.Context, limit i
 	return instances, nil
 }
 
+func (r *Repository) prepareJobUpdates(ctx context.Context, id uint, updates map[string]any) error {
+	if _, computed := updates["sort_started_at"]; computed {
+		return nil
+	}
+	for _, field := range []string{"submit_spec", "result_preview", "status", "started_at", "finished_at", "created_at"} {
+		if _, changed := updates[field]; !changed {
+			continue
+		}
+		var job JobInstance
+		if err := r.db.WithContext(ctx).Select("id", "status", "started_at", "created_at", "updated_at", "finished_at", "result_preview", jobListSubmitSpecSelect(r.db.Dialector.Name())+" AS submit_spec").Where("id = ?", id).Take(&job).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrJobInstanceNotFound
+			}
+			return err
+		}
+		applyJobDerivedUpdates(&job, updates)
+		break
+	}
+	return nil
+}
+
 func (r *Repository) UpdateJobSyncMetadata(ctx context.Context, id uint, updates map[string]any) error {
 	if len(updates) == 0 {
 		return nil
+	}
+	if err := r.prepareJobUpdates(ctx, id, updates); err != nil {
+		return err
 	}
 	return r.db.WithContext(ctx).Model(&JobInstance{}).Where("id = ?", id).Updates(updates).Error
 }
@@ -805,6 +991,9 @@ func (r *Repository) FindJobInstancesBySubmitSpecSubstring(ctx context.Context, 
 func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []JobStatus, updates map[string]any) error {
 	if len(expected) == 0 {
 		return ErrJobStatusChanged
+	}
+	if err := r.prepareJobUpdates(ctx, id, updates); err != nil {
+		return err
 	}
 	result := r.db.WithContext(ctx).Model(&JobInstance{}).
 		Where("id = ? AND status IN ?", id, expected).
@@ -841,6 +1030,8 @@ func (r *Repository) GetPreviewJobInstanceByPlatformOrEngineJobID(ctx context.Co
 }
 
 func (r *Repository) UpdateJobInstance(ctx context.Context, instance *JobInstance) error {
+	fillJobDimensions(instance)
+	fillJobListColumns(instance)
 	result := r.db.WithContext(ctx).Model(instance).Select("*").Updates(instance)
 	if result.Error != nil {
 		return result.Error
@@ -1185,7 +1376,7 @@ func (r *Repository) ListJobTimesSince(ctx context.Context, since time.Time, clu
 	query := r.db.WithContext(ctx).Model(&JobInstance{}).
 		Select("status", "started_at", "created_at").
 		Where("run_type <> ?", RunTypePreview).
-		Where("COALESCE(started_at, created_at) >= ?", timex.Bound(since))
+		Where("sort_started_at >= ?", timex.Bound(since))
 	if clusterID > 0 {
 		query = query.Where("cluster_id = ?", clusterID)
 	}

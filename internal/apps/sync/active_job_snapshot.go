@@ -127,6 +127,15 @@ func cloneJobInstance(job *JobInstance) *JobInstance {
 	}
 	out := *job
 	out.RecoveredFromInstanceID = cloneUintPointer(job.RecoveredFromInstanceID)
+	if job.LongJobName != nil {
+		name := *job.LongJobName
+		out.LongJobName = &name
+	}
+	out.SortStartedAt = cloneTimePointer(job.SortStartedAt)
+	out.ReadTotal = cloneFloatPointer(job.ReadTotal)
+	out.WriteTotal = cloneFloatPointer(job.WriteTotal)
+	out.ReadRate = cloneFloatPointer(job.ReadRate)
+	out.WriteRate = cloneFloatPointer(job.WriteRate)
 	out.TaskDeletedAt = cloneTimePointer(job.TaskDeletedAt)
 	out.LastSyncedAt = cloneTimePointer(job.LastSyncedAt)
 	out.StartedAt = cloneTimePointer(job.StartedAt)

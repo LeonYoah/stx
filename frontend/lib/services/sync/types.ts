@@ -473,6 +473,10 @@ export type SyncJobListSort =
   | 'finished_at'
   | 'duration'
   | 'rate'
+  | 'read_rate'
+  | 'write_rate'
+  | 'read_total'
+  | 'write_total'
   | 'cdc_delay';
 
 export type SyncJobListParams = {

@@ -477,14 +477,14 @@ export const JOB_COLUMNS: JobColumnDef[] = [
   {
     id: 'rates',
     presets: ['global', 'task'],
-    sortKey: 'rate',
-    sortableWhen: (query) => query.statusGroup === 'running',
+    sortKeys: ['read_rate', 'write_rate'],
     minWidth: 180,
     header: (ctx) => ctx.t('columns.rates'),
     cell: (job, ctx) => <RatesCell job={job} ctx={ctx} />,
   },
   {
     id: 'totals',
+    sortKeys: ['read_total', 'write_total'],
     presets: ['global', 'task'],
     align: 'end',
     header: (ctx) => ctx.t('columns.totals'),

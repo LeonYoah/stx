@@ -19,17 +19,29 @@ package sync
 import (
 	"context"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/timex"
 	"gorm.io/gorm"
 )
 
-// jobDimensionBackfillBatch 是启动回填每批处理的行数。
-// jobDimensionBackfillBatch is the number of rows handled per startup backfill batch.
-const jobDimensionBackfillBatch = 500
+const (
+	jobDimensionBackfillBatch = 500
+	jobNameColumnMaxRunes     = 255
+)
 
-// normalizeJobMode 把各种来源的模式统一为 streaming / batch，认不出时返回空串。
-// normalizeJobMode maps a mode from any source to streaming / batch, or "" when it is unknown.
+type JobListColumns struct {
+	JobName       string
+	LongJobName   *string
+	SortStartedAt time.Time
+	ReadTotal     *float64
+	WriteTotal    *float64
+	ReadRate      *float64
+	WriteRate     *float64
+}
+
 func normalizeJobMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case string(TaskModeBatch):
@@ -41,8 +53,160 @@ func normalizeJobMode(mode string) string {
 	}
 }
 
-// fillJobDimensions 从提交快照补齐 cluster_id 与 job_mode；已有值不覆盖。
-// fillJobDimensions fills cluster_id and job_mode from the submit snapshot; existing values are kept.
+func resolveJobSortStartedAt(job *JobInstance) time.Time {
+	if job != nil {
+		if job.StartedAt != nil && !job.StartedAt.IsZero() {
+			return job.StartedAt.UTC()
+		}
+		if !job.CreatedAt.IsZero() {
+			return job.CreatedAt.UTC()
+		}
+		if !job.UpdatedAt.IsZero() {
+			return job.UpdatedAt.UTC()
+		}
+	}
+	return timex.Now()
+}
+
+func ComputeJobListColumns(job *JobInstance, metrics map[string]interface{}, submitJobName, previewJobName string) JobListColumns {
+	name := strings.TrimSpace(submitJobName)
+	if name == "" {
+		name = strings.TrimSpace(previewJobName)
+	}
+	cols := JobListColumns{SortStartedAt: resolveJobSortStartedAt(job)}
+	if utf8.RuneCountInString(name) > jobNameColumnMaxRunes {
+		cols.LongJobName = &name
+	} else {
+		cols.JobName = name
+	}
+	if job == nil {
+		return cols
+	}
+	cols.ReadTotal = jobSortValue(job, metrics, jobListSortReadTotal)
+	cols.WriteTotal = jobSortValue(job, metrics, jobListSortWriteTotal)
+	cols.ReadRate = jobSortValue(job, metrics, jobListSortReadRate)
+	cols.WriteRate = jobSortValue(job, metrics, jobListSortWriteRate)
+	return cols
+}
+
+func fillJobListColumns(job *JobInstance) {
+	if job == nil {
+		return
+	}
+	cols := ComputeJobListColumns(
+		job,
+		jobMetrics(job),
+		stringValue(job.SubmitSpec, "job_name"),
+		stringValue(job.ResultPreview, "job_name"),
+	)
+	sortStartedAt := cols.SortStartedAt
+	job.JobName = cols.JobName
+	job.LongJobName = cols.LongJobName
+	job.SortStartedAt = &sortStartedAt
+	job.ReadTotal = cols.ReadTotal
+	job.WriteTotal = cols.WriteTotal
+	job.ReadRate = cols.ReadRate
+	job.WriteRate = cols.WriteRate
+}
+
+func nullableFloatArg(value *float64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func coerceJobUpdateJSONMap(raw any) JSONMap {
+	switch typed := raw.(type) {
+	case nil:
+		return nil
+	case JSONMap:
+		return typed
+	case map[string]interface{}:
+		return JSONMap(typed)
+	default:
+		return nil
+	}
+}
+
+func coerceJobUpdateTimePtr(raw any) *time.Time {
+	switch typed := raw.(type) {
+	case nil:
+		return nil
+	case *time.Time:
+		if typed == nil {
+			return nil
+		}
+		u := typed.UTC()
+		return &u
+	case time.Time:
+		if typed.IsZero() {
+			return nil
+		}
+		u := typed.UTC()
+		return &u
+	default:
+		return nil
+	}
+}
+
+func applyJobDerivedUpdates(base *JobInstance, updates map[string]any) map[string]any {
+	if base == nil || updates == nil {
+		return updates
+	}
+	projected := *base
+	if raw, ok := updates["status"]; ok {
+		switch typed := raw.(type) {
+		case JobStatus:
+			projected.Status = typed
+		case string:
+			projected.Status = JobStatus(typed)
+		}
+	}
+	if ts := coerceJobUpdateTimePtr(updates["created_at"]); ts != nil {
+		projected.CreatedAt = *ts
+	}
+	if raw, ok := updates["started_at"]; ok {
+		projected.StartedAt = coerceJobUpdateTimePtr(raw)
+	}
+	if raw, ok := updates["finished_at"]; ok {
+		projected.FinishedAt = coerceJobUpdateTimePtr(raw)
+	}
+	if raw, ok := updates["result_preview"]; ok {
+		projected.ResultPreview = coerceJobUpdateJSONMap(raw)
+	}
+	if raw, ok := updates["submit_spec"]; ok {
+		projected.SubmitSpec = coerceJobUpdateJSONMap(raw)
+	}
+	if raw, ok := updates["updated_at"]; ok {
+		if ts := coerceJobUpdateTimePtr(raw); ts != nil {
+			projected.UpdatedAt = *ts
+		}
+	} else {
+		projected.UpdatedAt = timex.Now()
+	}
+
+	cols := ComputeJobListColumns(
+		&projected,
+		jobMetrics(&projected),
+		stringValue(projected.SubmitSpec, "job_name"),
+		stringValue(projected.ResultPreview, "job_name"),
+	)
+	sortStartedAt := cols.SortStartedAt
+	_, specChanged := updates["submit_spec"]
+	_, previewChanged := updates["result_preview"]
+	if specChanged || previewChanged {
+		updates["job_name"] = cols.JobName
+		updates["long_job_name"] = cols.LongJobName
+	}
+	updates["sort_started_at"] = &sortStartedAt
+	updates["read_total"] = nullableFloatArg(cols.ReadTotal)
+	updates["write_total"] = nullableFloatArg(cols.WriteTotal)
+	updates["read_rate"] = nullableFloatArg(cols.ReadRate)
+	updates["write_rate"] = nullableFloatArg(cols.WriteRate)
+	return updates
+}
+
 func fillJobDimensions(job *JobInstance) {
 	if job == nil {
 		return
@@ -58,15 +222,26 @@ func fillJobDimensions(job *JobInstance) {
 	}
 }
 
-// BeforeCreate 在写入前派生维度列，覆盖提交、恢复、接管、预览等所有创建路径。
-// BeforeCreate derives the dimension columns before insert, covering submit, recover, attach and preview alike.
-func (j *JobInstance) BeforeCreate(_ *gorm.DB) error {
+func (j *JobInstance) BeforeCreate(tx *gorm.DB) error {
+	now := timex.Now()
+	if tx != nil && tx.Config != nil && tx.Config.NowFunc != nil {
+		now = tx.Config.NowFunc().UTC()
+	}
+	if j.CreatedAt.IsZero() {
+		j.CreatedAt = now
+	} else {
+		j.CreatedAt = j.CreatedAt.UTC()
+	}
+	if j.UpdatedAt.IsZero() {
+		j.UpdatedAt = j.CreatedAt
+	} else {
+		j.UpdatedAt = j.UpdatedAt.UTC()
+	}
 	fillJobDimensions(j)
+	fillJobListColumns(j)
 	return nil
 }
 
-// effectiveJobMode 返回响应用的模式：优先维度列，其次现算。
-// effectiveJobMode returns the mode for responses: the dimension column first, then derived on the fly.
 func effectiveJobMode(job *JobInstance) string {
 	if job == nil {
 		return ""
@@ -77,10 +252,6 @@ func effectiveJobMode(job *JobInstance) string {
 	return normalizeJobMode(jobRunMode(job))
 }
 
-// BackfillJobDimensions 一次性补齐历史作业的 cluster_id / job_mode：快照里取不到时退回任务当前的集群与模式。
-// 幂等，可重复执行；失败只记日志，不影响启动。
-// BackfillJobDimensions fills cluster_id / job_mode on old jobs once, falling back to the task's current cluster and
-// mode when the snapshot lacks them. It is idempotent; failures are logged and never block startup.
 func (s *Service) BackfillJobDimensions(ctx context.Context) {
 	if s == nil || s.repo == nil {
 		return

@@ -6784,7 +6784,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "任务名（模糊）、引擎作业 ID 或平台作业 ID（精确）",
+                        "description": "作业名或任务名（模糊）、引擎作业 ID 或平台作业 ID（精确）",
                         "name": "keyword",
                         "in": "query"
                     },
@@ -6796,7 +6796,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "attention|started_at|created_at|finished_at|duration|rate|cdc_delay（后两者需 status_group=running）",
+                        "description": "attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate|cdc_delay，rate 等同 write_rate，仅 cdc_delay 需 status_group=running",
                         "name": "sort",
                         "in": "query"
                     },

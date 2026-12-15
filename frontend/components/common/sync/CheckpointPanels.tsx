@@ -17,7 +17,7 @@
 
 'use client';
 
-import dynamic from 'next/dynamic';
+import {MonacoEditor} from '@/components/common/monaco';
 import Link from 'next/link';
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
@@ -115,10 +115,6 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import {isCheckpointTerminalStatus} from '@/lib/sync-snapshots';
-
-const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
-  ssr: false,
-});
 
 export function renderCheckpointFieldValue(
   key: string,

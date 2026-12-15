@@ -17,7 +17,7 @@
 
 'use client';
 
-import dynamic from 'next/dynamic';
+import {MonacoEditor} from '@/components/common/monaco';
 import {useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -88,10 +88,6 @@ import {useWriteRateSparkline} from './job-detail/metric-timeseries';
 import {TREND_COLORS, colorByTable} from './job-detail/metrics-trend-data';
 import {buildMetricTableAlignment, extractAlignmentVerticesFromJobDag} from './metric-table-alignment';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
-
-const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
-  ssr: false,
-});
 
 export function StudioErrorDiagnosticsView({
   error,

@@ -68,4 +68,35 @@ describe('middleware /api proxy headers', () => {
     expect(init?.request?.headers?.get('x-forwarded-host')).toBe('stx.corp.example.com');
     expect(init?.request?.headers?.get('x-forwarded-proto')).toBe('https');
   });
+
+  it('proxies POST /api/.../receive directly to backend without calling external hCaptcha verify', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const rewriteSpy = vi.spyOn(NextResponse, 'rewrite');
+    const req = new NextRequest('http://10.0.0.8:17880/api/v1/projects/1/receive', {
+      method: 'POST',
+      headers: {
+        host: '10.0.0.8:17880',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+
+    await middleware(req);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(rewriteSpy).toHaveBeenCalledTimes(1);
+    const [dest] = rewriteSpy.mock.calls[0] as [URL];
+    expect(dest.toString()).toBe('http://stx-backend:17800/api/v1/projects/1/receive');
+  });
+
+  it('passes through non-api requests without rewriting', async () => {
+    const nextSpy = vi.spyOn(NextResponse, 'next');
+    const rewriteSpy = vi.spyOn(NextResponse, 'rewrite');
+    const req = new NextRequest('http://10.0.0.8:17880/monaco/vs/loader.js');
+
+    await middleware(req);
+
+    expect(nextSpy).toHaveBeenCalledTimes(1);
+    expect(rewriteSpy).not.toHaveBeenCalled();
+  });
 });

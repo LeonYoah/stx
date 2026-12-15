@@ -14,22 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 在 Docker 构建阶段内从 dist/releases/ 暂存发版产物，镜像不再自行编译。
-# Stage release artifacts from dist/releases/ inside a Docker build stage; images never compile.
-#
-# 用法 / Usage: stage-release-artifacts.sh <releases-dir> <out-dir> <target-arch> <component>...
-#   component: backend  -> stx-linux-<arch>, stx-agent-linux-{amd64,arm64}, stx-java-proxy-{v2,v3}.jar
-#              frontend -> frontend-standalone-linux-<arch>.tar.gz
-#
-# 输出布局 / Output layout:
-#   <out-dir>/stx
-#   <out-dir>/lib/agent/stx-agent-linux-{amd64,arm64}
-#   <out-dir>/lib/stx-java-proxy-{v2,v3}.jar
-#   <out-dir>/frontend/            (unpacked Next.js standalone, contains server.js)
-#
-# 缺任何产物都会列出全部缺失文件并以非零退出。
-# Any missing artifact lists every missing file and exits non-zero.
-
 set -eu
 
 if [ "$#" -lt 4 ]; then
@@ -123,6 +107,10 @@ if [ "$want_frontend" = "true" ]; then
   tar -xzf "$releases_dir/$frontend_tar" -C "$out_dir/frontend"
   if [ ! -f "$out_dir/frontend/server.js" ]; then
     echo "[stage-release-artifacts] ERROR: dist/releases/$frontend_tar does not contain server.js at its root" >&2
+    exit 1
+  fi
+  if [ ! -f "$out_dir/frontend/public/monaco/vs/loader.js" ]; then
+    echo "[stage-release-artifacts] ERROR: dist/releases/$frontend_tar does not contain public/monaco/vs/loader.js" >&2
     exit 1
   fi
 fi

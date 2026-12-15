@@ -17,6 +17,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {assertMonacoLoaderPresent} from './sync-monaco-assets.mjs';
 
 const frontendDir = process.cwd();
 const standaloneDir = path.join(frontendDir, '.next', 'standalone');
@@ -100,14 +101,11 @@ async function main() {
     ? path.join(distDir, runtimeRelativeDir)
     : distDir;
 
+  assertMonacoLoaderPresent(frontendDir);
   await fs.rm(distDir, {recursive: true, force: true});
   await fs.mkdir(distDir, {recursive: true});
   await fs.cp(standaloneDir, distDir, {recursive: true});
 
-  // 将 distDir 内指向 standaloneDir 的绝对路径软链接规范化为相对路径，
-  // 避免打包到异机解压后因绝对路径不匹配导致 dangling symlink。
-  // Normalize absolute symlinks pointing into standaloneDir to relative symlinks,
-  // preventing dangling links after extracting on machines with different paths.
   async function normalizeSymlinks(currentDir, standaloneRoot) {
     const entries = await fs.readdir(currentDir, {withFileTypes: true});
     for (const entry of entries) {
@@ -147,6 +145,8 @@ async function main() {
     path.join(frontendDir, 'public'),
     path.join(runtimeDir, 'public'),
   );
+
+  assertMonacoLoaderPresent(runtimeDir);
 
   console.log(`Packed standalone output: ${entryRelativePath}`);
   console.log(

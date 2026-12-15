@@ -26,8 +26,8 @@ import type {
 } from '@/lib/services/sync';
 import {PreviewWorkspacePanel} from '../CheckpointPanels';
 
-vi.mock('@monaco-editor/react', () => ({
-  default: () => null,
+vi.mock('@/components/common/monaco', () => ({
+  MonacoEditor: () => null,
 }));
 
 vi.mock('@tanstack/react-virtual', () => ({

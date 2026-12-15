@@ -30,30 +30,80 @@ import {
 
 describe('kapa-ai service integration', () => {
   const originalEnvWebsiteId = process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID;
+  const originalEnvEnabled = process.env.NEXT_PUBLIC_KAPA_ENABLED;
 
   beforeEach(() => {
     document
       .querySelectorAll('#st-kapa-ai-widget-script, #st-kapa-ask-ai-trigger, #st-kapa-logo-fix')
       .forEach((el) => el.remove());
     delete (window as {Kapa?: unknown}).Kapa;
-    process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID = originalEnvWebsiteId;
+    if (originalEnvWebsiteId === undefined) {
+      delete process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID;
+    } else {
+      process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID = originalEnvWebsiteId;
+    }
+    delete process.env.NEXT_PUBLIC_KAPA_ENABLED;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    if (originalEnvWebsiteId === undefined) {
+      delete process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID;
+    } else {
+      process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID = originalEnvWebsiteId;
+    }
+    if (originalEnvEnabled === undefined) {
+      delete process.env.NEXT_PUBLIC_KAPA_ENABLED;
+    } else {
+      process.env.NEXT_PUBLIC_KAPA_ENABLED = originalEnvEnabled;
+    }
   });
 
-  it('allows Ask AI on allowlisted hosts only', () => {
-    expect(isKapaAskAiAllowed('http://localhost:3000/plugins')).toBe(true);
-    expect(isKapaAskAiAllowed('http://127.0.0.1:8080/')).toBe(true);
+  it('disables Ask AI on loopback by default and allows trusted origins only', () => {
+    expect(isKapaAskAiAllowed('http://localhost:3000/plugins')).toBe(false);
+    expect(isKapaAskAiAllowed('http://127.0.0.1:8080/')).toBe(false);
+    expect(isKapaAskAiAllowed('http://[::1]:3000/')).toBe(false);
     expect(isKapaAskAiAllowed('https://leonyoah.github.io/stx-website/')).toBe(true);
     expect(isKapaAskAiAllowed('https://ops.stx.com/')).toBe(true);
     expect(isKapaAskAiAllowed('https://demo.120501.xyz/')).toBe(true);
     expect(isKapaAskAiAllowed('https://example.com/')).toBe(false);
     expect(isKapaAskAiAllowed('https://stx.com/')).toBe(false);
+    expect(isKapaAskAiAllowed('http://10.0.0.8:17880/')).toBe(false);
+  });
+
+  it('does not inject external Kapa script on localhost by default', async () => {
+    expect(await ensureKapaWidget()).toBe(false);
+    expect(await openSeaTunnelAskAi('How to configure Clickhouse?')).toBe(false);
+    expect(document.getElementById('st-kapa-ai-widget-script')).toBeNull();
+    expect(document.getElementById('st-kapa-ask-ai-trigger')).toBeNull();
+  });
+
+  it('supports explicit disable even on trusted origins', () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'false';
+    expect(isKapaAskAiAllowed('https://leonyoah.github.io/stx-website/')).toBe(false);
+    expect(isKapaAskAiAllowed('https://ops.stx.com/')).toBe(false);
+    expect(isKapaAskAiAllowed('https://demo.120501.xyz/')).toBe(false);
+    expect(isKapaAskAiAllowed('http://localhost:3000/plugins')).toBe(false);
+
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = '0';
+    expect(isKapaAskAiAllowed('https://ops.stx.com/')).toBe(false);
+
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'off';
+    expect(isKapaAskAiAllowed('https://ops.stx.com/')).toBe(false);
+  });
+
+  it('allows loopback when explicitly enabled without expanding allowed domains', () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'true';
+    expect(isKapaAskAiAllowed('http://localhost:3000/plugins')).toBe(true);
+    expect(isKapaAskAiAllowed('http://127.0.0.1:8080/')).toBe(true);
+    expect(isKapaAskAiAllowed('https://ops.stx.com/')).toBe(true);
+    expect(isKapaAskAiAllowed('https://example.com/')).toBe(false);
+    expect(isKapaAskAiAllowed('https://stx.com/')).toBe(false);
+    expect(isKapaAskAiAllowed('http://10.0.0.8:17880/')).toBe(false);
   });
 
   it('creates trigger element in DOM when ensuring widget', async () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'true';
     (window as unknown as {Kapa: {open: () => void}}).Kapa = {open: vi.fn()};
     expect(await ensureKapaWidget()).toBe(true);
     const trigger = document.getElementById('st-kapa-ask-ai-trigger');
@@ -62,6 +112,7 @@ describe('kapa-ai service integration', () => {
   });
 
   it('calls window.Kapa.open with query if available', async () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'true';
     const openMock = vi.fn();
     (window as unknown as {Kapa: {open: typeof openMock}}).Kapa = {open: openMock};
     expect(await openSeaTunnelAskAi('How to configure Clickhouse?')).toBe(true);
@@ -69,6 +120,7 @@ describe('kapa-ai service integration', () => {
   });
 
   it('calls window.Kapa as callable command queue if open is not a direct property', async () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'true';
     const kapaFnMock = vi.fn();
     (window as unknown as {Kapa: typeof kapaFnMock}).Kapa = kapaFnMock;
     expect(await openSeaTunnelAskAi('How to configure Kafka connector?')).toBe(true);
@@ -78,6 +130,7 @@ describe('kapa-ai service integration', () => {
   });
 
   it('queues command before script finishes loading via preinitialization queue', async () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'true';
     const origAppendChild = document.body.appendChild.bind(document.body);
     vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
       const result = origAppendChild(node);
@@ -97,6 +150,7 @@ describe('kapa-ai service integration', () => {
   });
 
   it('falls back to trigger click if window.Kapa is not initialized', async () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'true';
     const origAppendChild = document.body.appendChild.bind(document.body);
     vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
       const result = origAppendChild(node);
@@ -124,6 +178,7 @@ describe('kapa-ai service integration', () => {
   });
 
   it('injects local mark and hides default launcher', async () => {
+    process.env.NEXT_PUBLIC_KAPA_ENABLED = 'true';
     delete process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID;
     const origAppendChild = document.body.appendChild.bind(document.body);
     vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {

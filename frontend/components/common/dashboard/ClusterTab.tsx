@@ -20,7 +20,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import Link from 'next/link';
 import {useFormatter, useTranslations} from 'next-intl';
-import {ArrowUpRight, X} from 'lucide-react';
+import {ArrowDown, ArrowUpRight, X} from 'lucide-react';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {TruncatedText} from '@/components/common/layout';
@@ -521,7 +521,7 @@ export function ClusterTab({
           items={stripItems}
         />
       )}
-      {query.clusterId || nodeFilter ? (
+      {query.clusterId || nodeFilter || data ? (
         <div className='flex flex-wrap items-center gap-2 text-xs'>
           {nodeFilter ? (
             <span
@@ -539,14 +539,22 @@ export function ClusterTab({
               </button>
             </span>
           ) : null}
-          {query.clusterId ? (
+          {query.clusterId || data ? (
             <Link
-              href={buildClusterDetailHref(query.clusterId, 'nodes')}
+              href={
+                query.clusterId
+                  ? buildClusterDetailHref(query.clusterId, 'nodes')
+                  : '#cluster-nodes'
+              }
               data-testid='cluster-tab-open-cluster-detail'
               className='ml-auto inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground'
             >
               <span>{tObs('clusterNodes')}</span>
-              <ArrowUpRight className='size-3.5' aria-hidden />
+              {query.clusterId ? (
+                <ArrowUpRight className='size-3.5' aria-hidden />
+              ) : (
+                <ArrowDown className='size-3.5' aria-hidden />
+              )}
             </Link>
           ) : null}
         </div>
@@ -765,7 +773,11 @@ export function ClusterTab({
       ) : null}
 
       {data ? (
-        <div className='grid gap-3 xl:grid-cols-[minmax(0,1fr)_20rem]'>
+        <div
+          id='cluster-nodes'
+          tabIndex={-1}
+          className='grid scroll-mt-4 gap-3 xl:grid-cols-[minmax(0,1fr)_20rem]'
+        >
           <DashboardPanel
             title={t('nodes.title')}
             hint={t('nodes.count', {count: displayedNodes.length})}

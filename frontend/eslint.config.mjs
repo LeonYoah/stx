@@ -45,6 +45,14 @@ const monacoRestrictedImportPatterns = [
 
 const baseRestrictedSyntaxRules = [
   {
+    selector: "ImportDeclaration[source.value='next/font/google'], ExportNamedDeclaration[source.value='next/font/google']",
+    message: '离线构建不能下载 Google Fonts，请使用本地字体。',
+  },
+  {
+    selector: String.raw`JSXAttribute[name.name=/^(src|poster|srcSet)$/i] Literal[value=/^(https?:)?\/\//i], JSXOpeningElement[name.name='link'] > JSXAttribute[name.name='href'] Literal[value=/^(https?:)?\/\//i]`,
+    message: '静态资源必须由应用本地提供，请勿直接引用外部地址。',
+  },
+  {
     selector:
       "ImportExpression[source.value=/^@monaco-editor\\/react(?:\\/|$)/], ImportExpression[source.type='TemplateLiteral'][source.quasis.0.value.raw=/^@monaco-editor\\/react(?:\\/|$)/], CallExpression[callee.name='require'][arguments.0.value=/^@monaco-editor\\/react(?:\\/|$)/]",
     message:

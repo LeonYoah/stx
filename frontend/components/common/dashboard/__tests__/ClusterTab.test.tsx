@@ -245,6 +245,25 @@ const renderTab = (update = vi.fn()) => {
 describe('ClusterTab', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('links to the node table for all clusters and to the nodes tab for a selected cluster', async () => {
+    home.getClusters.mockResolvedValue(dashboard('none'));
+    const view = (clusterId?: number) => (
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <ClusterTab query={{...query, clusterId}} update={vi.fn()} />
+      </NextIntlClientProvider>
+    );
+    const {rerender} = render(view());
+    const entry = () => screen.findByRole('link', {name: '集群节点'});
+    expect(await entry()).toHaveAttribute('href', '#cluster-nodes');
+    expect(document.getElementById('cluster-nodes')).toContainElement(
+      screen.getByTestId('home-node-table'),
+    );
+    rerender(view(2));
+    expect(await entry()).toHaveAttribute('href', '/clusters/2?tab=nodes');
+    rerender(view());
+    expect(await entry()).toHaveAttribute('href', '#cluster-nodes');
+  });
+
   it('renders cards, availability, trends with the heap reference line, nodes and signals', async () => {
     home.getClusters.mockResolvedValue(dashboard('prometheus'));
     const update = renderTab();

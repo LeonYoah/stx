@@ -75,18 +75,15 @@ test('opens dashboard with a reused authenticated session', async ({page}) => {
 test('platform refresh keeps the last agent reachable after switching tabs', async ({
   page,
 }) => {
-  let revision = 0;
+  let agentName = 'agent-initial';
   await page.route('**/api/v1/monitoring/platform', async (route) => {
-    revision++;
     await route.fulfill({
       json: {
         error_msg: '',
         data: {
           available: true,
           server: {version: '1.7.0'},
-          agents: [
-            {host_id: 1, host_name: `agent-refresh-${revision}`, online: true},
-          ],
+          agents: [{host_id: 1, host_name: agentName, online: true}],
         },
       },
     });
@@ -96,12 +93,13 @@ test('platform refresh keeps the last agent reachable after switching tabs', asy
   await page.getByRole('tab', {name: /^平台$|^Platform$/i}).click();
   const panel = page.getByRole('tabpanel', {name: /^平台$|^Platform$/i});
   const agents = page.getByTestId('home-agent-table');
-  await expect(agents).toContainText('agent-refresh-1');
+  await expect(agents).toContainText('agent-initial');
   await expect.poll(() => panel.evaluate((el) => el.style.height)).toBe('');
+  agentName = 'agent-refreshed';
   await page.evaluate(() =>
     document.dispatchEvent(new Event('visibilitychange')),
   );
-  await expect(agents).toContainText('agent-refresh-2');
+  await expect(agents).toContainText('agent-refreshed');
   await page.mouse.move(500, 400);
   await page.mouse.wheel(0, 5000);
   await expect(agents).toBeInViewport({ratio: 0.99});

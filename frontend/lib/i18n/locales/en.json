@@ -6117,6 +6117,10 @@
       "run": "Run mode",
       "status": "Status",
       "initiator": "Initiator",
+      "read_rate": "Read rate",
+      "write_rate": "Write rate",
+      "read_total": "Rows read",
+      "write_total": "Rows written",
       "rates": "Read / write rate",
       "totals": "Rows read / written",
       "cdc": "CDC delay",
@@ -6124,7 +6128,7 @@
       "actions": "Actions"
     },
     "sortColumn": "Sort by {column}",
-    "sortNeedsRunning": "Select Running to sort by rate or delay",
+    "sortNeedsRunning": "Select Running to sort by CDC delay",
     "sortMenu": {
       "label": "Sort"
     },

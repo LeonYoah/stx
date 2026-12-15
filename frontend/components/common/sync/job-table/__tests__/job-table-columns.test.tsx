@@ -139,7 +139,12 @@ describe('JobTable column registry', () => {
           onQueryChange={vi.fn()}
           pageSize={50}
           clusterNames={new Map([[1, 'prod']])}
-          actor={{isAdmin: true, isOwner: false, canRun: true, disableRecover: false}}
+          actor={{
+            isAdmin: true,
+            isOwner: false,
+            canRun: true,
+            disableRecover: false,
+          }}
           onRowActivate={vi.fn()}
           onOpenDetail={vi.fn()}
           onAction={vi.fn()}
@@ -148,12 +153,14 @@ describe('JobTable column registry', () => {
       </NextIntlClientProvider>,
     );
     expect(screen.getByText('集群')).toBeTruthy();
-    expect(within(screen.getByTestId('job-row-1')).getByText('prod')).toBeTruthy();
+    expect(
+      within(screen.getByTestId('job-row-1')).getByText('prod'),
+    ).toBeTruthy();
     unmount();
 
     renderTable(items, {preset: 'task'});
     expect(screen.queryByText('集群')).toBeNull();
-    expect(screen.getByText('读取 / 写入条数')).toBeTruthy();
+    expect(screen.getByRole('button', {name: '按 读取条数 排序'})).toBeTruthy();
   });
 
   it('task preset shows the CDC column only when some row reports a delay', () => {
@@ -189,9 +196,10 @@ describe('JobTable column registry', () => {
     renderTable([job(1, 'running'), job(2, 'running')], {
       selection: {ids: new Set([1]), onChange: vi.fn()},
     });
-    expect(
-      screen.getByRole('checkbox', {name: '全选本页'}),
-    ).toHaveAttribute('aria-checked', 'mixed');
+    expect(screen.getByRole('checkbox', {name: '全选本页'})).toHaveAttribute(
+      'aria-checked',
+      'mixed',
+    );
   });
 
   it('deselect-all clears only the current page and keeps off-page picks', () => {
@@ -219,7 +227,9 @@ describe('JobTable column registry', () => {
     expect(
       within(screen.getByTestId('job-row-1')).getByText('8 / 4/s'),
     ).toBeTruthy();
-    const avg = within(screen.getByTestId('job-row-2')).getByText('均 10 / 5/s');
+    const avg = within(screen.getByTestId('job-row-2')).getByText(
+      '均 10 / 5/s',
+    );
     expect(avg.getAttribute('title')).toContain('平均速率');
     expect(avg.className).toContain('text-muted-foreground');
   });
@@ -246,7 +256,12 @@ describe('JobTable column registry', () => {
           query={DEFAULT_JOB_LIST_QUERY}
           onQueryChange={vi.fn()}
           pageSize={50}
-          actor={{isAdmin: true, isOwner: false, canRun: true, disableRecover: false}}
+          actor={{
+            isAdmin: true,
+            isOwner: false,
+            canRun: true,
+            disableRecover: false,
+          }}
           onRowActivate={vi.fn()}
           onOpenDetail={onOpenDetail}
           onAction={vi.fn()}
@@ -279,13 +294,63 @@ describe('JobTable column registry', () => {
     expect(zero.className).not.toContain('text-amber-600');
   });
 
-  it('toggles the running rate sort desc→asc and resets the page; other columns sort desc', () => {
+  describe.each(['global', 'task'] as const)('%s metric sorting', (preset) => {
+    it.each([
+      ['读取速率', 'read_rate'],
+      ['写入速率', 'write_rate'],
+      ['读取条数', 'read_total'],
+      ['写入条数', 'write_total'],
+    ] as const)('toggles %s independently and resets paging', (label, sort) => {
+      const onQueryChange = renderTable([job(1, 'running')], {
+        preset,
+        query: {statusGroup: 'running', sort, order: 'desc', page: 3},
+      });
+      const button = screen.getByRole('button', {name: `按 ${label} 排序`});
+      expect(button.getAttribute('aria-pressed')).toBe('true');
+      expect(button.closest('th')?.getAttribute('aria-sort')).toBe(
+        'descending',
+      );
+      fireEvent.click(button);
+      expect(onQueryChange).toHaveBeenCalledWith({sort, order: 'asc', page: 1});
+      const other = screen.getByRole('button', {
+        name: sort === 'write_total' ? '按 读取条数 排序' : '按 写入条数 排序',
+      });
+      expect(other.getAttribute('aria-pressed')).toBe('false');
+      fireEvent.click(other);
+      expect(onQueryChange).toHaveBeenLastCalledWith({
+        sort: sort === 'write_total' ? 'read_total' : 'write_total',
+        order: 'desc',
+        page: 1,
+      });
+    });
+
+    it('allows totals and average rates on finished jobs', () => {
+      const onQueryChange = renderTable([job(1, 'success')], {
+        preset,
+        query: {statusGroup: 'finished'},
+      });
+      fireEvent.click(screen.getByRole('button', {name: '按 写入速率 排序'}));
+      expect(onQueryChange).toHaveBeenCalledWith({
+        sort: 'write_rate',
+        order: 'desc',
+        page: 1,
+      });
+      fireEvent.click(screen.getByRole('button', {name: '按 读取条数 排序'}));
+      expect(onQueryChange).toHaveBeenCalledWith({
+        sort: 'read_total',
+        order: 'desc',
+        page: 1,
+      });
+    });
+  });
+
+  it('treats the legacy rate sort as write rate', () => {
     const onQueryChange = renderTable([job(1, 'running')], {
       query: {statusGroup: 'running', sort: 'rate', order: 'desc', page: 3},
     });
-    fireEvent.click(screen.getByText('读取 / 写入速率'));
+    fireEvent.click(screen.getByRole('button', {name: '按 写入速率 排序'}));
     expect(onQueryChange).toHaveBeenCalledWith({
-      sort: 'rate',
+      sort: 'write_rate',
       order: 'asc',
       page: 1,
     });
@@ -345,12 +410,18 @@ describe('JobTable column registry', () => {
     const ext = screen.getByTestId('job-row-7');
     expect(within(ext).getByText('外部')).toBeTruthy();
     expect(within(ext).queryByText('外部提交')).toBeNull();
-    expect(
-      within(ext).getByText('外部').parentElement!.textContent,
-    ).toContain('-');
+    expect(within(ext).getByText('外部').parentElement!.textContent).toContain(
+      '-',
+    );
     const extSub = within(ext).getByText('#7 · e7');
-    Object.defineProperty(extSub, 'scrollWidth', {configurable: true, value: 200});
-    Object.defineProperty(extSub, 'clientWidth', {configurable: true, value: 80});
+    Object.defineProperty(extSub, 'scrollWidth', {
+      configurable: true,
+      value: 200,
+    });
+    Object.defineProperty(extSub, 'clientWidth', {
+      configurable: true,
+      value: 80,
+    });
     fireEvent.focus(extSub);
     expect(screen.getByRole('tooltip').textContent).toBe('#7 · e7');
     fireEvent.blur(extSub);
@@ -368,9 +439,7 @@ describe('JobTable column registry', () => {
     expect(
       await screen.findByRole('menuitem', {name: '复制作业 ID'}),
     ).toBeTruthy();
-    expect(
-      screen.queryByRole('menuitem', {name: '在工作台打开'}),
-    ).toBeNull();
+    expect(screen.queryByRole('menuitem', {name: '在工作台打开'})).toBeNull();
   });
 
   it('keeps the workbench link for STX jobs in the global preset', async () => {
@@ -424,7 +493,12 @@ describe('JobTable column registry', () => {
           query={DEFAULT_JOB_LIST_QUERY}
           onQueryChange={vi.fn()}
           pageSize={50}
-          actor={{isAdmin: true, isOwner: false, canRun: true, disableRecover: false}}
+          actor={{
+            isAdmin: true,
+            isOwner: false,
+            canRun: true,
+            disableRecover: false,
+          }}
           onRowActivate={onRowActivate}
           onOpenDetail={vi.fn()}
           onAction={vi.fn()}

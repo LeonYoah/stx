@@ -30,8 +30,6 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 )
 
-// seedJobListFixture 建两个任务（一个私有）和一组不同状态 / 模式 / 集群的作业。
-// seedJobListFixture creates two tasks (one private) and jobs across statuses, modes and clusters.
 func seedJobListFixture(t *testing.T, service *Service) (publicTask, privateTask *Task) {
 	t.Helper()
 	ctx := context.Background()
@@ -72,8 +70,6 @@ func seedJobListFixture(t *testing.T, service *Service) (publicTask, privateTask
 
 func TestJobInstanceBeforeCreateFillsDimensions(t *testing.T) {
 	service := newTestSyncService(t)
-	// cluster_id 用 uint：提交路径直接放的是 task.ClusterID（uint），不是从库里读出的 float64。
-	// cluster_id is a uint: the submit path stores task.ClusterID (uint), not a float64 read back from the database.
 	job := &JobInstance{TaskID: 1, RunType: RunTypeRun, SubmitSpec: JSONMap{
 		"cluster_id": uint(3), "mode": TaskModeStreaming, "submitted_content": "env {\n  job.mode = \"BATCH\"\n}"}}
 	if err := service.repo.db.Create(job).Error; err != nil {
@@ -100,7 +96,6 @@ func TestBackfillJobDimensionsUsesSnapshotThenTask(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 模拟升级前的历史行：清空维度列。 / Simulate pre-upgrade rows: clear the dimension columns.
 	if err := db.Model(&JobInstance{}).Where("1 = 1").UpdateColumns(map[string]interface{}{"cluster_id": 0, "job_mode": ""}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -192,10 +187,6 @@ func TestListJobsWithOptionsFiltersAndAttentionOrder(t *testing.T) {
 	}
 }
 
-// TestListJobsSlimsRowsWithoutWithLive：不带 with_live 的裸列表同样裁剪重字段 ——
-// result_preview 只留行展示键、submit_spec.submitted_content 删除；全量只走 getJob。
-// Bare list calls slim rows the same way: result_preview keeps display keys only and
-// submit_spec.submitted_content is dropped; the full record ships via getJob only.
 func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
@@ -243,8 +234,6 @@ func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 		t.Fatalf("bare list must not add live/task_name decorations")
 	}
 
-	// with_live 仍先取指标再裁剪：live 有值，行内 metrics 已删。
-	// with_live still reads metrics before pruning: live is populated while the row metrics are gone.
 	live, err := service.ListJobsWithOptions(ctx, admin, &JobFilter{Page: 1, Size: 50}, JobListOptions{WithLive: true})
 	if err != nil {
 		t.Fatalf("list with_live: %v", err)
@@ -272,9 +261,9 @@ func TestListJobsWithOptionsInMemoryRateSort(t *testing.T) {
 	if data.Total != 2 || len(data.Items) != 1 || data.Items[0].EngineJobID != "888" {
 		t.Fatalf("rate sort page 1 = total %d items %+v, want the 500 rows/s job first", data.Total, data.Items)
 	}
-	_, err = service.ListJobsWithOptions(ctx, admin, &JobFilter{Sort: jobListSortRate}, JobListOptions{})
+	_, err = service.ListJobsWithOptions(ctx, admin, &JobFilter{Sort: jobListSortCDCDelay}, JobListOptions{})
 	if !errors.Is(err, ErrInvalidJobListQuery) {
-		t.Fatalf("rate sort without running filter err = %v, want ErrInvalidJobListQuery", err)
+		t.Fatalf("CDC delay sort without running filter err = %v, want ErrInvalidJobListQuery", err)
 	}
 	if _, err := ResolveJobStatusGroups("running,bogus"); !errors.Is(err, ErrInvalidJobListQuery) {
 		t.Fatalf("unknown group err = %v", err)
@@ -288,12 +277,12 @@ func TestListJobsFinishedAtAndDurationSort(t *testing.T) {
 	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
 	base := time.Date(2026, 11, 14, 8, 0, 0, 0, time.UTC)
 	at := func(minutes int) *time.Time { v := base.Add(time.Duration(minutes) * time.Minute); return &v }
-	runningStart := time.Now().Add(-30 * time.Minute) // 运行中约 30 分钟，介于 10/60/120 分钟之间。/ ~30m so it lands mid-order.
+	runningStart := time.Now().Add(-30 * time.Minute)
 	jobs := []*JobInstance{
-		{RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1, StartedAt: at(0), FinishedAt: at(120)}, // 120 分钟
-		{RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1, StartedAt: at(10), FinishedAt: at(20)}, // 10 分钟
-		{RunType: RunTypeRun, Status: JobStatusFailed, CreatedBy: 1, StartedAt: at(30), FinishedAt: at(90)},  // 60 分钟
-		{RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1, StartedAt: &runningStart},              // 无 finished_at
+		{RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1, StartedAt: at(0), FinishedAt: at(120)},
+		{RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1, StartedAt: at(10), FinishedAt: at(20)},
+		{RunType: RunTypeRun, Status: JobStatusFailed, CreatedBy: 1, StartedAt: at(30), FinishedAt: at(90)},
+		{RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1, StartedAt: &runningStart},
 	}
 	for _, job := range jobs {
 		if err := db.WithContext(ctx).Create(job).Error; err != nil {
@@ -314,16 +303,12 @@ func TestListJobsFinishedAtAndDurationSort(t *testing.T) {
 		}
 		return ids(data)
 	}
-	// 结束时间：NULL finished_at 的 running 行不论方向都垫底。
-	// finished_at: the running row with NULL finished_at always sorts last.
 	if got, want := list(jobListSortFinishedAt, "desc"), []uint{jobs[0].ID, jobs[2].ID, jobs[1].ID, jobs[3].ID}; !equalUints(got, want) {
 		t.Fatalf("finished_at desc = %v, want %v", got, want)
 	}
 	if got, want := list(jobListSortFinishedAt, "asc"), []uint{jobs[1].ID, jobs[2].ID, jobs[0].ID, jobs[3].ID}; !equalUints(got, want) {
 		t.Fatalf("finished_at asc = %v, want %v", got, want)
 	}
-	// 耗时：已完成按 finished-started，运行中按 now-started（≈30 分钟，夹在 10 与 60 之间）。
-	// duration: finished jobs order by finished-started; the running job counts to now (~30m).
 	if got, want := list(jobListSortDuration, "desc"), []uint{jobs[0].ID, jobs[2].ID, jobs[3].ID, jobs[1].ID}; !equalUints(got, want) {
 		t.Fatalf("duration desc = %v, want %v", got, want)
 	}
@@ -371,18 +356,9 @@ func TestListJobsVisibilityMatchesGetJob(t *testing.T) {
 	}
 }
 
-// withEmbeddedObservability 打开 observability.enabled 并起一份指向 t.TempDir() 的内嵌 tsdb。
-// withEmbeddedObservability flips observability.enabled on and starts an embedded tsdb rooted at t.TempDir().
 func withEmbeddedObservability(t *testing.T) {
 	t.Helper()
 	enabled := config.Config.Observability.Enabled
-	// t.TempDir 必须先建：它的删除清理在调用时就注册，而 t.Cleanup 是后进先出——
-	// 若 Close 的清理先注册，结束时会先删 chunks_head 再关库，Head.Close 的
-	// mmapHeadChunks 就会写进已删目录直接 panic（样本恰好跨 2h chunk 边界时必现）。
-	// t.TempDir must come first: its removal cleanup registers at call time and
-	// cleanups run LIFO — registering Close first would delete chunks_head before
-	// the db closes, and Head.Close's mmapHeadChunks then writes into a missing dir
-	// (deterministic panic whenever samples straddle a 2h chunk boundary).
 	dir := t.TempDir()
 	t.Cleanup(func() {
 		config.Config.Observability.Enabled = enabled
@@ -401,10 +377,6 @@ func TestGetJobSparklinesDropsInvisibleIDs(t *testing.T) {
 	ctx := context.Background()
 	withEmbeddedObservability(t)
 
-	// 内嵌 tsdb 里同时写入可见作业 2 与不可见作业 5 的计数器；查询表达式只圈可见 ID，
-	// job 5 的序列留在库里也不会混进结果。
-	// Seed counters for both the visible job 2 and the invisible job 5; the query expression
-	// only matches visible IDs, so job 5's series must never leak into the result.
 	app := embedts.Appender(ctx)
 	if app == nil {
 		t.Fatal("embedded tsdb appender is nil")
@@ -422,7 +394,6 @@ func TestGetJobSparklinesDropsInvisibleIDs(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 
-	// 用户 2 看不到私有任务下的作业 5，也看不到不存在的 999。/ User 2 cannot view job 5 (private task) nor job 999.
 	data, err := service.GetJobSparklinesForActor(ctx, executionapp.Actor{UserID: 2}, []uint{2, 5, 999}, "1h", "")
 	if err != nil {
 		t.Fatalf("sparklines: %v", err)
@@ -523,12 +494,6 @@ func TestRunningJobCountsByClusterExcludesPreviews(t *testing.T) {
 
 func intPtr(v int) *int { return &v }
 
-// TestBuildJobLiveMetricsParity 覆盖与前端 extractJobMetricSummary 对齐的回退口径。
-// 每组 fixture 的 metrics 结构与 SeaTunnel 引擎 REST 快照一致（含 3.0 表级 Table* 映射），
-// 前端对同一份输入的解析结果应与本测试期望一致。
-// TestBuildJobLiveMetricsParity covers the fallback semantics aligned with the frontend
-// extractJobMetricSummary. Each fixture mirrors a SeaTunnel engine REST metrics snapshot
-// (including 3.0 table-level Table* maps); the frontend must derive identical values.
 func TestBuildJobLiveMetricsParity(t *testing.T) {
 	f64 := func(v float64) *float64 { return &v }
 	cases := []struct {
@@ -695,8 +660,8 @@ func TestBuildJobLiveMetricsParity(t *testing.T) {
 					"SourceReceivedCount": float64(233132),
 					"SinkWriteCount":      float64(233132),
 					"TableSourceReceivedCount": map[string]interface{}{
-						"Source[0].wcan-common-tbox1-r1p24":  float64(0),
-						"Optional[wcan-common-tbox1-r1p24]":  float64(233132),
+						"Source[0].wcan-common-tbox1-r1p24": float64(0),
+						"Optional[wcan-common-tbox1-r1p24]": float64(233132),
 					},
 					"TableSinkWriteCount": map[string]interface{}{
 						"Sink[0].ah1110.ods_wcan_common_tbox1_json": float64(0),
@@ -740,10 +705,6 @@ func TestBuildJobLiveMetricsParity(t *testing.T) {
 	})
 }
 
-// TestListJobsActiveWindowFilter 覆盖「窗口内活跃」重叠语义：窗口内运行过的作业命中，
-// 运行中（finished_at 为空）与排队（started_at 为空）作业在任何窗口都算活跃。
-// TestListJobsActiveWindowFilter covers the active-in-window overlap: jobs that ran during the window match,
-// while running (finished_at NULL) and pending (started_at NULL) jobs count as active in every window.
 func TestListJobsActiveWindowFilter(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
@@ -755,19 +716,14 @@ func TestListJobsActiveWindowFilter(t *testing.T) {
 	base := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	at := func(h int) *time.Time { v := base.Add(time.Duration(h) * time.Hour); return &v }
 	jobs := map[string]*JobInstance{
-		// 窗口内运行结束：09:00–11:00，与 [10:00,14:00] 重叠 → 命中。/ Ended inside the overlap → in.
 		"span": {TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1,
 			StartedAt: at(-1), FinishedAt: at(1)},
-		// 窗口开始前就结束：05:00–06:00 → 不命中。/ Finished before the window → out.
 		"early": {TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1,
 			StartedAt: at(-5), FinishedAt: at(-4)},
-		// 窗口结束后才启动：15:00 → 不命中。/ Starts after the window → out.
 		"late": {TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusPending, CreatedBy: 1,
 			StartedAt: at(5)},
-		// 一直运行：started 很久以前、未结束 → 任何窗口命中。/ Long-running: started long ago, still running → in.
 		"running": {TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1,
 			StartedAt: at(-48)},
-		// 排队中：尚未启动 → 视为活跃。/ Pending: not started yet → counts as active.
 		"pending": {TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusPending, CreatedBy: 1},
 	}
 	for name, job := range jobs {
@@ -798,12 +754,8 @@ func TestListJobsActiveWindowFilter(t *testing.T) {
 		want       []string
 	}{
 		{"window 10:00-14:00", 0, 4, []string{"span", "running", "pending"}},
-		// 远过去窗口：连 running 都还没启动，只有排队作业算活跃。/ Far-past window: only pending is active.
 		{"window before all runs", -100, -60, []string{"pending"}},
-		// 覆盖 running 启动瞬间的窗口。/ Window covering the moment running started.
 		{"window around running start", -49, -47, []string{"running", "pending"}},
-		// 远未来窗口：未结束的作业（late 排队未结束、running、pending）都命中。
-		// Far-future window: unfinished jobs (late/running/pending have no finished_at) all match.
 		{"window after all runs", 50, 60, []string{"late", "running", "pending"}},
 		{"only from bound", 0, math.MinInt, []string{"span", "late", "running", "pending"}},
 		{"only to bound", math.MinInt, 0, []string{"span", "early", "running", "pending"}},

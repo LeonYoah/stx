@@ -107,3 +107,62 @@ test('platform refresh keeps the last agent reachable after switching tabs', asy
     .poll(() => panel.evaluate((el) => el.clientHeight >= el.scrollHeight - 1))
     .toBe(true);
 });
+
+test('clearing an external job search restores the list after reload', async ({
+  page,
+}) => {
+  const external = {
+    id: 712,
+    task_id: 0,
+    source: 'external',
+    run_type: 'external',
+    engine_job_id: '9302',
+    status: 'running',
+    submit_spec: {job_name: 'Bank_7022'},
+    created_at: '2026-11-14T10:00:00Z',
+  };
+  await page.route('**/api/v1/sync/jobs?**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const keyword = params.get('keyword') ?? '';
+    const items = external.submit_spec.job_name
+      .toLowerCase()
+      .includes(keyword.toLowerCase())
+      ? [external]
+      : [];
+    await route.fulfill({
+      json: {
+        error_msg: '',
+        data: {
+          items,
+          total: items.length,
+          status_counts: {running: items.length},
+        },
+      },
+    });
+  });
+  await page.goto('/dashboard?tab=list&source=external');
+  const row = page.getByTestId('home-job-row-712');
+  const search = page.getByTestId('home-job-search');
+  await expect(row).toContainText('Bank_7022');
+  await search.fill('bank_70');
+  await expect(page).toHaveURL(/q=bank_70/);
+  await expect(row).toBeVisible();
+  await search.fill('no-such-name');
+  await expect(page).toHaveURL(/q=no-such-name/);
+  await expect(page.locator('td.studio-data-table__empty')).toBeVisible();
+  await search.clear();
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(row).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(/source=external/);
+  await expect(search).toHaveValue('');
+  await expect(row).toBeVisible();
+  await page
+    .getByRole('button', {name: /按 读取速率 排序|Sort by Read rate/i})
+    .click();
+  await expect(page).toHaveURL(/sort=read_rate/);
+  await page
+    .getByRole('button', {name: /按 写入速率 排序|Sort by Write rate/i})
+    .click();
+  await expect(page).toHaveURL(/sort=write_rate/);
+});

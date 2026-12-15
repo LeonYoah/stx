@@ -25,8 +25,6 @@ import {
 } from '../use-job-list';
 import {DEFAULT_JOB_LIST_QUERY, type JobListQuery} from '../types';
 
-// usePolledResource 只在页面可见时加载；jsdom 里显式钉成 visible。
-// usePolledResource only loads while the page is visible; pin it in jsdom.
 Object.defineProperty(document, 'visibilityState', {
   value: 'visible',
   configurable: true,
@@ -74,10 +72,16 @@ const query = (extra: Partial<JobListQuery> = {}): JobListQuery => ({
 });
 
 describe('resolveJobListSort / buildJobListParams', () => {
-  it('falls back to started_at for rate / cdc_delay sorts outside the running group', () => {
-    expect(resolveJobListSort({sort: 'rate', statusGroup: ''})).toBe(
-      'started_at',
-    );
+  it('only restricts CDC delay to the running group', () => {
+    for (const sort of [
+      'rate',
+      'read_rate',
+      'write_rate',
+      'read_total',
+      'write_total',
+    ] as const) {
+      expect(resolveJobListSort({sort, statusGroup: ''})).toBe(sort);
+    }
     expect(resolveJobListSort({sort: 'cdc_delay', statusGroup: 'failed'})).toBe(
       'started_at',
     );
@@ -128,8 +132,6 @@ describe('useJobList', () => {
     );
     await waitFor(() => expect(result.current.items).toHaveLength(1));
 
-    // 更新的 overlay 覆盖行数据，但 live / task_name 保留列表行的版本（overlay 不带 with_live）。
-    // A newer overlay wins the row, but live / task_name stay from the list row (overlays lack with_live).
     rerender({
       overlay: [
         job(1, 'failed', {
@@ -143,11 +145,8 @@ describe('useJobList', () => {
     expect(result.current.items[0].live).toEqual({write_qps: 7});
     expect(result.current.items[0].task_name).toBe('orders');
 
-    // 更旧的 overlay 不覆盖。/ An older overlay does not replace the row.
     rerender({
-      overlay: [
-        job(1, 'canceled', {updated_at: '2026-11-14T09:00:00Z'}),
-      ],
+      overlay: [job(1, 'canceled', {updated_at: '2026-11-14T09:00:00Z'})],
     });
     expect(result.current.items[0].status).toBe('running');
   });
@@ -215,7 +214,6 @@ describe('useJobList', () => {
     expect(sync.listJobs).toHaveBeenCalledTimes(1);
     rerender({refreshKey: 2});
     await waitFor(() => expect(sync.listJobs).toHaveBeenCalledTimes(2));
-    // 同样的 key 重复渲染不再触发。/ The same key does not retrigger.
     rerender({refreshKey: 2});
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(sync.listJobs).toHaveBeenCalledTimes(2);

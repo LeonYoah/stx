@@ -64,6 +64,10 @@ const VALID_SORTS: readonly string[] = [
   'started_at',
   'created_at',
   'rate',
+  'read_rate',
+  'write_rate',
+  'read_total',
+  'write_total',
   'cdc_delay',
 ];
 

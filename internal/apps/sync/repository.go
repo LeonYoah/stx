@@ -20,6 +20,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -471,7 +472,81 @@ func jobListSelectColumns(dialect string) []string {
 		jobListSubmitSpecSelect(dialect) + " AS submit_spec",
 	}
 }
+
+func (r *Repository) listJobsByMetric(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
+	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
+	metrics := "JSON_EXTRACT(result_preview, '$.metrics')"
+	if r.db.Dialector.Name() == "postgres" {
+		metrics = "result_preview -> 'metrics'"
+	}
+	rows, err := query.Select("id, status, started_at, created_at, finished_at, updated_at, " + metrics).Rows()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	type metricRow struct {
+		id    uint
+		value *float64
+	}
+	var ranks []metricRow
+	for rows.Next() {
+		var job JobInstance
+		var snapshot JSONMap
+		if err := rows.Scan(&job.ID, &job.Status, &job.StartedAt, &job.CreatedAt, &job.FinishedAt, &job.UpdatedAt, &snapshot); err != nil {
+			return nil, 0, err
+		}
+		ranks = append(ranks, metricRow{job.ID, jobSortValue(&job, snapshot, filter.Sort)})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	total := int64(len(ranks))
+	sort.Slice(ranks, func(i, j int) bool {
+		a, b := ranks[i], ranks[j]
+		if (a.value == nil) != (b.value == nil) {
+			return a.value != nil
+		}
+		if a.value == nil || *a.value == *b.value {
+			return a.id > b.id
+		}
+		if filter.Order == "asc" {
+			return *a.value < *b.value
+		}
+		return *a.value > *b.value
+	})
+	if filter.Size > 0 {
+		page := max(filter.Page, 1) - 1
+		if page > len(ranks)/filter.Size {
+			return []*JobInstance{}, total, nil
+		}
+		ranks = ranks[page*filter.Size:]
+		ranks = ranks[:min(len(ranks), filter.Size)]
+	}
+	if len(ranks) == 0 {
+		return []*JobInstance{}, total, nil
+	}
+	ids := make([]uint, len(ranks))
+	positions := make(map[uint]int, len(ranks))
+	for i, row := range ranks {
+		ids[i] = row.id
+		positions[row.id] = i
+	}
+	var jobs []*JobInstance
+	pageQuery := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
+	if err := pageQuery.Where("id IN ?", ids).Select(jobListSelectColumns(r.db.Dialector.Name())).Find(&jobs).Error; err != nil {
+		return nil, 0, err
+	}
+	sort.Slice(jobs, func(i, j int) bool { return positions[jobs[i].ID] < positions[jobs[j].ID] })
+	return jobs, total, nil
+}
+
 func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
+	if filter != nil {
+		switch filter.Sort {
+		case jobListSortReadRate, jobListSortWriteRate, jobListSortReadTotal, jobListSortWriteTotal:
+			return r.listJobsByMetric(ctx, filter)
+		}
+	}
 	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
 
 	var total int64
@@ -583,8 +658,16 @@ func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter 
 		query = query.Where("cluster_id = ?", filter.ClusterID)
 	}
 	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
-		taskIDs := r.db.WithContext(ctx).Model(&Task{}).Select("id").Where("LOWER(name) LIKE LOWER(?)", "%"+keyword+"%")
-		query = query.Where("(task_id IN (?) OR engine_job_id = ? OR platform_job_id = ?)", taskIDs, keyword, keyword)
+		jobName := "json_extract(submit_spec, '$.job_name')"
+		switch r.db.Dialector.Name() {
+		case "mysql":
+			jobName = "JSON_UNQUOTE(JSON_EXTRACT(submit_spec, '$.job_name'))"
+		case "postgres":
+			jobName = "submit_spec ->> 'job_name'"
+		}
+		pattern := "%" + strings.NewReplacer("!", "!!", "_", "!_", "%", "!%").Replace(keyword) + "%"
+		taskIDs := r.db.WithContext(ctx).Model(&Task{}).Select("id").Where("LOWER(name) LIKE LOWER(?) ESCAPE '!'", pattern)
+		query = query.Where("(LOWER("+jobName+") LIKE LOWER(?) ESCAPE '!' OR task_id IN (?) OR engine_job_id = ? OR platform_job_id = ?)", pattern, taskIDs, keyword, keyword)
 	}
 	return query
 }

@@ -53,7 +53,6 @@ import type {
 } from './types';
 import type {UseJobListResult} from './use-job-list';
 
-/** 首屏骨架行数 / Skeleton row count on the first load. */
 const SKELETON_ROWS = 8;
 
 export interface JobTableProps {
@@ -63,40 +62,24 @@ export interface JobTableProps {
     'items' | 'total' | 'loading' | 'refreshing' | 'error' | 'updatedAt'
   >;
   query: JobListQuery;
-  /** 排序、翻页都走这里（patch 语义）/ Sorting and paging both go through this patch callback. */
   onQueryChange: (patch: Partial<JobListQuery>) => void;
   pageSize: number;
   sparklines?: SyncJobSparklines | null;
   clusterNames?: Map<number, string>;
-  /** 大盘逐行构造，工作台固定一份 / Per-row factory on the dashboard, a fixed value in the workbench. */
   actor: JobActorContext | ((job: SyncJobSummary) => JobActorContext);
   initiatorUsers?: NotificationRecipientUser[];
   currentUserId?: number;
   currentUsername?: string;
-  /** 不传 = 没有多选列 / Omit for no checkbox column. */
   selection?: {ids: Set<number>; onChange: (ids: Set<number>) => void};
-  /** 批量动作条（通常 BatchBar）：绝对定位挂在表格外层 relative 容器内，
-      垂直位置由 BatchBar 的 placement 决定。
-      / Bulk action bar (usually BatchBar): absolutely positioned inside the
-      outer relative container; vertical placement comes from BatchBar's prop. */
   bulkBar?: React.ReactNode;
-  /** 工作台当前选中作业（行高亮）/ Currently selected workbench job (row highlight). */
   activeJobId?: number | null;
   onRowActivate: (job: SyncJobSummary) => void;
   onOpenDetail: (job: SyncJobSummary, tab?: JobDetailTab) => void;
   onAction: (action: JobRowAction, job: SyncJobSummary) => void;
-  /** 'home-job' | 'studio-job' / testid prefix per host. */
   testIdPrefix: string;
   className?: string;
 }
 
-/**
- * 统一作业表（大盘 global / 工作台 task）：纯受控呈现层 —— 不发请求、不读 URL、不持有业务状态；
- * 列全部来自 job-table-columns 注册表，本组件不按列 id 写特殊分支（复选框列除外）。
- * The unified job table (dashboard global / workbench task presets): a purely controlled presentation layer —
- * no requests, no URL access, no business state. All columns come from the job-table-columns registry; this
- * component carries no column-id-specific branches (except the checkbox column).
- */
 export function JobTable({
   preset,
   data,
@@ -122,12 +105,9 @@ export function JobTable({
   const format = useFormatter();
   const items = data.items;
 
-  // 排序切换：点击当前降序的列变升序，其余一律降序；同时页码回到 1。
-  // Sort toggle: clicking the column currently sorted descending flips to ascending; everything else sorts
-  // descending. The page always resets to 1.
+  const sort = query.sort === 'rate' ? 'write_rate' : query.sort;
   const toggleSort = (key: SyncJobListSort) => {
-    const nextOrder =
-      query.sort === key && query.order === 'desc' ? 'asc' : 'desc';
+    const nextOrder = sort === key && query.order === 'desc' ? 'asc' : 'desc';
     onQueryChange({sort: key, order: nextOrder, page: 1});
   };
 
@@ -212,20 +192,15 @@ export function JobTable({
             <StudioTableHeader>
               {columns.map((column) => {
                 const headerNode = column.header(ctx);
-                // 多维度列（时间列）：sortKeys 覆盖 sortKey；方向指示命中任一维度，
-                // 列头点按作用于当前维度，未命中时回到首个维度。
-                // Multi-dimension column (time): sortKeys supersedes sortKey; the direction
-                // indicator lights on any match, and clicking toggles the active dimension
-                // or falls back to the first one.
                 const sortKeys =
                   column.sortKeys ?? (column.sortKey ? [column.sortKey] : []);
                 const sortable = Boolean(
                   sortKeys.length > 0 && (column.sortableWhen?.(query) ?? true),
                 );
-                const activeSortKey = sortKeys.includes(query.sort)
-                  ? query.sort
+                const activeSortKey = sortKeys.includes(sort)
+                  ? sort
                   : sortKeys[0];
-                const sortedHere = sortable && sortKeys.includes(query.sort);
+                const sortedHere = sortable && sortKeys.includes(sort);
                 return (
                   <StudioTableColumn
                     key={column.id}
@@ -242,7 +217,31 @@ export function JobTable({
                       width: column.width,
                     }}
                   >
-                    {sortable && typeof headerNode === 'string' ? (
+                    {sortable &&
+                    (column.id === 'rates' || column.id === 'totals') ? (
+                      <span className='inline-flex items-center gap-1 whitespace-nowrap'>
+                        {sortKeys.map((key, index) => {
+                          const label = t(`columns.${key}`);
+                          return (
+                            <span
+                              key={key}
+                              className='inline-flex items-center gap-1'
+                            >
+                              {index > 0 && <span aria-hidden='true'>/</span>}
+                              <StudioSortableColumnHeader
+                                label={label}
+                                sortDirection={
+                                  sort === key ? query.order : undefined
+                                }
+                                aria-label={t('sortColumn', {column: label})}
+                                aria-pressed={sort === key}
+                                onSort={() => toggleSort(key)}
+                              />
+                            </span>
+                          );
+                        })}
+                      </span>
+                    ) : sortable && typeof headerNode === 'string' ? (
                       <StudioSortableColumnHeader
                         label={headerNode}
                         sortDirection={sortedHere ? query.order : undefined}

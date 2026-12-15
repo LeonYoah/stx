@@ -29,8 +29,6 @@ import type {SyncJobInstance, SyncJobListData} from '@/lib/services/sync';
 import {JobListTab} from '../JobListTab';
 import type {DashboardQuery} from '../use-dashboard-query';
 
-// jsdom 缺少 matchMedia / ResizeObserver（Arc 分段控件与动效会用到）。
-// jsdom lacks matchMedia / ResizeObserver (used by the Arc segmented control and motion).
 if (typeof window.matchMedia !== 'function') {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -62,8 +60,6 @@ const auth = vi.hoisted(() => ({getUserInfo: vi.fn()}));
 const monitoring = vi.hoisted(() => ({listNotifiableUsers: vi.fn()}));
 
 vi.mock('@/lib/services', () => ({default: {sync, auth, monitoring}}));
-// App Router 上下文在 jsdom 里不存在；「完整详情」的 router.push 用桩代替。
-// No App Router context under jsdom; stub the push used by the "full details" entry.
 vi.mock('next/navigation', () => ({
   useRouter: () => ({push: vi.fn(), replace: vi.fn(), prefetch: vi.fn()}),
 }));
@@ -72,9 +68,6 @@ vi.mock('@/components/charts/sparkline', () => ({
     <span data-testid='sparkline'>{label}</span>
   ),
 }));
-// 完整详情弹窗由 JobDetailHost 承载；测试只关心宿主把它打开，内部页签逻辑有独立测试。
-// The full detail dialog is hosted by JobDetailHost; this suite only asserts the host opens it —
-// the dialog's own tabs are covered elsewhere.
 vi.mock('@/components/common/sync/job-table/JobDetailHost', () => ({
   JobDetailHost: ({job, open}: {job: SyncJobInstance | null; open: boolean}) =>
     open && job ? <div data-testid='detail-host'>{job.id}</div> : null,
@@ -145,7 +138,6 @@ const renderTab = (query: Partial<DashboardQuery> = {}, update = vi.fn()) => {
 describe('JobListTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // 未登录态：行内操作退化为禁用态，不影响列表行为。/ Signed-out state: row actions degrade to disabled.
     auth.getUserInfo.mockRejectedValue(new Error('unauthorized'));
     monitoring.listNotifiableUsers.mockResolvedValue({users: []});
     sync.listJobs.mockResolvedValue(listData);
@@ -182,8 +174,6 @@ describe('JobListTab', () => {
     });
   });
 
-  // 顶栏时间窗 → 活跃窗口参数：预设传 range，自定义传 start/end，'all' 不带窗口参数。
-  // The header range maps to active-window params: presets send range, custom sends start/end, 'all' sends none.
   it('maps the header range onto the active-window list params', async () => {
     renderTab({listRange: '6h'});
     await screen.findByTestId('home-job-row-1');
@@ -200,10 +190,30 @@ describe('JobListTab', () => {
     expect(sync.listJobs.mock.calls[0][0].range).toBeUndefined();
   });
 
-  it('falls back to the start-time order when a rate sort is asked for outside the running group', async () => {
-    renderTab({sort: 'rate'});
-    await screen.findByTestId('home-job-row-1');
-    expect(sync.listJobs.mock.calls[0][0].sort).toBe('started_at');
+  it.each(['rate', 'read_rate', 'write_rate', 'read_total', 'write_total'])(
+    'keeps %s sorting for all jobs',
+    async (sort) => {
+      renderTab({sort});
+      await screen.findByTestId('home-job-row-1');
+      expect(sync.listJobs.mock.calls[0][0].sort).toBe(sort);
+    },
+  );
+
+  it('removes the saved search and resets paging as soon as the input is emptied', async () => {
+    const update = renderTab({q: 'orders', page: 2});
+    const field = await screen.findByTestId('home-job-search');
+    fireEvent.change(field, {target: {value: ''}});
+    expect(update).toHaveBeenCalledWith({q: undefined, page: 1});
+  });
+
+  it('searches by name without requiring Enter', async () => {
+    const update = renderTab();
+    fireEvent.change(await screen.findByTestId('home-job-search'), {
+      target: {value: ' bank_7022 '},
+    });
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({q: 'bank_7022', page: 1}),
+    );
   });
 
   it('switches status through the pills and resets the page', async () => {
@@ -249,8 +259,6 @@ describe('JobListTab', () => {
         within(screen.getByTestId(`home-job-row-${id}`)).getByRole('checkbox'),
       );
     }
-    // 行内也有「停止」（未登录禁用态），批量按钮限定在批量条内。
-    // Rows also render a (disabled) Stop button; scope the bulk one inside the bulk bar.
     fireEvent.click(
       within(screen.getByTestId('home-job-bulk')).getByRole('button', {
         name: '停止',

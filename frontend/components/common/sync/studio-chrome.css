@@ -1,17 +1,7 @@
-/*
- * 工作台顶栏与过滤条把 Arc 控件压到同一行高，搜索字段的可见 label 收成屏幕阅读器专用。
- * Workbench chrome: one Arc control height on the top bar, and SearchField labels for assistive tech only.
- */
-
 .studio-topbar {
   --control-height-md: 2.25rem;
   --control-height-sm: 2.25rem;
 }
-
-/*
- * 顶栏只给「组」描边：探查一组、提交/运行一组。状态和侧栏开关不要再各自套边框。
- * Toolbar chrome is per group (inspect, persist/run). Status and sidebar toggles stay borderless.
- */
 
 .studio-explorer-filter,
 .studio-template-library {
@@ -19,17 +9,11 @@
   --control-height-sm: 1.75rem;
 }
 
-/*
- * 右侧栏、控制台工具条与顶栏同一套 Arc 行高，避免 Combobox / Segmented 用默认 2.75rem。
- * Right sidebar and console chrome share the top-bar Arc height so Combobox / Segmented are not 2.75rem.
- */
 .studio-sidebar-chrome {
   --control-height-md: 2.25rem;
   --control-height-sm: 1.75rem;
 }
 
-/* 详情页签和右侧「快照 | 趋势」同一行高，避免再叠成两条导航。 */
-/* Detail tabs and the snapshot/trend switch share one row height, so they do not stack as two navs. */
 .studio-detail-tabs {
   --control-height-md: 2rem;
   --control-height-sm: 2rem;
@@ -51,10 +35,6 @@
   border: 0;
 }
 
-/*
- * 工作台任务 / 预览表：HeroUI Table 的解剖（滚动、粘头、底栏、选中行），颜色跟 Arc token，不要第三套主题。
- * Workbench jobs / preview tables: HeroUI Table anatomy (scroll, sticky header, footer, selected row) on Arc tokens, not a third theme.
- */
 .studio-data-table {
   display: flex;
   min-height: 0;
@@ -169,6 +149,11 @@
 
 .studio-data-table__row--empty:hover {
   background: transparent;
+}
+
+td.studio-data-table__empty {
+  display: table-cell;
+  vertical-align: middle;
 }
 
 .studio-data-table__empty {

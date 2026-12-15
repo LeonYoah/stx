@@ -19,6 +19,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -337,8 +338,14 @@ func jobMetrics(job *JobInstance) map[string]interface{} {
 	if job == nil || job.ResultPreview == nil {
 		return nil
 	}
-	metrics, _ := job.ResultPreview["metrics"].(map[string]interface{})
-	return metrics
+	switch metrics := job.ResultPreview["metrics"].(type) {
+	case map[string]interface{}:
+		return metrics
+	case JSONMap:
+		return map[string]interface{}(metrics)
+	default:
+		return nil
+	}
 }
 
 func jobListMetric(metrics map[string]interface{}, key string) *float64 {
@@ -367,15 +374,26 @@ func jobListMetric(metrics map[string]interface{}, key string) *float64 {
 	return nil
 }
 
-func jobSortValue(job *JobInstance, metrics JSONMap, key string) *float64 {
+func finiteFloatPtr(v *float64) *float64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return nil
+	}
+	val := *v
+	if val == 0 {
+		val = 0
+	}
+	return &val
+}
+
+func jobSortValue(job *JobInstance, metrics map[string]interface{}, key string) *float64 {
 	if (key != jobListSortReadRate && key != jobListSortWriteRate) || jobStatusGroupOf(job.Status) == JobStatusGroupRunning {
-		return jobListMetric(metrics, key)
+		return finiteFloatPtr(jobListMetric(metrics, key))
 	}
 	if job.FinishedAt == nil {
 		return nil
 	}
 	start := job.CreatedAt
-	if job.StartedAt != nil {
+	if job.StartedAt != nil && !job.StartedAt.IsZero() {
 		start = *job.StartedAt
 	}
 	end := *job.FinishedAt
@@ -390,19 +408,19 @@ func jobSortValue(job *JobInstance, metrics JSONMap, key string) *float64 {
 	if key == jobListSortWriteRate {
 		totalKey = jobListSortWriteTotal
 	}
-	total := jobListMetric(metrics, totalKey)
+	total := finiteFloatPtr(jobListMetric(metrics, totalKey))
 	if total == nil {
 		return nil
 	}
 	rate := *total / (float64(duration) / 1000)
-	return &rate
+	return finiteFloatPtr(&rate)
 }
 
 func buildJobLiveMetrics(job *JobInstance) *JobLiveMetrics {
 	metrics := jobMetrics(job)
 	live := &JobLiveMetrics{
-		ReadTotal:  jobListMetric(metrics, jobListSortReadTotal),
-		WriteTotal: jobListMetric(metrics, jobListSortWriteTotal),
+		ReadTotal:  jobSortValue(job, metrics, jobListSortReadTotal),
+		WriteTotal: jobSortValue(job, metrics, jobListSortWriteTotal),
 	}
 	alignment := singleLinkMetricTablesForJob(job, metrics)
 	if alignment.sourceTable != "" && alignment.sinkTable != "" {
@@ -414,8 +432,8 @@ func buildJobLiveMetrics(job *JobInstance) *JobLiveMetrics {
 		live.TableCount = &n
 	}
 	if jobStatusGroupOf(job.Status) == JobStatusGroupRunning {
-		live.ReadQPS = jobListMetric(metrics, jobListSortReadRate)
-		live.WriteQPS = jobListMetric(metrics, jobListSortWriteRate)
+		live.ReadQPS = jobSortValue(job, metrics, jobListSortReadRate)
+		live.WriteQPS = jobSortValue(job, metrics, jobListSortWriteRate)
 		if job.CDCDelay != nil && job.CDCDelay.Fresh {
 			seconds := float64(job.CDCDelay.LatestMs) / 1000
 			live.CDCDelaySeconds = &seconds
@@ -447,15 +465,24 @@ func tableMetricSum(metrics map[string]interface{}, mapKeys ...string) *float64 
 		switch typed := raw.(type) {
 		case map[string]interface{}:
 			for _, v := range typed {
-				if n := coerceMetricNumber(v); n != nil {
+				if n := finiteFloatPtr(coerceMetricNumber(v)); n != nil {
+					sum += *n
+					count++
+				}
+			}
+		case JSONMap:
+			for _, v := range typed {
+				if n := finiteFloatPtr(coerceMetricNumber(v)); n != nil {
 					sum += *n
 					count++
 				}
 			}
 		case map[string]float64:
 			for _, v := range typed {
-				sum += v
-				count++
+				if n := finiteFloatPtr(&v); n != nil {
+					sum += *n
+					count++
+				}
 			}
 		}
 		if count > 0 {

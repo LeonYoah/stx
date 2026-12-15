@@ -610,7 +610,7 @@ func (s *Service) listFinishedJobsOnce(ctx context.Context, endpoint *EngineEndp
 func (s *Service) expireUnknownSubmit(ctx context.Context, job *JobInstance, engineJobID string) {
 	now := time.Now()
 	markSubmitOutcome(job, submitOutcomeExpired, now)
-	if err := s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{"submit_spec": job.SubmitSpec}); err != nil {
+	if err := s.repo.UpdateJobSyncMetadata(ctx, job.ID, applyJobDerivedUpdates(job, map[string]any{"submit_spec": job.SubmitSpec})); err != nil {
 		s.recordJobSyncFailure(ctx, job)
 		return
 	}
@@ -637,7 +637,7 @@ func (s *Service) markCancelOverdue(ctx context.Context, job *JobInstance, now t
 		return
 	}
 	job.ResultPreview[cancelOverdueAtKey] = now.UTC().Format(time.RFC3339)
-	if err := s.repo.UpdateJobStatus(ctx, job.ID, []JobStatus{job.Status}, map[string]any{"result_preview": job.ResultPreview}); err != nil {
+	if err := s.repo.UpdateJobStatus(ctx, job.ID, []JobStatus{job.Status}, applyJobDerivedUpdates(job, map[string]any{"result_preview": job.ResultPreview})); err != nil {
 		return
 	}
 	logger.WarnF(ctx, "[Sync] job did not stop before its stop deadline: job=%d task=%d engine_job_id=%s deadline=%s",

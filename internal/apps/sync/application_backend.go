@@ -452,9 +452,9 @@ func (s *Service) submitApplicationTaskInstance(
 			WorkerCount:             workerCount,
 		}); regErr == nil && eph != nil {
 			instance.SubmitSpec[submitSpecEphemeralClusterID] = eph.ID
-			_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, map[string]any{
+			_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, applyJobDerivedUpdates(instance, map[string]any{
 				"submit_spec": instance.SubmitSpec,
-			})
+			}))
 		} else if regErr != nil {
 			logger.WarnF(ctx, "[Sync] register ephemeral cluster for app %s failed: %v", out.ApplicationID, regErr)
 		}
@@ -631,6 +631,7 @@ func (s *Service) applyApplicationObservation(ctx context.Context, instance *Job
 		instance.FinishedAt = finishedAt
 	}
 
+	applyJobDerivedUpdates(instance, updates)
 	updateErr := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, updates)
 	s.resultPreviewMu.Unlock()
 	if updateErr != nil {

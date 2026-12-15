@@ -171,6 +171,7 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 	if submitConfirmed {
 		updates["submit_spec"] = instance.SubmitSpec
 	}
+	applyJobDerivedUpdates(instance, updates)
 	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, updates); err != nil {
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, instance.ID)

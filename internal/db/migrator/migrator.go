@@ -123,6 +123,10 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 		return fmt.Errorf("migrate startup unique indexes failed: %w", err)
 	}
 
+	if err := backfillSyncJobSortAndSearchColumns(database); err != nil {
+		return fmt.Errorf("backfill sync job sort and search columns failed: %w", err)
+	}
+
 	ensureCompositeIndexes(ctx, database)
 
 	if err := deleteLegacyCustomPromQLAlertPolicies(database); err != nil {
@@ -189,6 +193,15 @@ func ensureCompositeIndexes(ctx context.Context, database *gorm.DB) {
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_task_run_created"},
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_extref_status"},
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_cluster_status_run"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_sort_started_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_task_sort_started_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_status_sort_started_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_cluster_sort_started_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_read_total_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_write_total_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_read_rate_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_write_rate_id"},
+		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_source_job_name_id"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_job_time"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_engjob"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_type_time"},

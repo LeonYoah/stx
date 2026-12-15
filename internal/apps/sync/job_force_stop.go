@@ -67,12 +67,12 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 	// 快照要在写库前采集，才能随 result_preview 一起落库。
 	// Snapshots must be captured before the write so they persist with result_preview.
 	s.archiveApplicationTerminalSnapshots(ctx, instance, "")
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, forceStopActiveStatuses, map[string]any{
+	if err := s.repo.UpdateJobStatus(ctx, instance.ID, forceStopActiveStatuses, applyJobDerivedUpdates(instance, map[string]any{
 		"status":         instance.Status,
 		"finished_at":    instance.FinishedAt,
 		"result_preview": instance.ResultPreview,
 		"error_message":  "",
-	}); err != nil {
+	})); err != nil {
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, id)
 		}

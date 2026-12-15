@@ -34,6 +34,7 @@ embedts.RegisterSelfCollectors(reg ...prometheus.Collector) error
 - `host` 指标白名单同时接受 `stx_host_` 与 `stx_agent_` 前缀；保留样本/标签上限、有限值校验与保留标签（`job`/`instance`/`host_id`/`host_name`/`__name__`）保护。
 - 快照 `available=false` 时 `reason` 复用 `promquery.UnavailableReason()` 取值（`observability_disabled` / `prometheus_unavailable`），`server`/`trends` 省略，`agents` 恒为数组。
 - 快照 `trends` 为固定四条序列（RSS / heap / HTTP QPS / HTTP 5xx 比例），最近 1h、60s 步长，PromQL 固定不外露任意查询；单条失败只置空该序列。
+- `promquery.Range` / `promquery.Instant` / `promquery.CoerceSample` 统一过滤 `NaN` 与 `±Inf`（零分母比值、空直方图分位等），禁止非有限浮点数流出到 `c.JSON` 导致 `json.Marshal` 静默返回空响应体。
 - Agent 快照的指标字段（`rss_bytes` / `cpu_ratio` / `goroutines` / `uptime_seconds` / `command_failures_1h` / `last_report_at`）在旧版 Agent 未上报时为 `null`，前端渲染 `-`；`version` 优先取 hosts 表 `agent_version`，回退 `stx_agent_build_info` 标签，版本不一致徽标由前端对比 `server.version` 得出。
 
 ### 4. 平台自监控告警规则组
@@ -68,7 +69,7 @@ embedts.RegisterSelfCollectors(reg ...prometheus.Collector) error
 - `embedts.RegisterSelfCollectors`：重复注册幂等（AlreadyRegisteredError 容忍）。
 - `agent` collector：`collectAgentSelf` 指标名/样本数、心跳失败与指令结果计数。
 - `host/metrics`：`stx_agent_` 前缀放行、保留标签不可覆写。
-- `platform_snapshot`：snapshot 拼装、reason 降级、trends 序列、TTL 缓存与 singleflight 合并。
+- `platform_snapshot`：snapshot 拼装、reason 降级、trends 序列、零速率比值 `NaN`/`±Inf` 场景下的 `json.Marshal` 校验、TTL 缓存与 singleflight 合并。
 - `platform_alert_rules`：十条平台规则目录键唯一、注入触发样本后经投递缝产出 firing 实例且归类 `platform_health`、版本注入转义。
 - `health/ready`：DB ping 失败返回 503、正常返回 200 且含 db/tsdb components。
 - `embedts`：慢目标不阻塞自抓取节拍；`GetStorageStatus` 单次 Gather。

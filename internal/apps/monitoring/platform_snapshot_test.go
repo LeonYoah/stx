@@ -18,16 +18,17 @@ package monitoring
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/prometheus/prometheus/model/labels"
 
 	"github.com/LeonYoah/stx/internal/apps/host"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 )
 
-// stubPlatformHostLister 是测试用的 hosts 表替身。
-// stubPlatformHostLister is a hosts-table stub for tests.
 type stubPlatformHostLister struct {
 	hosts   []*host.Host
 	timeout time.Duration
@@ -41,10 +42,6 @@ func (s *stubPlatformHostLister) List(ctx context.Context, filter *host.HostFilt
 func (s *stubPlatformHostLister) GetHeartbeatTimeout() time.Duration { return s.timeout }
 func (s *stubPlatformHostLister) GetProcessStartedAt() time.Time     { return s.since }
 
-// TestGetPlatformSnapshot_Unavailable 锁定 observability 关闭时的降级契约：
-// available=false + reason，不报错、agents 为空数组。
-// TestGetPlatformSnapshot_Unavailable locks the degradation contract while
-// observability is off: available=false + reason, no error, empty agents array.
 func TestGetPlatformSnapshot_Unavailable(t *testing.T) {
 	original := config.Config.Observability.Enabled
 	t.Cleanup(func() { config.Config.Observability.Enabled = original })
@@ -66,11 +63,6 @@ func TestGetPlatformSnapshot_Unavailable(t *testing.T) {
 	}
 }
 
-// TestGetPlatformSnapshot_MergesHostsAndMetrics 验证以 hosts 表为主合并指标：
-// 有指标的 Agent 字段齐全，旧版/无指标 Agent 字段为 nil 且仍出现在列表中。
-// TestGetPlatformSnapshot_MergesHostsAndMetrics merges metrics onto the hosts table:
-// instrumented agents carry values while legacy/uninstrumented agents keep nil
-// fields but still show up.
 func TestGetPlatformSnapshot_MergesHostsAndMetrics(t *testing.T) {
 	original := config.Config.Observability.Enabled
 	t.Cleanup(func() { config.Config.Observability.Enabled = original })
@@ -93,9 +85,6 @@ func TestGetPlatformSnapshot_MergesHostsAndMetrics(t *testing.T) {
 		},
 	})
 
-	// 写入一轮 agent 自指标（与 agent 端上报通道相同的写入路径）。
-	// Write one round of agent self-metrics through the same write path the agent
-	// report channel uses.
 	if _, err := host.WriteHostMetrics(ctx, 7, "agent-a", "127.0.0.1:8001", []host.HostMetricSample{
 		{Name: "stx_agent_process_resident_memory_bytes", Value: 4096},
 		{Name: "stx_agent_goroutines", Value: 12},
@@ -105,8 +94,6 @@ func TestGetPlatformSnapshot_MergesHostsAndMetrics(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write agent metrics: %v", err)
 	}
-	// 自抓取一轮，让 stx_server_/go_/process_ 指标落盘。
-	// Run one self-scrape so stx_server_/go_/process_ metrics land on disk.
 	if err := embedts.SelfScrapeOnce(ctx); err != nil {
 		t.Fatalf("self scrape: %v", err)
 	}
@@ -154,6 +141,69 @@ func TestGetPlatformSnapshot_MergesHostsAndMetrics(t *testing.T) {
 	}
 	if legacy.RSSBytes != nil || legacy.UptimeSeconds != nil || legacy.LastReportAt != nil {
 		t.Fatalf("legacy agent should keep nil metrics: %+v", legacy)
+	}
+	if _, err := json.Marshal(snap); err != nil {
+		t.Fatalf("json.Marshal(snap): %v", err)
+	}
+}
+
+func TestGetPlatformSnapshot_JSONMarshalWithZeroRateRatio(t *testing.T) {
+	original := config.Config.Observability.Enabled
+	t.Cleanup(func() { config.Config.Observability.Enabled = original })
+	config.Config.Observability.Enabled = true
+
+	ctx := context.Background()
+	if err := embedts.Start(ctx, embedts.Options{Dir: t.TempDir()}); err != nil {
+		t.Fatalf("start embedded tsdb: %v", err)
+	}
+	t.Cleanup(func() { _ = embedts.Close() })
+
+	now := time.Now().UTC()
+	app := embedts.Appender(ctx)
+	if app == nil {
+		t.Fatal("nil appender")
+	}
+	for i := 4; i >= 1; i-- {
+		ts := now.Add(-time.Duration(i) * time.Minute).UnixMilli()
+		for _, code := range []string{"2xx", "5xx"} {
+			if _, err := app.Append(0, labels.FromStrings(
+				labels.MetricName, "stx_server_http_requests_total",
+				"method", "GET",
+				"route", "/api/v1/monitoring/platform",
+				"code", code,
+			), ts, 1); err != nil {
+				t.Fatalf("append http_requests_total: %v", err)
+			}
+		}
+		if _, err := app.Append(0, labels.FromStrings(
+			labels.MetricName, "process_open_fds",
+			"job", "stx_embedded",
+		), ts, 10); err != nil {
+			t.Fatalf("append process_open_fds: %v", err)
+		}
+		if _, err := app.Append(0, labels.FromStrings(
+			labels.MetricName, "process_max_fds",
+			"job", "stx_embedded",
+		), ts, 0); err != nil {
+			t.Fatalf("append process_max_fds: %v", err)
+		}
+	}
+	if err := app.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	service := NewService(nil, nil, nil)
+	service.SetPlatformHostLister(&stubPlatformHostLister{timeout: 30 * time.Second})
+
+	snap, err := service.GetPlatformSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("GetPlatformSnapshot: %v", err)
+	}
+	if !snap.Available {
+		t.Fatalf("expected available=true, got reason=%q", snap.Reason)
+	}
+	if _, err := json.Marshal(snap); err != nil {
+		t.Fatalf("json.Marshal(snap) failed with non-finite values: %v", err)
 	}
 }
 

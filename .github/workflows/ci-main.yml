@@ -532,6 +532,12 @@ jobs:
           cd frontend
           pnpm run pack:standalone
 
+      - uses: ./.github/actions/setup-playwright
+
+      - name: Check standalone UI without external network access
+        working-directory: frontend
+        run: pnpm run test:offline
+
   helm-chart-test:
     name: Helm Chart Tests
     runs-on: ubuntu-latest

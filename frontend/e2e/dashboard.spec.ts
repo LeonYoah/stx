@@ -71,3 +71,41 @@ test('opens dashboard with a reused authenticated session', async ({page}) => {
   await page.getByRole('tab', {name: /^作业列表$|^Job list$/i}).click();
   await expect(page.getByTestId('home-job-list')).toBeVisible();
 });
+
+test('platform refresh keeps the last agent reachable after switching tabs', async ({
+  page,
+}) => {
+  let revision = 0;
+  await page.route('**/api/v1/monitoring/platform', async (route) => {
+    revision++;
+    await route.fulfill({
+      json: {
+        error_msg: '',
+        data: {
+          available: true,
+          server: {version: '1.7.0'},
+          agents: [
+            {host_id: 1, host_name: `agent-refresh-${revision}`, online: true},
+          ],
+        },
+      },
+    });
+  });
+  await page.goto('/dashboard');
+  await expect(page.getByTestId('home-node-table')).toBeVisible();
+  await page.getByRole('tab', {name: /^平台$|^Platform$/i}).click();
+  const panel = page.getByRole('tabpanel', {name: /^平台$|^Platform$/i});
+  const agents = page.getByTestId('home-agent-table');
+  await expect(agents).toContainText('agent-refresh-1');
+  await expect.poll(() => panel.evaluate((el) => el.style.height)).toBe('');
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange')),
+  );
+  await expect(agents).toContainText('agent-refresh-2');
+  await page.mouse.move(500, 400);
+  await page.mouse.wheel(0, 5000);
+  await expect(agents).toBeInViewport({ratio: 0.99});
+  await expect
+    .poll(() => panel.evaluate((el) => el.clientHeight >= el.scrollHeight - 1))
+    .toBe(true);
+});

@@ -41,7 +41,6 @@ import { motionTokens } from "../lib/motion-tokens";
 import styles from "./tabs.module.css";
 
 type RootProps = ComponentPropsWithoutRef<typeof TabsPrimitive.Root>;
-/** `direction` is +1 when the new tab sits after the old one; `panelHeightRef` holds the visible panel height so the next panel can morph from it; `leavingRectRef` pins the outgoing panel where it was on screen. */
 const TabsContext = createContext<{ active: string; layoutId: string; direction: number; panelHeightRef: RefObject<number | null>; leavingRectRef: RefObject<DOMRect | null> }>({ active: "", layoutId: "tabs", direction: 1, panelHeightRef: { current: null }, leavingRectRef: { current: null } });
 
 export function Tabs({ value, defaultValue, onValueChange, className, ...props }: RootProps) {
@@ -116,7 +115,6 @@ export function TabsList({ className, ...props }: ComponentPropsWithoutRef<typeo
 export function TabsTrigger({ className, children, value, ...props }: ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>) {
   const { active } = useContext(TabsContext);
   const reduced = useReducedMotion();
-  // The LayoutGroup in Tabs scopes the highlight to this instance, so it glides between triggers but never flies in from another tab set.
   return <TabsPrimitive.Trigger {...props} value={value} data-value={value} className={[styles.trigger, className].filter(Boolean).join(" ")}>
     {active === value && <motion.span className={styles.selection} layoutId="selection" layoutDependency={active} transition={reduced ? { duration: 0 } : motionTokens.spring.morph} aria-hidden="true"/>}
     <span className={styles.triggerLabel}>{children}</span>
@@ -128,7 +126,6 @@ const panelMotion: Variants = {
   center: { opacity: 1, x: 0, transition: { opacity: { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }, x: motionTokens.spring.smooth } },
   exit: (direction: number) => ({ opacity: 0, x: direction * -6, transition: { duration: motionTokens.duration.instant, ease: [...motionTokens.ease.standard] } }),
 };
-/** Reduced motion: a short crossfade in place. Keys match panelMotion so server and client render identical styles. */
 const panelFade: Variants = {
   enter: { opacity: 0, x: 0 },
   center: { opacity: 1, x: 0, transition: { duration: motionTokens.duration.instant } },
@@ -141,25 +138,39 @@ export function TabsContent({ className, value, forceMount, children, ...props }
   const panel = useRef<HTMLDivElement>(null);
   const selected = active === value;
   const classes = [styles.content, className].filter(Boolean).join(" ");
-  // The incoming panel starts at the outgoing panel's height and settles at its own, so content below glides instead of jumping.
   useLayoutEffect(() => {
     const node = panel.current;
     if (!node || forceMount) {return;}
-    // Outgoing: the tab root may have changed size around it, so pin the panel to where it was while it fades.
     if (!selected) { const before = leavingRectRef.current; const now = node.getBoundingClientRect(); if (before) {node.style.translate = `${before.left - now.left}px ${before.top - now.top}px`;} node.inert = true; return; }
     node.style.translate = ""; node.inert = false;
     const from = panelHeightRef.current;
     const to = node.offsetHeight;
     let controls: AnimationPlaybackControls | undefined;
-    const release = () => { node.style.height = ""; node.style.overflow = ""; };
+    const { height, overflow } = node.style;
+    const release = () => {
+      node.style.height = height;
+      node.style.overflow = overflow;
+    };
     if (from !== null && Math.abs(from - to) > 1 && !reduced) {
       if (to > from) {node.style.overflow = "clip";}
-      controls = animate(node, { height: [from, to] }, { ...motionTokens.spring.smooth, onComplete: release });
+      const setHeight = (value: number) => { node.style.height = `${value}px`; };
+      setHeight(from);
+      controls = animate(from, to, {
+        ...motionTokens.spring.smooth,
+        onUpdate: setHeight,
+        onComplete: release,
+      });
     }
     panelHeightRef.current = controls && from !== null ? from : to;
     const observer = new ResizeObserver(() => { panelHeightRef.current = node.offsetHeight; });
     observer.observe(node);
-    return () => { observer.disconnect(); controls?.stop(); release(); };
+    return () => {
+      observer.disconnect();
+      if (controls) {
+        controls.stop();
+        release();
+      }
+    };
   }, [selected, reduced, forceMount, panelHeightRef, leavingRectRef]);
   if (forceMount) {return <TabsPrimitive.Content {...props} value={value} forceMount className={classes}>{children}</TabsPrimitive.Content>;}
   return <AnimatePresence initial={false} mode="popLayout" custom={direction}>

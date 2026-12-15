@@ -17,7 +17,7 @@
 
 'use client';
 
-import dynamic from 'next/dynamic';
+import {MonacoEditor} from '@/components/common/monaco';
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {useTheme} from 'next-themes';
@@ -70,10 +70,6 @@ import {
   SegmentedPanelTransition,
   TruncatedText,
 } from '@/components/common/layout';
-
-const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
-  ssr: false,
-});
 
 type EditorMode = 'create' | 'edit' | 'copy';
 const TEMPLATE_LIBRARY_ORDER = ['curated', 'plugins'] as const;

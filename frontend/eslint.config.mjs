@@ -27,7 +27,29 @@ const compat = new FlatCompat({
   baseDirectory: __dirname,
 });
 
+const monacoRestrictedImportPaths = [
+  {
+    name: '@monaco-editor/react',
+    message:
+      '禁止业务代码直接导入 @monaco-editor/react：请统一从 @/components/common/monaco 导入 MonacoEditor / MonacoDiffEditor / useMonaco，确保走本地 /monaco/vs 资源。',
+  },
+];
+
+const monacoRestrictedImportPatterns = [
+  {
+    group: ['@monaco-editor/react/*'],
+    message:
+      '禁止业务代码直接导入 @monaco-editor/react 子路径：请统一从 @/components/common/monaco 导入。',
+  },
+];
+
 const baseRestrictedSyntaxRules = [
+  {
+    selector:
+      "ImportExpression[source.value=/^@monaco-editor\\/react(?:\\/|$)/], ImportExpression[source.type='TemplateLiteral'][source.quasis.0.value.raw=/^@monaco-editor\\/react(?:\\/|$)/], CallExpression[callee.name='require'][arguments.0.value=/^@monaco-editor\\/react(?:\\/|$)/]",
+    message:
+      '禁止业务代码动态导入 @monaco-editor/react：请统一从 @/components/common/monaco 导入 MonacoEditor / MonacoDiffEditor / useMonaco，确保走本地 /monaco/vs 资源。',
+  },
   {
     selector:
       "MemberExpression[object.name='navigator'][property.name='clipboard']",
@@ -421,6 +443,7 @@ const eslintConfig = [
       'node_modules/**',
       'coverage/**',
       '**/pack-standalone/**',
+      'public/monaco/**',
       'next-env.d.ts',
     ],
   },
@@ -445,6 +468,7 @@ const eslintConfig = [
               name: '@tabler/icons-react',
               message: '禁止引入 @tabler/icons-react：全站图标统一使用 lucide-react 与 @/components/icons/animated。',
             },
+            ...monacoRestrictedImportPaths,
           ],
           patterns: [
             {
@@ -457,6 +481,7 @@ const eslintConfig = [
               importNamePattern: '^(?!LucideIcon$)[A-Z].*Icon$',
               message: '禁止从 lucide-react 引入 *Icon 后缀别名：请使用无后缀标准名称。',
             },
+            ...monacoRestrictedImportPatterns,
           ],
         },
       ],
@@ -502,7 +527,9 @@ const eslintConfig = [
               name: 'axios',
               message: '页面、组件与 hooks 不得直接引入 axios：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
             },
+            ...monacoRestrictedImportPaths,
           ],
+          patterns: [...monacoRestrictedImportPatterns],
         },
       ],
       'no-restricted-globals': [
@@ -544,6 +571,28 @@ const eslintConfig = [
       'components/common/self-upgrade/ExecuteActions.tsx',
       'components/common/troubleshooting/TroubleshootingMemoryCenter.tsx',
     ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'axios',
+              message: '页面、组件与 hooks 不得直接引入 axios：请通过 lib/services/<domain> 的静态 service 调用接口，统一保留 ApiError、401/403/超时与 error_msg 处理。',
+            },
+            {
+              name: '@/components/ui/alert-dialog',
+              message: '禁止新增旧版 @/components/ui/alert-dialog 引入：二次确认统一使用基于 Arc Dialog 的 @/components/common/layout/ConfirmDialog。',
+            },
+            ...monacoRestrictedImportPaths,
+          ],
+          patterns: [...monacoRestrictedImportPatterns],
+        },
+      ],
+    },
+  },
+  {
+    files: ['components/common/monaco/monaco-client.tsx'],
     rules: {
       'no-restricted-imports': [
         'error',

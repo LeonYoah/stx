@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useMonaco} from '@monaco-editor/react';
+import {MonacoDiffEditor, MonacoEditor, useMonaco} from '@/components/common/monaco';
 import type * as Monaco from 'monaco-editor';
 import dynamic from 'next/dynamic';
 import {useSearchParams} from 'next/navigation';
@@ -172,17 +172,6 @@ import {
   CustomVariableDialog,
 } from './CustomVariableDialog';
 import type {CreateSyncGlobalVariableRequest} from '@/lib/services/sync';
-
-const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
-  ssr: false,
-});
-
-const MonacoDiffEditor = dynamic(
-  () => import('@monaco-editor/react').then((module) => module.DiffEditor),
-  {
-    ssr: false,
-  },
-);
 
 const JobTopology = dynamic(() => import('@/components/common/sync/job-detail/JobTopology'), {
   ssr: false,

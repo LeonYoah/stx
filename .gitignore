@@ -19,6 +19,7 @@ frontend/build
 frontend/disk
 frontend/node_modules/*
 frontend/.next/*
+frontend/public/monaco/
 frontend/next-env.d.ts
 frontend/package-lock.json
 frontend/.env

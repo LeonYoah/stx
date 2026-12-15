@@ -15,19 +15,12 @@
  * limitations under the License.
  */
 
-/**
- * STX Kapa.ai Ask AI Integration
- * STX 自有 Kapa.ai 智能问答服务集成
- */
-
 export const KAPA_SCRIPT_ID = 'st-kapa-ai-widget-script';
 export const KAPA_TRIGGER_ID = 'st-kapa-ask-ai-trigger';
 export const KAPA_DEFAULT_WEBSITE_ID = 'd9390efd-fdc5-4449-8aa1-bb2fd5fe13f3';
 export const KAPA_PROJECT_NAME = 'STX';
 export const KAPA_PROJECT_COLOR = '#2563eb';
-/** Local bird mark for modal + FAB / 本地青鸾图形标（弹窗与悬浮按钮） */
 export const KAPA_PROJECT_MARK_PATH = '/brand/stx-mark.png';
-/** Sync widget chrome with next-themes / 与 next-themes 同步 */
 export const KAPA_COLOR_SCHEME_SELECTOR = '.dark';
 
 export const KAPA_ALLOWED_ORIGIN_EXACT = ['https://leonyoah.github.io'] as const;
@@ -74,11 +67,44 @@ export function getKapaWebsiteId(): string {
   return process.env.NEXT_PUBLIC_KAPA_WEBSITE_ID || KAPA_DEFAULT_WEBSITE_ID;
 }
 
-/**
- * Whether Ask AI is allowed on the given URL (or current location).
- * 当前（或指定）地址是否允许展示 / 调用 Ask AI。
- */
+function resolveKapaEnabledOverride(): boolean | null {
+  const raw = process.env.NEXT_PUBLIC_KAPA_ENABLED?.trim().toLowerCase();
+  if (!raw) {
+    return null;
+  }
+  if (raw === 'false' || raw === '0' || raw === 'off' || raw === 'no') {
+    return false;
+  }
+  if (raw === 'true' || raw === '1' || raw === 'on' || raw === 'yes') {
+    return true;
+  }
+  return null;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    /^127\.\d+\.\d+\.\d+$/.test(host)
+  );
+}
+
+function isTrustedKapaOrigin(origin: string): boolean {
+  if ((KAPA_ALLOWED_ORIGIN_EXACT as readonly string[]).includes(origin)) {
+    return true;
+  }
+  return KAPA_ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin));
+}
+
 export function isKapaAskAiAllowed(href?: string): boolean {
+  const override = resolveKapaEnabledOverride();
+  if (override === false) {
+    return false;
+  }
+
   if (typeof window === 'undefined' && !href) {
     return false;
   }
@@ -90,19 +116,17 @@ export function isKapaAskAiAllowed(href?: string): boolean {
     return false;
   }
 
-  const host = url.hostname.toLowerCase();
-  if (host === 'localhost' || host === '127.0.0.1' || /^127\.\d+\.\d+\.\d+$/.test(host)) {
+  if (isTrustedKapaOrigin(url.origin)) {
     return true;
   }
 
-  if ((KAPA_ALLOWED_ORIGIN_EXACT as readonly string[]).includes(url.origin)) {
+  if (override === true && isLoopbackHost(url.hostname)) {
     return true;
   }
 
-  return KAPA_ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(url.origin));
+  return false;
 }
 
-/** Same-origin mark URL for the Kapa script tag / 同域青鸾标 URL，供 Kapa 脚本使用 */
 export function getKapaProjectLogo(): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
     return `${window.location.origin}${KAPA_PROJECT_MARK_PATH}`;
@@ -110,10 +134,6 @@ export function getKapaProjectLogo(): string {
   return KAPA_PROJECT_MARK_PATH;
 }
 
-/**
- * Strip Mantine's fixed inline width on modal logo (crops the bird crest).
- * 去掉 Mantine 弹窗 logo 的固定 width（会裁切青鸾顶部）。
- */
 function fixKapaModalLogoWidth(): void {
   if (typeof document === 'undefined') {
     return;
@@ -129,8 +149,6 @@ function fixKapaModalLogoWidth(): void {
         height: 1.375rem !important;
         object-fit: contain !important;
       }
-      /* 彻底隐藏 Kapa 注入的官方默认悬浮球，避免在屏幕右侧遮挡工作台 */
-      /* Completely hide Kapa official default floating launcher to prevent blocking studio on the right */
       #kapa-widget-container button,
       .kapa-launcher-button,
       [class*="kapa-launcher"],
@@ -151,7 +169,6 @@ function fixKapaModalLogoWidth(): void {
   });
 }
 
-/** Watch modal mount and keep logo width unset / 监听弹窗挂载并维持 logo 无固定 width */
 export function startKapaThemeSync(): void {
   if (typeof window === 'undefined' || kapaLogoObserver) {
     return;
@@ -185,7 +202,7 @@ export function initKapaPreinitialization(): void {
 
   if (!window.Kapa) {
     const queue: unknown[][] = [];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Kapa 第三方 widget 为无类型的函数对象混合体 / untyped third-party widget global
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const kapaQueue: any = function (...args: unknown[]) {
       queue.push(args);
     };
@@ -206,7 +223,7 @@ function dispatchKapaOpen(query?: string): boolean {
     return false;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Kapa 第三方 widget 全局对象 / untyped third-party global
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const kapa = window.Kapa as any;
   if (!kapa) {
     return false;
@@ -229,10 +246,6 @@ function dispatchKapaOpen(query?: string): boolean {
   return false;
 }
 
-/**
- * Mount Kapa script (default launcher hidden; STX FAB opens the modal).
- * 挂载 Kapa 脚本（隐藏默认悬浮球；由 STX FAB 打开弹窗）。
- */
 export function ensureKapaWidget(): Promise<boolean> {
   if (typeof window === 'undefined') {
     return Promise.resolve(false);
@@ -302,7 +315,7 @@ export async function openSeaTunnelAskAi(initialQuery?: string): Promise<boolean
   }
 
   const loaded = await ensureKapaWidget();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Kapa 第三方 widget 全局对象 / untyped third-party global
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const kapa = window.Kapa as any;
 
   if (!loaded) {

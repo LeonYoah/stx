@@ -15,17 +15,12 @@
  * limitations under the License.
  */
 
-// 模板管理面板单元测试
-// Unit tests for CuratedTemplatesManagePanel
-
 import React from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {CuratedTemplatesManagePanel} from '../CuratedTemplatesManagePanel';
 import services from '@/lib/services';
 
-// Radix Tooltip 打开时测量尺寸，jsdom 没有 ResizeObserver，这里给个空实现
-// Radix Tooltip measures size when open; jsdom lacks ResizeObserver, so stub it
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
     observe() {}
@@ -34,7 +29,6 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   } as unknown as typeof ResizeObserver;
 }
 
-// Mock next-intl
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => {
     const messages: Record<string, string> = {
@@ -90,12 +84,10 @@ vi.mock('next-intl', () => ({
   },
 }));
 
-// Mock next-themes
 vi.mock('next-themes', () => ({
   useTheme: () => ({resolvedTheme: 'dark'}),
 }));
 
-// Mock toast
 vi.mock('@/lib/toast', () => ({
   toast: {
     success: vi.fn(),
@@ -104,12 +96,9 @@ vi.mock('@/lib/toast', () => ({
   },
 }));
 
-// jsdom 没有 Clipboard API，补一个可断言的实现
-// jsdom lacks the Clipboard API; stub an assertable implementation
 const clipboardWriteText = vi.fn().mockResolvedValue(undefined);
 Object.assign(navigator, {clipboard: {writeText: clipboardWriteText}});
 
-// Mock services
 vi.mock('@/lib/services', () => ({
   default: {
     sync: {
@@ -123,10 +112,8 @@ vi.mock('@/lib/services', () => ({
   },
 }));
 
-// Mock @monaco-editor/react
-vi.mock('@monaco-editor/react', () => ({
-  __esModule: true,
-  default: ({value, onChange, options}: any) => (
+vi.mock('@/components/common/monaco', () => ({
+  MonacoEditor: ({value, onChange, options}: any) => (
     <div data-testid='monaco-editor' data-readonly={String(!!options?.readOnly)}>
       <textarea
         data-testid='mock-monaco-textarea'
@@ -185,23 +172,18 @@ describe('CuratedTemplatesManagePanel', () => {
       expect(screen.getByText('My Custom Kafka Sink')).toBeInTheDocument();
     });
 
-    // 验证消除了歧义的复制按钮：显式显示为「创建副本」，并提供「复制脚本」按钮
-    // Verify disambiguated buttons: explicitly shown as "创建副本" (Create copy) alongside "复制脚本" (Copy Script)
     const createCopyButtons = screen.getAllByRole('button', {name: /创建副本/});
     expect(createCopyButtons.length).toBe(2);
 
     const copyScriptButtons = screen.getAllByRole('button', {name: /复制脚本/});
     expect(copyScriptButtons.length).toBe(2);
 
-    // 系统模板不渲染编辑/删除（只读原因挂在「系统」来源 Badge 上），只有自建模板有可用的编辑与删除
-    // Builtin rows render no edit/delete (read-only reason lives on the origin Badge); only the user template has enabled edit & delete
     const editButtons = screen.getAllByRole('button', {name: /^编辑$/});
     expect(editButtons).toHaveLength(1);
     expect(editButtons[0].hasAttribute('disabled')).toBe(false);
     const deleteButtons = screen.getAllByRole('button', {name: /^删除$/});
     expect(deleteButtons).toHaveLength(1);
     expect(deleteButtons[0].hasAttribute('disabled')).toBe(false);
-    // 标题下不再常驻说明文案 / No persistent description under the header
     expect(screen.queryByText(/查看全部精选/)).toBeNull();
   });
 
@@ -212,8 +194,6 @@ describe('CuratedTemplatesManagePanel', () => {
       expect(screen.getByText('MySQL Source Template')).toBeInTheDocument();
     });
 
-    // 「系统」Badge 包成可聚焦的 button；聚焦后 Tooltip 弹出只读说明
-    // The builtin Badge is a focusable button; focusing it opens the read-only Tooltip
     const badgeButton = screen
       .getAllByRole('button', {name: '系统'})
       .find((el) => el.getAttribute('data-slot') === 'tooltip-trigger');
@@ -226,8 +206,6 @@ describe('CuratedTemplatesManagePanel', () => {
         screen.getAllByText('系统模板只读，创建副本后可编辑').length,
       ).toBeGreaterThan(0);
     });
-    // 自建模板的来源 Badge 不是按钮；来源分段控件里的「我的」不算 Badge
-    // The user origin Badge is not a button; the origin segmented control's Mine is not that Badge
     expect(
       screen
         .getAllByRole('button', {name: '我的'})

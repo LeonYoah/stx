@@ -87,10 +87,10 @@ func TestScheduledWindowAndConfigRangeAcrossDrivers(t *testing.T) {
 	for name, database := range openTargets(t) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			if err := database.Migrator().DropTable(&syncapp.JobInstance{}, &configapp.Config{}); err != nil {
+			if err := database.Migrator().DropTable(&syncapp.JobInstance{}, &syncapp.JobTable{}, &configapp.Config{}); err != nil {
 				t.Fatal(err)
 			}
-			if err := database.AutoMigrate(&syncapp.JobInstance{}, &configapp.Config{}); err != nil {
+			if err := database.AutoMigrate(&syncapp.JobInstance{}, &syncapp.JobTable{}, &configapp.Config{}); err != nil {
 				t.Fatal(err)
 			}
 			now := time.Now()

@@ -390,7 +390,7 @@
         }
       },
       "list": {
-        "searchPlaceholder": "作业名、任务名、引擎作业 ID",
+        "searchPlaceholder": "作业名、任务名、表名或引擎作业 ID",
         "mode": {
           "all": "全部模式",
           "streaming": "流",
@@ -6089,7 +6089,7 @@
     "unifyVariantsSuccess": "已将 {configType} 统一为单份配置"
   },
   "jobTable": {
-    "searchPlaceholder": "作业名、任务名、引擎作业 ID",
+    "searchPlaceholder": "作业名、任务名、表名或引擎作业 ID",
     "mode": {
       "all": "全部模式",
       "streaming": "流",

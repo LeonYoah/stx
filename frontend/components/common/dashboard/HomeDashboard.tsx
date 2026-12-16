@@ -282,7 +282,9 @@ export function HomeDashboard() {
         items={summary.data?.attention ?? []}
         clusterId={query.clusterId}
         jobHref={(item: HomeAttentionItem) =>
-          jobWorkbenchHref({task_id: item.task_id, job_id: item.job_id})
+          item.task_id === 0
+            ? `/dashboard?tab=list&job=${item.job_id}`
+            : jobWorkbenchHref({task_id: item.task_id, job_id: item.job_id})
         }
       />
 

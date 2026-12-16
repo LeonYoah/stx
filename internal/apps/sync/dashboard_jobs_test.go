@@ -48,6 +48,14 @@ func TestParseJobPluginsFromVertexNames(t *testing.T) {
 	if s, k := parseJobPlugins(&JobInstance{}); s != nil || k != nil {
 		t.Fatalf("empty dag = %v %v", s, k)
 	}
+	mapDag := JSONMap{"job_dag": JSONMap{"vertexInfoMap": map[string]any{
+		"source": map[string]any{"vertexName": "pipeline [Source[0]-Kafka]"},
+		"sink":   map[string]any{"vertexName": "pipeline [Sink[0]-Doris]"},
+	}}}
+	sources, sinks = parseJobPlugins(&JobInstance{ResultPreview: mapDag})
+	if !reflect.DeepEqual(sources, []string{"Kafka"}) || !reflect.DeepEqual(sinks, []string{"Doris"}) {
+		t.Fatalf("map sources %v sinks %v", sources, sinks)
+	}
 }
 
 func TestJobRunCalendarBucketsByDisplayDay(t *testing.T) {

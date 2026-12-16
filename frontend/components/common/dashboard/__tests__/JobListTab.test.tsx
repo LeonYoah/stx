@@ -62,6 +62,7 @@ const monitoring = vi.hoisted(() => ({listNotifiableUsers: vi.fn()}));
 vi.mock('@/lib/services', () => ({default: {sync, auth, monitoring}}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({push: vi.fn(), replace: vi.fn(), prefetch: vi.fn()}),
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock('@/components/charts/sparkline', () => ({
   Sparkline: ({label}: {label: string}) => (

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -75,11 +76,36 @@ func parseJobPlugins(job *JobInstance) (sources, sinks []string) {
 	if job == nil || job.ResultPreview == nil {
 		return nil, nil
 	}
-	dag, _ := job.ResultPreview["job_dag"].(map[string]interface{})
-	vertices, _ := dag["vertexInfoMap"].([]interface{})
+	var dag map[string]interface{}
+	switch raw := job.ResultPreview["job_dag"].(type) {
+	case map[string]interface{}:
+		dag = raw
+	case JSONMap:
+		dag = map[string]interface{}(raw)
+	}
+	rawVertices := dag["vertexInfoMap"]
+	vertices := make([]any, 0)
+	switch typed := rawVertices.(type) {
+	case []any:
+		vertices = typed
+	case map[string]any:
+		for _, item := range typed {
+			vertices = append(vertices, item)
+		}
+	case JSONMap:
+		for _, item := range typed {
+			vertices = append(vertices, item)
+		}
+	}
 	seen := map[string]bool{}
 	for _, raw := range vertices {
-		vertex, _ := raw.(map[string]interface{})
+		var vertex map[string]interface{}
+		switch typed := raw.(type) {
+		case map[string]interface{}:
+			vertex = typed
+		case JSONMap:
+			vertex = typed
+		}
 		name, _ := vertex["vertexName"].(string)
 		match := vertexPluginPattern.FindStringSubmatch(name)
 		if len(match) != 3 {
@@ -121,11 +147,37 @@ func (s *Service) DescribeJobsForDashboard(ctx context.Context, actor executiona
 		return nil, err
 	}
 	viewable := jobViewableFunc(actor, scope)
+	found := map[uint]struct{}{}
 	for _, job := range jobs {
+		if job == nil {
+			continue
+		}
 		sources, sinks := parseJobPlugins(job)
 		out[job.ID] = JobBrief{
 			ID: job.ID, TaskID: job.TaskID, ClusterID: job.ClusterID, Name: jobDisplayName(job),
 			Sources: sources, Sinks: sinks, Viewable: viewable(job),
+		}
+		found[job.ID] = struct{}{}
+	}
+	missing := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if id > 0 {
+			if _, ok := found[id]; !ok {
+				missing = append(missing, id)
+			}
+		}
+	}
+	tombstones, err := s.repo.ListJobTombstonesByInstanceIDs(ctx, missing)
+	if err != nil {
+		return nil, err
+	}
+	for id, tombstone := range tombstones {
+		name := strings.TrimSpace(tombstone.JobName)
+		if name == "" || strings.HasPrefix(name, "#") {
+			name = locale.Pick(ctx, "已清理作业", "Cleaned-up job")
+		}
+		out[id] = JobBrief{
+			ID: id, ClusterID: tombstone.ClusterID, Name: name, Viewable: false,
 		}
 	}
 	return out, nil
@@ -219,11 +271,28 @@ func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.
 		item := JobAnnotation{TsMs: event.EventTimeMs, Kind: "schema_change", Title: event.EventType}
 		if event.JobInstanceID != nil {
 			item.JobID = *event.JobInstanceID
-			item.Title = fmt.Sprintf("%s · #%d", event.EventType, *event.JobInstanceID)
+			if brief, ok := outJobBriefsForAnnotations(ctx, s, actor, []uint{*event.JobInstanceID}); ok {
+				item.Title = fmt.Sprintf("%s · %s", event.EventType, brief)
+			} else {
+				item.Title = fmt.Sprintf("%s · %s", event.EventType, locale.Pick(ctx, "已清理作业", "Cleaned-up job"))
+			}
 		}
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+func outJobBriefsForAnnotations(ctx context.Context, s *Service, actor executionapp.Actor, ids []uint) (string, bool) {
+	briefs, err := s.DescribeJobsForDashboard(ctx, actor, ids)
+	if err != nil || len(briefs) == 0 {
+		return "", false
+	}
+	for _, brief := range briefs {
+		if name := strings.TrimSpace(brief.Name); name != "" {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func (s *Service) ResolveTaskNamesForActor(ctx context.Context, actor executionapp.Actor, taskIDs []uint) map[uint]string {

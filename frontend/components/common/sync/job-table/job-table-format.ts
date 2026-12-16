@@ -25,14 +25,25 @@ import type {SyncJobInstance, SyncJobSummary} from '@/lib/services/sync';
  * Job display name: the submitted job name first, then the task name, then the instance ID (matches the backend's
  * jobDisplayName).
  */
-export function jobDisplayName(
-  job: Pick<SyncJobSummary, 'id' | 'submit_spec' | 'task_name'>,
-): string {
-  const submitted = job.submit_spec?.job_name;
-  if (typeof submitted === 'string' && submitted.trim()) {
-    return submitted.trim();
+export function jobDisplayName(job: {
+  id: number;
+  submit_spec?: {job_name?: unknown} | null;
+  result_preview?: {job_name?: unknown} | null;
+  task_name?: string | null;
+  engine_job_id?: string | null;
+}): string {
+  const values = [
+    job.submit_spec?.job_name,
+    job.result_preview?.job_name,
+    job.task_name,
+    job.engine_job_id,
+  ];
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
   }
-  return job.task_name?.trim() || `#${job.id}`;
+  return `#${job.id}`;
 }
 
 /**

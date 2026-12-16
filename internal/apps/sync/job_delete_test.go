@@ -92,6 +92,13 @@ func TestDeleteJobsForActorDeletesTerminalAndSkipsOthers(t *testing.T) {
 	if _, ok := existing["9001"]; !ok {
 		t.Fatalf("tombstoned engine job should be treated as known: %v", existing)
 	}
+	var tombstone JobTombstone
+	if err := db.Where("job_instance_id = ?", done.ID).Take(&tombstone).Error; err != nil {
+		t.Fatalf("tombstone: %v", err)
+	}
+	if tombstone.JobName == "" || tombstone.JobInstanceID != done.ID {
+		t.Fatalf("tombstone fields = %+v", tombstone)
+	}
 	if _, ok := existing["9003"]; ok {
 		t.Fatalf("unknown engine job reported as existing")
 	}

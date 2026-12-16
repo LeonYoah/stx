@@ -173,6 +173,9 @@ export function JobDetailDialog({
   const [k8sEventsError, setK8sEventsError] = useState<string | null>(null);
   const [metricsUnit, setMetricsUnit] = useState<MetricUnitMode>('rows');
 
+  const submitSpecObj = (job?.submit_spec ?? {}) as Record<string, unknown>;
+  const external = job?.source === 'external';
+  const hasSubmittedContent = typeof submitSpecObj.submitted_content === 'string' && submitSpecObj.submitted_content.trim() !== '';
   const runtimeJobDag = job?.result_preview?.job_dag;
   const hasRuntimeDag = useMemo(
     () => normalizeJobDag(runtimeJobDag).vertices.length > 0,
@@ -183,7 +186,8 @@ export function JobDetailDialog({
     open &&
       Boolean(job?.id) &&
       !hasRuntimeDag &&
-      (tab === 'topology' || tab === 'config'),
+      (tab === 'topology' || tab === 'config') &&
+      (!external || hasSubmittedContent),
   );
   const planFallbackDag =
     planDag.data?.available && planDag.data.webui_job?.jobDag
@@ -210,7 +214,6 @@ export function JobDetailDialog({
     () => extractK8sEventsSnapshot(job?.result_preview),
     [job?.result_preview],
   );
-  const submitSpecObj = (job?.submit_spec ?? {}) as Record<string, unknown>;
   const isK8sAppJob =
     submitSpecObj['execution_backend'] === 'kubernetes_application';
   const statusLower = String(job?.status || '').trim().toLowerCase();
@@ -258,11 +261,11 @@ export function JobDetailDialog({
 
   const displayStatus = getDisplayJobLifecycleStatus(job);
   const realtimeEntry = getRealtimeEntry(job);
-  const eventsSupported = realtimeEntry.supported || isK8sAppJob;
   const actions = getJobActionState(job, actionContext);
   const clusterId = getSyncJobClusterId(job);
   const engineJobId = String(job.engine_job_id || '').trim();
   const local = submitSpecExecutionMode(job.submit_spec) === 'local';
+  const eventsSupported = !local && Boolean(engineJobId);
   const submitSpec = submitSpecObj;
   const applicationId = String(submitSpec['application_id'] || '').trim();
   const ephemeralClusterId = Number(submitSpec['ephemeral_cluster_id']) || 0;
@@ -275,7 +278,7 @@ export function JobDetailDialog({
     : k8sEvents;
 
   const meta: Array<{label: string; value: string; mono?: boolean; copy?: boolean}> = [
-    {label: t('meta.platformJobId'), value: job.platform_job_id || '-', mono: true, copy: Boolean(job.platform_job_id)},
+    ...(job.platform_job_id ? [{label: t('meta.platformJobId'), value: job.platform_job_id, mono: true, copy: true}] : []),
     ...(applicationId
       ? [{label: t('meta.applicationId'), value: applicationId, mono: true, copy: true}]
       : []),
@@ -500,6 +503,7 @@ export function JobDetailDialog({
                   jobDag={runtimeJobDag}
                   metrics={job.result_preview?.metrics}
                   jobId={job.id}
+                  planDagEnabled={!external || hasSubmittedContent}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}
                   running={realtimeEntry.running}
                   k8sAppTerminalSnapshot={isK8sAppJob && isTerminalJobStatus}
@@ -521,6 +525,7 @@ export function JobDetailDialog({
                       mode='plan'
                       jobDag={planFallbackDag}
                       jobId={job.id}
+                      planDagEnabled={!external || hasSubmittedContent}
                       warnings={planDag.data?.warnings}
                     />
                   </div>

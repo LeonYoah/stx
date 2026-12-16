@@ -41,11 +41,11 @@ const (
 // HomeAttentionItem 是「需要处理」条里的一项；Viewable=false 时前端只展示、不可点开。
 // HomeAttentionItem is one entry of the "needs attention" strip; Viewable=false means display-only in the UI.
 type HomeAttentionItem struct {
-	Kind     string    `json:"kind"`     // job_failed | cdc_delay | backpressure | alert
-	Severity string    `json:"severity"` // critical | warning
-	Title    string    `json:"title"`
-	Detail   string    `json:"detail,omitempty"`
-	Value    *float64  `json:"value,omitempty"`
+	Kind      string    `json:"kind"`
+	Severity  string    `json:"severity"`
+	Title     string    `json:"title"`
+	Detail    string    `json:"detail,omitempty"`
+	Value     *float64  `json:"value,omitempty"`
 	JobID     uint      `json:"job_id,omitempty"`
 	TaskID    uint      `json:"task_id,omitempty"`
 	ClusterID string    `json:"cluster_id,omitempty"`
@@ -258,18 +258,6 @@ func jobViewableFunc(actor executionapp.Actor, scope *JobFilter) func(*JobInstan
 		_, ok := tasks[job.TaskID]
 		return ok
 	}
-}
-
-// jobDisplayName 优先用提交时的作业名，其次任务名，最后用作业 ID。
-// jobDisplayName prefers the submitted job name, then the task name, then the job ID.
-func jobDisplayName(job *JobInstance) string {
-	if name := strings.TrimSpace(stringValue(job.SubmitSpec, "job_name")); name != "" {
-		return name
-	}
-	if job.TaskName != "" {
-		return job.TaskName
-	}
-	return "#" + strconv.FormatUint(uint64(job.ID), 10)
 }
 
 // firstLine 取错误信息首行（去敏后），供条目副标题展示。

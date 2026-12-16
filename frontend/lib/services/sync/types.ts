@@ -420,6 +420,7 @@ export interface SyncJobLiveMetrics {
 }
 
 export interface SyncJobListResultPreview {
+  job_name?: unknown;
   job_status?: unknown;
   cancel_outcome?: unknown;
   cancel_timeout_seconds?: unknown;

@@ -20,7 +20,7 @@
 import {MonacoDiffEditor, MonacoEditor, useMonaco} from '@/components/common/monaco';
 import type * as Monaco from 'monaco-editor';
 import dynamic from 'next/dynamic';
-import {useSearchParams} from 'next/navigation';
+import {useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {
   fillPreferredClusterId,
@@ -328,6 +328,7 @@ const STUDIO_JOB_ACTIVE_POLL_MS = 5_000;
 
 export function DataSyncStudio() {
   const t = useTranslations('workbenchStudio');
+  const router = useRouter();
   const {resolvedTheme} = useTheme();
   const {user: currentUser} = useAuth();
   const tAlert = useTranslations('syncAlert');
@@ -3661,10 +3662,11 @@ export function DataSyncStudio() {
     void (async () => {
       try {
         const job = await services.sync.getJob(jobId);
-        if (cancelled || !job?.task_id) {
-          if (!cancelled) {
-            toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
-          }
+        if (cancelled) {
+          return;
+        }
+        if (job?.source === 'external' || !job?.task_id) {
+          router.replace(`/dashboard?tab=list&job=${jobId}`);
           return;
         }
         const node = findTreeNode(tree, job.task_id);
@@ -3698,7 +3700,7 @@ export function DataSyncStudio() {
     return () => {
       cancelled = true;
     };
-  }, [searchParams, tree, loading, tAlert]);
+  }, [router, searchParams, tree, loading, tAlert]);
 
   const handleCloseTab = async (taskId: number) => {
     setOpenTabs((current) => current.filter((tab) => tab.id !== taskId));

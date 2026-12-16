@@ -426,7 +426,11 @@ func collectTriageJobs(ctx context.Context, service *Service, actor executionapp
 	baseQuery := func() *gorm.DB {
 		q := service.repo.db.WithContext(ctx).Table("sync_job_instances").Where("cluster_id = ?", clusterID)
 		if !actor.IsAdmin && actor.UserID > 0 {
-			q = q.Where("created_by = ?", actor.UserID)
+			if service.repo.db.Migrator().HasColumn("sync_job_instances", "source") {
+				q = q.Where("source = ? OR created_by = ?", "external", actor.UserID)
+			} else {
+				q = q.Where("created_by = ?", actor.UserID)
+			}
 		}
 		return q
 	}

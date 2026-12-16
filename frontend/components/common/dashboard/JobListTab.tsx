@@ -17,8 +17,9 @@
 
 'use client';
 
-import {useCallback, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTheme} from 'next-themes';
+import {useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
 import {useAuth} from '@/hooks/use-auth';
@@ -89,9 +90,11 @@ export function JobListTab({
   clusterNames: Map<number, string>;
 }) {
   const t = useTranslations('jobTable');
+  const tAlert = useTranslations('syncAlert');
   const {resolvedTheme} = useTheme();
   const monacoTheme = resolvedTheme === 'light' ? 'vs' : 'vs-dark';
   const {user: currentUser} = useAuth();
+  const searchParams = useSearchParams();
   const initiatorUsers = useNotifiableUsers();
 
   const [detail, setDetail] = useState<{
@@ -171,6 +174,46 @@ export function JobListTab({
     pageSize: PAGE_SIZE,
     pollMs: LIST_POLL_MS,
   });
+  useEffect(() => {
+    const rawJob = searchParams?.get('job')?.trim() ?? '';
+    if (!/^\d+$/.test(rawJob)) {
+      return;
+    }
+    const jobId = Number(rawJob);
+    if (
+      !Number.isSafeInteger(jobId) ||
+      jobId <= 0 ||
+      appliedDeepLinkRef.current === jobId
+    ) {
+      return;
+    }
+    const current = list.items.find((item) => item.id === jobId);
+    if (current) {
+      appliedDeepLinkRef.current = jobId;
+      setDetail({job: current, tab: 'topology'});
+      return;
+    }
+    if (list.loading) {
+      return;
+    }
+    appliedDeepLinkRef.current = jobId;
+    let cancelled = false;
+    void services.sync
+      .getJob(jobId)
+      .then((job) => {
+        if (!cancelled && job) {
+          setDetail({job: job as SyncJobSummary, tab: 'topology'});
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [list.items, list.loading, searchParams, tAlert]);
   const sparklines = useJobSparklines(list.items, list.updatedAt);
   const bulk = useJobBulkActions(list.reload);
 
@@ -180,6 +223,7 @@ export function JobListTab({
   );
   const {ids: selected, setIds: setSelected} = usePagedSelection(pageJobIds);
   const knownJobsRef = useRef<ReadonlyMap<number, SyncJobSummary>>(new Map());
+  const appliedDeepLinkRef = useRef<number | null>(null);
 
   const actor = useCallback(
     (job: SyncJobSummary): JobActorContext => ({
@@ -257,7 +301,6 @@ export function JobListTab({
       return;
     }
     if (pending.bulk) {
-
       void bulk
         .run(pending.action as JobBulkAction, pending.jobs)
         .then((outcome) => {

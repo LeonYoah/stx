@@ -700,7 +700,13 @@ func (e *jobPrometheusExporter) removeJobSeries(prefix string, labels prometheus
 // jobHasEngineObservability 根据 submit_spec.observability 判断该作业是否开启了引擎可观测性。
 // jobHasEngineObservability reports whether the job enabled engine observability from submit_spec.observability.
 func jobHasEngineObservability(instance *JobInstance) bool {
-	if instance == nil || instance.SubmitSpec == nil {
+	if instance == nil {
+		return false
+	}
+	if instance.Source == JobSourceExternal && strings.TrimSpace(instance.EngineJobID) != "" {
+		return true
+	}
+	if instance.SubmitSpec == nil {
 		return false
 	}
 	raw, ok := instance.SubmitSpec["observability"]

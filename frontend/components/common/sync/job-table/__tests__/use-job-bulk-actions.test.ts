@@ -46,3 +46,30 @@ describe('canApplyJobBulkAction forceStop', () => {
     }
   });
 });
+
+describe('canApplyJobBulkAction permissions', () => {
+  it('skips external recovery and respects server permissions', () => {
+    expect(canApplyJobBulkAction('recover', job('savepoint_done'))).toBe(true);
+    expect(
+      canApplyJobBulkAction('recover', {
+        ...job('savepoint_done'),
+        source: 'external',
+      } as SyncJobSummary),
+    ).toBe(false);
+    expect(
+      canApplyJobBulkAction('stop', {...job('running'), can_stop: false} as SyncJobSummary),
+    ).toBe(false);
+    expect(
+      canApplyJobBulkAction('forceStop', {
+        ...job('running'),
+        can_force_stop: false,
+      } as SyncJobSummary),
+    ).toBe(false);
+    expect(
+      canApplyJobBulkAction('delete', {...job('success'), can_delete: false} as SyncJobSummary),
+    ).toBe(false);
+    expect(
+      canApplyJobBulkAction('recover', {...job('failed'), can_recover: false} as SyncJobSummary),
+    ).toBe(false);
+  });
+});

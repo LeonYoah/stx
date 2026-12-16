@@ -43,19 +43,20 @@ export interface JobTopologyProps {
   metrics?: unknown;
   jobId?: number;
   realtimeEnabled?: boolean;
+  planDagEnabled?: boolean;
   running?: boolean;
   k8sAppTerminalSnapshot?: boolean;
   warnings?: string[];
   className?: string;
 }
 
-export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabled = false, running = false, k8sAppTerminalSnapshot = false, warnings, className}: JobTopologyProps) {
+export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabled = false, planDagEnabled = true, running = false, k8sAppTerminalSnapshot = false, warnings, className}: JobTopologyProps) {
   const t = useTranslations('workbenchStudio.jobDetail');
   const runtime = mode === 'runtime';
   const [selectedVertexId, setSelectedVertexId] = useState<number | null>(null);
   const [drawerFull, setDrawerFull] = useState(false);
 
-  const plan = useJobPlanDag(jobId ?? null, runtime && Boolean(jobId));
+  const plan = useJobPlanDag(jobId ?? null, runtime && Boolean(jobId) && planDagEnabled);
   const realtime = useJobRealtime(jobId ?? null, runtime && realtimeEnabled, running);
 
   const baseGraph = useMemo(() => normalizeJobDag(jobDag), [jobDag]);

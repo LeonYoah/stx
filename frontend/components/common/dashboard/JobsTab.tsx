@@ -216,7 +216,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
         name:
           volumeSplit === 'none'
             ? t('volume.all')
-            : (volumeData?.groups?.[row.group_id] ?? `#${row.group_id}`),
+            : (volumeData?.groups?.[row.group_id] ?? (row.group_id === '0' ? t('volume.externalJobs') : `#${row.group_id}`)),
         color: VOLUME_COLORS[index % VOLUME_COLORS.length],
         // no_data 桶画成空柱（NaN 留缺口），不显示成 0。/ no_data buckets render as gaps (NaN), not zeros.
         values: row.totals.map((value, i) => (buckets[i]?.no_data ? NaN : value)),

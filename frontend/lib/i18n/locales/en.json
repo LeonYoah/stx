@@ -385,6 +385,7 @@
             "task": "By task"
           },
           "all": "All",
+          "externalJobs": "External Jobs",
           "partialHint": "* Edge buckets are clipped by the time window",
           "noDataHint": "· Buckets before the oldest sample have no data (not counted as 0)"
         }

@@ -32,6 +32,17 @@ FORBIDDEN_ZH_LOCALE_SLOT_RE = re.compile(r"槽位")
 FORBIDDEN_ZH_LOCALE_COMPANION_RE = re.compile(r"伴生")
 UNRELEASED_LOCALE_VERSION_RE = re.compile(r"(?<![\d.])3\.2\.0(?![\d.])")
 FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE | re.ASCII)
+FORBIDDEN_PARTIAL_ERRORS_JOIN = re.compile(r"partial_errors\s*\)?\.join\s*\(")
+FORBIDDEN_VISIBLE_ENGINE_KEY = re.compile(r"(?:>\s*(?:engine\.observability|preview_sink_jar|external_url)\s*<|\{\s*(?:engine\.observability|preview_sink_jar|external_url)\s*\})")
+FORBIDDEN_RAW_ENGINE_EVENT_LABEL = re.compile(r"(?:\{\s*(?:event\.)?event_type\s*\}|>\s*\{\s*(?:event\.)?event_type\s*\}\s*<)")
+FORBIDDEN_USER_TSDB_JARGON = {
+    "首末桶": "改用图表本身表达边界",
+    "自动分桶": "删除重复说明",
+    "被时间窗裁掉": "删除重复说明",
+    "10 秒对账": "改用当前合计",
+    "抓取失败": "改用采集失败",
+    "被反压": "改用背压",
+}
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
@@ -494,6 +505,9 @@ def scan_locales(locales_dir: Path = LOCALES_DIR):
                 bm = FORBIDDEN_BRAND_NAME_RE.search(value)
                 if bm:
                     violations.append((rel, 0, "FORBIDDEN_BRAND_NAME", f"{key}: matched {bm.group(0)!r} (use 'STX')"))
+            for term, suggestion in FORBIDDEN_USER_TSDB_JARGON.items():
+                if term in value:
+                    violations.append((rel, 0, "FORBIDDEN_USER_TSDB_JARGON", f"{key}: matched {term!r} (use {suggestion})"))
     return violations
 
 
@@ -509,6 +523,7 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
         lines = path.read_text(encoding="utf-8").splitlines()
     except (UnicodeDecodeError, OSError):
         return violations
+    is_test_file = "__tests__" in path.parts or path.name.endswith((".test.ts", ".test.tsx"))
     for lineno, line in enumerate(lines, 1):
         if IGNORE_MARK in line:
             continue
@@ -518,6 +533,16 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
             violations.append((rel, lineno, "JSX_FEEDBACK_LABEL", line.strip()))
         if BRAND_IGNORE_MARK not in line and FORBIDDEN_BRAND_NAME_RE.search(line):
             violations.append((rel, lineno, "FORBIDDEN_BRAND_NAME", line.strip()))
+        if not is_test_file and FORBIDDEN_PARTIAL_ERRORS_JOIN.search(line):
+            violations.append((rel, lineno, "FORBIDDEN_PARTIAL_ERRORS_JOIN", line.strip()))
+        if not is_test_file and "event-copy.ts" not in rel and FORBIDDEN_RAW_ENGINE_EVENT_LABEL.search(line):
+            violations.append((rel, lineno, "FORBIDDEN_RAW_ENGINE_EVENT_LABEL", line.strip()))
+        if not is_test_file and not line.lstrip().startswith(("//", "*", "/*")):
+            for term, suggestion in FORBIDDEN_USER_TSDB_JARGON.items():
+                if term in line:
+                    violations.append((rel, lineno, "FORBIDDEN_USER_TSDB_JARGON", f"{line.strip()} (use {suggestion})"))
+        if not is_test_file and FORBIDDEN_VISIBLE_ENGINE_KEY.search(line) and "HIDDEN_CONFIG_KEYS" not in line:
+            violations.append((rel, lineno, "FORBIDDEN_VISIBLE_ENGINE_KEY", line.strip()))
     return violations
 
 

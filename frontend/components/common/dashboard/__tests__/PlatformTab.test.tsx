@@ -207,14 +207,14 @@ describe('PlatformTab', () => {
     });
     renderTab();
 
-    expect(await screen.findByText('DB 查询 P95')).toBeTruthy();
-    expect(screen.getByText('慢 SQL (1h)')).toBeTruthy();
+    expect(await screen.findByText('数据库查询 P95')).toBeTruthy();
+    expect(screen.getByText('慢查询（1 小时）')).toBeTruthy();
     expect(screen.getByText('写连接池')).toBeTruthy();
     expect(screen.getByText('读连接池')).toBeTruthy();
     expect(screen.getByText('3/8')).toBeTruthy();
 
     expect(screen.queryByText('select * from sync_jobs')).toBeNull();
-    fireEvent.click(screen.getByText('慢 SQL 与慢接口'));
+    fireEvent.click(screen.getByText('慢查询与慢接口'));
     expect(await screen.findByText('select * from sync_jobs')).toBeTruthy();
     expect(screen.getByText('350ms')).toBeTruthy();
     expect(screen.getByText(/\/api\/v1\/sync\/jobs/)).toBeTruthy();
@@ -227,7 +227,7 @@ describe('PlatformTab', () => {
       data: snapshot(),
     });
     renderTab();
-    expect(await screen.findByText('近 1 小时无慢 SQL')).toBeTruthy();
+    expect(await screen.findByText('近 1 小时无慢查询')).toBeTruthy();
   });
 
   it('counts ring-buffer records before tsdb catches up and rounds fractional increase', async () => {
@@ -251,7 +251,7 @@ describe('PlatformTab', () => {
       } as unknown as PlatformSnapshotData),
     });
     renderTab();
-    expect(await screen.findByText(/1 条慢 SQL/)).toBeTruthy();
+    expect(await screen.findByText(/1 条慢查询/)).toBeTruthy();
 
     mock.getPlatformSnapshotSafe.mockResolvedValue({
       success: true,
@@ -265,6 +265,6 @@ describe('PlatformTab', () => {
       } as unknown as PlatformSnapshotData),
     });
     renderTab();
-    expect(await screen.findByText(/10 条慢 SQL/)).toBeTruthy();
+    expect(await screen.findByText(/10 条慢查询/)).toBeTruthy();
   });
 });

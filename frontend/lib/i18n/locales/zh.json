@@ -248,6 +248,22 @@
         "clusters": "集群",
         "alerts": "告警"
       },
+      "partialBlocks": {
+        "calendar": "运行日历",
+        "annotations": "事件标注",
+        "read": "读取趋势",
+        "write": "写入趋势",
+        "read_bytes": "读取字节趋势",
+        "write_bytes": "写入字节趋势",
+        "written": "写入排行",
+        "cdc": "CDC 延迟",
+        "ckpt_duration": "Checkpoint 耗时",
+        "ckpt_failed": "Checkpoint 失败数",
+        "busy": "算子忙碌度",
+        "backpressure": "背压",
+        "jobs": "作业信息",
+        "partial": "部分数据"
+      },
       "tabs": {
         "cluster": "集群",
         "jobs": "作业",
@@ -260,7 +276,7 @@
         "runningContext": "流 {streaming} · 批 {batch}",
         "writeRate": "全局写入速率",
         "writeContextTrend": "较 1 小时前",
-        "writeContextNow": "当前合计（10 秒对账）",
+        "writeContextNow": "当前合计",
         "cdc": "最大 CDC 延迟",
         "cdcNone": "暂无 CDC 延迟数据",
         "failed": "失败作业",
@@ -313,17 +329,17 @@
         },
         "topWrite": {
           "title": "写入速率 Top 8",
-          "hint": "时间窗内平均 · 行/秒",
+          "hint": "时间窗口内平均 · 行/秒",
           "series": "平均写入速率"
         },
         "topCdc": {
           "title": "CDC 延迟 Top 8",
-          "hint": "时间窗内最大 · 秒 · 告警阈值 60 秒",
+          "hint": "时间窗口内最大 · 秒 · 告警阈值 60 秒",
           "series": "最大 CDC 延迟"
         },
         "flow": {
           "title": "数据流向",
-          "hint": "源连接器 → 目标连接器 · 时间窗内写入行数",
+          "hint": "源连接器 → 目标连接器 · 时间窗口内写入行数",
           "unknown": "未识别"
         },
         "calendar": {
@@ -344,8 +360,8 @@
         },
         "checkpoint": {
           "title": "Checkpoint 耗时",
-          "hint": "时间窗内最大耗时 · 秒",
-          "period": "时间窗",
+          "hint": "时间窗口内最大耗时 · 秒",
+          "period": "时间窗口",
           "failures": "{name}（失败 {count}）",
           "unit": "秒",
           "average": "平均",
@@ -354,7 +370,7 @@
         },
         "hotspots": {
           "title": "算子热点",
-          "hint": "时间窗内忙碌度或背压最高的算子（需引擎可观测性）",
+          "hint": "时间窗口内忙碌度或背压最高的算子（需引擎可观测性）",
           "job": "作业",
           "vertex": "算子",
           "kind": "类型",
@@ -362,15 +378,14 @@
           "busy": "忙碌度",
           "backpressure": "背压"
         },
-        "empty": "该时间窗内没有数据",
+        "empty": "该时间窗口内没有数据",
         "noAccess": "无权查看该作业",
-        "partial": "部分指标查询失败：{keys}",
+        "partial": "部分数据暂时不可用：{keys}",
         "noPromDesc": "开启内置监控后，这里会显示全局吞吐、写入 / CDC 延迟 Top 8、数据流向、Checkpoint 与算子热点。请联系管理员在服务端配置中开启。下方运行日历来自 STX 数据库，不受影响。",
         "unavailableDesc": "监控存储尚未就绪或查询失败，稍后会自动重试。下方运行日历来自 STX 数据库，不受影响。",
         "volume": {
           "title": "数据量",
-          "hint": "窗口内按时间自动分桶的读写量",
-          "since": "数据自 {date} 起",
+                    "since": "数据自 {date} 起",
           "metricLabel": "数据量指标",
           "metrics": {
             "write_rows": "写入 行",
@@ -384,9 +399,7 @@
             "cluster": "按集群",
             "task": "按任务"
           },
-          "all": "全部",
-          "partialHint": "* 首末桶被时间窗裁掉，只统计窗口内部分",
-          "noDataHint": "· 早于最早样本的桶没有数据，不计为 0"
+          "all": "全部"
         }
       },
       "list": {
@@ -451,7 +464,7 @@
       },
       "clusterTab": {
         "range": {
-          "label": "时间窗",
+          "label": "时间窗口",
           "15m": "15 分钟",
           "1h": "1 小时",
           "6h": "6 小时",
@@ -477,7 +490,7 @@
         "cardAlerts": "告警 {count}",
         "availability": {
           "title": "节点可用性",
-          "hint": "每格 {cell}，抓取失败或节点下线标红",
+          "hint": "每格 {cell}，采集失败或节点下线标红",
           "up": "可用",
           "down": "不可用",
           "unknown": "无数据",
@@ -493,7 +506,7 @@
           "gcUnit": "按节点 · %",
           "jobState": "引擎作业状态构成",
           "jobStateUnit": "引擎保留的作业数",
-          "empty": "该时间窗内没有数据",
+          "empty": "该时间窗口内没有数据",
           "time": "时间",
           "legendClear": "清空",
           "legendAll": "全选"
@@ -522,7 +535,7 @@
           "fd": "FD",
           "uptime": "运行时长",
           "master": "master",
-          "scrapeDown": "抓取失败",
+          "scrapeDown": "采集失败",
           "nodeDown": "节点下线",
           "agentOffline": "Agent 离线",
           "empty": "暂无节点",
@@ -547,7 +560,7 @@
           "unavailableTitle": "监控数据暂不可用",
           "unavailableDesc": "监控存储尚未就绪或查询失败，稍后会自动重试。集群卡片和节点表来自 Agent 心跳，不受影响。"
         },
-        "partial": "部分指标查询失败：{keys}",
+        "partial": "部分数据暂时不可用：{keys}",
         "units": {
           "d": " 天",
           "h": " 小时",
@@ -556,10 +569,10 @@
         "detail": {
           "title": "节点指标细节",
           "refreshing": "刷新中…",
-          "partial": "部分指标查询失败：{keys}",
+          "partial": "部分数据暂时不可用：{keys}",
           "referenceNodes": "登记节点数",
           "emptyGroup": "该集群未上报此组指标（引擎版本或配置不支持）",
-          "emptyPanel": "该时间窗内没有数据",
+          "emptyPanel": "该时间窗口内没有数据",
           "legendClear": "清空",
           "legendAll": "全选",
           "legendMore": "+{count} 更多",
@@ -587,7 +600,7 @@
             "members_change": "成员数变化"
           },
           "eventsSummary": {
-            "title": "时间窗变动",
+            "title": "时间窗口变动",
             "latest": "最近 {time} · {label}",
             "viewAll": "查看全部 ({count})",
             "total": "共 {count} 条"
@@ -635,7 +648,7 @@
         "emptyDescription": "当前范围没有主机",
         "spec": "{cores} 核 · 内存 {memory}",
         "heartbeat": "心跳 {at}",
-        "partial": "部分面板查询失败：{keys}",
+        "partial": "部分数据暂时不可用：{keys}",
         "k8sStatus": {
           "connected": "K8s 已连接",
           "pending": "K8s 待连接",
@@ -711,25 +724,25 @@
           "dbPool": "DB 连接池",
           "dbPoolHint": "使用中 / 打开",
           "dbWait": "连接等待",
-          "headSeries": "Head 序列",
-          "blocks": "Block 占用",
+          "headSeries": "序列数量",
+          "blocks": "存储块占用",
           "compactions": "压缩失败",
-          "dbP95": "DB 查询 P95",
-          "dbSlow": "慢 SQL (1h)",
-          "dbErrors": "DB 错误 (1h)",
+          "dbP95": "数据库查询 P95",
+          "dbSlow": "慢查询（1 小时）",
+          "dbErrors": "数据库错误（1 小时）",
           "dbPoolWrite": "写连接池",
           "dbPoolRead": "读连接池",
           "dbPoolDefault": "DB 连接池",
           "dbPoolWriteHint": "写池：使用中 / 打开",
           "dbPoolReadHint": "读池：使用中 / 打开",
           "serverCpu": "CPU",
-          "fdUsage": "FD 占用",
-          "grpcStreams": "gRPC 活动流",
-          "gcPause": "GC 暂停速率",
-          "dispatchDropped": "告警派发丢弃",
-          "reconcilerErrors": "对账错误",
-          "headBytes": "Head 占用",
-          "sizeRetentions": "容量截断",
+          "fdUsage": "文件描述符占用",
+          "grpcStreams": "gRPC 活跃流",
+          "gcPause": "垃圾回收暂停",
+          "dispatchDropped": "告警丢弃",
+          "reconcilerErrors": "状态核对错误",
+          "headBytes": "存储头部占用",
+          "sizeRetentions": "容量保留",
           "oldestSample": "最早样本"
         },
         "signals": {
@@ -764,9 +777,9 @@
           "m": "分"
         },
         "slowSql": {
-          "title": "慢 SQL 与慢接口",
-          "none": "近 1 小时无慢 SQL",
-          "summary": "近 1 小时 {count} 条慢 SQL（阈值 {threshold}ms）",
+          "title": "慢查询与慢接口",
+          "none": "近 1 小时无慢查询",
+          "summary": "近 1 小时 {count} 条慢查询（阈值 {threshold}ms）",
           "time": "时间",
           "elapsed": "耗时",
           "op": "操作",
@@ -2639,7 +2652,7 @@
       "nextDisabledHeap": "JVM 堆内存超过容器内存 80% 上限",
       "stxCallbackUrl": "STX 回调地址（可选）",
       "stxCallbackUrlPlaceholder": "http://stx-api:17800（留空使用全局外部地址）",
-      "stxCallbackUrlHint": "引擎 Pod 通过该地址回调控制面上报作业事件；留空时使用系统全局 external_url",
+      "stxCallbackUrlHint": "引擎 Pod 通过该地址回调控制面上报作业事件；留空时使用系统公开地址",
       "stxCallbackUrlLoopbackError": "不能填 127.x/localhost，请填 Pod 可达的控制面地址",
       "precheckRunning": "预检尚未完成，请等待或重新运行",
       "enableHttpLockedHint": "引擎 HTTP 服务始终启用：控制面的作业提交、监控与事件上报均依赖该接口，不可关闭",
@@ -4196,7 +4209,8 @@
       "masterUnavailable": "Master 不可用",
       "masterRecovered": "Master 已恢复",
       "workerInsufficient": "健康 Worker 不足",
-      "workerRecovered": "Worker 已恢复"
+      "workerRecovered": "Worker 已恢复",
+      "other": "其他事件"
     }
   },
   "monitoringCenter": {
@@ -4835,7 +4849,8 @@
       "masterUnavailable": "Master 不可用",
       "masterRecovered": "Master 已恢复",
       "workerInsufficient": "健康 Worker 不足",
-      "workerRecovered": "Worker 已恢复"
+      "workerRecovered": "Worker 已恢复",
+      "other": "其他事件"
     },
     "tabs": {
       "dashboard": "监控看板",
@@ -5532,7 +5547,7 @@
         "copied": "已复制",
         "copyFailed": "复制失败",
         "zeroTitle": "本次未发现需关注项",
-        "zeroScope": "仅表示本次时间窗内已执行的检查没有产生发现项。",
+        "zeroScope": "仅表示本次时间窗口内已执行的检查没有产生发现项。",
         "attentionTitle": "需关注的证据",
         "attentionCount": "{count} 项发现",
         "runTitle": "本次检查",
@@ -6559,7 +6574,14 @@
     "previewTabDdl": "结构变更",
     "previewViewSwitch": "切换预览视图",
     "previewDdlBadgeCount": "DDL {count}",
-    "previewSchemaChangeCount": "{count} 次变更",
+
+    "previewDdlEvent": {
+      "schema": "结构变更",
+      "schemaAdd": "新增列",
+      "schemaDrop": "删除列",
+      "schemaUpdate": "修改列",
+      "other": "其他变更"
+    },    "previewSchemaChangeCount": "{count} 次变更",
     "previewNoSchemaChanges": "当前表暂无结构变更事件。",
     "previewDdlRestoreBadge": "恢复后",
     "previewDdlSchemaVersion": "结构 v{version}",
@@ -6684,7 +6706,13 @@
     "latestCompleted": "最近完成",
     "checkpointId": "Checkpoint ID",
     "checkpointStatus": "Checkpoint 状态",
-    "runMode": "运行方式",
+
+    "checkpointStatusValues": {
+      "completed": "已完成",
+      "failed": "失败",
+      "running": "进行中",
+      "other": "其他状态"
+    },    "runMode": "运行方式",
     "runModeExternal": "外部提交",
     "runModePreview": "预览",
     "runModeManual": "手动",
@@ -7145,6 +7173,30 @@
         "lifecycle": "生命周期",
         "other": "其他"
       },
+      "eventLabel": {
+        "jobFailed": "作业失败",
+        "jobRecovered": "作业恢复",
+        "status": "作业状态",
+        "schema": "表结构变更",
+        "schemaAdd": "表结构变更 · 新增列",
+        "schemaDrop": "表结构变更 · 删除列",
+        "schemaUpdate": "表结构变更 · 修改列",
+        "delay": "读取延迟",
+        "lifecycle": "生命周期变化",
+        "lifecycleStarted": "生命周期变化 · 已开始",
+        "lifecycleRunning": "生命周期变化 · 运行中",
+        "lifecycleFinished": "生命周期变化 · 已完成",
+        "lifecycleFailed": "生命周期变化 · 失败",
+        "other": "其他事件"
+      },
+      "status": {
+        "running": "运行中",
+        "finished": "已完成",
+        "failed": "失败",
+        "canceled": "已取消",
+        "pending": "等待中",
+        "other": "其他状态"
+      },
       "viewRaw": "原始数据",
       "hideRaw": "收起原始数据",
       "totalBadge": "共 {total} 条",
@@ -7198,7 +7250,24 @@
       "config": {
         "env": "作业 env 配置",
         "submit": "提交信息",
-        "empty": "引擎未返回 env 配置"
+        "empty": "引擎未返回 env 配置" ,
+        "fields": {
+          "jobName": "作业名称",
+          "format": "数据格式",
+          "cluster": "集群",
+          "executionBackend": "运行方式",
+          "applicationId": "应用 ID",
+          "namespace": "命名空间",
+          "serviceAccount": "服务账号",
+          "ephemeralCluster": "临时集群",
+          "engineVersion": "引擎版本",
+          "triggerSource": "触发来源",
+          "startWithSavepoint": "从 Savepoint 启动",
+          "stopTimeout": "停止超时",
+          "targetHost": "目标主机",
+          "restoreMode": "恢复方式",
+          "restoreSourceJob": "恢复来源作业"
+        }
       },
       "noTables": "无表信息",
       "readShort": "读 {value}",
@@ -7215,7 +7284,7 @@
         "writeBytes": "写出字节",
         "qps": "QPS",
         "busy": "忙碌度",
-        "backpressured": "被反压",
+        "backpressured": "背压",
         "committed": "已提交条数"
       },
       "tab": {
@@ -7305,7 +7374,7 @@
         "unavailableBody": "监控存储尚未就绪或查询失败，稍后会自动重试。",
         "emptySnapshotHint": "当前数值仍可在「快照」中查看",
         "engineObsEmptyTitle": "该作业未开启引擎可观测性",
-        "engineObsEmptyBody": "忙碌度与背压需要作业开启 engine.observability",
+        "engineObsEmptyBody": "忙碌度与背压需要作业开启引擎观测",
         "range": "时间范围",
         "rangeLifetime": "作业全程",
         "customRange": "自定义时间段",
@@ -7364,9 +7433,10 @@
           "backlog": "已读未写"
         },
         "annotations": {
-          "schema_change": "DDL",
-          "restart": "重启",
-          "status": "状态"
+          "schema_change": "表结构变更",
+          "restart": "生命周期变化",
+          "status": "状态",
+          "other": "其他事件"
         },
         "legendClear": "清空",
         "legendAll": "全选",
@@ -7407,7 +7477,7 @@
     "connectorInitFailedTitle": "连接器初始化失败",
     "connectorInitFailedSuggestion": "连接器已安装，但引擎无法初始化它——通常是数据源连通性、账号或权限问题。引擎 REST 只返回外层错误，真实原因在集群 Master 日志中，请检查数据源连接配置或查看 Master 日志。",
     "previewSinkIncompatibleTitle": "预览采集插件与当前引擎版本不兼容",
-    "previewSinkIncompatibleSuggestion": "当前集群运行态无法加载随包分发的预览采集插件，可升级或拆分 stx-preview-sink、在任务定义 JSON 或 CLI 中配置 preview_sink_jar，或核对集群与安装包版本后重试。",
+    "previewSinkIncompatibleSuggestion": "当前集群运行态无法加载预览采集插件，可升级集群或安装包后重试。",
     "connectorType": {
       "source": "Source",
       "sink": "Sink",

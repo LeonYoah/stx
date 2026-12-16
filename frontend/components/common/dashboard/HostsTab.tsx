@@ -50,6 +50,7 @@ import {
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {DashboardPanel} from './DashboardPanel';
+import {formatPartialErrorKeys} from './dashboard-copy';
 import {
   FOCUS_HIGHLIGHT_CLASS,
   useFocusPanelHighlight,
@@ -157,6 +158,7 @@ export function HostsTab({
   ) => void;
 }) {
   const t = useTranslations('dashboard.home.hostsTab');
+  const tHome = useTranslations('dashboard.home');
   const tObs = useTranslations('observability');
 
   const resource = usePolledResource<HomeHostDashboard>(
@@ -228,7 +230,7 @@ export function HostsTab({
       ) : null}
       {data?.partial_errors?.length ? (
         <p className='text-xs text-amber-600 dark:text-amber-400' role='status'>
-          {t('partial', {keys: data.partial_errors.join(', ')})}
+          {t('partial', {keys: formatPartialErrorKeys(data.partial_errors).map((key) => tHome(`partialBlocks.${key}`)).join(', ')})}
         </p>
       ) : null}
 

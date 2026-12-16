@@ -248,6 +248,22 @@
         "clusters": "clusters",
         "alerts": "alerts"
       },
+      "partialBlocks": {
+        "calendar": "Run calendar",
+        "annotations": "Event markers",
+        "read": "Read throughput",
+        "write": "Write throughput",
+        "read_bytes": "Read byte throughput",
+        "write_bytes": "Write byte throughput",
+        "written": "Write ranking",
+        "cdc": "CDC delay",
+        "ckpt_duration": "Checkpoint duration",
+        "ckpt_failed": "Failed checkpoints",
+        "busy": "Operator busy ratio",
+        "backpressure": "Backpressure",
+        "jobs": "Job details",
+        "partial": "Partial data"
+      },
       "tabs": {
         "cluster": "Clusters",
         "jobs": "Jobs",
@@ -260,7 +276,7 @@
         "runningContext": "Streaming {streaming} · Batch {batch}",
         "writeRate": "Write rate",
         "writeContextTrend": "vs. 1 hour ago",
-        "writeContextNow": "Current total (10s reconcile)",
+        "writeContextNow": "Current total",
         "cdc": "Max CDC delay",
         "cdcNone": "No CDC delay data",
         "failed": "Failures",
@@ -364,13 +380,12 @@
         },
         "empty": "No data in this time range",
         "noAccess": "You cannot view this job",
-        "partial": "Some metric queries failed: {keys}",
+        "partial": "Some data is temporarily unavailable: {keys}",
         "noPromDesc": "Once built-in monitoring is on, total throughput, top writers and CDC delay, data flow, checkpoints and operator hotspots show here. Ask an administrator to enable it in the server config. The run calendar below comes from the STX database and is unaffected.",
         "unavailableDesc": "Monitoring storage is not ready yet or a query failed; it retries automatically. The run calendar below comes from the STX database and is unaffected.",
         "volume": {
           "title": "Data volume",
-          "hint": "Read/write volume bucketed automatically for the window",
-          "since": "Data since {date}",
+                    "since": "Data since {date}",
           "metricLabel": "Volume metric",
           "metrics": {
             "write_rows": "Write rows",
@@ -384,9 +399,7 @@
             "cluster": "By cluster",
             "task": "By task"
           },
-          "all": "All",
-          "partialHint": "* Edge buckets are clipped by the time window",
-          "noDataHint": "· Buckets before the oldest sample have no data (not counted as 0)"
+          "all": "All"
         }
       },
       "list": {
@@ -547,7 +560,7 @@
           "unavailableTitle": "Monitoring data is unavailable",
           "unavailableDesc": "Monitoring storage is not ready yet or a query failed; it retries automatically. Cluster cards and the node table come from agent heartbeats and are unaffected."
         },
-        "partial": "Some metric queries failed: {keys}",
+        "partial": "Some data is temporarily unavailable: {keys}",
         "units": {
           "d": "d",
           "h": "h",
@@ -556,7 +569,7 @@
         "detail": {
           "title": "Node metric details",
           "refreshing": "Refreshing…",
-          "partial": "Some metric queries failed: {keys}",
+          "partial": "Some data is temporarily unavailable: {keys}",
           "referenceNodes": "Registered nodes",
           "emptyGroup": "This cluster does not report this group (engine version or config unsupported)",
           "emptyPanel": "No data in this window",
@@ -635,7 +648,7 @@
         "emptyDescription": "No hosts in this scope",
         "spec": "{cores} cores · {memory} memory",
         "heartbeat": "Heartbeat {at}",
-        "partial": "Some panels failed to query: {keys}",
+        "partial": "Some data is temporarily unavailable: {keys}",
         "k8sStatus": {
           "connected": "K8s connected",
           "pending": "K8s pending",
@@ -711,25 +724,25 @@
           "dbPool": "DB pool",
           "dbPoolHint": "in use / open",
           "dbWait": "Connection waits",
-          "headSeries": "Head series",
-          "blocks": "Block size",
+          "headSeries": "Series count",
+          "blocks": "Storage block size",
           "compactions": "Compactions failed",
-          "dbP95": "DB query P95",
-          "dbSlow": "Slow SQL (1h)",
-          "dbErrors": "DB errors (1h)",
+          "dbP95": "Database query P95",
+          "dbSlow": "Slow queries (1h)",
+          "dbErrors": "Database errors (1h)",
           "dbPoolWrite": "Write pool",
           "dbPoolRead": "Read pool",
           "dbPoolDefault": "DB pool",
           "dbPoolWriteHint": "Write pool: in use / open",
           "dbPoolReadHint": "Read pool: in use / open",
           "serverCpu": "CPU",
-          "fdUsage": "FD usage",
+          "fdUsage": "File descriptor usage",
           "grpcStreams": "gRPC active streams",
-          "gcPause": "GC pause rate",
-          "dispatchDropped": "Dispatch dropped",
-          "reconcilerErrors": "Reconciler errors",
-          "headBytes": "Head size",
-          "sizeRetentions": "Size retentions",
+          "gcPause": "GC pause time",
+          "dispatchDropped": "Alerts dropped",
+          "reconcilerErrors": "State reconciliation errors",
+          "headBytes": "Storage head size",
+          "sizeRetentions": "Retention limits",
           "oldestSample": "Oldest sample"
         },
         "signals": {
@@ -765,8 +778,8 @@
         },
         "slowSql": {
           "title": "Slow SQL & slow routes",
-          "none": "No slow SQL in the last hour",
-          "summary": "{count} slow SQL in the last hour (threshold {threshold}ms)",
+          "none": "No slow queries in the last hour",
+          "summary": "{count} slow queries in the last hour (threshold {threshold}ms)",
           "time": "Time",
           "elapsed": "Elapsed",
           "op": "Op",
@@ -2639,7 +2652,7 @@
       "nextDisabledHeap": "JVM heap exceeds 80% of container memory",
       "stxCallbackUrl": "STX callback URL (optional)",
       "stxCallbackUrlPlaceholder": "http://stx-api:17800 (leave empty for the global external URL)",
-      "stxCallbackUrlHint": "Engine pods call back the control plane at this address to report job events; falls back to the global external_url when empty",
+      "stxCallbackUrlHint": "Engine pods call back the control plane at this address to report job events; the system public address is used when empty",
       "stxCallbackUrlLoopbackError": "A loopback address (127.x/localhost) resolves to the container itself inside engine pods and can never report; use a pod-reachable control-plane address",
       "precheckRunning": "Precheck not finished yet; wait or re-run it",
       "enableHttpLockedHint": "The engine HTTP service is always on: job submission, monitoring and event reporting all depend on it and it cannot be disabled",
@@ -4196,7 +4209,8 @@
       "masterUnavailable": "Master Unavailable",
       "masterRecovered": "Master Recovered",
       "workerInsufficient": "Workers Insufficient",
-      "workerRecovered": "Worker Recovered"
+      "workerRecovered": "Worker Recovered",
+      "other": "Other event"
     }
   },
   "monitoringCenter": {
@@ -4835,7 +4849,8 @@
       "masterUnavailable": "Master Unavailable",
       "masterRecovered": "Master Recovered",
       "workerInsufficient": "Workers Insufficient",
-      "workerRecovered": "Worker Recovered"
+      "workerRecovered": "Worker Recovered",
+      "other": "Other event"
     },
     "tabs": {
       "dashboard": "Dashboard",
@@ -6559,7 +6574,14 @@
     "previewTabDdl": "Schema changes",
     "previewViewSwitch": "Switch preview view",
     "previewDdlBadgeCount": "DDL {count}",
-    "previewSchemaChangeCount": "{count, plural, one {# schema change} other {# schema changes}}",
+
+    "previewDdlEvent": {
+      "schema": "Schema change",
+      "schemaAdd": "Column added",
+      "schemaDrop": "Column removed",
+      "schemaUpdate": "Column changed",
+      "other": "Other change"
+    },    "previewSchemaChangeCount": "{count, plural, one {# schema change} other {# schema changes}}",
     "previewNoSchemaChanges": "No schema change events recorded for this table.",
     "previewDdlRestoreBadge": "Post-restore",
     "previewDdlSchemaVersion": "Schema v{version}",
@@ -6684,7 +6706,13 @@
     "latestCompleted": "Latest Completed",
     "checkpointId": "Checkpoint ID",
     "checkpointStatus": "Checkpoint Status",
-    "runMode": "Run Mode",
+
+    "checkpointStatusValues": {
+      "completed": "Completed",
+      "failed": "Failed",
+      "running": "In progress",
+      "other": "Other status"
+    },    "runMode": "Run Mode",
     "runModeExternal": "External",
     "runModePreview": "Preview",
     "runModeManual": "Manual",
@@ -7145,6 +7173,30 @@
         "lifecycle": "Lifecycle",
         "other": "Other"
       },
+      "eventLabel": {
+        "jobFailed": "Job failed",
+        "jobRecovered": "Job recovered",
+        "status": "Job status",
+        "schema": "Schema change",
+        "schemaAdd": "Schema change · column added",
+        "schemaDrop": "Schema change · column removed",
+        "schemaUpdate": "Schema change · column changed",
+        "delay": "Read delay",
+        "lifecycle": "Lifecycle change",
+        "lifecycleStarted": "Lifecycle change · started",
+        "lifecycleRunning": "Lifecycle change · running",
+        "lifecycleFinished": "Lifecycle change · finished",
+        "lifecycleFailed": "Lifecycle change · failed",
+        "other": "Other event"
+      },
+      "status": {
+        "running": "Running",
+        "finished": "Finished",
+        "failed": "Failed",
+        "canceled": "Canceled",
+        "pending": "Pending",
+        "other": "Other status"
+      },
       "viewRaw": "Raw data",
       "hideRaw": "Hide raw data",
       "totalBadge": "{total, plural, one {# event} other {# events}}",
@@ -7198,7 +7250,24 @@
       "config": {
         "env": "Job env options",
         "submit": "Submission",
-        "empty": "The engine returned no env options"
+        "empty": "The engine returned no env options" ,
+        "fields": {
+          "jobName": "Job name",
+          "format": "Data format",
+          "cluster": "Cluster",
+          "executionBackend": "Execution mode",
+          "applicationId": "Application ID",
+          "namespace": "Namespace",
+          "serviceAccount": "Service account",
+          "ephemeralCluster": "Temporary cluster",
+          "engineVersion": "Engine version",
+          "triggerSource": "Trigger source",
+          "startWithSavepoint": "Start with Savepoint",
+          "stopTimeout": "Stop timeout",
+          "targetHost": "Target host",
+          "restoreMode": "Restore mode",
+          "restoreSourceJob": "Restore source job"
+        }
       },
       "noTables": "No table info",
       "readShort": "In {value}",
@@ -7305,7 +7374,7 @@
         "unavailableBody": "Monitoring storage is not ready yet or a query failed; it retries automatically.",
         "emptySnapshotHint": "Current values are still available in Snapshot",
         "engineObsEmptyTitle": "Engine observability is off for this job",
-        "engineObsEmptyBody": "Busyness and backpressure need engine.observability enabled on the job",
+        "engineObsEmptyBody": "Busyness and backpressure require engine observation to be enabled on the job",
         "range": "Range",
         "rangeLifetime": "Job lifetime",
         "customRange": "Custom range",
@@ -7364,9 +7433,10 @@
           "backlog": "Read, unwritten"
         },
         "annotations": {
-          "schema_change": "DDL",
-          "restart": "Restart",
-          "status": "Status"
+          "schema_change": "Schema change",
+          "restart": "Lifecycle change",
+          "status": "Status",
+          "other": "Other event"
         },
         "legendClear": "Clear",
         "legendAll": "Show all",
@@ -7407,7 +7477,7 @@
     "connectorInitFailedTitle": "Connector failed to initialize",
     "connectorInitFailedSuggestion": "The connector is installed, but the engine could not initialize it — usually a datasource connectivity, credential, or permission problem. The engine REST reply only carries the outer error; the real cause lives in the cluster Master log. Check the datasource connection settings or inspect the Master log.",
     "previewSinkIncompatibleTitle": "Preview collector plugin is incompatible with this engine",
-    "previewSinkIncompatibleSuggestion": "The running cluster cannot load the bundled preview collector plugin. Upgrade or split stx-preview-sink, set preview_sink_jar in the task definition JSON or CLI, or align the cluster and distribution versions before retrying.",
+    "previewSinkIncompatibleSuggestion": "The running cluster cannot load the preview collector plugin. Upgrade the cluster or package and try again.",
     "connectorType": {
       "source": "source",
       "sink": "sink",

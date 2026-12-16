@@ -70,6 +70,30 @@ class TestCopyConventions(unittest.TestCase):
             self.assertIn(("en.json", "UNRELEASED_VERSION_COPY", "badImage: matched '3.2.0'"), rules)
             self.assertEqual(len(violations), 4)
 
+    def test_scan_locales_blocks_user_facing_engine_jargon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locales_dir = Path(tmp)
+            (locales_dir / "zh.json").write_text(
+                json.dumps(
+                    {
+                        "bucketHint": "首末桶被时间窗裁掉",
+                        "autoBucketHint": "按时间自动分桶",
+                        "reconcileHint": "当前合计（10 秒对账）",
+                        "scrapeHint": "抓取失败",
+                        "storageBucket": "存储桶",
+                        "s3Path": "s3a://桶名",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (locales_dir / "en.json").write_text("{}", encoding="utf-8")
+            violations = copy_lint.scan_locales(locales_dir)
+            self.assertEqual(
+                [rule for _, _, rule, _ in violations],
+                ["FORBIDDEN_USER_TSDB_JARGON"] * 5,
+            )
+
     def test_scan_locales_blocks_legacy_brand_name_and_allows_placeholder_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             locales_dir = Path(tmp)
@@ -130,6 +154,30 @@ class TestCopyConventions(unittest.TestCase):
                     ("Sample.tsx", 4, "FORBIDDEN_BRAND_NAME"),
                 ],
             )
+
+    def test_scan_file_blocks_internal_copy_and_raw_event_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = root / "Sample.tsx"
+            sample.write_text(
+                "\n".join(
+                    [
+                        "const partial = data.partial_errors.join(', ');",
+                        "const label = <span>{event.event_type}</span>;",
+                        "const key = <span>engine.observability</span>;",
+                        "const jargon = '首末桶 自动分桶 被时间窗裁掉 10 秒对账 抓取失败 被反压';",
+                        "const storage = 's3a://桶名';",
+                        "const translated = <span>{formatPartialErrorKeys(keys)}</span>;",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            rules = copy_lint.scan_file(sample, root)
+            rule_names = [rule for _, _, rule, _ in rules]
+            self.assertEqual(rule_names.count("FORBIDDEN_PARTIAL_ERRORS_JOIN"), 1)
+            self.assertEqual(rule_names.count("FORBIDDEN_RAW_ENGINE_EVENT_LABEL"), 1)
+            self.assertEqual(rule_names.count("FORBIDDEN_VISIBLE_ENGINE_KEY"), 1)
+            self.assertEqual(rule_names.count("FORBIDDEN_USER_TSDB_JARGON"), 6)
 
     def test_scan_help_hint_copy_blocks_long_or_multiline_locale_content(self):
         with tempfile.TemporaryDirectory() as tmp:

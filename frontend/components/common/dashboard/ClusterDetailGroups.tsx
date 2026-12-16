@@ -58,6 +58,7 @@ import {
 } from '@/lib/services/dashboard';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {DashboardPanel} from './DashboardPanel';
+import {formatPartialErrorKeys} from './dashboard-copy';
 import {
   FOCUS_HIGHLIGHT_CLASS,
   useFocusPanelHighlight,
@@ -152,6 +153,7 @@ export function ClusterDetailGroups({
   nodeColors: Map<string, string>;
 }) {
   const t = useTranslations('dashboard.home.clusterTab.detail');
+  const tHome = useTranslations('dashboard.home');
   const [group, setGroup] = useState<DetailGroup>(
     query.focus === 'disk' ? 'store' : 'jvm',
   );
@@ -532,7 +534,7 @@ export function ClusterDetailGroups({
             className='mb-3 text-xs text-amber-600 dark:text-amber-400'
             role='status'
           >
-            {t('partial', {keys: data.partial_errors.join(', ')})}
+            {t('partial', {keys: formatPartialErrorKeys(data.partial_errors).map((key) => tHome(`partialBlocks.${key}`)).join(', ')})}
           </p>
         ) : null}
 

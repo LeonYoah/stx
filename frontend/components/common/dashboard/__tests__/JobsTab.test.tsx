@@ -283,7 +283,7 @@ describe('JobsTab', () => {
     ).toBe('写入速率 Top 8:orders|平均写入速率');
     expect(
       within(screen.getByTestId('home-top-cdc')).getByText(
-        '该时间窗内没有数据',
+        '该时间窗口内没有数据',
       ),
     ).toBeTruthy();
     expect(screen.getByTestId('sankey').textContent).toBe('MySQL-CDC,未识别|1');
@@ -368,7 +368,7 @@ describe('JobsTab', () => {
     ]) {
       const strip = screen.getByTestId(testId);
       expect(strip.className).toContain('h-11');
-      expect(strip.textContent).toContain('该时间窗内没有数据');
+      expect(strip.textContent).toContain('该时间窗口内没有数据');
       expect(strip.querySelector('h3')?.textContent).toBeTruthy();
     }
     // 矮条不渲染图表与分段控件。/ Strips render neither charts nor segmented controls.
@@ -395,7 +395,7 @@ describe('JobsTab', () => {
     renderTab();
     const panel = await screen.findByTestId('home-volume');
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
-      '数据量:11-15*,11-16*|全部',
+      '数据量:11-15,11-16|全部',
     );
     // 粒度由后端按窗口自动选：前端固定请求 auto。/ Granularity follows the window: the
     // frontend always asks for auto.
@@ -405,8 +405,7 @@ describe('JobsTab', () => {
       split: 'none',
       range: '1h',
     });
-    // 部分桶标注脚注。/ Partial buckets get a footnote.
-    expect(within(panel).getByText(/首末桶被时间窗裁掉/)).toBeTruthy();
+    expect(within(panel).queryByText(/首末桶被时间窗裁掉/)).toBeNull();
 
     fireEvent.click(within(panel).getByText('按集群'));
     expect(home.getVolume).toHaveBeenLastCalledWith(
@@ -441,14 +440,11 @@ describe('JobsTab', () => {
     });
     renderTab();
     const panel = await screen.findByTestId('home-volume');
-    // 周标签渲染成「周一–周日」，no_data 桶带 · 标记并留空柱，脚注解释两种标记。
-    // Week labels render as "Mon–Sun", no_data buckets carry a · marker and a gap bar,
-    // and footnotes explain both markers.
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
-      '数据量:11/09–11/15·,11/16–11/22*|全部',
+      '数据量:11/09–11/15,11/16–11/22|全部',
     );
-    expect(within(panel).getByText(/首末桶被时间窗裁掉/)).toBeTruthy();
-    expect(within(panel).getByText(/早于最早样本的桶没有数据/)).toBeTruthy();
+    expect(within(panel).queryByText(/首末桶被时间窗裁掉/)).toBeNull();
+    expect(within(panel).queryByText(/早于最早样本的桶没有数据/)).toBeNull();
   });
 
   it('names split groups from the groups map', async () => {
@@ -509,7 +505,7 @@ describe('JobsTab', () => {
     renderTab();
     const panel = await screen.findByTestId('home-volume');
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
-      '数据量:12:00*,13:00|全部',
+      '数据量:12:00,13:00|全部',
     );
   });
 });

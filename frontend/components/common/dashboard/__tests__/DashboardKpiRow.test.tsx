@@ -254,7 +254,7 @@ describe('DashboardKpiRow', () => {
     };
     renderRow(noTrend, false, volume);
     expect(screen.getByTestId('home-kpi-write').textContent).toContain(
-      '当前合计（10 秒对账）',
+      '当前合计',
     );
   });
 

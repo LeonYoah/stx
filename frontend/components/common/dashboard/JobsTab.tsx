@@ -54,6 +54,7 @@ import {
   summarizeRate,
 } from './dashboard-format';
 import {DashboardPanel} from './DashboardPanel';
+import {formatPartialErrorKeys} from './dashboard-copy';
 import {
   THROUGHPUT_COLOR,
   THROUGHPUT_KEYS,
@@ -61,6 +62,7 @@ import {
   type ThroughputKey,
 } from './ThroughputTabs';
 import {TrendEmptyState} from './TrendEmptyState';
+import {dashboardAnnotationLabelKey} from '@/components/common/sync/event-copy';
 import type {DashboardQuery} from './use-dashboard-query';
 import {usePolledResource} from './use-polled-resource';
 
@@ -91,6 +93,8 @@ const formatDay = (date: Date) =>
  */
 export function JobsTab({query}: {query: DashboardQuery}) {
   const t = useTranslations('dashboard.home.jobsTab');
+  const tHome = useTranslations('dashboard.home');
+  const tEvents = useTranslations('workbenchStudio.jobEvents');
   const format = useFormatter();
   const locale = useLocale();
   const [metric, setMetric] = useState<ThroughputKey>('write');
@@ -208,8 +212,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
         } else {
           label = sameDay ? bucket.label.slice(11) : bucket.label.slice(5);
         }
-        const marked = bucket.no_data ? `${label}·` : label;
-        return bucket.partial ? `${marked}*` : marked;
+        return label;
       }),
       series: rows.map((row, index) => ({
         id: row.group_id,
@@ -221,8 +224,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
         // no_data 桶画成空柱（NaN 留缺口），不显示成 0。/ no_data buckets render as gaps (NaN), not zeros.
         values: row.totals.map((value, i) => (buckets[i]?.no_data ? NaN : value)),
       })),
-      hasPartial: buckets.some((bucket) => bucket.partial),
-      hasNoData: buckets.some((bucket) => bucket.no_data),
     };
   }, [volumeData, volumeMetric, volumeSplit, t]);
 
@@ -250,10 +251,10 @@ export function JobsTab({query}: {query: DashboardQuery}) {
     () =>
       (data?.annotations ?? []).map((item) => ({
         date: item.ts_ms,
-        label: t(`annotation.${item.kind}`),
-        description: item.title,
+        label: tEvents(`eventLabel.${dashboardAnnotationLabelKey(item.kind, item.title)}`),
+        description: tEvents(`eventLabel.${dashboardAnnotationLabelKey(item.kind, item.title)}`),
       })),
-    [data, t],
+    [data, tEvents],
   );
 
   const bars = (items: HomeJobRank[], name: string, color: string) => ({
@@ -381,7 +382,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
     <div className='flex flex-col gap-3' data-testid='home-jobs-tab'>
       {data?.partial_errors?.length ? (
         <p className='text-xs text-amber-600 dark:text-amber-400' role='status'>
-          {t('partial', {keys: data.partial_errors.join(', ')})}
+          {t('partial', {keys: formatPartialErrorKeys(data.partial_errors).map((key) => tHome(`partialBlocks.${key}`)).join(', ')})}
         </p>
       ) : null}
       {!hasMetrics ? (
@@ -461,7 +462,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 ? t('volume.since', {
                     date: formatDateTz(volumeData.oldest_sample_ms),
                   })
-                : t('volume.hint')
+                : undefined
             }
             actions={
               <div className='flex flex-wrap items-center gap-2'>
@@ -513,16 +514,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                   label={t('volume.title')}
                   formatValue={formatVolume}
                 />
-                {volumeChart.hasPartial ? (
-                  <p className='mt-1 text-xs text-muted-foreground'>
-                    {t('volume.partialHint')}
-                  </p>
-                ) : null}
-                {volumeChart.hasNoData ? (
-                  <p className='mt-1 text-xs text-muted-foreground'>
-                    {t('volume.noDataHint')}
-                  </p>
-                ) : null}
               </>
             )}
           </DashboardPanel>

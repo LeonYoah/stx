@@ -283,7 +283,7 @@ describe('ClusterTab', () => {
     );
     expect(screen.getByTestId('composition').textContent).toBe('running');
     const table = screen.getByTestId('home-node-table');
-    expect(within(table).getByText('抓取失败')).toBeTruthy();
+    expect(within(table).getByText('采集失败')).toBeTruthy();
     expect(within(table).getByText('1 天 1 小时')).toBeTruthy();
     expect(
       within(screen.getByTestId('home-signals')).getAllByText('异常'),
@@ -331,7 +331,7 @@ describe('ClusterTab', () => {
     });
     expect(await within(section).findByText('堆内存池')).toBeTruthy();
     const events = within(section).getByTestId('detail-events');
-    expect(events.textContent).toContain('时间窗变动');
+    expect(events.textContent).toContain('时间窗口变动');
     expect(events.textContent).toContain('节点重启 1');
     expect(events.textContent).toContain('成员数变化 1');
     expect(events.textContent).toContain('2 → 3');

@@ -1109,6 +1109,20 @@ describe('formatSyncUserFacingError', () => {
     expect(formattedByMessage.title).toBe('previewSinkIncompatibleTitle');
   });
 
+  it('classifies restore_checkpoint_not_found error_code with guidance', () => {
+    const raw =
+      '未找到可恢复的 Checkpoint：非 Savepoint 停止默认会清理 Checkpoint: No checkpoint found for jobId=100';
+    const err = Object.assign(new Error(raw), {
+      errorCode: 'restore_checkpoint_not_found',
+    });
+    const formatted = formatSyncUserFacingError(err, 'Default Title', t);
+    expect(formatted.category).toBe('runtime');
+    expect(formatted.title).toBe('restoreCheckpointNotFoundTitle');
+    expect(formatted.description).toBe(raw);
+    expect(formatted.suggestion).toBe('restoreCheckpointNotFoundSuggestion');
+    expect(formatted.raw).toBe(raw);
+  });
+
   it('sets preview_mode to unified in buildTaskPayloadFromEditor', () => {
     const payload = buildTaskPayloadFromEditor(
       {

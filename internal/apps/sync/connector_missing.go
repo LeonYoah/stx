@@ -232,6 +232,8 @@ func syncErrorCode(err error) string {
 		return ErrorCodeConnectorMissing
 	case errors.Is(err, ErrConnectorInitFailed):
 		return ErrorCodeConnectorInitFailed
+	case errors.Is(err, ErrRestoreCheckpointNotFound):
+		return ErrorCodeRestoreCheckpointNotFound
 	default:
 		return ""
 	}

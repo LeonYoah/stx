@@ -119,7 +119,8 @@ type PreviewTaskRequest struct {
 }
 
 type RecoverJobRequest struct {
-	Draft *TaskDraftPayload `json:"draft,omitempty"`
+	Draft       *TaskDraftPayload `json:"draft,omitempty"`
+	RestoreMode string            `json:"restore_mode,omitempty"`
 }
 
 type TaskFilter struct {

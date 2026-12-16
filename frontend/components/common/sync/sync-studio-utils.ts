@@ -2311,6 +2311,16 @@ export function formatSyncUserFacingError(
     .replace(/^org\.apache\.seatunnel\.common\.exception\.\w+:\s*/, '')
     .trim();
 
+  if (errorCode === 'restore_checkpoint_not_found') {
+    return {
+      title: t('restoreCheckpointNotFoundTitle'),
+      description: cleanMessage || rawMessage,
+      category: 'runtime',
+      suggestion: t('restoreCheckpointNotFoundSuggestion'),
+      raw: rawMessage,
+    };
+  }
+
   if (
     errorCode === 'preview_sink_incompatible' ||
     /PREVIEW_SINK_INCOMPATIBLE|preview sink jar is incompatible/i.test(rawMessage)

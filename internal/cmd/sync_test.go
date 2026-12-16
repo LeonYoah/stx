@@ -500,6 +500,59 @@ func TestSyncJobRecoverSendsRequestAndNextCommand(t *testing.T) {
 	}
 }
 
+func TestSyncJobRecoverRestoreModeFlag(t *testing.T) {
+	for _, mode := range []string{"checkpoint", "savepoint"} {
+		t.Run(mode, func(t *testing.T) {
+			var captured map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				if request.URL.Path == "/api/v1/capabilities" {
+					writeSyncCapabilities(t, writer, "sync.job.recover", "R2")
+					return
+				}
+				if request.Method != http.MethodPost || request.URL.Path != "/api/v1/sync/jobs/99/recover" {
+					t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
+				}
+				if err := json.NewDecoder(request.Body).Decode(&captured); err != nil {
+					t.Fatalf("decode body: %v", err)
+				}
+				_ = json.NewEncoder(writer).Encode(map[string]any{
+					"data": map[string]any{
+						"id":     101,
+						"status": "running",
+					},
+				})
+			}))
+			defer server.Close()
+
+			store := newExecutionTestStore(t, server.URL, "test-token")
+			_, stderr, exitCode := runSyncCommand(t, store,
+				"sync", "job", "recover", "99",
+				"--restore-mode", mode,
+				"--confirm",
+			)
+			if exitCode != int(clioutput.ExitSuccess) {
+				t.Fatalf("recover --restore-mode %s failed: code=%d stderr=%s", mode, exitCode, stderr)
+			}
+			if captured["restore_mode"] != mode {
+				t.Fatalf("restore_mode = %v, want %s", captured["restore_mode"], mode)
+			}
+		})
+	}
+
+	t.Run("invalid", func(t *testing.T) {
+		store := newExecutionTestStore(t, "http://127.0.0.1:1", "test-token")
+		_, stderr, exitCode := runSyncCommand(t, store,
+			"sync", "job", "recover", "99",
+			"--restore-mode", "invalid",
+			"--confirm",
+		)
+		if exitCode != int(clioutput.ExitUsage) {
+			t.Fatalf("expected usage exit code %d, got %d stderr=%s", clioutput.ExitUsage, exitCode, stderr)
+		}
+	})
+}
+
 func TestSyncCuratedListCommand(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

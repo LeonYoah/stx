@@ -104,6 +104,9 @@ var (
 	ErrEventChannelPermissionDenied      = errors.New("sync: only administrators can change the engine event channel")
 	ErrEventChannelCallbackLoopback      = errors.New("sync: callback URL host is loopback; inside engine pods 127.0.0.1/localhost resolves to the container itself, not the STX control plane - configure a cluster-reachable stx_callback_url override or fix the global app.external_url")
 	ErrEventChannelCallbackNotApplicable = errors.New("sync: stx_callback_url override only applies to Kubernetes clusters")
+	ErrInvalidRestoreMode                   = errors.New("sync: invalid restore_mode, expected auto, checkpoint, or savepoint")
+	ErrApplicationSavepointRestoreUnsupported = errors.New("sync: Kubernetes Application mode only supports checkpoint restore")
+	ErrRestoreCheckpointNotFound            = errors.New("sync: no restorable checkpoint or savepoint found")
 )
 
 var (

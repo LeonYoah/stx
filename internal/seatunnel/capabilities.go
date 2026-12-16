@@ -219,9 +219,11 @@ func SupportsCDCDelayEvents(version string) bool {
 	return SupportsJobStateEvents(version)
 }
 
-// SupportsNonTerminalJobStateEvents 判断版本是否支持 report-non-terminal-job-state 上报非终态（3.0.0 起）。
-// SupportsNonTerminalJobStateEvents reports whether report-non-terminal-job-state is supported for non-terminal states (since 3.0.0).
 func SupportsNonTerminalJobStateEvents(version string) bool {
+	return strings.TrimSpace(version) != "" && CompareVersions(version, "3.0.0") >= 0
+}
+
+func SupportsCheckpointRestoreMode(version string) bool {
 	return strings.TrimSpace(version) != "" && CompareVersions(version, "3.0.0") >= 0
 }
 

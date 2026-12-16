@@ -387,6 +387,12 @@ func (s *Service) submitApplicationTaskInstance(
 	if restoreJobID != "" {
 		spec[submitSpecRestoreJobIDKey] = restoreJobID
 	}
+	if mode := opts.restoreMode(); mode != "" {
+		spec[submitSpecRestoreModeKey] = mode
+	}
+	if src := opts.restoreSourceJobID(); src != "" {
+		spec[submitSpecRestoreSourceJobIDKey] = src
+	}
 	if len(out.Warnings) > 0 {
 		spec["application_warnings"] = out.Warnings
 	}

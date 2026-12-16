@@ -2050,6 +2050,19 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 }
 
 func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy uint, draft *TaskDraftPayload) (*JobInstance, error) {
+	return s.RecoverJobWithOptions(ctx, sourceJobID, createdBy, &RecoverJobOptions{Draft: draft})
+}
+
+func (s *Service) RecoverJobWithOptions(ctx context.Context, sourceJobID uint, createdBy uint, opts *RecoverJobOptions) (*JobInstance, error) {
+	if opts == nil {
+		opts = &RecoverJobOptions{}
+	}
+	requestedMode, err := parseRestoreMode(opts.RestoreMode)
+	if err != nil {
+		return nil, err
+	}
+	draft := opts.Draft
+
 	source, err := s.repo.GetJobInstanceByID(ctx, sourceJobID)
 	if err != nil {
 		return nil, err
@@ -2089,12 +2102,16 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 		return nil, err
 	}
 
-	recoverPlatformJobID := strings.TrimSpace(source.PlatformJobID)
-	var recoverOpts *SubmitOptions
-	if backend, _ := s.applicationBackendForCluster(ctx, task.ClusterID); backend != nil {
-		recoverPlatformJobID = s.nextJobID()
-		restoreFrom := defaultString(strings.TrimSpace(source.EngineJobID), strings.TrimSpace(source.PlatformJobID))
-		recoverOpts = &SubmitOptions{RestoreJobID: restoreFrom}
+	backend, template := s.applicationBackendForCluster(ctx, task.ClusterID)
+	plan, err := s.resolveRestorePlan(ctx, source, task, requestedMode, backend != nil && template != nil)
+	if err != nil {
+		return nil, err
+	}
+	recoverOpts := &SubmitOptions{
+		RestoreJobID:        plan.ApplicationRestoreJobID,
+		RestoreMode:         plan.EngineRestoreMode,
+		RestoreSourceJobID:  plan.RestoreSourceJobID,
+		RestoreSourceStatus: source.Status,
 	}
 	if draft == nil {
 		submittedContent := strings.TrimSpace(stringValue(source.SubmitSpec, "submitted_content"))
@@ -2104,8 +2121,8 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 				task,
 				createdBy,
 				RunTypeRecover,
-				recoverPlatformJobID,
-				true,
+				plan.PlatformJobID,
+				plan.StartWithSavepoint,
 				&source.ID,
 				[]byte(submittedContent),
 				normalizeSubmitFormat(stringValue(source.SubmitSpec, "submitted_format", "format")),
@@ -2114,7 +2131,7 @@ func (s *Service) RecoverJob(ctx context.Context, sourceJobID uint, createdBy ui
 			)
 		}
 	}
-	return s.submitTaskInstance(ctx, task, createdBy, RunTypeRecover, recoverPlatformJobID, true, &source.ID, recoverOpts, nil)
+	return s.submitTaskInstance(ctx, task, createdBy, RunTypeRecover, plan.PlatformJobID, plan.StartWithSavepoint, &source.ID, recoverOpts, nil)
 }
 
 func (s *Service) submitTaskInstance(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, startWithSavepoint bool, recoveredFrom *uint, opts *SubmitOptions, runtime *taskVariableRuntime) (*JobInstance, error) {
@@ -2215,10 +2232,25 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 			}
 		}
 		defer s.trackInflightSubmit(platformJobID)()
-		logger.Info(ctx, "sync job submit started", zap.String("format", submitFormat), zap.Bool("start_with_savepoint", startWithSavepoint))
+		logger.Info(ctx, "sync job submit started",
+			zap.String("format", submitFormat),
+			zap.Bool("start_with_savepoint", startWithSavepoint),
+			zap.String("restore_mode", opts.restoreMode()),
+			zap.String("restore_source_job_id", opts.restoreSourceJobID()),
+		)
 		submitStartedAt := time.Now()
-		resp, err := s.engineClient.Submit(ctx, &EngineSubmitRequest{Endpoint: endpoint, Format: submitFormat, JobID: platformJobID, JobName: jobName, StartWithSavepoint: startWithSavepoint, Body: submitBody})
+		resp, err := s.engineClient.Submit(ctx, &EngineSubmitRequest{
+			Endpoint:           endpoint,
+			Format:             submitFormat,
+			JobID:              platformJobID,
+			JobName:            jobName,
+			StartWithSavepoint: startWithSavepoint,
+			RestoreMode:        opts.restoreMode(),
+			RestoreSourceJobID: opts.restoreSourceJobID(),
+			Body:               submitBody,
+		})
 		err = s.classifySubmitError(ctx, task.ClusterID, err)
+		err = classifyRestoreSubmitError(ctx, runType, opts.restoreMode(), opts.restoreSourceStatus(), err)
 		if err != nil {
 
 			var unknownErr *EngineCallUnknownError

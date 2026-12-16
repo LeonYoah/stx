@@ -96,6 +96,8 @@ const SUBMIT_SPEC_FIELDS = [
   'engine_version',
   'trigger_source',
   'start_with_savepoint',
+  'restore_mode',
+  'restore_source_job_id',
   'stop_timeout_seconds',
   'target_host_id',
 ] as const;

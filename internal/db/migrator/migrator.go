@@ -202,6 +202,7 @@ func ensureCompositeIndexes(ctx context.Context, database *gorm.DB) {
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_read_rate_id"},
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_write_rate_id"},
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_source_job_name_id"},
+		{model: &syncapp.JobTombstone{}, name: "idx_sync_job_tombstones_instance"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_job_time"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_engjob"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_type_time"},

@@ -46,7 +46,7 @@ const (
 
 type JobTombstone struct {
 	ID            uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	JobInstanceID uint      `json:"job_instance_id" gorm:"index"`
+	JobInstanceID uint      `json:"job_instance_id" gorm:"index:idx_sync_job_tombstones_instance"`
 	ClusterID     uint      `json:"cluster_id" gorm:"uniqueIndex:idx_sync_job_tombstone,priority:1"`
 	EngineJobID   string    `json:"engine_job_id" gorm:"size:255;uniqueIndex:idx_sync_job_tombstone,priority:2"`
 	JobName       string    `json:"job_name" gorm:"size:255"`

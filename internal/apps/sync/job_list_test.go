@@ -559,6 +559,38 @@ func TestBuildJobLiveMetricsParity(t *testing.T) {
 			want: &JobLiveMetrics{ReadTotal: f64(500), WriteTotal: f64(470), ReadQPS: f64(50), WriteQPS: f64(47), TableCount: intPtr(2)},
 		},
 		{
+			name:   "表级 SourceCommitted 与 SinkCommitted 回退",
+			status: JobStatusRunning,
+			metrics: map[string]interface{}{
+				"TableSourceCommittedCount": map[string]interface{}{
+					"Source[0].db.orders": float64(12),
+				},
+				"TableSinkCommittedCount": map[string]interface{}{
+					"Sink[0].db.orders": float64(9),
+				},
+			},
+			want: &JobLiveMetrics{ReadTotal: f64(12), WriteTotal: f64(9), TableCount: intPtr(1)},
+		},
+		{
+			name:   "表级零值优先于提交量",
+			status: JobStatusRunning,
+			metrics: map[string]interface{}{
+				"TableSourceReceivedCount": map[string]interface{}{
+					"Source[0].db.orders": float64(0),
+				},
+				"TableSourceCommittedCount": map[string]interface{}{
+					"Source[0].db.orders": float64(12),
+				},
+				"TableSinkWriteCount": map[string]interface{}{
+					"Sink[0].db.orders": float64(0),
+				},
+				"TableSinkCommittedCount": map[string]interface{}{
+					"Sink[0].db.orders": float64(9),
+				},
+			},
+			want: &JobLiveMetrics{ReadTotal: f64(0), WriteTotal: f64(0), TableCount: intPtr(1)},
+		},
+		{
 			name:   "表级写侧先 TableSinkWriteCount 再 TableSinkCommittedCount",
 			status: JobStatusRunning,
 			metrics: map[string]interface{}{

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
+	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
@@ -189,6 +191,7 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 		{key: "read_bytes", step: step, query: fmt.Sprintf(`sum(rate(stx_job_source_received_bytes_total{%s}[%s]))`, sel, rateWindow)},
 		{key: "write_bytes", step: step, query: fmt.Sprintf(`sum(rate(stx_job_sink_write_bytes_total{%s}[%s]))`, sel, rateWindow)},
 		{key: "written", instant: true, query: fmt.Sprintf(`sum by (job_id) (increase(stx_job_sink_write_rows_total{%s}[%s]))`, sel, window)},
+		{key: "top_write", instant: true, query: topWriteQuery(sel, window, span, dashboardScrapeIntervalSeconds())},
 		{key: "cdc", instant: true, query: fmt.Sprintf(`topk(%d, max by (job_id) (max_over_time(stx_job_cdc_delay_seconds{%s}[%s])))`, jobRankLimit, sel, window)},
 		{key: "ckpt_duration", instant: true, query: fmt.Sprintf(`topk(%d, max by (job_id) (max_over_time(stx_job_checkpoint_duration_seconds{%s}[%s])))`, checkpointLimit, sel, window)},
 		{key: "ckpt_failed", instant: true, query: fmt.Sprintf(`sum by (job_id) (increase(stx_job_checkpoint_failed_total{%s}[%s]))`, sel, window)},
@@ -234,7 +237,7 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 
 	// 收集所有出现的 job_id，一次查 DB 补名称、插件与可见性。/ Gather every job_id and look them up in one DB call.
 	idSet := map[uint]struct{}{}
-	for _, key := range []string{"written", "cdc", "ckpt_duration", "ckpt_failed", "busy", "backpressure"} {
+	for _, key := range []string{"written", "top_write", "cdc", "ckpt_duration", "ckpt_failed", "busy", "backpressure"} {
 		for _, sample := range byKey[key].samples {
 			if id := sampleJobID(sample); id > 0 {
 				idSet[id] = struct{}{}
@@ -262,14 +265,14 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 		return item
 	}
 
-	// 写入 Top N：窗口内写入行数 / 窗口秒数 = 平均写入速率。/ Top writers: rows written in the window / window seconds.
 	written := byKey["written"].samples
-	sort.Slice(written, func(i, j int) bool { return written[i].Value > written[j].Value })
-	for _, sample := range written {
+	topWrite := byKey["top_write"].samples
+	sort.Slice(topWrite, func(i, j int) bool { return topWrite[i].Value > topWrite[j].Value })
+	for _, sample := range topWrite {
 		if sample.Value <= 0 || len(out.TopWrite) >= jobRankLimit {
 			continue
 		}
-		out.TopWrite = append(out.TopWrite, rank(sample, sample.Value/float64(span)))
+		out.TopWrite = append(out.TopWrite, rank(sample, sample.Value))
 	}
 	out.TopCDC = rankedSamples(byKey["cdc"].samples, rank, jobRankLimit)
 
@@ -300,6 +303,20 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 
 // rankedSamples 按值降序取前 limit 个正值样本并转成 JobRank。
 // rankedSamples takes the top limit positive samples by value and turns them into JobRank entries.
+
+func dashboardScrapeIntervalSeconds() float64 {
+	if config.Config != nil {
+		if duration, err := time.ParseDuration(strings.TrimSpace(config.Config.Observability.ScrapeInterval)); err == nil && duration > 0 {
+			return math.Max(duration.Seconds(), 0.001)
+		}
+	}
+	return 15
+}
+
+func topWriteQuery(selector, window string, span int, scrapeIntervalSeconds float64) string {
+	return fmt.Sprintf(`topk(%d, sum by (job_id) (increase(stx_job_sink_write_rows_total{%s}[%s])) / clamp_max(clamp_min((sum by (job_id) (count_over_time(stx_job_sink_write_rows_total{%s}[%s])) - 1) * %g, %g), %d))`, jobRankLimit, selector, window, selector, window, scrapeIntervalSeconds, scrapeIntervalSeconds, span)
+}
+
 func rankedSamples(samples []promquery.Sample, rank func(promquery.Sample, float64) JobRank, limit int) []JobRank {
 	sorted := append([]promquery.Sample{}, samples...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Value > sorted[j].Value })

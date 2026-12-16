@@ -307,12 +307,10 @@ func TestJobPrometheusExporter_committedCountRaisesAlignedWriteFloor(t *testing.
 		},
 	})
 	values := gatherTableRowSeries(t, exp, "79")
-	if values["write|db.target"] != 42 {
-		t.Fatalf("committed fallback should raise the aligned write floor: %#v", values)
+	if values["write|db.target"] != 0 {
+		t.Fatalf("explicit zero write count must remain valid: %#v", values)
 	}
 
-	// 同 key 写入为 0、提交非 0 时，也应以提交量抬高下限。
-	// When the same key reports 0 written and nonzero committed, committed count should also raise the floor.
 	jobSameKey := &JobInstance{
 		ID:            80,
 		TaskID:        8,
@@ -329,8 +327,8 @@ func TestJobPrometheusExporter_committedCountRaisesAlignedWriteFloor(t *testing.
 		},
 	})
 	sameKeyValues := gatherTableRowSeries(t, exp, "80")
-	if sameKeyValues["write|db.target"] != 55 {
-		t.Fatalf("same-key committed fallback should raise the aligned write floor: %#v", sameKeyValues)
+	if sameKeyValues["write|db.target"] != 0 {
+		t.Fatalf("same-key explicit zero write count must remain valid: %#v", sameKeyValues)
 	}
 }
 

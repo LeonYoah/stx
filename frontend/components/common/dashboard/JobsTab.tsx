@@ -118,24 +118,36 @@ export function JobsTab({query}: {query: DashboardQuery}) {
   const data = resource.data;
   const hasMetrics = data?.source === 'prometheus';
   const isBytes = metric.endsWith('bytes');
-  const formatRate = (value: number) => `${formatCompactNumber(value)}/s`;
+  const formatRate = (value: number) => {
+    if (!Number.isFinite(value)) {
+      return '-';
+    }
+    return `${formatCompactNumber(value)} ${t('throughput.rowsPerSec')}`;
+  };
   // 格子主数值按「窗口均值」格式化：行类 compact+/s；字节类 formatBytes 拆数字与单位，
   // 单位后补 /s。/ Cell formatting for window-average values: compact+/s for rows;
   // formatBytes splits number and unit for bytes, with /s appended to the unit.
   const formatThroughputValue = (key: ThroughputKey, value: number) => {
-    // 小于最小显示刻度的非零速率不能显示成 0（会被读成「没有流量」），用「<刻度」表示。
-    // A nonzero rate below the smallest displayable step must not render as 0
-    // (it reads as "no traffic") — show "<step" instead.
+    if (!Number.isFinite(value)) {
+      return {text: '-', unit: ''};
+    }
     if (key.endsWith('bytes')) {
-      if (value > 0 && value < 1) {return {text: '<1', unit: 'B/s'};}
+      if (value > 0 && value < 1) {
+        return {text: '<1', unit: t('throughput.bytesPerSec', {unit: 'B'})};
+      }
       const text = formatBytes(value);
       const index = text.lastIndexOf(' ');
       return index === -1
         ? {text, unit: ''}
-        : {text: text.slice(0, index), unit: `${text.slice(index + 1)}/s`};
+        : {
+            text: text.slice(0, index),
+            unit: t('throughput.bytesPerSec', {unit: text.slice(index + 1)}),
+          };
     }
-    if (value > 0 && value < 0.1) {return {text: '<0.1', unit: '/s'};}
-    return {text: formatCompactNumber(value), unit: '/s'};
+    if (value > 0 && value < 0.1) {
+      return {text: '<0.1', unit: t('throughput.rowsPerSec')};
+    }
+    return {text: formatCompactNumber(value), unit: t('throughput.rowsPerSec')};
   };
 
   // 数据量面板独立拉取：桶粒度由后端按窗口跨度自动选（auto），只有拆分会重写序列形状，
@@ -437,7 +449,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 <BrushChart
                   data={throughput.data}
                   label={t(`throughput.${metric}`)}
-                  unit={isBytes ? 'B/s' : '/s'}
+                  unit={isBytes ? t('throughput.bytesPerSec', {unit: 'B'}) : t('throughput.rowsPerSec')}
                   height={240}
                   overviewHeight={48}
                   minSpan={throughput.minSpan}
@@ -544,6 +556,8 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 orientation='horizontal'
                 label={t('topWrite.title')}
                 formatValue={formatRate}
+                formatTick={formatRate}
+                labelWidth={132}
               />
             </DashboardPanel>
             <DashboardPanel

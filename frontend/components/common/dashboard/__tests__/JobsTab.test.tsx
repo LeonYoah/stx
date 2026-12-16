@@ -250,7 +250,7 @@ describe('JobsTab', () => {
     // Cell headline is the window average, caption the peak: write → 5.5 /s, peak 6 /s.
     const writeTab = within(tablist).getByTestId('home-throughput-tab-write');
     expect(writeTab.textContent).toContain('5.5');
-    expect(writeTab.textContent).toContain('峰值 6 /s');
+    expect(writeTab.textContent).toContain('峰值 6 行/秒');
     // 空序列的格子显示「—」。/ An empty series shows "—".
     expect(
       within(tablist).getByTestId('home-throughput-tab-write_bytes')
@@ -275,7 +275,7 @@ describe('JobsTab', () => {
     expect(bytesTab.getAttribute('aria-selected')).toBe('true');
     expect(bytesTab).toHaveFocus();
     expect(screen.getByTestId('brush').textContent).toBe(
-      '写入 字节/秒|0|作业失败',
+      '写入 B/s|0|作业失败',
     );
     expect(
       within(screen.getByTestId('home-top-write')).getByTestId('beui-bar')
@@ -328,7 +328,7 @@ describe('JobsTab', () => {
     const tablist = screen.getByRole('tablist', {name: '吞吐指标'});
     const writeTab = within(tablist).getByTestId('home-throughput-tab-write');
     expect(writeTab.textContent).toContain('<0.1');
-    expect(writeTab.textContent).toContain('峰值 <0.1 /s');
+    expect(writeTab.textContent).toContain('峰值 <0.1 行/秒');
     const bytesTab = within(tablist).getByTestId(
       'home-throughput-tab-write_bytes',
     );
@@ -336,7 +336,7 @@ describe('JobsTab', () => {
     expect(bytesTab.textContent).toContain('峰值 <1 B/s');
     // 全 0 序列仍显示 0。/ An all-zero series still shows 0.
     const readTab = within(tablist).getByTestId('home-throughput-tab-read');
-    expect(readTab.textContent).toContain('峰值 0 /s');
+    expect(readTab.textContent).toContain('峰值 0 行/秒');
     expect(readTab.textContent).not.toContain('<');
   });
 

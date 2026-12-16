@@ -82,6 +82,7 @@ export interface BarChartProps extends Omit<
   formatValue?: (value: number) => string;
   /** Axis tick labels. Defaults to compact notation (1.2K). */
   formatTick?: (value: number) => string;
+  labelWidth?: number;
   label?: string;
   /** Override any built-in string, including the shared `xyChart` ones. */
   labels?: Partial<BarChartMessages & XYChartMessages>;
@@ -110,6 +111,7 @@ export function useBarChartModel({
   onHiddenSeriesChange,
   formatValue = (value) => number.format(value),
   formatTick = (value) => compact.format(value),
+  labelWidth,
   label,
   labels,
 }: Omit<BarChartProps, 'children'>) {
@@ -176,6 +178,7 @@ export function useBarChartModel({
     orientation,
     formatValue,
     formatTick,
+    labelWidth,
     label: label ?? t('label'),
     t,
     xy,

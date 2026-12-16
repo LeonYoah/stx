@@ -19,13 +19,17 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql"
 )
 
 type fakeJobSource struct {
@@ -68,6 +72,8 @@ func newTestJobService(source *fakeJobSource, queries *[]string) *JobDashboardSe
 			return promquery.Sample{Metric: m, Value: v}
 		}
 		switch {
+		case strings.Contains(q, "topk(8") && strings.Contains(q, "count_over_time"):
+			return []promquery.Sample{job("1", 250), job("2", 10), job("3", 0)}, nil
 		case strings.Contains(q, "increase(stx_job_sink_write_rows_total"):
 			return []promquery.Sample{job("1", 7200), job("2", 3600), job("3", 0)}, nil
 		case strings.Contains(q, "cdc_delay"):
@@ -97,8 +103,7 @@ func TestJobDashboardAggregatesOverTheWindow(t *testing.T) {
 	if got.WindowSeconds != 3600 || len(got.Throughput) != 4 || len(got.Throughput[1].Points) != 1 || len(got.Throughput[2].Points) != 0 {
 		t.Fatalf("throughput = %+v", got.Throughput)
 	}
-	// 平均写入速率 = 窗口写入行数 / 3600；0 行的作业不进榜。/ Average rate = rows / 3600; zero-row jobs are left out.
-	if len(got.TopWrite) != 2 || got.TopWrite[0].JobID != 1 || got.TopWrite[0].Value != 2 || got.TopWrite[1].Value != 1 {
+	if len(got.TopWrite) != 2 || got.TopWrite[0].JobID != 1 || got.TopWrite[0].Value != 250 || got.TopWrite[1].Value != 10 {
 		t.Fatalf("top write = %+v", got.TopWrite)
 	}
 	if got.TopWrite[1].Name != "ledger" || got.TopWrite[1].Viewable || !got.TopWrite[0].Viewable {
@@ -159,5 +164,110 @@ func TestJobDashboardScopesAndDegrades(t *testing.T) {
 	}
 	if _, err := newTestJobService(&fakeJobSource{}, &queries).GetJobDashboard(context.Background(), executionapp.Actor{}, 0, "3h", nil, 16); !errors.Is(err, ErrInvalidJobDashboardQuery) {
 		t.Fatalf("bad range err = %v", err)
+	}
+}
+
+func TestTopWriteQueryWithEmbeddedTSDB(t *testing.T) {
+	ctx := context.Background()
+	_ = embedts.Close()
+	requireStart := func() {
+		if err := embedts.Start(ctx, embedts.Options{
+			Dir:               t.TempDir(),
+			RetentionDuration: 40 * 24 * time.Hour,
+			QueryTimeout:      10 * time.Second,
+			MaxSamples:        2_000_000,
+		}); err != nil {
+			t.Fatalf("start tsdb: %v", err)
+		}
+	}
+	requireStart()
+	t.Cleanup(func() { _ = embedts.Close() })
+
+	end := time.Now().UTC().Truncate(15 * time.Second).Add(-time.Minute)
+	appendSeries := func(jobID string, start time.Time, step time.Duration, values []float64) {
+		app := embedts.Appender(ctx)
+		if app == nil {
+			t.Fatal("appender is nil")
+		}
+		set := labels.FromStrings(labels.MetricName, "stx_job_sink_write_rows_total", "job_id", jobID)
+		for i, value := range values {
+			if _, err := app.Append(0, set, start.Add(time.Duration(i)*step).UnixMilli(), value); err != nil {
+				t.Fatalf("append %s: %v", jobID, err)
+			}
+		}
+		if err := app.Commit(); err != nil {
+			t.Fatalf("commit %s: %v", jobID, err)
+		}
+	}
+	continuous := make([]float64, 241)
+	for i := range continuous {
+		continuous[i] = float64(i * 150)
+	}
+	long := make([]float64, 769)
+	for i := range long {
+		long[i] = float64(i * 3600)
+	}
+	appendSeries("long", end.Add(-32*24*time.Hour), time.Hour, long)
+	appendSeries("continuous", end.Add(-time.Hour), 15*time.Second, continuous)
+	appendSeries("reset", end.Add(-45*time.Second), 15*time.Second, []float64{0, 100, 20, 50})
+	appendSeries("single", end.Add(-30*time.Second), 15*time.Second, []float64{15000})
+	appendSeries("short", end.Add(-time.Minute), 15*time.Second, []float64{0, 3750, 7500, 11250, 15000})
+
+	evaluate := func(expr string, at time.Time, longWindow bool) promql.Vector {
+		engine, queryable := embedts.QueryEngine()
+		if longWindow {
+			engine, queryable = embedts.QueryEngineLong()
+		}
+		query, err := engine.NewInstantQuery(ctx, queryable, nil, expr, at)
+		if err != nil {
+			t.Fatalf("new query %q: %v", expr, err)
+		}
+		defer query.Close()
+		result := query.Exec(ctx)
+		if result.Err != nil {
+			t.Fatalf("query %q: %v", expr, result.Err)
+		}
+		vector, ok := result.Value.(promql.Vector)
+		if !ok {
+			t.Fatalf("query %q returned %T", expr, result.Value)
+		}
+		return vector
+	}
+	valueFor := func(vector promql.Vector, jobID string) (float64, bool) {
+		for _, sample := range vector {
+			if sample.Metric.Get("job_id") == jobID {
+				return sample.F, true
+			}
+		}
+		return 0, false
+	}
+
+	tests := []struct {
+		name     string
+		jobID    string
+		window   string
+		span     int
+		interval float64
+		long     bool
+		want     float64
+		present  bool
+	}{
+		{name: "one minute active in one hour", jobID: "short", window: "3600s", span: 3600, interval: 15, want: 250, present: true},
+		{name: "continuous one hour", jobID: "continuous", window: "3600s", span: 3600, interval: 15, want: 10, present: true},
+		{name: "single point", jobID: "single", window: "3600s", span: 3600, interval: 15, want: 0, present: false},
+		{name: "counter reset", jobID: "reset", window: "3600s", span: 3600, interval: 15, want: 10.0 / 3, present: true},
+		{name: "long window", jobID: "long", window: "2764800s", span: 32 * 24 * 3600, interval: 3600, long: true, want: 1, present: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			vector := evaluate(topWriteQuery("", test.window, test.span, test.interval), end, test.long)
+			got, present := valueFor(vector, test.jobID)
+			if present != test.present {
+				t.Fatalf("present=%v want %v vector=%v", present, test.present, vector)
+			}
+			if present && math.Abs(got-test.want) > 0.1 {
+				t.Fatalf("rate=%v want %v", got, test.want)
+			}
+		})
 	}
 }

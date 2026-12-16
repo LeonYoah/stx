@@ -299,9 +299,11 @@
           "title": "Total throughput",
           "hint": "All jobs combined",
           "write": "Write rows/s",
+          "rowsPerSec": "rows/s",
+          "bytesPerSec": "{unit}/s",
           "read": "Read rows/s",
-          "write_bytes": "Write bytes/s",
-          "read_bytes": "Read bytes/s",
+          "write_bytes": "Write B/s",
+          "read_bytes": "Read B/s",
           "metricLabel": "Throughput metric",
           "peak": "Peak {value}",
           "avgHint": "Window average"
@@ -672,6 +674,7 @@
           "seconds": "seconds",
           "count": "count",
           "bytes_per_second": "B/s",
+          "bytes_rate": "{unit}/s",
           "d": "d",
           "h": "h",
           "m": "m"
@@ -6210,6 +6213,7 @@
     },
     "avgPrefix": "avg ",
     "avgRateHint": "Job finished: average rate over its run (rows ÷ duration)",
+    "rateUnit": "rows/s",
     "cleanup": {
       "title": "Job instance cleanup",
       "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
@@ -7344,7 +7348,8 @@
         "unit": {
           "rows": "rows",
           "bytes": "bytes",
-          "bytesPerSec": "bytes/s",
+          "bytesPerSec": "B/s",
+          "rowsPerSec": "rows/s",
           "seconds": "seconds"
         },
         "emptyChart": "No data for this range",

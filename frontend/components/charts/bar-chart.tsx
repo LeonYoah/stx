@@ -62,6 +62,7 @@ export function BarChart({
   onHiddenSeriesChange,
   formatValue,
   formatTick,
+  labelWidth,
   label,
   labels,
   children,
@@ -83,6 +84,7 @@ export function BarChart({
     onHiddenSeriesChange,
     formatValue,
     formatTick,
+    labelWidth,
     label,
     labels,
   });
@@ -96,7 +98,7 @@ export function BarChart({
       >
         {children === undefined ? (
           <>
-            <BarChartPlot />
+            <BarChartPlot labelWidth={labelWidth} />
             <BarChartTooltip />
             {model.rows.length > 1 ? <BarChartLegend /> : null}
           </>

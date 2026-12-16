@@ -232,19 +232,21 @@ func (e *jobPrometheusExporter) applyJobMetrics(instance *JobInstance, metrics m
 	e.active[jobKey] = struct{}{}
 	e.mu.Unlock()
 
-	if v := metricNumber(metrics, "SourceReceivedCount"); v != nil {
+	if v := resolveSourceTotal(metrics); v != nil {
 		e.setCounterAbs(e.sourceRows, base, *v, jobKey+"|src_rows")
 	}
 	if v := metricNumber(metrics, "SourceReceivedBytes"); v != nil {
 		e.setCounterAbs(e.sourceBytes, base, *v, jobKey+"|src_bytes")
 	}
-	if v := metricNumber(metrics, "SinkWriteCount"); v != nil {
+	if v := resolveSinkTotal(metrics); v != nil {
 		e.setCounterAbs(e.sinkRows, base, *v, jobKey+"|sink_rows")
 	}
 	if v := metricNumber(metrics, "SinkWriteBytes"); v != nil {
 		e.setCounterAbs(e.sinkBytes, base, *v, jobKey+"|sink_bytes")
 	}
 	if v := metricNumber(metrics, "SinkCommittedCount"); v != nil {
+		e.setCounterAbs(e.sinkCommitted, base, *v, jobKey+"|sink_committed")
+	} else if v := tableMetricSum(metrics, "TableSinkCommittedCount"); v != nil {
 		e.setCounterAbs(e.sinkCommitted, base, *v, jobKey+"|sink_committed")
 	}
 
@@ -326,15 +328,15 @@ func (e *jobPrometheusExporter) applyPendingDeletes(batch map[string]prometheus.
 
 func (e *jobPrometheusExporter) observeTableRows(base []string, jobKey string, metrics map[string]interface{}, alignment singleLinkMetricTables) {
 	type scored struct {
-		name              string
-		read              float64
-		write             float64
-		committedFallback float64
-		hasRead           bool
-		hasWrite          bool
-		hasCommitted      bool
+		name     string
+		read     float64
+		write    float64
+		hasRead  bool
+		hasWrite bool
 	}
 	rowsByName := map[string]*scored{}
+	hasTableReadMetric := tableMetricSum(metrics, "TableSourceReceivedCount") != nil
+	hasTableWriteMetric := tableMetricSum(metrics, "TableSinkWriteCount") != nil
 	rowFor := func(name string) *scored {
 		row := rowsByName[name]
 		if row == nil {
@@ -343,15 +345,20 @@ func (e *jobPrometheusExporter) observeTableRows(base []string, jobKey string, m
 		}
 		return row
 	}
-	for _, key := range collectTableMetricKeysFrom(metrics, "TableSourceReceivedCount") {
+	for _, key := range collectTableMetricKeysFrom(metrics, "TableSourceReceivedCount", "TableSourceCommittedCount") {
 		name := key
 		if alignment.sourceTable != "" {
 			name = alignment.sourceTable
 		}
 		row := rowFor(name)
-		row.hasRead = true
-		if v := tableMetricNumber(metrics, "TableSourceReceivedCount", key); v != nil {
-			row.read += *v
+		received := tableMetricNumber(metrics, "TableSourceReceivedCount", key)
+		committed := tableMetricNumber(metrics, "TableSourceCommittedCount", key)
+		if received != nil {
+			row.hasRead = true
+			row.read += *received
+		} else if committed != nil && (alignment.sourceTable == "" || hasTableReadMetric == false) {
+			row.hasRead = true
+			row.read += *committed
 		}
 	}
 	for _, key := range collectTableMetricKeysFrom(metrics, "TableSinkWriteCount", "TableSinkCommittedCount") {
@@ -363,34 +370,24 @@ func (e *jobPrometheusExporter) observeTableRows(base []string, jobKey string, m
 		if v := tableMetricNumber(metrics, "TableSinkWriteCount", key); v != nil {
 			row.write += *v
 			row.hasWrite = true
-		}
-		if v := tableMetricNumber(metrics, "TableSinkCommittedCount", key); v != nil {
-			row.committedFallback += *v
-			row.hasCommitted = true
+		} else if v := tableMetricNumber(metrics, "TableSinkCommittedCount", key); v != nil && (alignment.sinkTable == "" || hasTableWriteMetric == false) {
+			row.write += *v
+			row.hasWrite = true
 		}
 	}
-	// 单链路命中时与前端 dag-model.ts 保持一致：若作业级总量高于归并后的表级计数，抬高该单表下限。
-	// Match frontend dag-model.ts on single-link jobs: raise zero or lower table counters to job-level totals.
 	if alignment.sourceTable != "" && alignment.sinkTable != "" {
-		if v := metricNumber(metrics, "SourceReceivedCount"); v != nil && *v > 0 {
+		if v := resolveSourceTotal(metrics); v != nil && *v > 0 {
 			row := rowFor(alignment.sourceTable)
 			row.hasRead = true
 			if *v > row.read {
 				row.read = *v
 			}
 		}
-		if v := metricNumber(metrics, "SinkWriteCount"); v != nil && *v > 0 {
+		if v := resolveSinkTotal(metrics); v != nil && *v > 0 {
 			row := rowFor(alignment.sinkTable)
 			row.hasWrite = true
 			if *v > row.write {
 				row.write = *v
-			}
-		}
-		if v := metricNumber(metrics, "SinkCommittedCount"); v != nil && *v > 0 {
-			row := rowFor(alignment.sinkTable)
-			row.hasCommitted = true
-			if *v > row.committedFallback {
-				row.committedFallback = *v
 			}
 		}
 	}
@@ -399,10 +396,6 @@ func (e *jobPrometheusExporter) observeTableRows(base []string, jobKey string, m
 	}
 	rows := make([]scored, 0, len(rowsByName))
 	for _, row := range rowsByName {
-		if row.hasCommitted && (!row.hasWrite || row.committedFallback > row.write) {
-			row.write = row.committedFallback
-			row.hasWrite = true
-		}
 		rows = append(rows, *row)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

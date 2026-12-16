@@ -351,27 +351,43 @@ func jobMetrics(job *JobInstance) map[string]interface{} {
 func jobListMetric(metrics map[string]interface{}, key string) *float64 {
 	switch key {
 	case jobListSortReadTotal:
-		if v := metricNumber(metrics, "SourceReceivedCount"); v != nil {
-			return v
-		}
-		return tableMetricSum(metrics, "TableSourceReceivedCount")
+		return resolveSourceTotal(metrics)
 	case jobListSortWriteTotal:
-		if v := firstMetricNumber(metrics, "SinkWriteCount", "SinkCommittedCount"); v != nil {
-			return v
-		}
-		return tableMetricSum(metrics, "TableSinkWriteCount", "TableSinkCommittedCount")
+		return resolveSinkTotal(metrics)
 	case jobListSortReadRate:
-		if v := metricNumber(metrics, "SourceReceivedQPS"); v != nil {
-			return v
-		}
-		return tableMetricSum(metrics, "TableSourceReceivedQPS")
+		return resolveSourceRate(metrics)
 	case jobListSortWriteRate:
-		if v := firstMetricNumber(metrics, "SinkWriteQPS", "SinkCommittedQPS"); v != nil {
-			return v
-		}
-		return tableMetricSum(metrics, "TableSinkWriteQPS")
+		return resolveSinkRate(metrics)
 	}
 	return nil
+}
+
+func resolveSourceTotal(metrics map[string]interface{}) *float64 {
+	if v := metricNumber(metrics, "SourceReceivedCount"); v != nil {
+		return finiteFloatPtr(v)
+	}
+	return tableMetricSum(metrics, "TableSourceReceivedCount", "TableSourceCommittedCount")
+}
+
+func resolveSinkTotal(metrics map[string]interface{}) *float64 {
+	if v := firstMetricNumber(metrics, "SinkWriteCount", "SinkCommittedCount"); v != nil {
+		return finiteFloatPtr(v)
+	}
+	return tableMetricSum(metrics, "TableSinkWriteCount", "TableSinkCommittedCount")
+}
+
+func resolveSourceRate(metrics map[string]interface{}) *float64 {
+	if v := metricNumber(metrics, "SourceReceivedQPS"); v != nil {
+		return finiteFloatPtr(v)
+	}
+	return tableMetricSum(metrics, "TableSourceReceivedQPS")
+}
+
+func resolveSinkRate(metrics map[string]interface{}) *float64 {
+	if v := firstMetricNumber(metrics, "SinkWriteQPS", "SinkCommittedQPS"); v != nil {
+		return finiteFloatPtr(v)
+	}
+	return tableMetricSum(metrics, "TableSinkWriteQPS")
 }
 
 func finiteFloatPtr(v *float64) *float64 {
@@ -455,37 +471,52 @@ func firstMetricNumber(metrics map[string]interface{}, keys ...string) *float64 
 }
 
 func tableMetricSum(metrics map[string]interface{}, mapKeys ...string) *float64 {
+	if metrics == nil {
+		return nil
+	}
 	for _, mapKey := range mapKeys {
 		raw, ok := metrics[mapKey]
 		if !ok || raw == nil {
 			continue
 		}
-		var sum float64
-		var count int
+		values := map[string]float64{}
+		valid := map[string]bool{}
+		visit := func(tableKey string, rawValue interface{}) {
+			logicalKey := normalizeLogicalTableKey(tableKey)
+			if logicalKey == "" {
+				logicalKey = strings.ToLower(strings.TrimSpace(tableKey))
+			}
+			if logicalKey == "" {
+				return
+			}
+			n := finiteFloatPtr(coerceMetricNumber(rawValue))
+			if n == nil {
+				return
+			}
+			if !valid[logicalKey] || *n > values[logicalKey] {
+				values[logicalKey] = *n
+			}
+			valid[logicalKey] = true
+		}
 		switch typed := raw.(type) {
 		case map[string]interface{}:
-			for _, v := range typed {
-				if n := finiteFloatPtr(coerceMetricNumber(v)); n != nil {
-					sum += *n
-					count++
-				}
+			for key, value := range typed {
+				visit(key, value)
 			}
 		case JSONMap:
-			for _, v := range typed {
-				if n := finiteFloatPtr(coerceMetricNumber(v)); n != nil {
-					sum += *n
-					count++
-				}
+			for key, value := range typed {
+				visit(key, value)
 			}
 		case map[string]float64:
-			for _, v := range typed {
-				if n := finiteFloatPtr(&v); n != nil {
-					sum += *n
-					count++
-				}
+			for key, value := range typed {
+				visit(key, value)
 			}
 		}
-		if count > 0 {
+		if len(values) > 0 {
+			var sum float64
+			for _, value := range values {
+				sum += value
+			}
 			return &sum
 		}
 	}

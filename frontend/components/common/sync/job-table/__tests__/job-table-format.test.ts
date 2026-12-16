@@ -148,8 +148,9 @@ describe('job-table-format', () => {
   });
 
   it('formats read/write rate and total pairs with placeholders', () => {
-    expect(formatRatePair(1234, 500)).toBe('1.2K / 500/s');
-    expect(formatRatePair(undefined, 5)).toBe('- / 5/s');
+    expect(formatRatePair(1234, 500)).toBe('1.2K / 500 rows/s');
+    expect(formatRatePair(undefined, 5)).toBe('- / 5 rows/s');
+    expect(formatRatePair(5, undefined, '行/秒')).toBe('5 / - 行/秒');
     expect(formatRatePair(undefined, undefined)).toBe('-');
     expect(formatTotalPair(6000, 3000)).toBe('6K / 3K');
     expect(formatTotalPair(undefined, undefined)).toBe('-');

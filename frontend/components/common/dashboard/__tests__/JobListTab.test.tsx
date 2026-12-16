@@ -240,7 +240,7 @@ describe('JobListTab', () => {
     expect(await screen.findByTestId('sparkline')).toBeTruthy();
     expect(sync.getJobSparklines).toHaveBeenCalledWith({ids: [1], range: '1h'});
     expect(
-      within(screen.getByTestId('home-job-row-1')).getByText('- / 1.2K/s'),
+      within(screen.getByTestId('home-job-row-1')).getByText('- / 1.2K 行/秒'),
     ).toBeTruthy();
   });
 
@@ -316,7 +316,7 @@ describe('JobListTab', () => {
     });
     renderTab();
     const row = await screen.findByTestId('home-job-row-3');
-    const rate = within(row).getByText('均 10 / 5/s');
+    const rate = within(row).getByText('均 10 / 5 行/秒');
     expect(rate.getAttribute('title')).toContain('平均速率');
     expect(within(row).getByText('6K / 3K')).toBeTruthy();
     expect(within(row).getByText('耗时 10 分 00 秒')).toBeTruthy();

@@ -199,11 +199,14 @@ export function resolveJobInitiatorName(
 export function formatRatePair(
   read: number | undefined,
   write: number | undefined,
+  unit = 'rows/s',
 ): string {
-  if (read === undefined && write === undefined) {
+  const readText = formatCompactNumber(read);
+  const writeText = formatCompactNumber(write);
+  if (readText === '-' && writeText === '-') {
     return '-';
   }
-  return `${formatCompactNumber(read)} / ${formatCompactNumber(write)}/s`;
+  return `${readText} / ${writeText} ${unit}`;
 }
 
 /**

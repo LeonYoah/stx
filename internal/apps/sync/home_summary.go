@@ -41,11 +41,11 @@ const (
 // HomeAttentionItem 是「需要处理」条里的一项；Viewable=false 时前端只展示、不可点开。
 // HomeAttentionItem is one entry of the "needs attention" strip; Viewable=false means display-only in the UI.
 type HomeAttentionItem struct {
-	Kind     string    `json:"kind"`     // job_failed | cdc_delay | backpressure | alert
-	Severity string    `json:"severity"` // critical | warning
-	Title    string    `json:"title"`
-	Detail   string    `json:"detail,omitempty"`
-	Value    *float64  `json:"value,omitempty"`
+	Kind      string    `json:"kind"`
+	Severity  string    `json:"severity"`
+	Title     string    `json:"title"`
+	Detail    string    `json:"detail,omitempty"`
+	Value     *float64  `json:"value,omitempty"`
 	JobID     uint      `json:"job_id,omitempty"`
 	TaskID    uint      `json:"task_id,omitempty"`
 	ClusterID string    `json:"cluster_id,omitempty"`
@@ -110,10 +110,10 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 			out.RunningStreaming++
 		}
 		metrics := jobMetrics(job)
-		if v := metricNumber(metrics, "SinkWriteQPS"); v != nil {
+		if v := resolveSinkRate(metrics); v != nil {
 			out.WriteQPS += *v
 		}
-		if v := metricNumber(metrics, "SourceReceivedQPS"); v != nil {
+		if v := resolveSourceRate(metrics); v != nil {
 			out.ReadQPS += *v
 		}
 		if job.CDCDelay != nil && job.CDCDelay.Fresh && (cdcJob == nil || job.CDCDelay.LatestMs > cdcJob.CDCDelay.LatestMs) {

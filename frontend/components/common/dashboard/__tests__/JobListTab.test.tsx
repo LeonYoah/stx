@@ -274,6 +274,95 @@ describe('JobListTab', () => {
     ).toBeTruthy();
   });
 
+  it('bulk-recovers selected statuses with the chosen restore mode', async () => {
+    sync.listJobs.mockResolvedValue({
+      total: 3,
+      items: [
+        job(10, 'savepoint_done'),
+        job(11, 'failed'),
+        job(12, 'failed', {source: 'external'}),
+      ],
+      status_counts: {failed: 2, finished: 1},
+    });
+    sync.recoverJob.mockResolvedValue(job(20, 'running'));
+    renderTab();
+    await screen.findByTestId('home-job-row-10');
+    for (const id of [10, 11, 12]) {
+      fireEvent.click(
+        within(screen.getByTestId(`home-job-row-${id}`)).getByRole('checkbox'),
+      );
+    }
+    fireEvent.click(
+      within(screen.getByTestId('home-job-bulk')).getByRole('button', {
+        name: '恢复',
+      }),
+    );
+    const dialog = await screen.findByTestId('home-job-action-confirm');
+    expect(within(dialog).getByText('失败 (1)')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('recover-status-failed'));
+    expect(within(dialog).getByText('处理 1 个，跳过 2 个')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('recover-mode-savepoint'));
+    fireEvent.click(within(dialog).getByTestId('job-recover-confirm-action'));
+    await waitFor(() => expect(sync.recoverJob).toHaveBeenCalledTimes(1));
+    expect(sync.recoverJob).toHaveBeenCalledWith(10, {
+      restore_mode: 'savepoint',
+    });
+  });
+
+  it('allows single-row savepoint stop on running external streaming jobs', async () => {
+    sync.listJobs.mockResolvedValue({
+      total: 1,
+      items: [job(31, 'running', {source: 'external', can_stop: true})],
+      status_counts: {running: 1},
+    });
+    renderTab();
+    const row = await screen.findByTestId('home-job-row-31');
+    const trigger = within(row).getByRole('button', {name: '更多操作'});
+    fireEvent.keyDown(trigger, {key: 'ArrowDown'});
+    fireEvent.click(await screen.findByRole('menuitem', {name: 'Savepoint 停止'}));
+    const dialog = await screen.findByTestId('home-job-action-confirm');
+    expect(within(dialog).queryByText('执行预览')).toBeNull();
+    const confirmBtn = within(dialog).getByRole('button', {
+      name: 'Savepoint 停止',
+    }) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(false);
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
+    expect(sync.cancelJob).toHaveBeenCalledWith(31, {
+      stop_with_savepoint: true,
+    });
+  });
+
+  it('bulk savepoint-stops only running jobs with checkpoint enabled', async () => {
+    sync.listJobs.mockResolvedValue({
+      total: 3,
+      items: [
+        job(21, 'running'),
+        job(22, 'running', {
+          mode: 'batch',
+          submit_spec: {checkpoint_enabled: false},
+        }),
+        job(23, 'failed'),
+      ],
+      status_counts: {running: 2, failed: 1},
+    });
+    renderTab();
+    await screen.findByTestId('home-job-row-21');
+    for (const id of [21, 22, 23]) {
+      fireEvent.click(
+        within(screen.getByTestId(`home-job-row-${id}`)).getByRole('checkbox'),
+      );
+    }
+    fireEvent.click(screen.getByTestId('home-job-bulk-savepoint-stop'));
+    const dialog = await screen.findByTestId('home-job-action-confirm');
+    expect(within(dialog).getByText('处理 1 个，跳过 2 个')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Savepoint 停止'}));
+    await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
+    expect(sync.cancelJob).toHaveBeenCalledWith(21, {
+      stop_with_savepoint: true,
+    });
+  });
+
   it('hides the pager on a single page and pages server-side beyond 50 jobs', async () => {
     renderTab();
     await screen.findByTestId('home-job-row-1');

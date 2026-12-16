@@ -406,7 +406,7 @@ func executionStatusFromJob(status JobStatus) executionapp.Status {
 		return executionapp.StatusPending
 	case JobStatusCancelRequested:
 		return executionapp.StatusCancelRequested
-	case JobStatusCancelling:
+	case JobStatusCancelling, JobStatusDoingSavepoint:
 		return executionapp.StatusCancelling
 	case JobStatusCanceled:
 		return executionapp.StatusCancelled
@@ -427,7 +427,7 @@ func executionProgressFromJob(status JobStatus) int {
 		return 100
 	case JobStatusCancelRequested:
 		return 50
-	case JobStatusCancelling:
+	case JobStatusCancelling, JobStatusDoingSavepoint:
 		return 75
 	default:
 		return 10

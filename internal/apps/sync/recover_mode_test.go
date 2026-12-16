@@ -29,8 +29,8 @@ import (
 	"testing"
 	"time"
 
-	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
@@ -53,6 +53,7 @@ type restoreTestEngineClient struct {
 	overviewByJob   map[string]*EngineCheckpointOverview
 	overviewErrByID map[string]error
 	jobInfoByJob    map[string]*EngineJobInfo
+	stopErr         error
 	finished        []*EngineJobListItem
 	running         []*EngineJobListItem
 }
@@ -93,7 +94,7 @@ func (c *restoreTestEngineClient) GetJobCheckpointHistory(context.Context, *Engi
 }
 
 func (c *restoreTestEngineClient) StopJob(context.Context, *EngineEndpoint, string, bool) error {
-	return nil
+	return c.stopErr
 }
 
 func (c *restoreTestEngineClient) GetJobLogs(context.Context, *EngineEndpoint, string) (string, error) {
@@ -357,6 +358,78 @@ func TestRecoverJobRestoreModeByStatusAndVersion(t *testing.T) {
 			reqSP := engine.submitRequests[1]
 			if reqSP.RestoreMode != "" || reqSP.RestoreSourceJobID != "" || !reqSP.StartWithSavepoint || reqSP.JobID != "2001" || recSP.PlatformJobID != "2001" {
 				t.Fatalf("unexpected legacy savepoint req: %+v", reqSP)
+			}
+		})
+	}
+}
+
+func TestCancelJobSavepointSetsDoingSavepointOnZeta(t *testing.T) {
+	ctx := context.Background()
+	service, _, task := newRestoreTestFixture(t, "3.1.0")
+	zeta := seedRestoreSourceJob(t, service, task, "4001", JobStatusRunning, nil, false)
+	updated, err := service.CancelJob(ctx, zeta.ID, true)
+	if err != nil {
+		t.Fatalf("zeta savepoint stop failed: %v", err)
+	}
+	if updated.Status != JobStatusDoingSavepoint {
+		t.Fatalf("zeta status = %s, want %s", updated.Status, JobStatusDoingSavepoint)
+	}
+	if got := stringValue(updated.ResultPreview, "job_status"); got != "DOING_SAVEPOINT" {
+		t.Fatalf("zeta job_status = %q, want DOING_SAVEPOINT", got)
+	}
+
+	serviceUnknown, engineUnknown, taskUnknown := newRestoreTestFixture(t, "3.1.0")
+	engineUnknown.stopErr = newEngineCallUnknownError(context.DeadlineExceeded, "v2", "http://engine:8080", "http://engine:8080/api/stop-job")
+	unknown := seedRestoreSourceJob(t, serviceUnknown, taskUnknown, "4003", JobStatusRunning, nil, false)
+	updatedUnknown, err := serviceUnknown.CancelJob(ctx, unknown.ID, true)
+	if err != nil {
+		t.Fatalf("unknown zeta savepoint stop failed: %v", err)
+	}
+	if updatedUnknown.Status != JobStatusDoingSavepoint || stringValue(updatedUnknown.ResultPreview, "job_status") != "DOING_SAVEPOINT" {
+		t.Fatalf("unknown zeta result = status %s, job_status %q", updatedUnknown.Status, stringValue(updatedUnknown.ResultPreview, "job_status"))
+	}
+
+	local := seedRestoreSourceJob(t, service, task, "4002", JobStatusRunning, nil, false)
+	local.SubmitSpec["execution_mode"] = "local"
+	if err := service.repo.UpdateJobSyncMetadata(ctx, local.ID, map[string]any{"submit_spec": local.SubmitSpec}); err != nil {
+		t.Fatalf("mark local execution: %v", err)
+	}
+	if _, err := service.CancelJob(ctx, local.ID, true); !errors.Is(err, ErrLocalSavepointUnsupported) {
+		t.Fatalf("local savepoint stop error = %v, want ErrLocalSavepointUnsupported", err)
+	}
+	stored := reloadJob(t, service, local.ID)
+	if stored.Status != JobStatusRunning {
+		t.Fatalf("local status = %s, want running", stored.Status)
+	}
+}
+
+func TestJobCheckpointEnabledDetection(t *testing.T) {
+	cases := []struct {
+		name string
+		mode TaskMode
+		body string
+		want bool
+	}{
+		{name: "streaming always enabled", mode: TaskModeStreaming, body: `{"checkpoint":{"interval":0}}`, want: true},
+		{name: "hocon flat positive", mode: TaskModeBatch, body: `checkpoint.interval = 5000`, want: true},
+		{name: "hocon nested positive", mode: TaskModeBatch, body: `checkpoint { interval = 5000 }`, want: true},
+		{name: "hocon nested quoted positive", mode: TaskModeBatch, body: "env {\n  checkpoint { \"interval\" = \"3000\" }\n}", want: true},
+		{name: "hocon hash comment ignored", mode: TaskModeBatch, body: "env {\n  # checkpoint.interval = 5000\n}", want: false},
+		{name: "hocon slash comment ignored", mode: TaskModeBatch, body: "env {\n  // checkpoint.interval = 5000\n}", want: false},
+		{name: "json nested positive", mode: TaskModeBatch, body: `{"checkpoint":{"interval":3000}}`, want: true},
+		{name: "json env flat positive", mode: TaskModeBatch, body: `{"env":{"checkpoint.interval":5000}}`, want: true},
+		{name: "json env nested positive", mode: TaskModeBatch, body: `{"env":{"checkpoint":{"interval":3000}}}`, want: true},
+		{name: "json env string positive", mode: TaskModeBatch, body: `{"env":{"checkpoint.interval":"5000"}}`, want: true},
+		{name: "json env flat zero", mode: TaskModeBatch, body: `{"env":{"checkpoint.interval":0}}`, want: false},
+		{name: "json env disabled ignores source", mode: TaskModeBatch, body: `{"env":{"checkpoint":{"interval":0}},"source":[{"checkpoint":{"interval":5000}}]}`, want: false},
+		{name: "json flat zero", mode: TaskModeBatch, body: `{"checkpoint.interval":0}`, want: false},
+		{name: "hocon zero", mode: TaskModeBatch, body: `checkpoint { interval = 0 }`, want: false},
+		{name: "batch missing", mode: TaskModeBatch, body: `env {}`, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := jobCheckpointEnabled(tc.mode, []byte(tc.body)); got != tc.want {
+				t.Fatalf("jobCheckpointEnabled(%s, %q) = %v, want %v", tc.mode, tc.body, got, tc.want)
 			}
 		})
 	}

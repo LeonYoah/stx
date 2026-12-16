@@ -18,9 +18,12 @@
 package sync
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -88,6 +91,122 @@ type restorePlan struct {
 }
 
 var restoreSnapshotMissingPattern = regexp.MustCompile(`(?i)(?:no (?:checkpoint|savepoint) found|(?:checkpoint|savepoint)[^\n]*not found)`)
+var checkpointIntervalFlatPattern = regexp.MustCompile(`(?m)(?:^|[,{\s])(?:"checkpoint\.interval"|checkpoint\.interval)\s*[:=]\s*"?([0-9]+)\b"?`)
+var checkpointIntervalBlockPattern = regexp.MustCompile(`(?s)(?:^|[,{\s])(?:"checkpoint"|checkpoint)\s*[:=]?\s*\{(?:[^{}]*[,;\s])?(?:"interval"|interval)\s*[:=]\s*"?([0-9]+)\b"?`)
+
+func jobCheckpointEnabled(mode TaskMode, body []byte) bool {
+	if mode != TaskModeBatch {
+		return true
+	}
+	if interval, ok := checkpointIntervalFromJSON(body); ok {
+		return interval > 0
+	}
+	stripped := stripHOCONComments(body)
+	for _, pattern := range []*regexp.Regexp{checkpointIntervalFlatPattern, checkpointIntervalBlockPattern} {
+		match := pattern.FindSubmatch(stripped)
+		if len(match) == 2 && positiveInteger(match[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripHOCONComments(body []byte) []byte {
+	out := make([]byte, 0, len(body))
+	inString := false
+	escaped := false
+	for i := 0; i < len(body); i++ {
+		ch := body[i]
+		if inString {
+			out = append(out, ch)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		if ch == '"' {
+			inString = true
+			out = append(out, ch)
+			continue
+		}
+		if ch == '#' || (ch == '/' && i+1 < len(body) && body[i+1] == '/') {
+			for i < len(body) && body[i] != '\n' && body[i] != '\r' {
+				i++
+			}
+			out = append(out, ' ')
+			if i < len(body) {
+				out = append(out, body[i])
+			}
+			continue
+		}
+		out = append(out, ch)
+	}
+	return out
+}
+
+func checkpointIntervalFromJSON(body []byte) (int64, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var root map[string]interface{}
+	if err := decoder.Decode(&root); err != nil || root == nil {
+		return 0, false
+	}
+	if envMap, ok := root["env"].(map[string]interface{}); ok {
+		return checkpointIntervalFromMap(envMap), true
+	}
+	return checkpointIntervalFromMap(root), true
+}
+
+func checkpointIntervalFromMap(values map[string]interface{}) int64 {
+	if values == nil {
+		return 0
+	}
+	if value, ok := values["checkpoint.interval"]; ok {
+		return jsonInteger(value)
+	}
+	checkpoint, ok := values["checkpoint"].(map[string]interface{})
+	if !ok {
+		return 0
+	}
+	return jsonInteger(checkpoint["interval"])
+}
+
+func jsonInteger(value interface{}) int64 {
+	switch typed := value.(type) {
+	case json.Number:
+		parsed, err := strconv.ParseInt(string(typed), 10, 64)
+		if err == nil {
+			return parsed
+		}
+	case string:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
+		if err == nil {
+			return parsed
+		}
+	case float64:
+		if typed == float64(int64(typed)) {
+			return int64(typed)
+		}
+	case int:
+		return int64(typed)
+	case int64:
+		return typed
+	}
+	return 0
+}
+
+func positiveInteger(value []byte) bool {
+	parsed, err := strconv.ParseInt(string(value), 10, 64)
+	return err == nil && parsed > 0
+}
 
 func parseRestoreMode(raw string) (RestoreMode, error) {
 	switch strings.ToUpper(strings.TrimSpace(raw)) {

@@ -366,6 +366,7 @@ func (s *Service) submitApplicationTaskInstance(
 		"platform_job_id":              platformJobID,
 		"start_with_savepoint":         startWithSavepoint,
 		"observability":                observability.toMap(),
+		"checkpoint_enabled":           jobCheckpointEnabled(task.Mode, submitBody),
 		submitSpecAppBackendKey:        backend.Name(),
 		submitSpecAppIDKey:             out.ApplicationID,
 		submitSpecAppNamespaceKey:      out.Namespace,

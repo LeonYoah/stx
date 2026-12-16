@@ -2208,6 +2208,7 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 			"platform_job_id":      platformJobID,
 			"start_with_savepoint": startWithSavepoint,
 			"observability":        observability.toMap(),
+			"checkpoint_enabled":   jobCheckpointEnabled(task.Mode, submitBody),
 
 			submitStopTimeoutSecsKey: int(effectiveStopTimeout(task) / time.Second),
 		},
@@ -2327,9 +2328,12 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 	if isFinalNormalizedJobStatus(instance.Status) {
 		return nil, ErrJobAlreadyFinished
 	}
+	if stopWithSavepoint && submitSpecExecutionMode(instance.SubmitSpec) == "local" {
+		return nil, ErrLocalSavepointUnsupported
+	}
 	if instance.Status == JobStatusCancelRequested || instance.Status == JobStatusCancelling || instance.Status == JobStatusDoingSavepoint {
 
-		isDoingSavepoint := strings.EqualFold(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")), "DOING_SAVEPOINT")
+		isDoingSavepoint := instance.Status == JobStatusDoingSavepoint || strings.EqualFold(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")), "DOING_SAVEPOINT")
 		if !stopWithSavepoint && isDoingSavepoint {
 			now := time.Now().UTC()
 			if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
@@ -2432,6 +2436,9 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 			stopUnknownErr = err
 			logger.WarnF(ctx, "[Sync] engine stop outcome unknown, keeping job cancelling: job=%d engine_job_id=%s err=%v",
 				instance.ID, instance.EngineJobID, err)
+		}
+		if stopWithSavepoint {
+			targetStatus = JobStatusDoingSavepoint
 		}
 	}
 

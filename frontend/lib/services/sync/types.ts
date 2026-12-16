@@ -447,6 +447,7 @@ export interface SyncJobListSubmitSpec {
   submit_outcome?: unknown;
   target_host_id?: unknown;
   execution_mode?: unknown;
+  checkpoint_enabled?: unknown;
   mode?: unknown;
   install_dir?: unknown;
   observability?: unknown;

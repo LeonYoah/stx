@@ -224,14 +224,20 @@ func SupportsNonTerminalJobStateEvents(version string) bool {
 }
 
 func SupportsCheckpointRestoreMode(version string) bool {
-	return strings.TrimSpace(version) != "" && CompareVersions(version, "3.0.0") >= 0
+	return normalizeVersion(version) != "" && CompareVersions(version, "3.0.0") >= 0
 }
 
-// CompareVersions compares two SeaTunnel version strings.
-// CompareVersions 比较两个 SeaTunnel 版本字符串。
+func normalizeVersion(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) > 1 && (trimmed[0] == 'v' || trimmed[0] == 'V') && trimmed[1] >= '0' && trimmed[1] <= '9' {
+		return trimmed[1:]
+	}
+	return trimmed
+}
+
 func CompareVersions(v1, v2 string) int {
-	parts1 := strings.Split(strings.TrimSpace(v1), ".")
-	parts2 := strings.Split(strings.TrimSpace(v2), ".")
+	parts1 := strings.Split(normalizeVersion(v1), ".")
+	parts2 := strings.Split(normalizeVersion(v2), ".")
 
 	maxLen := len(parts1)
 	if len(parts2) > maxLen {

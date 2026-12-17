@@ -27,6 +27,7 @@ FRONTEND_URL="http://127.0.0.1:${FRONTEND_PORT}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist/upgrade-ci}"
 RELEASES_DIR="${RELEASES_DIR:-}"
 UPGRADE_BUNDLE="${UPGRADE_BUNDLE:-}"
+FROM_BUNDLE="${FROM_BUNDLE:-}"
 COLLECT_DIR="${COLLECT_DIR:-$ROOT_DIR/dist/upgrade-ci-artifacts}"
 WORK_DIR="$(mktemp -d)"
 SINK_PORT="${SINK_PORT:-18999}"
@@ -40,6 +41,14 @@ ADMIN_PASSWORD="${ADMIN_PASSWORD:-ci-upgrade-$(date +%s | tail -c 7)}"
 FROM_VERSION="${FROM_VERSION:-}"
 TARGET_VERSION="${TARGET_VERSION:-}"
 LEGACY_STACK=false
+SEEDED_CHANNEL=false
+OFFLINE_EXEC="${OFFLINE_EXEC:-false}"
+if [[ "${CI:-false}" == true ]]; then
+  OFFLINE_EXEC=true
+fi
+OFFLINE_NETNS_NAME=""
+OFFLINE_NETNS_READY=false
+OFFLINE_DROPIN_DIRS=()
 SEEDED_CHANNEL=false
 SEEDED_FOLDER=false
 SEEDED_LEGACY_ALERT=false
@@ -56,7 +65,7 @@ POLICY_NAME="ci-upgrade-policy"
 usage() {
   cat <<'EOF'
 Usage:
-  scripts/ci-upgrade-from-latest.sh [--from <tag>] [--target <ver>] [--releases-dir <dir>] [--bundle <file>]
+  scripts/ci-upgrade-from-latest.sh [--from <tag>] [--target <ver>] [--releases-dir <dir>] [--bundle <file>] [--offline-exec]
 
 Environment:
   FROM_VERSION       Baseline release tag (default: releases/latest)
@@ -69,6 +78,7 @@ Environment:
   INSTALL_DIR        Target install directory (default: /opt/stx)
   DIST_DIR           Upgrade bundle output directory (default: dist/upgrade-ci)
   COLLECT_DIR        Diagnostic artifacts directory (default: dist/upgrade-ci-artifacts)
+  OFFLINE_EXEC       Enable persistent systemd network namespace execution
 EOF
 }
 
@@ -82,6 +92,8 @@ while [[ $# -gt 0 ]]; do
     --releases-dir=*) RELEASES_DIR="${1#*=}"; shift ;;
     --bundle) UPGRADE_BUNDLE="${2:-}"; shift 2 ;;
     --bundle=*) UPGRADE_BUNDLE="${1#*=}"; shift ;;
+    --offline-exec) OFFLINE_EXEC=true; shift ;;
+    --no-offline-exec) OFFLINE_EXEC=false; shift ;;
     -h|--help)
       usage
       exit 0
@@ -92,6 +104,41 @@ done
 
 # shellcheck source=scripts/lib/upgrade-verify-common.sh
 source "$SCRIPT_DIR/lib/upgrade-verify-common.sh"
+
+setup_offline_systemd_netns() {
+  [[ "$OFFLINE_EXEC" == true ]] || return 0
+  require_cmds ip systemctl sudo
+  OFFLINE_NETNS_NAME="stx-ci-upgrade-${UID:-0}-$$"
+  sudo -n ip netns add "$OFFLINE_NETNS_NAME" || die "cannot create persistent network namespace $OFFLINE_NETNS_NAME"
+  OFFLINE_NETNS_READY=true
+  sudo -n ip netns exec "$OFFLINE_NETNS_NAME" ip link set lo up \
+    || die "cannot enable loopback in $OFFLINE_NETNS_NAME"
+  for service in stx stx-frontend; do
+    local dropin_dir="/etc/systemd/system/${service}.service.d"
+    sudo -n mkdir -p "$dropin_dir"
+    printf '%s\n' '[Service]' "NetworkNamespacePath=/run/netns/${OFFLINE_NETNS_NAME}" \
+      | sudo -n tee "${dropin_dir}/offline-netns.conf" >/dev/null
+    OFFLINE_DROPIN_DIRS+=("$dropin_dir")
+  done
+  sudo -n systemctl daemon-reload
+  sudo -n systemctl restart stx stx-frontend
+  export OFFLINE_NETNS_NAME
+  log "offline systemd network namespace: $OFFLINE_NETNS_NAME"
+}
+
+cleanup_offline_systemd_netns() {
+  [[ "$OFFLINE_NETNS_READY" == true ]] || return 0
+  local dropin_dir
+  for dropin_dir in "${OFFLINE_DROPIN_DIRS[@]:-}"; do
+    sudo -n rm -f "${dropin_dir}/offline-netns.conf" || true
+  done
+  sudo -n systemctl daemon-reload || true
+  sudo -n ip netns del "$OFFLINE_NETNS_NAME" || true
+  OFFLINE_NETNS_READY=false
+  OFFLINE_NETNS_NAME=""
+  unset OFFLINE_NETNS_NAME
+}
+
 
 collect() {
   mkdir -p "$COLLECT_DIR"
@@ -122,6 +169,7 @@ collect() {
 on_exit() {
   local rc=$?
   stop_webhook_sink || true
+  cleanup_offline_systemd_netns || true
   collect || true
   exit "$rc"
 }
@@ -200,15 +248,30 @@ fetch_with_retry() {
   return 1
 }
 
-install_from() {
+prepare_from_assets() {
   local repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
   fetch_with_retry "https://github.com/${repo}/releases/download/${FROM_TAG}/install-online.sh" "$WORK_DIR/install-online.sh" \
     || die "cannot download install-online.sh for $FROM_TAG"
+  local install_sh="$WORK_DIR/install-${FROM_TAG}.sh"
+  fetch_with_retry "https://raw.githubusercontent.com/${repo}/${FROM_TAG}/install/install.sh" "$install_sh" \
+    || notice "could not download source installer for $FROM_TAG"
+  if [[ -z "$FROM_BUNDLE" ]]; then
+    FROM_BUNDLE="$WORK_DIR/stx-${FROM_VER}-linux-amd64-offline.tar.gz"
+    fetch_with_retry "https://github.com/${repo}/releases/download/${FROM_TAG}/stx-${FROM_VER}-linux-amd64-offline.tar.gz" "$FROM_BUNDLE" \
+      || die "cannot download offline baseline bundle for $FROM_TAG"
+  fi
+}
+
+install_from() {
+  local repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+  if [[ ! -f "$WORK_DIR/install-online.sh" ]]; then
+    fetch_with_retry "https://github.com/${repo}/releases/download/${FROM_TAG}/install-online.sh" "$WORK_DIR/install-online.sh" \
+      || die "cannot download install-online.sh for $FROM_TAG"
+  fi
 
   local install_sh="$WORK_DIR/install-${FROM_TAG}.sh"
   local extra_args=()
-  if fetch_with_retry "https://raw.githubusercontent.com/${repo}/${FROM_TAG}/install/install.sh" "$install_sh" \
-    && grep -q -- '--with-observability' "$install_sh"; then
+  if [[ -f "$install_sh" ]] && grep -q -- '--with-observability' "$install_sh"; then
     extra_args+=(--with-observability)
     log "FROM installer supports --with-observability; enabling legacy stack"
   else
@@ -216,10 +279,16 @@ install_from() {
   fi
 
   log "installing $FROM_TAG ..."
+  local bundle_args=()
+  if [[ "$OFFLINE_EXEC" == true ]]; then
+    [[ -f "$FROM_BUNDLE" ]] || die "offline baseline bundle not found: $FROM_BUNDLE"
+    bundle_args+=(--bundle-file "$FROM_BUNDLE")
+  fi
   sudo bash "$WORK_DIR/install-online.sh" \
     --version "$FROM_TAG" \
     --yes \
     --admin-password "$ADMIN_PASSWORD" \
+    ${bundle_args[@]+"${bundle_args[@]}"} \
     ${extra_args[@]+"${extra_args[@]}"}
 }
 
@@ -466,6 +535,27 @@ assert_generic() {
   assert_true "no panic in backend.log" bash -c "! sudo -n grep -qE 'panic|fatal error' '$INSTALL_DIR/logs/backend.log' 2>/dev/null"
 }
 
+assert_offline_capabilities() {
+  [[ "$OFFLINE_EXEC" == true ]] || return 0
+  local status_payload=""
+  if status_payload="$(api_call GET "/self-upgrade/status" 2>/dev/null)"; then
+    if jq -e '.data | has("staging_dir") or has("stage")' <<<"$status_payload" >/dev/null 2>&1; then
+      log "offline self-upgrade status fields are available"
+    else
+      notice "target does not expose offline self-upgrade status fields; status assertion skipped"
+    fi
+  else
+    notice "target does not expose self-upgrade status endpoint; status assertion skipped"
+  fi
+  local code
+  code="$(run_in_service_netns curl -sS -o /dev/null -w '%{http_code}' -L "${FRONTEND_URL%/}/system-upgrade" 2>/dev/null || true)"
+  if [[ "$code" == 200 ]]; then
+    log "offline system-upgrade page is reachable"
+  else
+    notice "offline system-upgrade page returned HTTP ${code:-000}; older baseline capability skipped"
+  fi
+}
+
 assert_legacy_stack() {
   [[ "$LEGACY_STACK" == "true" ]] || { notice "legacy stack assertions skipped"; return 0; }
   log "assertions: legacy observability stack"
@@ -601,7 +691,11 @@ main() {
     exit 0
   fi
   build_upgrade_package
+  if [[ "$OFFLINE_EXEC" == true ]]; then
+    prepare_from_assets
+  fi
   install_from
+  setup_offline_systemd_netns
   wait_for_version "$FROM_VER"
   open_install_dir_for_cli
   cli_login
@@ -609,6 +703,7 @@ main() {
   probe_script_replace
   run_self_upgrade
   assert_generic
+  assert_offline_capabilities
   assert_legacy_stack
   assert_legacy_alert
   assert_invalid_configs

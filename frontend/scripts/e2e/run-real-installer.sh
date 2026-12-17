@@ -450,6 +450,35 @@ if [[ "${E2E_SCHEDULER_REAL:-}" == "1" ]]; then
 fi
 
 cd "${FRONTEND_DIR}"
+offline_runner_args=(--require-netns)
+if [[ "${E2E_OFFLINE_NETNS:-0}" == "1" ]]; then
+  forwarded_ports=()
+  if [[ "${MINIO_API_PORT}" != "0" && -n "${MINIO_API_PORT}" ]]; then
+    forwarded_ports+=("${MINIO_API_PORT}")
+  fi
+  if [[ "${E2E_SCHEDULER_REAL:-}" == "1" && -n "${E2E_DS_PORT:-}" ]]; then
+    forwarded_ports+=("${E2E_DS_PORT}")
+  fi
+  for hdfs_rpc in "${E2E_HDFS_HA_RPC_1:-}" "${E2E_HDFS_HA_RPC_2:-}"; do
+    if [[ "${hdfs_rpc}" =~ :([0-9]+)$ ]]; then
+      forwarded_ports+=("${BASH_REMATCH[1]}")
+    fi
+  done
+  if ((${#forwarded_ports[@]} > 0)); then
+    for forwarded_port in "${forwarded_ports[@]}"; do
+      offline_runner_args+=(--forward-host-port "${forwarded_port}")
+    done
+  fi
+  echo "[e2e-real] offline tier: kernel netns"
+  echo "[e2e-real] forwarded host ports: ${forwarded_ports[*]:-none}"
+fi
+run_playwright() {
+  if [[ "${E2E_OFFLINE_NETNS:-0}" == "1" ]]; then
+    bash "${ROOT_DIR}/scripts/ci/run-offline-netns.sh" "${offline_runner_args[@]}" -- pnpm exec playwright test "$@"
+  else
+    pnpm exec playwright test "$@"
+  fi
+}
 playwright_extra_args=()
 if [[ -n "${PLAYWRIGHT_PROJECT}" ]]; then
   playwright_extra_args+=(--project "${PLAYWRIGHT_PROJECT}")
@@ -466,7 +495,7 @@ if [[ "${E2E_REAL_PLAYWRIGHT_SEQUENTIAL:-}" == "1" && "${#PLAYWRIGHT_SPECS[@]}" 
     pkill -f 'seatunnel-starter' >/dev/null 2>&1 || true
     pkill -f 'stx-java-proxy' >/dev/null 2>&1 || true
     sleep 2
-    if ! pnpm exec playwright test "${spec}" "${playwright_extra_args[@]}"; then
+    if ! run_playwright "${spec}" "${playwright_extra_args[@]}"; then
       status=$?
       echo "[e2e-real] sequential run failed for ${spec} (exit ${status})"
     fi
@@ -476,4 +505,4 @@ fi
 
 playwright_args=("${PLAYWRIGHT_SPECS[@]}")
 playwright_args+=("${playwright_extra_args[@]}")
-pnpm exec playwright test "${playwright_args[@]}"
+run_playwright "${playwright_args[@]}"

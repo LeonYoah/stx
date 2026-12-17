@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {expect, test} from '@playwright/test';
+import {expect, test} from './fixtures/offline-guard';
 
 test('opens dashboard with a reused authenticated session', async ({page}) => {
   await page.goto('/dashboard');

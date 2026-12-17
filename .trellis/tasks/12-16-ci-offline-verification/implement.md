@@ -24,6 +24,7 @@
    - 检测 `unshare -rn`（及 `sudo -n unshare -n` 回退），在 Fail-Closed 模式下若无法创建独立网络命名空间直接报错退出。
    - 在命名空间内启用 `lo` 回环网卡，验证外网地址不可达且 `127.0.0.1` 正常通信，透传执行参数并确保退出时清理后台进程。
 2. 补充测试脚本 `scripts/test-offline-netns.sh`（或整合进 `install-scripts-test`）：包含正负向自证（在 netns 内访问外网必须失败、访问本机回环 HTTP 服务必须成功）。
+   - 主机依赖通过 `netns-port-bridge.py` 的文件名 `AF_UNIX` socket 转发，禁止使用抽象 Unix socket；`--forward-host-port` 和 `OFFLINE_NETNS_FORWARD_PORTS` 只开放明确的主机回环端口。
 3. 将新脚本加入 `.github/workflows/ci-main.yml` 的 `bash -n` 和 `shellcheck -x -S error` 校验列表。
 
 ### Step 3：离线安装包冒烟改造为 `--network=none`
@@ -42,6 +43,7 @@
 
 ### Step 5：跨版本自升级 CI 两段式断网改造
 1. 修改 `scripts/ci-upgrade-from-latest.sh` 和 `.github/workflows/upgrade-from-latest.yml`：
+   - `--offline-exec` 创建持久命名空间和 systemd drop-in，让 `stx.service` 与 `stx-frontend.service` 在同一命名空间运行；API、CLI、重启和页面验证均通过 `ip netns exec`，退出时移除 drop-in 并删除命名空间。
    - 保持下载 baseline 和目标版安装包阶段在联网环境执行；
    - 安装启动 baseline、执行离线导入、Web UI 离线预置验证、执行升级和重启后节点状态校验切换至 `run-offline-netns.sh` 内执行。
    - 移除对“必须先传 `--force-latest` 调 `check` 才允许离线导入”的假设，补齐不经过在线检查直接走离线导入的真实用例。

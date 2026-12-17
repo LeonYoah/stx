@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {expect, test} from '@playwright/test';
+import {expect, test} from './fixtures/offline-guard';
 
 const backendBaseURL =
   process.env.E2E_BACKEND_BASE_URL ?? 'http://127.0.0.1:18000';

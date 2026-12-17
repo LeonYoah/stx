@@ -15,7 +15,7 @@
   "branch": "pr-275-ci-offline",
   "base_branch": "main",
   "worktree_path": "/Users/mac/orca/workspaces/stx/pr-275-ci-offline",
-  "commit": "91edf94f223a7a768bab4288e5f3dd6ea3f67fb2",
+  "commit": "33281c9cf3afae707ed73072828ae569b0b5b56a",
   "pr_url": null,
   "subtasks": [],
   "children": [],

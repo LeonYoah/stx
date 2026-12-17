@@ -197,8 +197,11 @@ export function HostMain({initialHostId = null}: HostMainProps) {
 
   useEffect(() => {
     let active = true;
-    void services.selfUpgrade
-      .getStatus()
+    const getUpgradeStatus = services.selfUpgrade?.getStatus;
+    if (!getUpgradeStatus) {
+      return undefined;
+    }
+    void Promise.resolve(getUpgradeStatus.call(services.selfUpgrade))
       .then((upgradeStatus) => {
         if (active) {
           setControlPlaneVersion(upgradeStatus.current_version || '');

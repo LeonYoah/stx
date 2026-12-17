@@ -678,9 +678,8 @@ func summarizeProxyRestarts(ctx context.Context, list []proxyRestartEntry) (stri
 	return worst, strings.Join(parts, "; ")
 }
 
-func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions, syncOnly ...bool) (string, bool) {
+func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions, _ ...bool) (string, bool) {
 	startedAt := time.Now()
-	syncJarsOnly := len(syncOnly) > 0 && syncOnly[0]
 	jars := s.proxyJarsFor(target)
 	nodes := s.taskAgentNodes(taskID)
 	msg := ""
@@ -695,10 +694,14 @@ func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, f
 	} else {
 		updated, failed, skipped, restarted, restartIssues := 0, 0, 0, 0, 0
 		for _, n := range nodes {
-			if !syncJarsOnly && n.Status != NodeUpgradeSucceeded {
+			if n.Status != NodeUpgradeSucceeded {
 				skipped++
 				s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
-					st.ProxyStatus, st.ProxyMessage = ProxySkipped, locale.Pick(ctx, "Agent 未升级", "agent not upgraded")
+					message := locale.Pick(ctx, "Agent 未升级", "agent not upgraded")
+					if n.Status == NodeUpgradeOffline {
+						message = locale.Pick(ctx, "Agent 离线，重连后再同步伴生组件", "agent offline; sync companion components after reconnecting")
+					}
+					st.ProxyStatus, st.ProxyMessage = ProxySkipped, message
 				})
 				continue
 			}
@@ -1005,6 +1008,9 @@ func (s *Service) RolloutOutdatedAgents(ctx context.Context, req RolloutAgentsRe
 }
 
 func (s *Service) prepareCompanionSyncNodes(ctx context.Context, taskID, target string, fleet AgentFleet) error {
+	if fleet == nil {
+		return fmt.Errorf("%w: agent fleet is not available", ErrInvalidRequest)
+	}
 	nodes, err := fleet.ListNodes(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: list agent nodes: %v", ErrStepFailAgent, err)
@@ -1035,21 +1041,26 @@ func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, ap
 	partial := false
 
 	s.markStepRunning(taskID, StepAgent)
+	if !apply {
+		if syncJarsOnly {
+			s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步伴生组件", "only syncing companion components"))
+		} else {
+			msg := s.planAgentsDryRun(ctx, taskID, target)
+			s.markStepDone(taskID, StepAgent, StepSucceeded, msg)
+		}
+		s.markStepRunning(taskID, StepProxy)
+		s.markStepDone(taskID, StepProxy, StepSucceeded, locale.Pick(ctx, "演练模式：不会实际同步伴生组件", "dry-run: no companion components changed"))
+		s.markStepRunning(taskID, StepVerify)
+		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "演练模式：未实际变更节点", "dry-run: no nodes changed"))
+		s.finishAgentRollout(ctx, taskID, target, false)
+		return
+	}
 	if syncJarsOnly {
 		if err := s.prepareCompanionSyncNodes(ctx, taskID, target, fleet); err != nil {
 			s.failExecute(taskID, StepAgent, err, CodeStepFailAgent, err.Error())
 			return
 		}
 		s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步伴生组件", "only syncing companion components"))
-	} else if !apply {
-		msg := s.planAgentsDryRun(ctx, taskID, target)
-		s.markStepDone(taskID, StepAgent, StepSucceeded, msg)
-		s.markStepRunning(taskID, StepProxy)
-		s.markStepDone(taskID, StepProxy, StepSucceeded, locale.Pick(ctx, "演练模式：将同步控制面内置 proxy jar", "dry-run: would push bundled proxy jars"))
-		s.markStepRunning(taskID, StepVerify)
-		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "演练模式：未实际变更节点", "dry-run: no nodes changed"))
-		s.finishAgentRollout(ctx, taskID, target, false)
-		return
 	}
 
 	if ctx.Err() != nil {

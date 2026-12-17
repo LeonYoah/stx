@@ -15,24 +15,32 @@
  * limitations under the License.
  */
 
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {readdirSync, readFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 import {describe, expect, it} from 'vitest';
 
-const serviceFiles = [
-  'installer/installer.service.ts',
-  'plugin/plugin.service.ts',
-  'self-upgrade/self-upgrade.service.ts',
-];
+function listTypeScriptFiles(root: string): string[] {
+  return readdirSync(root, {withFileTypes: true}).flatMap((entry) => {
+    const path = join(root, entry.name);
+    return entry.isDirectory() ? listTypeScriptFiles(path) : path.endsWith('.ts') ? [path] : [];
+  });
+}
 
 describe('multipart upload timeout policy', () => {
-  it('keeps every multipart request unbounded or chunked', () => {
-    for (const relativePath of serviceFiles) {
-      const source = readFileSync(resolve(__dirname, '..', relativePath), 'utf8');
-      const requestBlocks = source.match(/apiClient\.post[\s\S]*?multipart\/form-data[\s\S]*?\n\s*\},\n\s*\);/g) ?? [];
-      for (const block of requestBlocks) {
-        expect(block, relativePath).toMatch(/timeout:\s*0/);
-      }
+  it('checks every multipart request and requires the known upload methods', () => {
+    const root = resolve(__dirname, '..', '..');
+    const files = listTypeScriptFiles(root).filter((file) => !file.includes('__tests__'));
+    const markers = files.flatMap((file) => {
+      const source = readFileSync(file, 'utf8');
+      return [...source.matchAll(/multipart\/form-data/g)].map((match) => ({file, source, index: match.index ?? 0}));
+    });
+    expect(markers.length).toBeGreaterThanOrEqual(4);
+    for (const marker of markers) {
+      expect(marker.source.slice(marker.index, marker.index + 1000), marker.file).toMatch(/timeout:\s*0/);
+    }
+    const sources = files.map((file) => readFileSync(file, 'utf8')).join('\n');
+    for (const method of ['uploadPackage', 'uploadSourcePackage', 'importOfflineBundle', 'uploadDependency', 'importOffline']) {
+      expect(sources).toContain(method);
     }
   });
 });

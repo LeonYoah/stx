@@ -31,6 +31,7 @@ import {Label} from '@/components/ui/label';
 import {Progress} from '@/components/ui/progress';
 import {FileUpload} from '@/components/ui/file-upload';
 import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
+import type {StoragePathsInfo} from '@/lib/services/installer';
 import {CircleAlert} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {
@@ -48,6 +49,7 @@ interface UploadPackageDialogProps {
     onProgress?: (percent: number) => void,
   ) => Promise<void>;
   existingLocalVersions: string[];
+  storagePaths?: StoragePathsInfo;
 }
 
 export function UploadPackageDialog({
@@ -55,6 +57,7 @@ export function UploadPackageDialog({
   onOpenChange,
   onUpload,
   existingLocalVersions,
+  storagePaths,
 }: UploadPackageDialogProps) {
   const t = useTranslations();
   const [file, setFile] = useState<File | null>(null);
@@ -133,7 +136,11 @@ export function UploadPackageDialog({
         <DialogHeader>
           <DialogTitle>{t('installer.uploadPackage')}</DialogTitle>
         </DialogHeader>
-        <OfflineManualGuide />
+        <OfflineManualGuide
+          serverPath={storagePaths?.packages_dir}
+          examples={['apache-seatunnel-<version>-bin.tar.gz', 'apache-seatunnel-<version>-src.tar.gz']}
+          cliCommand='stx package upload <file> --version <version> --confirm'
+        />
 
         <div className='space-y-4 py-4'>
 

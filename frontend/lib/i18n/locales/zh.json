@@ -1482,7 +1482,9 @@
       "fullDesc": "支持枚举命名空间并自动按集群隔离引擎运行账号。",
       "rbacDetailsToggle": "明细",
       "rbacDetailsSummary": "核心 {requiredOk}/{requiredTotal}，扩展 {extendedOk}/{extendedTotal}"
-    }
+    },
+    "agentLagNotice": "在线 Agent 版本低于控制面版本 {version}",
+    "agentLagAction": "前往系统升级"
   },
   "cluster": {
     "title": "集群管理",
@@ -3934,7 +3936,10 @@
       "perJob": "单 Job 日志",
       "mixedHint": "所有作业日志写入共享的引擎日志文件，工作台无法按任务分离查看。仅在需要兼容旧行为时使用。",
       "perJobHint": "推荐。每个作业生成单独日志文件，工作台可按任务隔离查看，便于排障。"
-    }
+    },
+    "offlineBundleServerFiles": "服务器离线包",
+    "offlineBundleRefresh": "刷新",
+    "offlineBundleLocalImport": "本地导入"
   },
   "admin": {
     "userManagement": {
@@ -7742,7 +7747,18 @@
     "proxyStatusBadge": "Proxy {status}",
     "stagedOlderTitle": "已预置版本早于最新版本",
     "rolloutBlockedUpgrading": "升级进行中，暂不可同步 Agent",
-    "checkBlockedUpgrading": "升级进行中，暂不可检查更新"
+    "checkBlockedUpgrading": "升级进行中，暂不可检查更新",
+    "serverCandidates": "服务器候选包",
+    "refreshCandidates": "刷新扫描",
+    "versionUnknown": "未识别版本",
+    "stageCandidate": "直接预置",
+    "targetVersion": "目标版本",
+    "targetVersionPlaceholder": "例如 1.8.0",
+    "scanDone": "已完成目录扫描",
+    "syncCompanionButton": "同步 Proxy 和 Preview Sink",
+    "syncCompanionTitle": "确认同步 Proxy 和 Preview Sink",
+    "syncCompanionDesc": "仅更新有差异的 Proxy 和 Preview Sink JAR，只有 Proxy JAR 发生变化时才重启 Proxy，不影响 SeaTunnel 作业。",
+    "targetVersionRequired": "请选择目标版本"
   },
   "syncAlert": {
     "listSeparator": "、",

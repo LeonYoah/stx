@@ -177,6 +177,7 @@ export function PluginMain() {
   const [loading, setLoading] = useState(true);
   const [refreshingConnectors, setRefreshingConnectors] = useState(false);
   const [catalogRefreshedAt, setCatalogRefreshedAt] = useState<string>('');
+  const [pluginsDir, setPluginsDir] = useState('');
   const [catalogSource, setCatalogSource] = useState<PluginListSource | null>(
     null,
   );
@@ -366,6 +367,7 @@ export function PluginMain() {
         setPlugins(result.plugins || []);
         setTotal(result.total || (result.plugins || []).length);
         setCatalogRefreshedAt(result.catalog_refreshed_at || '');
+        setPluginsDir(result.plugins_dir || '');
         setCatalogSource(result.source || null);
         lastLoadedAvailableQueryRef.current = buildAvailableQueryKey(
           result.version || requestVersion,
@@ -2244,7 +2246,15 @@ export function PluginMain() {
               />
             ) : activeTab === 'local' ? (
               <>
-                <OfflineManualGuide />
+                <OfflineManualGuide
+                  serverPath={pluginsDir || undefined}
+                  examples={[
+                    '{plugins_dir}/{version}/connectors/{artifactId}-{version}.jar',
+                    '{plugins_dir}/{version}/lib/',
+                    '{plugins_dir}/{version}/plugins/{plugin-mapping}/',
+                  ]}
+                  cliCommand='stx plugin upload <file> --version <version> --confirm'
+                />
                 <MarketplaceMorphCatalog
                   key='local'
                   items={localCatalogItems}
@@ -2364,6 +2374,7 @@ export function PluginMain() {
           onOpenChange={setIsDetailOpen}
           plugin={selectedPlugin}
           seatunnelVersion={selectedVersion}
+          pluginsDir={pluginsDir || undefined}
           selectedProfileKeys={getSelectedProfileKeysForPlugin(selectedPlugin.name)}
           onSelectedProfileKeysChange={(keys) =>
             setSelectedProfileKeysForPlugin(selectedPlugin.name, keys)

@@ -170,11 +170,12 @@ type UpgradeHistoryRecord struct {
 }
 
 type StagedBundleCandidate struct {
-	FileName      string    `json:"file_name"`
-	RelativePath  string    `json:"relative_path"`
-	Size          int64     `json:"size"`
-	ModTime       time.Time `json:"mod_time"`
-	TargetVersion string    `json:"target_version,omitempty"`
+	FileName        string    `json:"file_name"`
+	RelativePath    string    `json:"relative_path"`
+	Size            int64     `json:"size"`
+	ModTime         time.Time `json:"mod_time"`
+	InferredVersion string    `json:"inferred_version,omitempty"`
+	ValidVersion    bool      `json:"valid_version"`
 }
 
 type StatusResponse struct {

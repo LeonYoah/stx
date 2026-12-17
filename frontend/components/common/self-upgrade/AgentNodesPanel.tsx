@@ -188,6 +188,7 @@ export function AgentVersionsPanel({
   rollingOut = false,
   otherBusy = false,
   onRolloutAgents,
+  onSyncCompanion,
 }: {
   agents: AgentVersionInfo[];
   outdated: number;
@@ -197,15 +198,17 @@ export function AgentVersionsPanel({
   rollingOut?: boolean;
   otherBusy?: boolean;
   onRolloutAgents?: () => void | Promise<void>;
+  onSyncCompanion?: () => void | Promise<void>;
 }) {
   const t = useTranslations('selfUpgrade');
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
 
   if (agents.length === 0) {
     return null;
   }
 
-  const onlineOutdated = agents.filter((a) => !a.up_to_date && a.online).length;
+  const onlineAgents = agents.filter((a) => a.online).length;
   const offlineOutdated = agents.filter((a) => !a.up_to_date && !a.online).length;
   const effectiveBlockedReason =
     !canRollout && !rollingOut && rolloutBlockedReason
@@ -237,6 +240,11 @@ export function AgentVersionsPanel({
               {t('agentsAllCurrent')}
             </Badge>
           )}
+          {outdated === 0 && onlineAgents > 0 && onSyncCompanion ? (
+            <Button type='button' size='sm' variant='secondary' loading={rollingOut} disabled={otherBusy} onClick={() => setSyncConfirmOpen(true)}>
+              {t('syncCompanionButton')}
+            </Button>
+          ) : null}
           {outdated > 0 && onRolloutAgents ? (
             <DisabledReasonTooltip reason={effectiveBlockedReason}>
               <Button
@@ -290,6 +298,19 @@ export function AgentVersionsPanel({
           </div>
         ))}
       </div>
+
+      <AlertDialog open={syncConfirmOpen} onOpenChange={setSyncConfirmOpen}>
+        <AlertDialogContent className='arc-compact'>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('syncCompanionTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('syncCompanionDesc')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('confirmCancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void onSyncCompanion?.()}>{t('syncCompanionButton')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent

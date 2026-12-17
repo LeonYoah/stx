@@ -1764,7 +1764,7 @@ var registry = append([]OperationSpec{
 		Input: []InputSpec{
 			{Name: "file", Location: InputFile, Required: true, Description: "Offline bundle tar.gz path"},
 		},
-		Example: "stx package offline-bundle import ./stx-seatunnel-offline-2.3.13.tar.gz --confirm",
+		Example: "stx package offline-bundle import ./stx-seatunnel-offline-2.3.13.tar.gz --confirm; stx package offline-bundle import --local stx-seatunnel-offline-2.3.13.tar.gz --confirm",
 		OutputExample: `{
   "api_version": "v1",
   "operation_id": "package.offline-bundle.import",
@@ -1775,7 +1775,7 @@ var registry = append([]OperationSpec{
 	},
 	{
 		ID:            "package.offline-bundle.import-local",
-		CommandPath:   []string{"package", "offline-bundle", "import-local"},
+		CommandPath:   nil,
 		Summary:       "Import a server-side SeaTunnel offline asset bundle by file name",
 		GeneratedCLI:  false,
 		Method:        "POST",
@@ -1786,7 +1786,7 @@ var registry = append([]OperationSpec{
 		Revision:      1,
 		Impact:        &ImpactSpec{Level: RiskR1, Message: "Writes package and plugin files from a server-side bundle into STX local storage."},
 		Input:         []InputSpec{{Name: "file_name", Location: InputBody, Required: true, Description: "Offline bundle file name in offline-bundles storage"}},
-		Example:       "stx package offline-bundle import-local stx-seatunnel-offline-2.3.13.tar.gz --confirm",
+		Example:       "",
 		OutputExample: `{"api_version":"v1","operation_id":"package.offline-bundle.import-local","request_id":"req_example","data":{"seatunnel_version":"2.3.13"},"result_meta":{"complete":true}}`,
 	},
 	{

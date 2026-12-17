@@ -287,13 +287,19 @@ func (s *Service) DeleteOfflineBundle(ctx context.Context, name string) error {
 // ImportOfflineBundle imports an offline asset bundle into local packages_dir / plugins_dir.
 func (s *Service) ImportOfflineBundleByName(ctx context.Context, fileName string) (*OfflineBundleInfo, error) {
 	name := strings.TrimSpace(fileName)
-	if name == "" || strings.ContainsAny(name, `/\\`) || strings.Contains(name, "..") || !strings.HasSuffix(name, ".tar.gz") {
+	if name == "" || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") || !strings.HasSuffix(name, ".tar.gz") {
 		return nil, ErrOfflineBundleInvalid
 	}
 	dir := s.offlineBundlesDir()
 	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return nil, ErrOfflineBundleNotFound
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, ErrOfflineBundleInvalid
+	}
+	if !info.Mode().IsRegular() {
 		return nil, ErrOfflineBundleNotFound
 	}
 	root, err := filepath.EvalSymlinks(dir)

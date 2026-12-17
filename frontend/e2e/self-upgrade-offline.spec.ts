@@ -51,6 +51,11 @@ test('imports an offline upgrade when update check fails', async ({page}, testIn
   const payload = await response.json();
   expect(payload.data.status).toBe('staged');
   expect(payload.data.target_version).toBe('99.99.99');
+
+  await page.goto('/system-upgrade');
+  await expect(page.getByRole('tab', {name: /离线|Offline/i})).toBeVisible();
+  await page.getByRole('tab', {name: /离线|Offline/i}).click();
+  await expect(page.getByTestId('self-upgrade-offline-upload')).toBeVisible();
 });
 
 test('scans a staged offline upgrade candidate', async ({page}, testInfo) => {
@@ -77,4 +82,8 @@ test('scans a staged offline upgrade candidate', async ({page}, testInfo) => {
   const payload = await status.json();
   expect(payload.data.staging_dir).toBeTruthy();
   expect(payload.data.staged_candidates).toEqual(expect.any(Array));
+
+  await page.goto('/system-upgrade');
+  await page.getByRole('tab', {name: /离线|Offline/i}).click();
+  await expect(page.getByText(/服务器候选包|Server candidates/i)).toBeVisible();
 });

@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "已完成 Compose 离线包目录挂载、安装器存储目录与懒提取缓存、本地离线包导入接口、插件目录字段、自升级离线目录扫描和版本解析、Agent 伴生 JAR SHA-256 差异同步、CLI 操作登记、前端服务层上传超时与离线指引。前端依赖未安装，前端测试与类型检查待环境补齐。",
+  "notes": "已修复 Round 1 审查问题：stage/scan JSON 请求体兼容空体、CLI 操作登记路径、离线包版本推断与大 ZIP 临时文件处理、目录候选字段和自覆写风险、伴生组件 dry-run 与离线节点跳过、懒提取缓存失败投毒、符号链接错误码。已补齐离线目录指引、服务器目录本地导入、升级候选扫描和版本输入、伴生组件确认入口、物理机 Agent 提示、国际化、上传超时守卫与新增单测。前端 pnpm test -- --testTimeout=20000、tsc、lint 及仓库校验脚本通过；Go 全量测试在本机被系统以退出码 137 终止，selfupgrade 定向新增及相关 rollout 测试通过，Playwright 被现有 17800 端口上的旧 stx-api 进程拦截并出现 check for updates first。",
   "meta": {}
 }

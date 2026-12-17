@@ -19,6 +19,7 @@ package selfupgrade
 
 import (
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -98,9 +99,15 @@ func (h *Handler) ImportOffline(c *gin.Context) {
 
 // GetStage returns staging snapshot. / 返回预置快照。
 func (h *Handler) ScanOfflineStage(c *gin.Context) {
-	fileName := c.PostForm("file_name")
-	targetVersion := c.PostForm("target_version")
-	stage, err := h.service.ScanOfflineStage(c.Request.Context(), fileName, targetVersion)
+	var req struct {
+		FileName      string `json:"file_name"`
+		TargetVersion string `json:"target_version"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), ErrorCode: CodeInvalidRequest})
+		return
+	}
+	stage, err := h.service.ScanOfflineStage(c.Request.Context(), req.FileName, req.TargetVersion)
 	if err != nil {
 		c.JSON(statusFor(err), Response{ErrorMsg: err.Error(), ErrorCode: ErrorCode(err)})
 		return

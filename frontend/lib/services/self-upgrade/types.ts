@@ -86,7 +86,8 @@ export interface StagedBundleCandidate {
   relative_path: string;
   size: number;
   mod_time: string;
-  target_version?: string;
+  inferred_version?: string;
+  valid_version: boolean;
 }
 
 export interface ProcessRestart {

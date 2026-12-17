@@ -375,11 +375,11 @@ export function SystemUpgradeMain() {
     }
   };
 
-  const handleImport = async (file: File, simulate?: string) => {
+  const handleImport = async (file: File, simulate?: string, targetVersion?: string) => {
     setActiveAction('import');
     setErrorBanner(null);
     try {
-      await services.selfUpgrade.importOffline(file, simulate);
+      await services.selfUpgrade.importOffline(file, simulate, targetVersion);
       toast.success(t('importDone'));
       await loadStatus({background: true});
     } catch (err) {
@@ -433,6 +433,31 @@ export function SystemUpgradeMain() {
       }
     } finally {
       setActiveAction(null);
+    }
+  };
+
+  const handleSyncCompanion = async () => {
+    setActiveAction('rollout');
+    setErrorBanner(null);
+    try {
+      await services.selfUpgrade.rolloutAgents({mode: 'apply', sync_jars_only: true});
+      await loadStatus({background: true});
+    } catch (err) {
+      const apiErr = err as SelfUpgradeApiError;
+      setErrorBanner(apiErr.message || t('errRollout'));
+    } finally {
+      setActiveAction(null);
+    }
+  };
+
+  const handleScanOfflineStage = async (fileName?: string, targetVersion?: string) => {
+    try {
+      await services.selfUpgrade.scanOfflineStage(fileName, targetVersion);
+      await loadStatus({background: true});
+      toast.success(t('scanDone'));
+    } catch (err) {
+      const apiErr = err as SelfUpgradeApiError;
+      setErrorBanner(apiErr.message || t('errBadImport'));
     }
   };
 
@@ -790,6 +815,7 @@ export function SystemUpgradeMain() {
                     rollingOut={rollingOut}
                     otherBusy={rolloutOtherBusy}
                     onRolloutAgents={handleRolloutAgents}
+                    onSyncCompanion={handleSyncCompanion}
                   />
                 </section>
               ) : null}
@@ -800,13 +826,15 @@ export function SystemUpgradeMain() {
                 stageTab={stageTab}
                 onStageTabChange={setStageTab}
                 stage={status.stage}
+                status={status}
                 canStage={canStage}
                 stageBlockedReason={stageBlockedReason}
                 offlineStageBlockedReason={offlineStageBlockedReason}
                 activeAction={activeAction}
                 fileUploadRef={fileUploadRef}
                 onDownload={() => handleDownload()}
-                onImport={(file) => handleImport(file)}
+                onImport={(file, targetVersion) => handleImport(file, undefined, targetVersion)}
+                onScan={handleScanOfflineStage}
                 onCancelStage={handleCancelStage}
               />
 

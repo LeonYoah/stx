@@ -25,19 +25,20 @@ import {cn} from '@/lib/utils';
 
 export interface OfflineManualGuideProps {
   serverPath?: string;
-  cliCommand?: string;
+  examples: string[];
+  cliCommand: string;
   className?: string;
 }
 
 export function OfflineManualGuide({
   serverPath,
+  examples,
   cliCommand,
   className,
 }: OfflineManualGuideProps) {
   const t = useTranslations('common.offlineManualGuide');
   const [open, setOpen] = useState(false);
-  const path = serverPath || '/opt/stx/lib/offline-bundles';
-  const command = cliCommand || 'stx package offline-bundle import --local <file_name> --confirm';
+
   return (
     <div className={cn('rounded-lg border border-border/70 bg-muted/20', className)}>
       <button
@@ -51,14 +52,21 @@ export function OfflineManualGuide({
       </button>
       {open ? (
         <div className='space-y-2 border-t border-border/60 px-3 py-3 text-xs text-muted-foreground'>
-          <div className='flex items-center justify-between gap-2'>
-            <span className='min-w-0 truncate font-mono'>{path}</span>
-            <CopyButton value={path} label={t('copyPath')} />
+          {serverPath ? (
+            <div className='flex items-center justify-between gap-2'>
+              <span className='min-w-0 truncate font-mono'>{serverPath}</span>
+              <CopyButton value={serverPath} label={t('copyPath')} />
+            </div>
+          ) : null}
+          <div className='space-y-1'>
+            <div>{t('naming')}</div>
+            {examples.map((example) => (
+              <div key={example} className='truncate font-mono'>{example}</div>
+            ))}
           </div>
-          <p>{t('naming')}</p>
           <div className='flex items-center justify-between gap-2'>
-            <span className='min-w-0 truncate font-mono'>{command}</span>
-            <CopyButton value={command} label={t('copyCommand')} />
+            <span className='min-w-0 truncate font-mono'>{cliCommand}</span>
+            <CopyButton value={cliCommand} label={t('copyCommand')} />
           </div>
         </div>
       ) : null}

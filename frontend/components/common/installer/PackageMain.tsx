@@ -616,6 +616,7 @@ export function PackageMain() {
         open={uploadDialogOpen}
         onOpenChange={setUploadDialogOpen}
         onUpload={handleUpload}
+        storagePaths={packages?.storage_paths}
         existingLocalVersions={(packages?.local_packages || []).map(
           (pkg) => pkg.version,
         )}

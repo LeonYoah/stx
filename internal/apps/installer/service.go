@@ -519,16 +519,15 @@ func (s *Service) RefreshVersions(ctx context.Context) ([]string, error) {
 func (s *Service) ensureBundledConnectors(ctx context.Context, version, localPath string, info os.FileInfo) {
 	state := extractedBinState{Size: info.Size(), ModTimeUnixNano: info.ModTime().UnixNano()}
 	s.extractedBinMu.Lock()
-	previous, seen := s.extractedBinState[localPath]
-	if seen && previous == state {
-		s.extractedBinMu.Unlock()
+	defer s.extractedBinMu.Unlock()
+	if previous, seen := s.extractedBinState[localPath]; seen && previous == state {
+		return
+	}
+	if _, err := s.extractBundledConnectors(version, localPath); err != nil {
+		logger.WarnF(ctx, "[Installer] bundled connectors extraction skipped: version=%s path=%s error=%v", version, localPath, err)
 		return
 	}
 	s.extractedBinState[localPath] = state
-	s.extractedBinMu.Unlock()
-	if _, err := s.extractBundledConnectors(version, localPath); err != nil {
-		logger.WarnF(ctx, "[Installer] bundled connectors extraction skipped: version=%s path=%s error=%v", version, localPath, err)
-	}
 }
 
 func compareVersions(v1, v2 string) int {

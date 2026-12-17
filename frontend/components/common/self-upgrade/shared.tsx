@@ -136,11 +136,21 @@ export function stageBlockKind(
 export function offlineStageBlockKind(
   status: StatusResponse | null | undefined,
 ): Exclude<StageBlockKind, 'checkFirst' | 'alreadyStaged'> | null {
-  if (status?.deployment_type === 'docker') return 'docker';
-  if (status?.deployment_type === 'kubernetes') return 'kubernetes';
-  if (status?.overall_status === 'upgrading') return 'upgrading';
-  if (status?.stage.status === 'staging') return 'staging';
-  if (isHostUpgradeSucceeded(status)) return 'completed';
+  if (status?.deployment_type === 'docker') {
+    return 'docker';
+  }
+  if (status?.deployment_type === 'kubernetes') {
+    return 'kubernetes';
+  }
+  if (status?.overall_status === 'upgrading') {
+    return 'upgrading';
+  }
+  if (status?.stage.status === 'staging') {
+    return 'staging';
+  }
+  if (isHostUpgradeSucceeded(status)) {
+    return 'completed';
+  }
   return null;
 }
 

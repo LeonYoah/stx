@@ -128,11 +128,18 @@ export interface PackageInfo {
  * Available versions response
  * 可用版本响应
  */
+export interface StoragePathsInfo {
+  packages_dir: string;
+  plugins_dir: string;
+  offline_bundles_dir: string;
+}
+
 export interface AvailableVersions {
   versions: string[];
   recommended_version: string;
   local_packages: PackageInfo[];
   version_capabilities: Record<string, SeaTunnelVersionCapabilities>;
+  storage_paths?: StoragePathsInfo;
 }
 
 /**

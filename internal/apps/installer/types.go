@@ -124,11 +124,18 @@ type PackageInfo struct {
 
 // AvailableVersions contains available SeaTunnel versions
 // AvailableVersions 包含可用的 SeaTunnel 版本
+type StoragePathsInfo struct {
+	PackagesDir       string `json:"packages_dir"`
+	PluginsDir        string `json:"plugins_dir"`
+	OfflineBundlesDir string `json:"offline_bundles_dir"`
+}
+
 type AvailableVersions struct {
 	Versions            []string                                 `json:"versions"`
 	RecommendedVersion  string                                   `json:"recommended_version"`
 	LocalPackages       []PackageInfo                            `json:"local_packages"`
 	VersionCapabilities map[string]seatunnel.VersionCapabilities `json:"version_capabilities"`
+	StoragePaths        *StoragePathsInfo                        `json:"storage_paths,omitempty"`
 }
 
 // JobScheduleStrategy represents the SeaTunnel job schedule strategy.

@@ -112,6 +112,7 @@ export async function uploadPackage(
             idempotencyKey: `web-package-upload-${uploadID}-${chunkIndex}`,
           }).headers,
         },
+        timeout: 0,
       },
     );
     if (response.data.error_msg) {
@@ -179,6 +180,7 @@ export async function uploadSourcePackage(
         'Content-Type': 'multipart/form-data',
         ...headers,
       },
+      timeout: 0,
     },
   );
   if (response.data.error_msg || !response.data.data) {
@@ -256,6 +258,18 @@ export async function downloadOfflineBundle(
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+}
+
+export async function importLocalOfflineBundle(fileName: string): Promise<OfflineBundleInfo> {
+  const response = await apiClient.post<OfflineBundleResponse>(
+    `${API_PREFIX}/packages/offline-bundles/import-local`,
+    {file_name: fileName},
+    {timeout: 0},
+  );
+  if (response.data.error_msg || !response.data.data) {
+    throw new Error(response.data.error_msg || 'import local offline bundle failed');
+  }
+  return response.data.data;
 }
 
 export async function importOfflineBundle(file: File): Promise<OfflineBundleInfo> {
@@ -465,6 +479,7 @@ export const installerService = {
   createOfflineBundle,
   downloadOfflineBundle,
   importOfflineBundle,
+  importLocalOfflineBundle,
   startDownload,
   getDownloadStatus,
   cancelDownload,

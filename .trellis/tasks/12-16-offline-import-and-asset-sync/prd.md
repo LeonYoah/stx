@@ -71,8 +71,8 @@
 - 提取失败不使版本列表接口报错，仅记录告警日志，保证手工拷贝运行包后进入插件市场「本地插件」即可看到对应内置连接器。
 
 ### R7（P2）重装 STX 服务端后的物理机运行组件同步和提醒
-- 扩展 `POST /api/v1/self-upgrade/agents/rollout`（`RolloutAgentsRequest`）支持 `sync_jars_only` / `force_sync_jars` 模式（CLI 同步补充 `stx self-upgrade rollout-agents --sync-jars`）：
-  - 当 `outdated == 0` 且处于强制同步运行期 JAR 模式时，不再返回 `ErrAlreadyLatest`，而是跳过二进制替换步骤，直接向在线节点（包含纯 Worker 节点）推送 STX 服务端 `./lib/` 中的 `stx-java-proxy-*.jar` 和 `stx-preview-sink*.jar`。
+- 扩展 `POST /api/v1/self-upgrade/agents/rollout`（`RolloutAgentsRequest`）支持 `sync_jars_only` 模式（CLI 同步补充 `stx self-upgrade rollout-agents --sync-jars`）：
+  - 当 `outdated == 0` 且处于 `sync_jars_only` 模式时，不再返回 `ErrAlreadyLatest`，而是跳过二进制替换步骤，直接向在线节点（包含纯 Worker 节点）推送 STX 服务端 `./lib/` 中的 `stx-java-proxy-*.jar` 和 `stx-preview-sink*.jar`。
   - 节点 Agent 在 `handleAgentUpdateProxyJars` 中按 SHA-256 对比目标文件；内容完全一致的 JAR 跳过覆盖并不写入变更列表；仅当至少一个 `stx-java-proxy-*.jar` 实际更新且 `restart_running=true` 时才重启运行中的 proxy；`stx-preview-sink*.jar` 更新不触发任何重启。
 - 前端「系统升级」页 `AgentVersionsPanel.tsx` 在存在在线节点时提供次级操作「同步节点运行组件（Proxy / Preview Sink）」并展示清晰的执行范围确认。
 - 前端主机列表或详情页检测到存在在线但版本号落后于 STX 服务端的 Agent 时，展示轻量提示并提供跳转「系统升级」页的入口。

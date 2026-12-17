@@ -3,7 +3,7 @@
   "name": "offline-import-and-asset-sync",
   "title": "离线包导入优化、手工落盘指引和节点运行组件同步",
   "description": "解决弱网和纯离线环境下 STX 各类离线包导入超时、自升级死锁、缺目录指引及重装后物理机 Proxy 和 Preview Sink 同版本补推问题",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": "installer,selfupgrade,plugin,docker,cli,frontend",
   "package": null,
@@ -11,8 +11,8 @@
   "creator": "codex-agent",
   "assignee": "codex-agent",
   "createdAt": "2026-12-16",
-  "completedAt": null,
-  "branch": "docs/prd-offline-import-and-asset-sync",
+  "completedAt": "2026-12-17",
+  "branch": "feat/offline-import-and-asset-sync",
   "base_branch": "main",
   "worktree_path": null,
   "commit": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "已完成全部离线包导入优化、手工落盘指引、纯离线自升级与节点运行组件同步实现，并完成多轮审查修复和服务端/运行期 JAR 术语对齐；定向 Go、Agent、前端 Vitest、tsc、lint 和仓库规范检查均通过。",
   "meta": {}
 }

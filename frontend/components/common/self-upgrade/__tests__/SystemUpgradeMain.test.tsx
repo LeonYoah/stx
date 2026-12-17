@@ -482,15 +482,15 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     );
   });
 
-  it('disables offline dropzone when staging is blocked', async () => {
+  it('keeps offline dropzone available before an online version check', async () => {
     render(<SystemUpgradeMain />);
     await screen.findByTestId('self-upgrade-download');
     const offlineTab = screen.getByRole('tab', {name: 'tabOffline'});
     fireEvent.mouseDown(offlineTab, {button: 0});
     fireEvent.click(offlineTab);
     const dropzone = await screen.findByTestId('self-upgrade-offline-upload');
-    expect(dropzone).toHaveAttribute('aria-disabled', 'true');
-    expect(dropzone.querySelector('input[type="file"]')).toBeNull();
+    expect(dropzone).not.toHaveAttribute('aria-disabled');
+    expect(dropzone.querySelector('input[type="file"]')).toBeTruthy();
   });
 });
 

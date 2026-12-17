@@ -109,7 +109,7 @@ ORIG_PATH="$PATH"
 UNSHARE_MODE=()
 if unshare -rn -- bash -c 'ip link set lo up && command -v ip >/dev/null' >/dev/null 2>&1; then
   UNSHARE_MODE=(unshare -rn)
-elif sudo -n unshare -n -- bash -c 'ip link set lo up && command -v ip >/dev/null' >/dev/null 2>&1; then
+elif sudo -n -E unshare -n -- bash -c 'ip link set lo up && command -v ip >/dev/null' >/dev/null 2>&1; then
   UNSHARE_MODE=(sudo -n -E unshare -n)
 else
   if [[ "$REQUIRE_NETNS" == true || "${CI:-false}" == true ]]; then fail '无法创建网络命名空间，已拒绝在线回退。请启用 unshare 或配置免密 sudo。'; fi
@@ -117,6 +117,11 @@ else
   if [[ "$VERIFY_ONLY" == true ]]; then printf '[offline-netns][警告] --verify 未执行内核网络验证。\n' >&2; fi
   ((${#COMMAND[@]} > 0)) && exec "${COMMAND[@]}"
   exit 0
+fi
+if [[ "${UNSHARE_MODE[0]}" == sudo && "$ORIG_UID" != 0 ]]; then
+  export OFFLINE_NETNS_DROP_PRIVS=true
+else
+  export OFFLINE_NETNS_DROP_PRIVS=false
 fi
 
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stx-offline-netns.XXXXXX")"
@@ -172,6 +177,7 @@ REVERSE_LIST="${OFFLINE_NETNS_REVERSE_LIST:-}"
 VERIFY_MODE="${OFFLINE_NETNS_VERIFY:-false}"
 ORIG_UID="${OFFLINE_NETNS_ORIG_UID:?}"
 ORIG_GID="${OFFLINE_NETNS_ORIG_GID:?}"
+DROP_PRIVS="${OFFLINE_NETNS_DROP_PRIVS:-false}"
 NETNS_PIDS=()
 stop_netns_bridges() {
   local pid
@@ -182,7 +188,7 @@ trap stop_netns_bridges EXIT INT TERM
 ip link set lo up
 [[ "$(ip -o link show lo | awk -F': ' '{print $2}' | awk '{print $1}')" == lo ]]
 RUN_AS=()
-if [[ "$(id -u)" == 0 && "$ORIG_UID" != 0 ]]; then
+if [[ "$DROP_PRIVS" == true ]]; then
   command -v setpriv >/dev/null 2>&1 || { printf '%s\n' '[offline-netns][错误] root 回退需要 setpriv。' >&2; exit 1; }
   RUN_AS=(setpriv --reuid="$ORIG_UID" --regid="$ORIG_GID" --init-groups)
 fi
@@ -243,7 +249,7 @@ VERIFY_SCRIPT
 fi
 if (($# > 0)); then
   rc=0
-  "$@" || rc=$?
+  "${RUN_AS[@]}" "$@" || rc=$?
   exit "$rc"
 fi
 INNER_SCRIPT

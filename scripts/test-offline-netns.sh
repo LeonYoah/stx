@@ -78,6 +78,12 @@ if sys.stdin.readline().strip() != "STDIN_PASSED":
     raise SystemExit("stdin was not passed through")
 if os.environ.get("OFFLINE_NETNS_TEST_ENV") != "retained":
     raise SystemExit("environment was not retained")
+expected_uid = int(os.environ.get("OFFLINE_NETNS_TEST_UID", "-1"))
+if os.environ.get("OFFLINE_NETNS_DROP_PRIVS") == "true":
+    if os.getuid() != expected_uid:
+        raise SystemExit(f"unexpected sudo uid: {os.getuid()}")
+elif os.getuid() not in (0, expected_uid):
+    raise SystemExit(f"unexpected user namespace uid: {os.getuid()}")
 with socket.create_connection(("127.0.0.1", forwarded), timeout=2) as connection:
     if connection.recv(32) != b"host-loopback":
         raise SystemExit("forwarded host port did not respond")
@@ -123,7 +129,7 @@ PY
 OUTPUT="$TMP_ROOT/output.log"
 python3 "$REVERSE_CLIENT" "$REVERSE_HOST_PORT" &
 REVERSE_CLIENT_PID=$!
-printf 'STDIN_PASSED\n' | env OFFLINE_NETNS_TEST_ENV=retained bash "$RUNNER" --require-netns --verify \
+printf 'STDIN_PASSED\n' | env OFFLINE_NETNS_TEST_ENV=retained OFFLINE_NETNS_TEST_UID="$(id -u)" bash "$RUNNER" --require-netns --verify \
   --forward-host-port "$FORWARDED_PORT" --reverse-netns-port "$REVERSE_HOST_PORT:$REVERSE_NETNS_PORT" \
   -- python3 "$CHECK_SCRIPT" "$FORWARDED_PORT" "$UNFORWARDED_PORT" "$REVERSE_NETNS_PORT" >"$OUTPUT"
 wait "$REVERSE_CLIENT_PID"

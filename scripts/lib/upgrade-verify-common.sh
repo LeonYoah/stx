@@ -267,10 +267,14 @@ start_webhook_sink() {
   local work="${WORK_DIR:-/tmp}"
   cat >"$work/sink.py" <<'PY'
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 log_path = sys.argv[2]
+pid_path = sys.argv[3]
+with open(pid_path, 'w', encoding='ascii') as fh:
+    fh.write(str(os.getpid()))
 
 class Sink(BaseHTTPRequestHandler):
     def _record(self):
@@ -292,7 +296,7 @@ class Sink(BaseHTTPRequestHandler):
 HTTPServer(('127.0.0.1', int(sys.argv[1])), Sink).serve_forever()
 PY
   : >"$log_path"
-  run_in_service_netns python3 "$work/sink.py" "$port" "$log_path" &
+  run_in_service_netns python3 "$work/sink.py" "$port" "$log_path" "$work/sink.pid" &
   SINK_PID=$!
   for _ in $(seq 1 30); do
     if run_in_service_netns curl -fsS -o /dev/null "http://127.0.0.1:${port}/ping" 2>/dev/null; then
@@ -304,8 +308,24 @@ PY
 }
 
 stop_webhook_sink() {
+  local sink_python_pid=""
+  local sink_pid_file="${WORK_DIR:-}/sink.pid"
+  if [[ -f "$sink_pid_file" ]]; then
+    sink_python_pid="$(cat "$sink_pid_file" 2>/dev/null || true)"
+  fi
+  if [[ -n "$sink_python_pid" ]]; then
+    if [[ -n "${OFFLINE_NETNS_NAME:-}" ]]; then
+      sudo -n kill "$sink_python_pid" 2>/dev/null || true
+    else
+      kill "$sink_python_pid" 2>/dev/null || true
+    fi
+  fi
   if [[ -n "${SINK_PID:-}" ]]; then
-    kill "$SINK_PID" 2>/dev/null || true
+    if [[ -n "${OFFLINE_NETNS_NAME:-}" ]]; then
+      sudo -n kill "$SINK_PID" 2>/dev/null || true
+    else
+      kill "$SINK_PID" 2>/dev/null || true
+    fi
     wait "$SINK_PID" 2>/dev/null || true
     SINK_PID=""
   fi

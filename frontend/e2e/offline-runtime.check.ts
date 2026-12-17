@@ -54,7 +54,6 @@ const responses = new Map<string, unknown>([
   ['/api/v1/packages/downloads', {items: [], total: 0}],
   ['/api/v1/plugins', {plugins: [], total: 0, version: '2.3.13', cache_hit: false}],
   ['/api/v1/plugins/local', []],
-  ['/api/v1/system-upgrade/status', {status: 'idle', staging_dir: '', stage: 'scan'}],
   ['/api/v1/self-upgrade/status', {current_version: '1.7.1', overall_status: 'idle', deployment_type: 'host', checked: false, update_available: false, stage: {mode: 'offline', status: 'idle', progress: 0, assets: []}, staging_dir: './data/self-upgrade', staged_candidates: [], agents: [], agents_outdated: 0}],
   ['/api/v1/self-upgrade/history', []],
   ['/api/v1/monitoring/overview', {stats: {active_alerts_1h: 0}, alerts: []}],

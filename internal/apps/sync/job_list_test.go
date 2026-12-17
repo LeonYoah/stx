@@ -441,7 +441,7 @@ func TestGetHomeJobSummaryCountsAndAttention(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	finished := now.Add(-time.Hour)
 	if err := service.repo.db.Model(&JobInstance{}).Where("status IN ?", []JobStatus{JobStatusFailed, JobStatusFailing}).
-		Update("finished_at", finished).Error; err != nil {
+		Updates(map[string]any{"finished_at": finished, "error_message": "sensitive db error"}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -458,14 +458,22 @@ func TestGetHomeJobSummaryCountsAndAttention(t *testing.T) {
 	if summary.TrendSource != "none" || len(summary.WriteTrend) != 0 {
 		t.Fatalf("trend = %s %v", summary.TrendSource, summary.WriteTrend)
 	}
-	var privateItem *HomeAttentionItem
+	var privateItem, publicItem *HomeAttentionItem
 	for i := range summary.Attention {
 		if summary.Attention[i].TaskID == privateTask.ID {
 			privateItem = &summary.Attention[i]
+		} else {
+			publicItem = &summary.Attention[i]
 		}
 	}
 	if len(summary.Attention) != 2 || privateItem == nil || privateItem.Viewable || privateItem.Kind != "job_failed" {
 		t.Fatalf("attention = %+v, want 2 failed items with the private one not viewable", summary.Attention)
+	}
+	if privateItem.Title != "无权查看的作业" || privateItem.Detail != "" {
+		t.Fatalf("private attention leaked title/detail = %+v", privateItem)
+	}
+	if publicItem == nil || !publicItem.Viewable || publicItem.Title != "orders-cdc" || publicItem.Detail != "sensitive db error" {
+		t.Fatalf("public attention = %+v", publicItem)
 	}
 
 	scoped, err := service.GetHomeJobSummary(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, 2, now)

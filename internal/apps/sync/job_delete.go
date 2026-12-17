@@ -98,6 +98,27 @@ func isJobDeletableStatus(status JobStatus) bool {
 	}
 }
 
+func tombstoneJobName(job *JobInstance, task *Task) string {
+	if job == nil {
+		return ""
+	}
+	var name string
+	if job.Source == JobSourceExternal {
+		name = jobDisplayName(job)
+	} else if task != nil && task.IsPublic() {
+		copyJob := *job
+		if strings.TrimSpace(copyJob.TaskName) == "" {
+			copyJob.TaskName = task.Name
+		}
+		name = jobDisplayName(&copyJob)
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || strings.HasPrefix(name, "#") {
+		return ""
+	}
+	return name
+}
+
 func (r *Repository) ListJobInstancesByIDs(ctx context.Context, ids []uint) ([]*JobInstance, error) {
 	var jobs []*JobInstance
 	if len(ids) == 0 {
@@ -132,6 +153,22 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 		if err := tx.db.WithContext(ctx).Where("job_instance_id IN ?", ids).Delete(&EngineEvent{}).Error; err != nil {
 			return err
 		}
+		taskIDs := make([]uint, 0, len(jobs))
+		seenTaskIDs := make(map[uint]struct{}, len(jobs))
+		for _, job := range jobs {
+			if job == nil || job.Source == JobSourceExternal || job.TaskID == 0 || job.TaskDeletedAt != nil {
+				continue
+			}
+			if _, ok := seenTaskIDs[job.TaskID]; ok {
+				continue
+			}
+			seenTaskIDs[job.TaskID] = struct{}{}
+			taskIDs = append(taskIDs, job.TaskID)
+		}
+		tasks, err := tx.GetTaskMetadataByIDs(ctx, taskIDs)
+		if err != nil {
+			return err
+		}
 		tombstoned := map[string]struct{}{}
 		tombstones := make([]JobTombstone, 0, len(jobs))
 		deletedAt := at.UTC()
@@ -145,11 +182,15 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 				continue
 			}
 			tombstoned[key] = struct{}{}
+			var task *Task
+			if job.Source != JobSourceExternal && job.TaskID > 0 && job.TaskDeletedAt == nil {
+				task = tasks[job.TaskID]
+			}
 			tombstones = append(tombstones, JobTombstone{
 				JobInstanceID: job.ID,
 				ClusterID:     job.ClusterID,
 				EngineJobID:   engineJobID,
-				JobName:       jobDisplayName(job),
+				JobName:       tombstoneJobName(job, task),
 				DeletedAt:     deletedAt,
 			})
 		}

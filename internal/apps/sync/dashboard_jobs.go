@@ -28,29 +28,21 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
-// dashboardAnnotationLimit 是作业大盘每类事件标注的上限。
-// dashboardAnnotationLimit caps each kind of job dashboard annotation.
 const dashboardAnnotationLimit = 50
 
-// vertexPluginPattern 从引擎顶点名里取插件名，如「pipeline-1 [Source[0]-MySQL-CDC]」→ Source / MySQL-CDC。
-// vertexPluginPattern pulls the plugin out of an engine vertex name, e.g. "pipeline-1 [Source[0]-MySQL-CDC]".
 var vertexPluginPattern = regexp.MustCompile(`\[(Source|Sink|Transform)\[\d+\]-([^\]]+)\]`)
 
-// JobBrief 是作业大盘条目需要的作业摘要。
-// JobBrief is the job summary job dashboard entries need.
 type JobBrief struct {
-	ID        uint     `json:"job_id"`
-	TaskID    uint     `json:"task_id"`
-	ClusterID uint     `json:"cluster_id"`
-	Name      string   `json:"name"`
-	Sources   []string `json:"sources,omitempty"`
-	Sinks     []string `json:"sinks,omitempty"`
-	Viewable  bool     `json:"viewable"`
+	ID         uint     `json:"job_id"`
+	TaskID     uint     `json:"task_id"`
+	ClusterID  uint     `json:"cluster_id"`
+	Name       string   `json:"name"`
+	Sources    []string `json:"sources,omitempty"`
+	Sinks      []string `json:"sinks,omitempty"`
+	Viewable   bool     `json:"viewable"`
+	Tombstoned bool     `json:"-"`
 }
 
-// JobCalendar 是运行日历：Runs / Failed 为「周 × 7 天」，每列周一到周日，最后一列包含 EndDate（显示时区的日期）。
-// JobCalendar is the run calendar: Runs / Failed are weeks × 7 days, each column Monday to Sunday, and the last column
-// contains EndDate (a date in the display timezone).
 type JobCalendar struct {
 	Weeks   int     `json:"weeks"`
 	EndDate string  `json:"end_date"`
@@ -58,20 +50,23 @@ type JobCalendar struct {
 	Failed  [][]int `json:"failed"`
 }
 
-// JobAnnotation 是吞吐图上的事件标注。
-// JobAnnotation is an event marker on the throughput chart.
 type JobAnnotation struct {
 	TsMs     int64  `json:"ts_ms"`
-	Kind     string `json:"kind"` // job_failed | job_recovered | schema_change
+	Kind     string `json:"kind"`
 	Title    string `json:"title"`
 	JobID    uint   `json:"job_id,omitempty"`
 	TaskID   uint   `json:"task_id,omitempty"`
 	Viewable bool   `json:"viewable"`
 }
 
-// parseJobPlugins 从 result_preview.job_dag.vertexInfoMap 解析源 / 目标插件名（去掉 -MultiTableSink 后缀并去重）。
-// parseJobPlugins reads source / sink plugin names from result_preview.job_dag.vertexInfoMap (dropping the
-// -MultiTableSink suffix and de-duplicating).
+func restrictedJobName(ctx context.Context) string {
+	return locale.Pick(ctx, "无权查看的作业", "Restricted job")
+}
+
+func cleanedUpJobName(ctx context.Context) string {
+	return locale.Pick(ctx, "已清理作业", "Cleaned-up job")
+}
+
 func parseJobPlugins(job *JobInstance) (sources, sinks []string) {
 	if job == nil || job.ResultPreview == nil {
 		return nil, nil
@@ -127,9 +122,6 @@ func parseJobPlugins(job *JobInstance) (sources, sinks []string) {
 	return sources, sinks
 }
 
-// DescribeJobsForDashboard 批量返回作业摘要；不存在的 ID 不出现。viewable 按当前用户的作业可见范围判定。
-// DescribeJobsForDashboard returns job summaries in bulk; unknown IDs are absent. viewable follows the caller's job
-// visibility scope.
 func (s *Service) DescribeJobsForDashboard(ctx context.Context, actor executionapp.Actor, ids []uint) (map[uint]JobBrief, error) {
 	out := map[uint]JobBrief{}
 	if len(ids) == 0 {
@@ -153,9 +145,14 @@ func (s *Service) DescribeJobsForDashboard(ctx context.Context, actor executiona
 			continue
 		}
 		sources, sinks := parseJobPlugins(job)
+		canView := viewable(job)
+		name := restrictedJobName(ctx)
+		if canView {
+			name = jobDisplayName(job)
+		}
 		out[job.ID] = JobBrief{
-			ID: job.ID, TaskID: job.TaskID, ClusterID: job.ClusterID, Name: jobDisplayName(job),
-			Sources: sources, Sinks: sinks, Viewable: viewable(job),
+			ID: job.ID, TaskID: job.TaskID, ClusterID: job.ClusterID, Name: name,
+			Sources: sources, Sinks: sinks, Viewable: canView,
 		}
 		found[job.ID] = struct{}{}
 	}
@@ -174,18 +171,15 @@ func (s *Service) DescribeJobsForDashboard(ctx context.Context, actor executiona
 	for id, tombstone := range tombstones {
 		name := strings.TrimSpace(tombstone.JobName)
 		if name == "" || strings.HasPrefix(name, "#") {
-			name = locale.Pick(ctx, "已清理作业", "Cleaned-up job")
+			name = cleanedUpJobName(ctx)
 		}
 		out[id] = JobBrief{
-			ID: id, ClusterID: tombstone.ClusterID, Name: name, Viewable: false,
+			ID: id, ClusterID: tombstone.ClusterID, Name: name, Viewable: false, Tombstoned: true,
 		}
 	}
 	return out, nil
 }
 
-// JobRunCalendar 统计近 weeks 周（1~52）每日运行 / 失败次数，按显示时区分天，不含预览运行。
-// JobRunCalendar counts daily runs / failures over the last weeks (1-52), bucketed by display-timezone day, excluding
-// preview runs.
 func (s *Service) JobRunCalendar(ctx context.Context, clusterID uint, weeks int, now time.Time) (*JobCalendar, error) {
 	if weeks <= 0 {
 		weeks = 16
@@ -196,8 +190,6 @@ func (s *Service) JobRunCalendar(ctx context.Context, clusterID uint, weeks int,
 	loc := timex.DisplayLocation()
 	local := now.In(loc)
 	endDay := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	// 每列周一开头：第一列的周一 = 结束日所在周的周一往前 weeks-1 周。
-	// Columns start on Monday: the first column's Monday is the end week's Monday minus weeks-1 weeks.
 	firstMonday := endDay.AddDate(0, 0, -((int(endDay.Weekday())+6)%7)-(weeks-1)*7)
 	out := &JobCalendar{Weeks: weeks, EndDate: endDay.Format("2006-01-02"), Runs: make([][]int, weeks), Failed: make([][]int, weeks)}
 	for w := range out.Runs {
@@ -214,7 +206,6 @@ func (s *Service) JobRunCalendar(ctx context.Context, clusterID uint, weeks int,
 		}
 		t := at.In(loc)
 		day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
-		// 按日历日相减，避开夏令时让 24 小时不等于一天。/ Subtract calendar days so DST never breaks a day.
 		index := int(day.Sub(firstMonday).Hours()/24 + 0.5)
 		if index < 0 || index >= weeks*7 {
 			continue
@@ -227,9 +218,6 @@ func (s *Service) JobRunCalendar(ctx context.Context, clusterID uint, weeks int,
 	return out, nil
 }
 
-// JobAnnotationsBetween 返回时间窗内的事件标注：失败的作业（按结束时间）、恢复运行（按开始时间）、表结构变更事件。
-// JobAnnotationsBetween returns markers in the window: failed jobs (by finish time), recover runs (by start time) and
-// schema change events.
 func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.Actor, clusterID uint, start, end time.Time) ([]JobAnnotation, error) {
 	scope := &JobFilter{}
 	if err := s.scopeJobFilterForActor(ctx, actor, scope); err != nil {
@@ -256,12 +244,22 @@ func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.
 		if job.FinishedAt == nil {
 			continue
 		}
-		out = append(out, JobAnnotation{TsMs: job.FinishedAt.UnixMilli(), Kind: "job_failed", Title: jobDisplayName(job),
-			JobID: job.ID, TaskID: job.TaskID, Viewable: viewable(job)})
+		canView := viewable(job)
+		title := restrictedJobName(ctx)
+		if canView {
+			title = jobDisplayName(job)
+		}
+		out = append(out, JobAnnotation{TsMs: job.FinishedAt.UnixMilli(), Kind: "job_failed", Title: title,
+			JobID: job.ID, TaskID: job.TaskID, Viewable: canView})
 	}
 	for _, job := range recovered {
-		out = append(out, JobAnnotation{TsMs: job.StartedAt.UnixMilli(), Kind: "job_recovered", Title: jobDisplayName(job),
-			JobID: job.ID, TaskID: job.TaskID, Viewable: viewable(job)})
+		canView := viewable(job)
+		title := restrictedJobName(ctx)
+		if canView {
+			title = jobDisplayName(job)
+		}
+		out = append(out, JobAnnotation{TsMs: job.StartedAt.UnixMilli(), Kind: "job_recovered", Title: title,
+			JobID: job.ID, TaskID: job.TaskID, Viewable: canView})
 	}
 	events, err := s.repo.ListSchemaChangeEventsBetween(ctx, start, end, clusterID, dashboardAnnotationLimit)
 	if err != nil {
@@ -285,14 +283,19 @@ func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.
 		if event.JobInstanceID != nil && *event.JobInstanceID > 0 {
 			item.JobID = *event.JobInstanceID
 			if brief, ok := eventBriefs[*event.JobInstanceID]; ok {
-				if brief.Viewable {
+				switch {
+				case brief.Viewable:
 					item.Viewable = true
+					if briefName := strings.TrimSpace(brief.Name); briefName != "" {
+						item.Title = fmt.Sprintf("%s · %s", event.EventType, briefName)
+					}
+				case brief.Tombstoned:
 					if briefName := strings.TrimSpace(brief.Name); briefName != "" {
 						item.Title = fmt.Sprintf("%s · %s", event.EventType, briefName)
 					}
 				}
 			} else {
-				item.Title = fmt.Sprintf("%s · %s", event.EventType, locale.Pick(ctx, "已清理作业", "Cleaned-up job"))
+				item.Title = fmt.Sprintf("%s · %s", event.EventType, cleanedUpJobName(ctx))
 			}
 		}
 		out = append(out, item)

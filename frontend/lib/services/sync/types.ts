@@ -492,6 +492,8 @@ export type SyncJobListParams = {
   source?: SyncJobSource;
   cluster_id?: number;
   keyword?: string;
+  sink_table?: string;
+  source_table?: string;
   exclude_run_type?: string;
   sort?: SyncJobListSort;
   order?: 'asc' | 'desc';

@@ -30,6 +30,7 @@ services:
       - ./data/stx:/opt/stx/data
       - ./data/stx-lib/packages:/opt/stx/lib/packages
       - ./data/stx-lib/plugins:/opt/stx/lib/plugins
+      - ./data/stx-lib/offline-bundles:/opt/stx/lib/offline-bundles
     ports:
       - "17800:17800"
       - "17890:17890"

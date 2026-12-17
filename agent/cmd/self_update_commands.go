@@ -19,6 +19,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -266,6 +268,7 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 		}
 		return firstErr
 	}
+	updatedProxy := false
 	for _, src := range jars {
 		base := filepath.Base(src)
 		if !isManagedSupportJarName(base) {
@@ -278,7 +281,15 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 			err = fmt.Errorf("proxy jar not found: %s", src)
 			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
 		}
+		srcHash, err := sha256File(src)
+		if err != nil {
+			_ = undo()
+			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
+		}
 		for _, dst := range proxyJarDestinations(result.TargetDir, base, running) {
+			if dstHash, hashErr := sha256File(dst); hashErr == nil && dstHash == srcHash {
+				continue
+			}
 			backedUp, err := selfupdate.ReplaceFileWithBackup(src, dst, 0o644)
 			if err != nil {
 				_ = undo()
@@ -287,17 +298,33 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 			}
 			changes = append(changes, change{dst: dst, backedUp: backedUp})
 			result.Updated = append(result.Updated, dst)
+			if strings.HasPrefix(base, "stx-java-proxy-") {
+				updatedProxy = true
+			}
 			if backedUp {
 				result.BackedUp = append(result.BackedUp, dst+".bak")
 			}
 		}
 	}
+	if len(result.Updated) == 0 {
+		result.Skipped = true
+		result.Reason = "all support jars already up to date"
+	}
 	logger.InfoF(ctx, "[SelfUpdate] Updated %d support jar(s) in %s", len(result.Updated), result.TargetDir)
-	if hasProxyInstallation && cmd.Parameters["restart_running"] == "true" {
+	if updatedProxy && hasProxyInstallation && cmd.Parameters["restart_running"] == "true" {
 		result.Restarts = proxyRestartFn(ctx, installDirs, undo)
 	}
 	out, _ := json.Marshal(result)
 	return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil
+}
+
+func sha256File(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func isPreviewSinkJarName(base string) bool {

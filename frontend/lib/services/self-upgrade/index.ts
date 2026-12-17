@@ -26,6 +26,7 @@ export type {
   RestartPlanInfo,
   RolloutAgentsPayload,
   StageState,
+  StagedBundleCandidate,
   StatusResponse,
   StepState,
   TaskState,

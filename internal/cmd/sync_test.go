@@ -205,8 +205,6 @@ func TestSyncTaskPermissionsUpdateSendsOnlyPermissionChanges(t *testing.T) {
 	}
 }
 
-// TestSyncTaskPermissionsUpdateSendsAccessLevel 验证 --access-level 走新三态共享字段。
-// TestSyncTaskPermissionsUpdateSendsAccessLevel verifies --access-level posts the new three-state field.
 func TestSyncTaskPermissionsUpdateSendsAccessLevel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
@@ -242,9 +240,6 @@ func TestSyncTaskPermissionsUpdateSendsAccessLevel(t *testing.T) {
 	}
 }
 
-// TestSyncTaskPermissionsUpdateRejectsInvalidAccessLevelLocally 验证非法枚举与参数冲突在本地拦截，不发请求。
-// TestSyncTaskPermissionsUpdateRejectsInvalidAccessLevelLocally verifies invalid enums and conflicting
-// flags are rejected locally without sending any request.
 func TestSyncTaskPermissionsUpdateRejectsInvalidAccessLevelLocally(t *testing.T) {
 	requestSeen := false
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -351,7 +346,6 @@ func TestSyncTaskSubmitSendsWaitAndPollsJob(t *testing.T) {
 	if jobPolls < 2 {
 		t.Fatalf("应轮询作业状态至少两次: polls=%d", jobPolls)
 	}
-	// Default --wait uses plain-text stderr (no NDJSON) for DolphinScheduler readability.
 	if strings.Contains(stderr, `"event":`) {
 		t.Fatalf("默认 --wait stderr 应为纯文本，不应含 NDJSON: %s", stderr)
 	}
@@ -733,6 +727,39 @@ func TestSyncTaskPreviewPassesModeFlag(t *testing.T) {
 	}
 	if capturedBody["row_limit"] != float64(25) {
 		t.Fatalf("expected row_limit=25, got %v", capturedBody["row_limit"])
+	}
+}
+
+func TestSyncJobListPassesTableFilters(t *testing.T) {
+	var gotQuery string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeSyncCapabilities(t, writer, "sync.job.list", "R0")
+		case "/api/v1/sync/jobs":
+			gotQuery = request.URL.RawQuery
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"total": 0, "items": []any{}}})
+		default:
+			t.Fatalf("unexpected path: %s", request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	_, stderr, exitCode := runSyncCommand(t, store,
+		"sync", "job", "list",
+		"--keyword", "orders",
+		"--sink-table", "ods_orders",
+		"--source-table", "src_orders",
+	)
+	if exitCode != 0 {
+		t.Fatalf("job list failed: code=%d stderr=%s", exitCode, stderr)
+	}
+	if !strings.Contains(gotQuery, "keyword=orders") ||
+		!strings.Contains(gotQuery, "sink_table=ods_orders") ||
+		!strings.Contains(gotQuery, "source_table=src_orders") {
+		t.Fatalf("expected table filter query params, got %q", gotQuery)
 	}
 }
 

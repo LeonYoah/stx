@@ -128,7 +128,7 @@ func setupK8sSessionLogsService(t *testing.T, pods []*corev1.Pod, logsByPod map[
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &TaskSchedulerBinding{}, &GlobalVariable{}); err != nil {
+	if err := db.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &TaskSchedulerBinding{}, &GlobalVariable{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	objs := make([]runtime.Object, 0, len(pods))
@@ -349,7 +349,7 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &TaskSchedulerBinding{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}); err != nil {
+	if err := db.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &TaskSchedulerBinding{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 

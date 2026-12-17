@@ -110,11 +110,6 @@ test('offline assets export import and official package import', async ({
     await page.getByTestId('offline-assets-tab-export').click();
     await page.getByTestId('offline-bundle-export-version').click();
     await page.getByRole('option', {name: new RegExp(version)}).click();
-    const includePlugins = page.getByTestId('offline-bundle-include-plugins');
-    if ((await includePlugins.getAttribute('data-state')) === 'checked') {
-      await includePlugins.click();
-    }
-
     const createResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname.endsWith(
@@ -129,6 +124,16 @@ test('offline assets export import and official package import', async ({
     const download = await downloadEvent;
     expect(download.suggestedFilename()).toBe(bundleFileName);
     await expect(page.getByText(bundleFileName, {exact: true})).toBeVisible();
+
+    await page.getByTestId('offline-assets-tab-import').click();
+    const localImportResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname.endsWith('/api/v1/packages/offline-bundles/import-local') &&
+        response.request().method() === 'POST' &&
+        response.ok(),
+    );
+    await page.getByRole('button', {name: /本地导入|Import locally/i}).first().click();
+    await localImportResponse;
 
     await deleteIfExists(
       page,

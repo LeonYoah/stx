@@ -32,6 +32,7 @@ export const allSpecs = [
   'e2e/install-wizard-template.spec.ts',
   'e2e/install-wizard-negative.spec.ts',
   'e2e/offline-assets.spec.ts',
+  'e2e/self-upgrade-offline.spec.ts',
   'e2e/upgrade-prepare-template.spec.ts',
   'e2e/upgrade-prepare-negative.spec.ts',
   'e2e/k8s-host-onboarding-template.spec.ts',
@@ -96,11 +97,13 @@ export const groups = [
       /^frontend\/e2e\/install-wizard-negative\.spec\.ts$/,
       /^frontend\/e2e\/helpers\/install-wizard-template\.ts$/,
       /^frontend\/e2e\/offline-assets\.spec\.ts$/,
+      /^frontend\/e2e\/self-upgrade-offline\.spec\.ts$/,
     ],
     specs: [
       'e2e/install-wizard-template.spec.ts',
       'e2e/install-wizard-negative.spec.ts',
       'e2e/offline-assets.spec.ts',
+      'e2e/self-upgrade-offline.spec.ts',
     ],
   },
   {

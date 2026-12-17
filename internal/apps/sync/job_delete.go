@@ -130,6 +130,9 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 		if err := tx.db.WithContext(ctx).Where("job_instance_id IN ?", ids).Delete(&EngineEvent{}).Error; err != nil {
 			return err
 		}
+		if err := tx.db.WithContext(ctx).Where("job_instance_id IN ?", ids).Delete(&JobTable{}).Error; err != nil {
+			return err
+		}
 		tombstoned := map[string]struct{}{}
 		tombstones := make([]JobTombstone, 0, len(jobs))
 		deletedAt := at.UTC()

@@ -126,6 +126,9 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 	if err := backfillSyncJobSortAndSearchColumns(database); err != nil {
 		return fmt.Errorf("backfill sync job sort and search columns failed: %w", err)
 	}
+	if err := backfillSyncJobTables(database); err != nil {
+		return fmt.Errorf("backfill sync job tables failed: %w", err)
+	}
 
 	ensureCompositeIndexes(ctx, database)
 
@@ -202,6 +205,11 @@ func ensureCompositeIndexes(ctx context.Context, database *gorm.DB) {
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_read_rate_id"},
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_write_rate_id"},
 		{model: &syncapp.JobInstance{}, name: "idx_sync_jobs_source_job_name_id"},
+		{model: &syncapp.JobTable{}, name: "idx_sync_job_tables_job_side"},
+		{model: &syncapp.JobTable{}, name: "idx_sync_job_tables_side_table_job"},
+		{model: &syncapp.JobTable{}, name: "idx_sync_job_tables_side_path_job"},
+		{model: &syncapp.JobTable{}, name: "idx_sync_job_tables_cluster_side_path"},
+		{model: &syncapp.JobTable{}, name: "idx_sync_job_tables_task_side_job"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_job_time"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_engjob"},
 		{model: &syncapp.EngineEvent{}, name: "idx_sync_engine_events_cluster_type_time"},
@@ -412,6 +420,7 @@ func managedModels() []interface{} {
 		&syncapp.Task{},
 		&syncapp.TaskVersion{},
 		&syncapp.JobInstance{},
+		&syncapp.JobTable{},
 		&syncapp.JobTombstone{},
 		&syncapp.JobCleanupSettings{},
 		&syncapp.EngineEventChannel{},

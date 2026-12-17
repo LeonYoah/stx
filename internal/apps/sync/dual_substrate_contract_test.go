@@ -143,6 +143,7 @@ func newDualSubstrateSyncHarness(t *testing.T, pods []runtime.Object, logsByPod 
 		&Task{},
 		&TaskVersion{},
 		&JobInstance{},
+		&JobTable{},
 		&TaskSchedulerBinding{},
 		&GlobalVariable{},
 	); err != nil {

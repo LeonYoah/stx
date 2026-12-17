@@ -6784,8 +6784,20 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "作业名或任务名（模糊）、引擎作业 ID 或平台作业 ID（精确）",
+                        "description": "作业名、任务名或同步表名（模糊）、引擎作业 ID 或平台作业 ID（精确）",
                         "name": "keyword",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "按目标（Sink）表名或表路径模糊筛选",
+                        "name": "sink_table",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "按源（Source）表名或表路径模糊筛选",
+                        "name": "source_table",
                         "in": "query"
                     },
                     {

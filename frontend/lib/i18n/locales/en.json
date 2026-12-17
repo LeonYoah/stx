@@ -390,7 +390,7 @@
         }
       },
       "list": {
-        "searchPlaceholder": "Job, task or engine job ID",
+        "searchPlaceholder": "Job, task, table or engine job ID",
         "mode": {
           "all": "All modes",
           "streaming": "Streaming",
@@ -6089,7 +6089,7 @@
     "unifyVariantsSuccess": "{configType} unified into a single config"
   },
   "jobTable": {
-    "searchPlaceholder": "Job, task or engine job ID",
+    "searchPlaceholder": "Job, task, table or engine job ID",
     "mode": {
       "all": "All modes",
       "streaming": "Streaming",

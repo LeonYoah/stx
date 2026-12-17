@@ -50,7 +50,7 @@ func openTestSQLiteDB(t *testing.T) *gorm.DB {
 
 func TestBackfillSyncJobSortAndSearchColumns_LegacyMigrationAndIdempotency(t *testing.T) {
 	database := openTestSQLiteDB(t)
-	if err := database.AutoMigrate(&syncapp.JobInstance{}, &SchemaFlag{}); err != nil {
+	if err := database.AutoMigrate(&syncapp.JobInstance{}, &syncapp.JobTable{}, &SchemaFlag{}); err != nil {
 		t.Fatalf("auto migrate failed: %v", err)
 	}
 

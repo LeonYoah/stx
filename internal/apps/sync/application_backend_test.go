@@ -48,7 +48,7 @@ func TestK8sApplicationBackendSubmitReconcileRecoverCancelEvents(t *testing.T) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&clusterapp.Cluster{}, &clusterapp.ClusterNode{}, &Task{}, &TaskVersion{}, &JobInstance{}, &TaskSchedulerBinding{}, &GlobalVariable{}); err != nil {
+	if err := db.AutoMigrate(&clusterapp.Cluster{}, &clusterapp.ClusterNode{}, &Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &TaskSchedulerBinding{}, &GlobalVariable{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 

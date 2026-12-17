@@ -35,6 +35,7 @@ const responses = new Map<string, unknown>([
   ['/api/v1/dashboard/home/summary', {generated_at: new Date().toISOString(), jobs: null, clusters: {total: 0, healthy: 0, degraded: 0, unhealthy: 0, nodes_online: 0, nodes_total: 0}, alerts: {active: 0, critical: 0}, attention: [], partial_errors: []}],
   ['/api/v1/dashboard/home/volume', {oldest_sample_ms: 0, source: 'none', range: '1h', start_ms: 0, end_ms: 0, split: 'none', totals: null, buckets: [], series: [], groups: {}, partial_errors: []}],
   ['/api/v1/hosts', {items: [], total: 0}],
+  ['/api/v1/hosts/k8s/local', {available: false, registered: false}],
   ['/api/v1/clusters', {clusters: [], total: 0}],
   ['/api/v1/clusters/health', {total: 0, clusters: []}],
   ['/api/v1/dashboard/home/clusters', {source: 'none', clusters: [], nodes: []}],
@@ -49,12 +50,12 @@ const responses = new Map<string, unknown>([
   ['/api/v1/sync/tasks/1', task],
   ['/api/v1/sync/tasks/1/alert', {items: []}],
   ['/api/v1/sync/tasks/1/versions', {items: [], total: 0}],
-  ['/api/v1/packages', {versions: [], local_packages: []}],
+  ['/api/v1/packages', {versions: [], recommended_version: '', local_packages: [], version_capabilities: {}}],
   ['/api/v1/packages/downloads', {items: [], total: 0}],
-  ['/api/v1/plugins', {items: [], total: 0}],
-  ['/api/v1/plugins/local', {items: [], total: 0}],
+  ['/api/v1/plugins', {plugins: [], total: 0, version: '2.3.13', cache_hit: false}],
+  ['/api/v1/plugins/local', []],
   ['/api/v1/system-upgrade/status', {status: 'idle', staging_dir: '', stage: 'scan'}],
-  ['/api/v1/self-upgrade/status', {status: 'idle', staging_dir: '', stage: 'scan'}],
+  ['/api/v1/self-upgrade/status', {current_version: '1.7.1', overall_status: 'idle', deployment_type: 'host', checked: false, update_available: false, stage: {mode: 'offline', status: 'idle', progress: 0, assets: []}, staging_dir: './data/self-upgrade', staged_candidates: [], agents: [], agents_outdated: 0}],
   ['/api/v1/self-upgrade/history', []],
   ['/api/v1/monitoring/overview', {stats: {active_alerts_1h: 0}, alerts: []}],
   ['/api/v1/monitoring/platform-health', {health_status: 'unknown', total_clusters: 0, healthy_clusters: 0, degraded_clusters: 0, unhealthy_clusters: 0, unknown_clusters: 0, active_alerts: 0, critical_alerts: 0}],
@@ -148,8 +149,9 @@ test('standalone core pages render without external requests or console errors',
   for (const route of routes) {
     const started = performance.now();
     await page.goto(route);
-    await page.waitForLoadState('domcontentloaded');
+    await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('Application error: a client-side exception has occurred');
     const elapsed = performance.now() - started;
     const pathname = new URL(route, baseURL).pathname;
     const threshold = renderThresholds.get(pathname);

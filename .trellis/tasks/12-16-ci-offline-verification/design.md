@@ -49,6 +49,8 @@
 
 ### 3.4 主机依赖端口的文件套接字桥接
 
+正向桥接在主机侧探测目标端口后就绪，命名空间侧监听回环端口并经私有文件套接字连接。需要宿主机服务回连命名空间服务时，`--reverse-netns-port <host[:netns]>` 建立主机 `host-listen` 与命名空间 `netns-forward` 两端，反向桥接只在收到连接后懒连接命名空间端口，因此允许后端服务晚于桥接启动。两类桥接均使用临时目录内的文件名 `AF_UNIX` 套接字，退出时由两侧 trap 清理。
+
 `unshare -n` 只创建独立网络命名空间，并自动提供该命名空间自己的回环设备。主机命名空间中已启动的数据库、对象存储和其他测试服务不会自动出现在隔离命名空间中，因此不使用默认路由、公共地址或 DNS 作为连接方式。
 
 1. `scripts/ci/run-offline-netns.sh` 接受可重复的 `--forward-host-port <port>` 和 `--forward-host-port <listen_port>:<target_port>`，并读取逗号分隔的 `OFFLINE_NETNS_FORWARD_PORTS`。
@@ -57,7 +59,7 @@
 
 ### 3.5 跨版本升级的 systemd 网络命名空间
 
-`upgrade-from-latest` 通过 `install.sh` 安装的 `stx.service` 与 `stx-frontend.service` 由 systemd 管理，不能只隔离外层 shell。`--offline-exec` 开启时，脚本创建持久命名空间并启用回环设备，在 `/etc/systemd/system/stx.service.d/offline-netns.conf` 与 `stx-frontend.service.d/offline-netns.conf` 写入 `NetworkNamespacePath=/run/netns/<name>`，随后执行 `systemctl daemon-reload`。升级前后的 API、CLI、服务重启和页面检查都通过 `ip netns exec <name>` 运行，退出时移除 drop-in、重新加载 systemd 并删除命名空间。下载 baseline 和构建目标升级包仍在主机联网阶段完成。
+`upgrade-from-latest` 通过 `install.sh` 安装的 `stx.service` 由 systemd 管理，前端 unit 若已安装也纳入隔离，不能只隔离外层 shell。`--offline-exec` 开启时，脚本创建持久命名空间并启用回环设备，按 `systemctl cat` 检查真实存在的 unit，在对应 drop-in 写入 `NetworkNamespacePath=/run/netns/<name>`，随后执行 `systemctl daemon-reload`。升级前后的 API、CLI、服务重启和页面检查都通过 `ip netns exec <name>` 运行，退出时移除 drop-in、重新加载 systemd 并删除命名空间。下载 baseline 和构建目标升级包仍在主机联网阶段完成。
 
 ---
 

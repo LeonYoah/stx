@@ -83,7 +83,16 @@ cli_config_path() {
 
 run_in_service_netns() {
   if [[ -n "${OFFLINE_NETNS_NAME:-}" ]]; then
-    sudo -n ip netns exec "$OFFLINE_NETNS_NAME" "$@"
+    local orig_uid="$(id -u)"
+    local orig_gid="$(id -g)"
+    local orig_home="${HOME:-}"
+    local orig_path="${PATH:-}"
+    local env_args=("PATH=$orig_path" "HOME=$orig_home")
+    if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+      env_args+=("XDG_CONFIG_HOME=$XDG_CONFIG_HOME")
+    fi
+    sudo -n -E ip netns exec "$OFFLINE_NETNS_NAME" env "${env_args[@]}" \
+      setpriv --reuid="$orig_uid" --regid="$orig_gid" --init-groups "$@"
   else
     "$@"
   fi

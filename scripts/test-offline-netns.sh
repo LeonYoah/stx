@@ -18,37 +18,37 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNNER="$ROOT_DIR/scripts/ci/run-offline-netns.sh"
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/stx-offline-netns-test.XXXXXX")"
+SERVER_PID=""
+REVERSE_CLIENT_PID=""
+cleanup() {
+  if [[ -n "$SERVER_PID" ]]; then kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
+  if [[ -n "$REVERSE_CLIENT_PID" ]]; then kill "$REVERSE_CLIENT_PID" 2>/dev/null || true; wait "$REVERSE_CLIENT_PID" 2>/dev/null || true; fi
+  rm -rf "$TMP_ROOT"
+}
+trap cleanup EXIT
 
 if [[ "$(uname -s)" != Linux ]]; then
   printf '%s\n' '[offline-netns-test] 非 Linux 环境跳过内核命名空间测试。'
   exit 0
 fi
 
-python3 - <<'PY' >"${TMPDIR:-/tmp}/stx-offline-netns-ports"
+read -r FORWARDED_PORT UNFORWARDED_PORT REVERSE_HOST_PORT REVERSE_NETNS_PORT < <(python3 - <<'PY'
 import socket
 ports = []
-for _ in range(2):
+for _ in range(4):
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     ports.append(str(sock.getsockname()[1]))
     sock.close()
 print(" ".join(ports))
 PY
-read -r FORWARDED_PORT UNFORWARDED_PORT <"${TMPDIR:-/tmp}/stx-offline-netns-ports"
-SERVER_PID=""
-cleanup() {
-  if [[ -n "$SERVER_PID" ]]; then
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-  fi
-  rm -f "${TMPDIR:-/tmp}/stx-offline-netns-ports"
-}
-trap cleanup EXIT
+)
 
 python3 - "$FORWARDED_PORT" "$UNFORWARDED_PORT" <<'PY' &
+import select
 import socket
 import sys
-
 ports = [int(value) for value in sys.argv[1:]]
 listeners = []
 for port in ports:
@@ -58,7 +58,7 @@ for port in ports:
     listener.listen(4)
     listeners.append(listener)
 while True:
-    ready, _, _ = __import__("select").select(listeners, [], [], 1)
+    ready, _, _ = select.select(listeners, [], [], 1)
     for listener in ready:
         client, _ = listener.accept()
         client.sendall(b"host-loopback")
@@ -66,12 +66,18 @@ while True:
 PY
 SERVER_PID=$!
 sleep 0.2
-bash "$RUNNER" --require-netns --verify -- true
-bash "$RUNNER" --require-netns --forward-host-port "$FORWARDED_PORT" -- python3 - "$FORWARDED_PORT" "$UNFORWARDED_PORT" <<'PY'
+
+CHECK_SCRIPT="$TMP_ROOT/netns-check.py"
+cat >"$CHECK_SCRIPT" <<'PY'
+import os
 import socket
 import sys
 
-forwarded, unforwarded = [int(value) for value in sys.argv[1:]]
+forwarded, unforwarded, reverse_netns = [int(value) for value in sys.argv[1:]]
+if sys.stdin.readline().strip() != "STDIN_PASSED":
+    raise SystemExit("stdin was not passed through")
+if os.environ.get("OFFLINE_NETNS_TEST_ENV") != "retained":
+    raise SystemExit("environment was not retained")
 with socket.create_connection(("127.0.0.1", forwarded), timeout=2) as connection:
     if connection.recv(32) != b"host-loopback":
         raise SystemExit("forwarded host port did not respond")
@@ -81,16 +87,62 @@ except OSError:
     pass
 else:
     raise SystemExit("unforwarded host port was reachable")
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(("127.0.0.1", reverse_netns))
+listener.listen(1)
+connection, _ = listener.accept()
+if connection.recv(32) != b"reverse-probe":
+    raise SystemExit("reverse bridge did not reach netns")
+connection.sendall(b"reverse-loopback")
+connection.close()
+listener.close()
+print("PORT_BRIDGE_VERIFIED")
 PY
-FAKE_BIN="$(mktemp -d "${TMPDIR:-/tmp}/stx-no-unshare.XXXXXX")"
-trap 'rm -rf "$FAKE_BIN"; cleanup' EXIT
+
+REVERSE_CLIENT="$TMP_ROOT/reverse-client.py"
+cat >"$REVERSE_CLIENT" <<'PY'
+import socket
+import sys
+import time
+port = int(sys.argv[1])
+for _ in range(100):
+    try:
+        connection = socket.create_connection(("127.0.0.1", port), timeout=0.2)
+        connection.sendall(b"reverse-probe")
+        response = connection.recv(32)
+        connection.close()
+        if response == b"reverse-loopback":
+            raise SystemExit(0)
+    except OSError:
+        pass
+    time.sleep(0.05)
+raise SystemExit("reverse host listener did not become reachable")
+PY
+
+OUTPUT="$TMP_ROOT/output.log"
+python3 "$REVERSE_CLIENT" "$REVERSE_HOST_PORT" &
+REVERSE_CLIENT_PID=$!
+printf 'STDIN_PASSED\n' | env OFFLINE_NETNS_TEST_ENV=retained bash "$RUNNER" --require-netns --verify \
+  --forward-host-port "$FORWARDED_PORT" --reverse-netns-port "$REVERSE_HOST_PORT:$REVERSE_NETNS_PORT" \
+  -- python3 "$CHECK_SCRIPT" "$FORWARDED_PORT" "$UNFORWARDED_PORT" "$REVERSE_NETNS_PORT" >"$OUTPUT"
+wait "$REVERSE_CLIENT_PID"
+grep -qxF 'PORT_BRIDGE_VERIFIED' "$OUTPUT"
+grep -qxF 'OFFLINE_NETNS_VERIFIED' "$OUTPUT"
+
+FAKE_BIN="$TMP_ROOT/no-unshare"
+mkdir -p "$FAKE_BIN"
 cat >"$FAKE_BIN/unshare" <<'EOF'
 #!/usr/bin/env bash
 exit 127
 EOF
-chmod +x "$FAKE_BIN/unshare"
-if PATH="$FAKE_BIN:$PATH" CI=true "$RUNNER" -- true >/tmp/stx-offline-netns-fail-closed.log 2>&1; then
-  cat /tmp/stx-offline-netns-fail-closed.log
+cat >"$FAKE_BIN/sudo" <<'EOF'
+#!/usr/bin/env bash
+exit 127
+EOF
+chmod +x "$FAKE_BIN/unshare" "$FAKE_BIN/sudo"
+if PATH="$FAKE_BIN:$PATH" CI=true "$RUNNER" -- true >"$TMP_ROOT/fail-closed.log" 2>&1; then
+  cat "$TMP_ROOT/fail-closed.log"
   printf '%s\n' '[offline-netns-test] fail-closed 检查未失败。' >&2
   exit 1
 fi

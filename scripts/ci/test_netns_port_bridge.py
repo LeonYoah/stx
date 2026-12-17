@@ -40,6 +40,13 @@ class NetnsPortBridgeTests(unittest.TestCase):
         with self.assertRaises(Exception):
             MODULE.parse_port("not-a-port")
 
+    def test_parser_accepts_reverse_modes(self) -> None:
+        parser = MODULE.build_parser()
+        for mode in ("host-forward", "netns-listen", "netns-forward", "host-listen"):
+            args = parser.parse_args([mode, "--socket", "/tmp/bridge.sock", "--port", "18000"])
+            self.assertEqual(args.mode, mode)
+
+
 
 if __name__ == "__main__":
     unittest.main()

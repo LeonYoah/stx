@@ -43,7 +43,7 @@
 
 ### Step 5：跨版本自升级 CI 两段式断网改造
 1. 修改 `scripts/ci-upgrade-from-latest.sh` 和 `.github/workflows/upgrade-from-latest.yml`：
-   - `--offline-exec` 创建持久命名空间和 systemd drop-in，让 `stx.service` 与 `stx-frontend.service` 在同一命名空间运行；API、CLI、重启和页面验证均通过 `ip netns exec`，退出时移除 drop-in 并删除命名空间。
+   - `--offline-exec` 创建持久命名空间和 systemd drop-in，让 `stx.service` 和已存在的 `stx-frontend.service` 在同一命名空间运行；API、CLI、重启和页面验证均通过 `ip netns exec`，退出时移除 drop-in 并删除命名空间。
    - 保持下载 baseline 和目标版安装包阶段在联网环境执行；
    - 安装启动 baseline、执行离线导入、Web UI 离线预置验证、执行升级和重启后节点状态校验切换至 `run-offline-netns.sh` 内执行。
    - 移除对“必须先传 `--force-latest` 调 `check` 才允许离线导入”的假设，补齐不经过在线检查直接走离线导入的真实用例。

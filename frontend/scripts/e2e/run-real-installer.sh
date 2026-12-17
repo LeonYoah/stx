@@ -458,16 +458,39 @@ if [[ "${E2E_OFFLINE_NETNS:-0}" == "1" ]]; then
   fi
   if [[ "${E2E_SCHEDULER_REAL:-}" == "1" && -n "${E2E_DS_PORT:-}" ]]; then
     forwarded_ports+=("${E2E_DS_PORT}")
+    if [[ -n "${BACKEND_HTTP_PORT:-}" ]]; then
+      offline_runner_args+=(--reverse-netns-port "${BACKEND_HTTP_PORT}")
+    fi
   fi
+  for hdfs_port in \
+    "${HDFS_NN_ALPHA_RPC_PORT:-}" \
+    "${HDFS_NN_BETA_RPC_PORT:-}" \
+    "${HDFS_NN_ALPHA_HTTP_PORT:-}" \
+    "${HDFS_NN_BETA_HTTP_PORT:-}" \
+    "${HDFS_DN_XFER_PORT:-}" \
+    "${HDFS_DN_IPC_PORT:-}" \
+    "${HDFS_DN_HTTP_PORT:-}"; do
+    [[ -n "${hdfs_port}" ]] && forwarded_ports+=("${hdfs_port}")
+  done
   for hdfs_rpc in "${E2E_HDFS_HA_RPC_1:-}" "${E2E_HDFS_HA_RPC_2:-}"; do
     if [[ "${hdfs_rpc}" =~ :([0-9]+)$ ]]; then
       forwarded_ports+=("${BASH_REMATCH[1]}")
     fi
   done
   if ((${#forwarded_ports[@]} > 0)); then
+    unique_forwarded_ports=()
     for forwarded_port in "${forwarded_ports[@]}"; do
-      offline_runner_args+=(--forward-host-port "${forwarded_port}")
+      [[ -n "${forwarded_port}" ]] || continue
+      duplicate=0
+      for existing_port in "${unique_forwarded_ports[@]:-}"; do
+        [[ "${existing_port}" == "${forwarded_port}" ]] && duplicate=1
+      done
+      if ((duplicate == 0)); then
+        unique_forwarded_ports+=("${forwarded_port}")
+        offline_runner_args+=(--forward-host-port "${forwarded_port}")
+      fi
     done
+    forwarded_ports=("${unique_forwarded_ports[@]}")
   fi
   echo "[e2e-real] offline tier: kernel netns"
   echo "[e2e-real] forwarded host ports: ${forwarded_ports[*]:-none}"

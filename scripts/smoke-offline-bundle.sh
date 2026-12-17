@@ -36,8 +36,8 @@ inner='
 set -uo pipefail
 fail=0
 check() { if eval "$2"; then echo "[smoke] OK   $1"; else echo "[smoke] FAIL $1"; fail=1; fi; }
-code() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{redirect:\"manual\"}).then((response)=>{process.stdout.write(String(response.status))}).catch(()=>process.exit(1))" "$1" 2>/dev/null || true; }
-request() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{method:process.argv[2],headers:{\"Content-Type\":\"application/json\"},body:process.argv[3]}).then(async (response)=>{process.stdout.write(await response.text())}).catch(()=>process.exit(1))" "$1" "$2" "$3" 2>/dev/null || true; }
+code() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{redirect:\"manual\",signal:AbortSignal.timeout(5000)}).then((response)=>{process.stdout.write(String(response.status))}).catch(()=>process.exit(1))" "$1" 2>/dev/null || true; }
+request() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{method:process.argv[2],signal:AbortSignal.timeout(10000),headers:{\"Content-Type\":\"application/json\"},body:process.argv[3]}).then(async (response)=>{process.stdout.write(await response.text())}).catch(()=>process.exit(1))" "$1" "$2" "$3" 2>/dev/null || true; }
 mkdir -p /work && cd /work
 tar -xzf /bundle/b.tar.gz
 cd stx-*-offline

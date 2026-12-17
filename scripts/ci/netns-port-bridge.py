@@ -135,7 +135,7 @@ def serve_tcp(port: int, socket_path: str, ready_file: str | None) -> None:
     listener.close()
 
 
-def serve_unix(socket_path: str, target_port: int, ready_file: str | None) -> None:
+def serve_unix(socket_path: str, target_port: int, ready_file: str | None, probe: bool = True) -> None:
     path = Path(socket_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -147,7 +147,8 @@ def serve_unix(socket_path: str, target_port: int, ready_file: str | None) -> No
     os.chmod(path, 0o600)
     listener.listen(128)
     listener.settimeout(0.5)
-    wait_for_tcp(target_port)
+    if probe:
+        wait_for_tcp(target_port)
     publish_ready(ready_file)
     stop = threading.Event()
 
@@ -193,6 +194,16 @@ def build_parser() -> argparse.ArgumentParser:
     netns.add_argument("--socket", required=True)
     netns.add_argument("--port", required=True, type=parse_port)
     netns.add_argument("--ready-file")
+
+    reverse = subparsers.add_parser("netns-forward")
+    reverse.add_argument("--socket", required=True)
+    reverse.add_argument("--port", required=True, type=parse_port)
+    reverse.add_argument("--ready-file")
+
+    host_listen = subparsers.add_parser("host-listen")
+    host_listen.add_argument("--socket", required=True)
+    host_listen.add_argument("--port", required=True, type=parse_port)
+    host_listen.add_argument("--ready-file")
     return parser
 
 
@@ -200,7 +211,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.mode == "host-forward":
-            serve_unix(args.socket, args.port, args.ready_file)
+            serve_unix(args.socket, args.port, args.ready_file, probe=True)
+        elif args.mode == "netns-listen":
+            serve_tcp(args.port, args.socket, args.ready_file)
+        elif args.mode == "netns-forward":
+            serve_unix(args.socket, args.port, args.ready_file, probe=False)
         else:
             serve_tcp(args.port, args.socket, args.ready_file)
     except (BridgeError, OSError) as exc:

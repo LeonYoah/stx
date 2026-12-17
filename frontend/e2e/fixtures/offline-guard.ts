@@ -31,6 +31,10 @@ export type OfflineBlockedRequest = {
   url: string;
 };
 
+export function formatBlockedRequests(requests: readonly OfflineBlockedRequest[]): string {
+  return requests.map(({resourceType, url}) => `${resourceType} ${url}`).join('\n');
+}
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 const LOCAL_PROTOCOLS = new Set(['data:', 'blob:', 'about:']);
 const NETWORK_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
@@ -190,9 +194,7 @@ export const test = base.extend<OfflineFixtures>({
       } finally {
         expect(
           blockedRequests,
-          blockedRequests
-            .map(({resourceType, url}) => `${resourceType} ${url}`)
-            .join('\n'),
+          formatBlockedRequests(blockedRequests),
         ).toEqual([]);
       }
     },

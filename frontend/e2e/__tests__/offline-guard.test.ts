@@ -18,7 +18,7 @@
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {classifyOfflineUrl} from '../fixtures/offline-guard';
+import {classifyOfflineUrl, formatBlockedRequests} from '../fixtures/offline-guard';
 
 const e2eDirectory = join(process.cwd(), 'e2e');
 
@@ -56,6 +56,18 @@ describe('offline URL classification', () => {
         ['cdn.example.com'],
       ),
     ).toBe('block');
+  });
+});
+
+describe('offline blocked request diagnostics', () => {
+  it('formats the resource type and full URL used in a failed assertion', () => {
+    const message = formatBlockedRequests([
+      {resourceType: 'script', url: 'https://cdn.example.com/app.js'},
+      {resourceType: 'websocket', url: 'wss://socket.example.com/live'},
+    ]);
+    expect(message).toContain('script https://cdn.example.com/app.js');
+    expect(message).toContain('websocket wss://socket.example.com/live');
+    expect(message.split('\n')).toHaveLength(2);
   });
 });
 

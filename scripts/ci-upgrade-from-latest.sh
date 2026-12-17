@@ -49,7 +49,6 @@ fi
 OFFLINE_NETNS_NAME=""
 OFFLINE_NETNS_READY=false
 OFFLINE_DROPIN_DIRS=()
-SEEDED_CHANNEL=false
 SEEDED_FOLDER=false
 SEEDED_LEGACY_ALERT=false
 SEEDED_LEGACY_ROUTE=false
@@ -113,15 +112,28 @@ setup_offline_systemd_netns() {
   OFFLINE_NETNS_READY=true
   sudo -n ip netns exec "$OFFLINE_NETNS_NAME" ip link set lo up \
     || die "cannot enable loopback in $OFFLINE_NETNS_NAME"
+  local found_stx=false
+  local service dropin_dir
   for service in stx stx-frontend; do
-    local dropin_dir="/etc/systemd/system/${service}.service.d"
-    sudo -n mkdir -p "$dropin_dir"
-    printf '%s\n' '[Service]' "NetworkNamespacePath=/run/netns/${OFFLINE_NETNS_NAME}" \
-      | sudo -n tee "${dropin_dir}/offline-netns.conf" >/dev/null
-    OFFLINE_DROPIN_DIRS+=("$dropin_dir")
+    if sudo -n systemctl cat "${service}.service" >/dev/null 2>&1; then
+      [[ "$service" == stx ]] && found_stx=true
+      dropin_dir="/etc/systemd/system/${service}.service.d"
+      sudo -n mkdir -p "$dropin_dir"
+      printf '%s\n' '[Service]' "NetworkNamespacePath=/run/netns/${OFFLINE_NETNS_NAME}" \
+        | sudo -n tee "${dropin_dir}/offline-netns.conf" >/dev/null
+      OFFLINE_DROPIN_DIRS+=("$dropin_dir")
+    fi
   done
+  [[ "$found_stx" == true ]] || die "stx.service is not installed"
   sudo -n systemctl daemon-reload
-  sudo -n systemctl restart stx stx-frontend
+  for service in stx stx-frontend; do
+    if sudo -n systemctl cat "${service}.service" >/dev/null 2>&1; then
+      sudo -n systemctl restart "$service"
+    fi
+  done
+  if sudo -n ip netns exec "$OFFLINE_NETNS_NAME" python3 -c 'import socket; socket.create_connection(("1.1.1.1", 80), 1)' >/dev/null 2>&1; then
+    die "offline network namespace unexpectedly reached public network"
+  fi
   export OFFLINE_NETNS_NAME
   log "offline systemd network namespace: $OFFLINE_NETNS_NAME"
 }
@@ -256,9 +268,13 @@ prepare_from_assets() {
   fetch_with_retry "https://raw.githubusercontent.com/${repo}/${FROM_TAG}/install/install.sh" "$install_sh" \
     || notice "could not download source installer for $FROM_TAG"
   if [[ -z "$FROM_BUNDLE" ]]; then
-    FROM_BUNDLE="$WORK_DIR/stx-${FROM_VER}-linux-amd64-offline.tar.gz"
-    fetch_with_retry "https://github.com/${repo}/releases/download/${FROM_TAG}/stx-${FROM_VER}-linux-amd64-offline.tar.gz" "$FROM_BUNDLE" \
-      || die "cannot download offline baseline bundle for $FROM_TAG"
+    FROM_BUNDLE="$WORK_DIR/stx-${FROM_TAG}-linux-amd64-offline.tar.gz"
+    fetch_with_retry "https://github.com/${repo}/releases/download/${FROM_TAG}/stx-${FROM_TAG}-linux-amd64-offline.tar.gz" "$FROM_BUNDLE" \
+      || {
+        FROM_BUNDLE="$WORK_DIR/stx-offline-linux-amd64.tar.gz"
+        fetch_with_retry "https://github.com/${repo}/releases/download/${FROM_TAG}/stx-offline-linux-amd64.tar.gz" "$FROM_BUNDLE" \
+          || die "cannot download offline baseline bundle for $FROM_TAG"
+      }
   fi
 }
 
@@ -451,7 +467,7 @@ run_self_upgrade() {
     log "bundle imported via CLI"
   else
     notice "installed CLI has no 'self-upgrade import'; importing bundle via API fallback"
-    curl -fsS \
+    run_in_service_netns curl -fsS \
       -H "Authorization: Bearer $(cli_token)" \
       -H "X-STX-Client: cli" \
       -F "file=@${UPGRADE_PKG}" \

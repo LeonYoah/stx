@@ -46,6 +46,7 @@ import {
 import {PluginService} from '@/lib/services/plugin';
 import type {PluginDependencyConfig} from '@/lib/services/plugin';
 import {HelpPopover} from '@/components/common/layout/HelpPopover';
+import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
 
 interface PluginDependencyConfigSectionProps {
   pluginName: string;
@@ -297,6 +298,7 @@ export function PluginDependencyConfigSection({
       className={containerClassName}
       data-testid='plugin-custom-dependencies'
     >
+      <OfflineManualGuide />
       <div className='flex flex-col gap-3 pb-4 sm:flex-row sm:items-center sm:justify-between'>
         <div className='min-w-0 flex-1 mr-2 flex items-center gap-2'>
           <h4 className='text-sm font-semibold'>{t('plugin.configDependency')}</h4>

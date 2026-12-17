@@ -123,7 +123,13 @@
     "pleaseSelect": "Please select",
     "noData": "No data",
     "useCustomValue": "Use custom value: {value}",
-    "removeItem": "Remove {item}"
+    "removeItem": "Remove {item}",
+    "offlineManualGuide": {
+      "title": "Offline file placement guide",
+      "copyPath": "Copy path",
+      "copyCommand": "Copy command",
+      "naming": "Use a .tar.gz file name and place it in the directory root or a version subdirectory."
+    }
   },
   "apiErrors": {
     "network": {

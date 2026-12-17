@@ -43,6 +43,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
+import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
 import {
   createOfflineBundle,
   downloadOfflineBundle,
@@ -307,6 +308,7 @@ export function OfflineBundleDialog({
 
           <div className='min-h-0 flex-1 overflow-y-auto overflow-x-clip py-3 pr-1'>
             <TabsContent value='import' className='mt-0! space-y-4'>
+              <OfflineManualGuide />
               <ul className='space-y-1.5 rounded-lg border bg-muted/20 px-3.5 py-3 text-xs text-muted-foreground'>
                 <li>{t('offlineImportHintBundle')}</li>
                 <li>{t('offlineImportHintSingle')}</li>

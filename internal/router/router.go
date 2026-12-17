@@ -883,6 +883,7 @@ func Serve() {
 				packageRouter.GET("/offline-bundles", installerHandler.ListOfflineBundles)
 				packageRouter.POST("/offline-bundles", installerHandler.CreateOfflineBundle)
 				packageRouter.POST("/offline-bundles/import", installerHandler.ImportOfflineBundle)
+				packageRouter.POST("/offline-bundles/import-local", installerHandler.ImportOfflineBundleByName)
 				packageRouter.GET("/offline-bundles/:name/download", installerHandler.DownloadOfflineBundle)
 				packageRouter.DELETE("/offline-bundles/:name", installerHandler.DeleteOfflineBundle)
 
@@ -1300,6 +1301,7 @@ func Serve() {
 				selfUpgradeRouter.POST("/check", selfUpgradeHandler.Check)
 				selfUpgradeRouter.POST("/stage/download", selfUpgradeHandler.StartDownload)
 				selfUpgradeRouter.POST("/stage/import", selfUpgradeHandler.ImportOffline)
+				selfUpgradeRouter.POST("/stage/scan", selfUpgradeHandler.ScanOfflineStage)
 				selfUpgradeRouter.GET("/stage", selfUpgradeHandler.GetStage)
 				selfUpgradeRouter.POST("/stage/cancel", selfUpgradeHandler.CancelStage)
 				selfUpgradeRouter.POST("/execute", selfUpgradeHandler.Execute)

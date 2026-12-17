@@ -123,7 +123,13 @@
     "pleaseSelect": "请选择",
     "noData": "暂无数据",
     "useCustomValue": "使用自定义值: {value}",
-    "removeItem": "移除 {item}"
+    "removeItem": "移除 {item}",
+    "offlineManualGuide": {
+      "title": "离线文件放置指引",
+      "copyPath": "复制目录",
+      "copyCommand": "复制命令",
+      "naming": "文件名使用 .tar.gz，放在目录根部或版本子目录中。"
+    }
   },
   "apiErrors": {
     "network": {

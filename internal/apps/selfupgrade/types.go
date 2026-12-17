@@ -169,6 +169,14 @@ type UpgradeHistoryRecord struct {
 	Restarts      []ProcessRestart `json:"restarts,omitempty"`
 }
 
+type StagedBundleCandidate struct {
+	FileName      string    `json:"file_name"`
+	RelativePath  string    `json:"relative_path"`
+	Size          int64     `json:"size"`
+	ModTime       time.Time `json:"mod_time"`
+	TargetVersion string    `json:"target_version,omitempty"`
+}
+
 type StatusResponse struct {
 	CurrentVersion  string       `json:"current_version"`
 	GitCommit       string       `json:"git_commit,omitempty"`
@@ -192,7 +200,9 @@ type StatusResponse struct {
 
 	AgentsOutdated int `json:"agents_outdated"`
 
-	RestartPlan *RestartPlanInfo `json:"restart_plan,omitempty"`
+	RestartPlan      *RestartPlanInfo        `json:"restart_plan,omitempty"`
+	StagingDir       string                  `json:"staging_dir,omitempty"`
+	StagedCandidates []StagedBundleCandidate `json:"staged_candidates,omitempty"`
 }
 
 type CheckRequest struct {
@@ -214,8 +224,9 @@ type ExecuteRequest struct {
 }
 
 type RolloutAgentsRequest struct {
-	Mode   string `json:"mode,omitempty"`
-	DryRun bool   `json:"dry_run,omitempty"`
+	Mode         string `json:"mode,omitempty"`
+	DryRun       bool   `json:"dry_run,omitempty"`
+	SyncJarsOnly bool   `json:"sync_jars_only"`
 }
 
 func (r ExecuteRequest) ResolveMode() (string, error) {

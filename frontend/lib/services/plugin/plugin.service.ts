@@ -402,6 +402,7 @@ export class PluginService extends BaseService {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
+        timeout: 0,
       },
     );
     if (response.data.error_msg) {

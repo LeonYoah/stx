@@ -35,6 +35,7 @@ import {
   CardContent,
 } from '@/components/ui/card';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
+import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
 import {
   Select,
   SelectContent,
@@ -2243,6 +2244,7 @@ export function PluginMain() {
               />
             ) : activeTab === 'local' ? (
               <>
+                <OfflineManualGuide />
                 <MarketplaceMorphCatalog
                   key='local'
                   items={localCatalogItems}

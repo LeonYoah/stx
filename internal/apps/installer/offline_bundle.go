@@ -285,6 +285,28 @@ func (s *Service) DeleteOfflineBundle(ctx context.Context, name string) error {
 
 // ImportOfflineBundle 将离线资产包导入本地 packages_dir / plugins_dir。
 // ImportOfflineBundle imports an offline asset bundle into local packages_dir / plugins_dir.
+func (s *Service) ImportOfflineBundleByName(ctx context.Context, fileName string) (*OfflineBundleInfo, error) {
+	name := strings.TrimSpace(fileName)
+	if name == "" || strings.ContainsAny(name, `/\\`) || strings.Contains(name, "..") || !strings.HasSuffix(name, ".tar.gz") {
+		return nil, ErrOfflineBundleInvalid
+	}
+	dir := s.offlineBundlesDir()
+	path := filepath.Join(dir, name)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, ErrOfflineBundleNotFound
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, ErrOfflineBundleNotFound
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved == root || !strings.HasPrefix(resolved, root+string(filepath.Separator)) {
+		return nil, ErrOfflineBundleInvalid
+	}
+	return s.ImportOfflineBundle(ctx, resolved)
+}
+
 func (s *Service) ImportOfflineBundle(ctx context.Context, srcPath string) (*OfflineBundleInfo, error) {
 	if strings.TrimSpace(srcPath) == "" {
 		return nil, ErrOfflineBundleInvalid

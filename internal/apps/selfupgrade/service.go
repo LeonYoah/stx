@@ -20,6 +20,7 @@ package selfupgrade
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -30,7 +31,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,9 +136,9 @@ type Service struct {
 	checked              bool
 	updateAvailable      bool
 	agentRollbackRunning bool
-	latestVersion   string
-	releaseURL      string
-	lastCheck       *CheckResult
+	latestVersion        string
+	releaseURL           string
+	lastCheck            *CheckResult
 
 	stage   StageState
 	task    *TaskState
@@ -247,6 +250,8 @@ func (s *Service) Status() StatusResponse {
 		Agents:                  agents,
 		AgentsOutdated:          outdated,
 		RestartPlan:             restartPlanInfo,
+		StagingDir:              s.stagingDir,
+		StagedCandidates:        scanStagedCandidates(s.stagingDir),
 	}
 	if s.task != nil {
 		cp := *s.task
@@ -1243,6 +1248,10 @@ func isNoSpace(err error) bool {
 }
 
 func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure string) (*StageState, error) {
+	return s.ImportOfflineWithTarget(context.Background(), filename, r, simulateFailure, "")
+}
+
+func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, r io.Reader, simulateFailure, requestedTarget string) (*StageState, error) {
 	s.mu.Lock()
 	if IsRunningInDocker() && !s.mockMode {
 		s.mu.Unlock()
@@ -1252,31 +1261,49 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 		s.mu.Unlock()
 		return nil, ErrConcurrentUpgrade
 	}
-	if !s.checked || !s.updateAvailable {
-		s.mu.Unlock()
-		if s.checked && !s.updateAvailable {
-			return nil, ErrAlreadyLatest
-		}
-		return nil, fmt.Errorf("%w: check for updates first", ErrInvalid())
-	}
-	target := s.latestVersion
+	target := strings.TrimSpace(requestedTarget)
+	checked := s.checked
+	updateAvailable := s.updateAvailable
+	latest := s.latestVersion
 	sim := ""
 	if s.allowSim {
 		sim = simulateFailure
 	}
 	s.mu.Unlock()
+	if filename == "" {
+		return nil, ErrBadOfflineImport
+	}
+	filename = filepath.Base(filename)
+	if checked && updateAvailable && target == "" {
+		target = latest
+	}
+	if target == "" {
+		if match := offlineFilenameVersionPattern.FindStringSubmatch(filename); len(match) > 1 {
+			target = match[1]
+		}
+	}
+	lower := strings.ToLower(filename)
+	if target == "" {
+		if seeker, ok := r.(io.ReadSeeker); ok {
+			if inferred, inferErr := inferArchiveVersion(seeker, lower); inferErr == nil {
+				target = inferred
+			}
+		}
+	}
 	if err := validateTargetVersion(target); err != nil {
 		return nil, err
 	}
+	if stxversion.Compare(stxversion.Current().Version, target) >= 0 {
+		return nil, ErrAlreadyLatest
+	}
 
-	if sim == CodeBadOfflineImport || filename == "" {
+	if sim == CodeBadOfflineImport {
 		return nil, ErrBadOfflineImport
 	}
 	if sim == CodeDiskFull {
 		return nil, ErrDiskFull
 	}
 
-	lower := strings.ToLower(filename)
 	if !strings.HasSuffix(lower, ".tar.gz") && !strings.HasSuffix(lower, ".tgz") && !strings.HasSuffix(lower, ".zip") {
 		return nil, fmt.Errorf("%w: unsupported archive type", ErrBadOfflineImport)
 	}
@@ -1331,25 +1358,41 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 
 	startedAt := time.Now()
 	destPath := filepath.Join(dir, filename)
-	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	tmpFile, err := os.CreateTemp(dir, ".offline-import-*.tmp")
 	if err != nil {
 		if isNoSpace(err) {
 			return nil, ErrDiskFull
 		}
 		return nil, err
 	}
-	limited := io.LimitReader(r, 500<<20)
-	written, err := io.Copy(out, limited)
-	out.Close()
-	if err != nil || written == 0 {
-		_ = os.Remove(destPath)
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+	maxSize := int64(2 << 30)
+	if configured := config.GetMaxPackageSize(); configured > maxSize {
+		maxSize = configured
+	}
+	written, copyErr := io.Copy(tmpFile, io.LimitReader(r, maxSize+1))
+	closeErr := tmpFile.Close()
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if written > maxSize {
+		return nil, fmt.Errorf("%w: offline bundle exceeds %s limit", ErrBadOfflineImport, formatBytes(maxSize))
+	}
+	if copyErr != nil || written == 0 {
 		logger.Warn(context.Background(), "self-upgrade offline bundle copy failed",
 			zap.String("target_version", target),
 			zap.String("file_name", filename),
 			zap.Int64("bytes", written),
-			zap.Error(err),
+			zap.Error(copyErr),
 		)
-		return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, err)
+		return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, copyErr)
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		if isNoSpace(err) {
+			return nil, ErrDiskFull
+		}
+		return nil, err
 	}
 
 	if strings.HasSuffix(lower, ".zip") {
@@ -1403,6 +1446,183 @@ func (s *Service) ImportOffline(filename string, r io.Reader, simulateFailure st
 		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
 	)
 	return &cp, nil
+}
+
+func inferArchiveVersion(r io.ReadSeeker, lowerName string) (string, error) {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	defer r.Seek(0, io.SeekStart)
+	if strings.HasSuffix(lowerName, ".zip") {
+		data, err := io.ReadAll(io.LimitReader(r, 16<<20))
+		if err != nil {
+			return "", err
+		}
+		reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return "", err
+		}
+		for _, file := range reader.File {
+			base := filepath.Base(file.Name)
+			if base != "VERSION" && base != "manifest.json" {
+				continue
+			}
+			opened, openErr := file.Open()
+			if openErr != nil {
+				continue
+			}
+			content, readErr := io.ReadAll(io.LimitReader(opened, 1<<20))
+			opened.Close()
+			if readErr == nil {
+				if version := versionFromMetadata(base, content); version != "" {
+					return version, nil
+				}
+			}
+		}
+		return "", ErrInvalidRequest
+	}
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return "", err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		header, nextErr := tr.Next()
+		if nextErr == io.EOF {
+			break
+		}
+		if nextErr != nil {
+			return "", nextErr
+		}
+		base := filepath.Base(header.Name)
+		if base != "VERSION" && base != "manifest.json" {
+			continue
+		}
+		content, readErr := io.ReadAll(io.LimitReader(tr, 1<<20))
+		if readErr == nil {
+			if version := versionFromMetadata(base, content); version != "" {
+				return version, nil
+			}
+		}
+	}
+	return "", ErrInvalidRequest
+}
+
+func versionFromMetadata(name string, content []byte) string {
+	if name == "VERSION" {
+		value := strings.TrimSpace(string(content))
+		if stxversion.ValidateReleaseVersion(value) == nil {
+			return value
+		}
+		return ""
+	}
+	var payload map[string]any
+	if json.Unmarshal(content, &payload) != nil {
+		return ""
+	}
+	for _, key := range []string{"version", "target_version", "release_version"} {
+		if value, ok := payload[key].(string); ok && stxversion.ValidateReleaseVersion(value) == nil {
+			return stxversion.Normalize(value)
+		}
+	}
+	return ""
+}
+
+func formatBytes(size int64) string {
+	if size >= 1<<30 {
+		return fmt.Sprintf("%.1f GiB", float64(size)/(1<<30))
+	}
+	return strconv.FormatInt(size, 10) + " bytes"
+}
+
+var offlineFilenameVersionPattern = regexp.MustCompile(`(?i)stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)(?:-linux)?(?:\.tar\.gz|\.tgz|\.zip)$`)
+
+func scanStagedCandidates(root string) []StagedBundleCandidate {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return []StagedBundleCandidate{}
+	}
+	candidates := make([]StagedBundleCandidate, 0)
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		if entry.IsDir() {
+			if !strings.HasPrefix(entry.Name(), "v") {
+				continue
+			}
+			subentries, readErr := os.ReadDir(path)
+			if readErr != nil {
+				continue
+			}
+			for _, sub := range subentries {
+				if sub.IsDir() || sub.Type()&os.ModeSymlink != 0 || !isOfflineArchive(sub.Name()) {
+					continue
+				}
+				if info, statErr := sub.Info(); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+					candidates = append(candidates, stagedCandidate(root, filepath.Join(path, sub.Name()), info))
+				}
+			}
+			continue
+		}
+		if !isOfflineArchive(entry.Name()) {
+			continue
+		}
+		if info, statErr := entry.Info(); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			candidates = append(candidates, stagedCandidate(root, path, info))
+		}
+	}
+	return candidates
+}
+
+func isOfflineArchive(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip")
+}
+
+func stagedCandidate(root, path string, info os.FileInfo) StagedBundleCandidate {
+	rel, _ := filepath.Rel(root, path)
+	version := ""
+	if match := offlineFilenameVersionPattern.FindStringSubmatch(filepath.Base(path)); len(match) > 1 {
+		version = match[1]
+	}
+	return StagedBundleCandidate{FileName: filepath.Base(path), RelativePath: filepath.ToSlash(rel), Size: info.Size(), ModTime: info.ModTime(), TargetVersion: version}
+}
+
+func (s *Service) ScanOfflineStage(ctx context.Context, fileName, targetVersion string) (*StageState, error) {
+	candidates := scanStagedCandidates(s.stagingDir)
+	name := filepath.ToSlash(strings.TrimSpace(fileName))
+	if name == "" {
+		if len(candidates) != 1 {
+			return nil, fmt.Errorf("%w: file_name is required when staged candidates are not unique", ErrInvalidRequest)
+		}
+		name = candidates[0].RelativePath
+	}
+	if strings.Contains(name, "..") || strings.HasPrefix(name, "/") || strings.ContainsRune(name, '\\') {
+		return nil, fmt.Errorf("%w: invalid staged file path", ErrInvalidRequest)
+	}
+	path := filepath.Join(s.stagingDir, filepath.FromSlash(name))
+	rel, err := filepath.Rel(s.stagingDir, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Count(rel, string(filepath.Separator)) > 1 {
+		return nil, fmt.Errorf("%w: staged file must be in root or one-level version directory", ErrInvalidRequest)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || !isOfflineArchive(info.Name()) {
+		return nil, ErrBadOfflineImport
+	}
+	resolvedRoot, rootErr := filepath.EvalSymlinks(s.stagingDir)
+	resolvedPath, pathErr := filepath.EvalSymlinks(path)
+	if rootErr != nil || pathErr != nil || resolvedPath == resolvedRoot || !strings.HasPrefix(resolvedPath, resolvedRoot+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%w: staged file escapes staging directory", ErrInvalidRequest)
+	}
+	file, err := os.Open(resolvedPath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return s.ImportOfflineWithTarget(ctx, filepath.Base(path), file, "", targetVersion)
 }
 
 func (s *Service) CancelStage() error {

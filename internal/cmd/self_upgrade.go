@@ -182,6 +182,7 @@ SeaTunnel/Hazelcast 进程与作业不受影响。--dry-run（mode=dry_run）只
 	executeCmd.Flags().StringVar(&execSim, "simulate-failure", "", "Simulate failure code during execution (step_fail_control_plane, step_fail_agent, step_fail_proxy, verify_fail)")
 
 	var rolloutDryRun bool
+	var rolloutSyncJars bool
 	var rolloutWait bool
 	var rolloutTimeout time.Duration
 	var rolloutWrite secureWriteOptions
@@ -199,8 +200,9 @@ SeaTunnel/Hazelcast 进程与作业不受影响。--dry-run（mode=dry_run）只
 				return err
 			}
 			body := map[string]any{
-				"mode":    selfUpgradeExecuteMode(rolloutDryRun),
-				"dry_run": rolloutDryRun,
+				"mode":           selfUpgradeExecuteMode(rolloutDryRun),
+				"dry_run":        rolloutDryRun,
+				"sync_jars_only": rolloutSyncJars,
 			}
 			var task selfupgrade.TaskState
 			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, "/api/v1/self-upgrade/agents/rollout", body, headers, &task)
@@ -214,9 +216,43 @@ SeaTunnel/Hazelcast 进程与作业不受影响。--dry-run（mode=dry_run）只
 		},
 	}
 	rolloutAgentsCmd.Flags().BoolVar(&rolloutDryRun, "dry-run", false, "Rehearse agent rollout without modifying nodes")
+	rolloutAgentsCmd.Flags().BoolVar(&rolloutSyncJars, "sync-jars", false, "Synchronize companion jars without upgrading Agent binaries")
 	rolloutAgentsCmd.Flags().BoolVar(&rolloutWait, "wait", false, "Wait until the rollout task completes")
 	rolloutAgentsCmd.Flags().DurationVar(&rolloutTimeout, "timeout", 6*time.Minute, "Maximum duration to wait when --wait is set")
 	addSelfUpgradeWriteFlags(rolloutAgentsCmd, &rolloutWrite)
+
+	stageScanCmd := func() *cobra.Command {
+		var options secureWriteOptions
+		var fileName, targetVersion string
+		command := &cobra.Command{
+			Use: "scan", Short: "Stage an offline archive already on the server", Args: usageArgs(cobra.NoArgs),
+			RunE: func(command *cobra.Command, _ []string) error {
+				impact := selfUpgradeOperationImpact("self_upgrade.stage.scan", "Scans a server-side offline archive and stages it for upgrade.")
+				client, headers, err := prepareSelfUpgradeWrite(command, storeProvider, server, namespace, &options, "self_upgrade.stage.scan", impact)
+				if err != nil {
+					return err
+				}
+				fields := map[string]string{}
+				if fileName != "" {
+					fields["file_name"] = fileName
+				}
+				if targetVersion != "" {
+					fields["target_version"] = targetVersion
+				}
+				var data any
+				requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, "/api/v1/self-upgrade/stage/scan", fields, headers, &data)
+				if err != nil {
+					return handleSecureWriteError(command, "self_upgrade.stage.scan", err)
+				}
+				return renderWriteResult(command, "self_upgrade.stage.scan", requestID, data, "stx self-upgrade status")
+			},
+		}
+		command.Flags().StringVar(&fileName, "file", "", "Archive relative path in the server staging directory")
+		command.Flags().StringVar(&targetVersion, "target-version", "", "Target release version")
+		addSelfUpgradeWriteFlags(command, &options)
+		return command
+	}()
+	stageCmd.AddCommand(stageScanCmd)
 
 	historyCmd := &cobra.Command{
 		Use:   "history",
@@ -251,6 +287,7 @@ SeaTunnel/Hazelcast 进程与作业不受影响。--dry-run（mode=dry_run）只
 // without buffering the package in memory).
 func newSelfUpgradeImportCommand(storeProvider authStoreProvider, server, namespace *string) *cobra.Command {
 	var options secureWriteOptions
+	var targetVersion string
 	command := &cobra.Command{
 		Use:   "import <file>",
 		Short: "Import an offline STX upgrade package",
@@ -277,14 +314,19 @@ packages up to the server limit are not buffered in CLI memory.
 				return err
 			}
 			var data any
+			fields := map[string]string{}
+			if strings.TrimSpace(targetVersion) != "" {
+				fields["target_version"] = targetVersion
+			}
 			requestID, err := client.RequestMultipart(command.Context(), http.MethodPost, "/api/v1/self-upgrade/stage/import",
-				nil, "file", filepath.Base(args[0]), file, headers, &data)
+				fields, "file", filepath.Base(args[0]), file, headers, &data)
 			if err != nil {
 				return handleSecureWriteError(command, "self_upgrade.stage.import", err)
 			}
 			return renderWriteResult(command, "self_upgrade.stage.import", requestID, data, "stx self-upgrade status")
 		},
 	}
+	command.Flags().StringVar(&targetVersion, "target-version", "", "Target release version")
 	addSelfUpgradeWriteFlags(command, &options)
 	return command
 }

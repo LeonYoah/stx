@@ -30,6 +30,7 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Progress} from '@/components/ui/progress';
 import {FileUpload} from '@/components/ui/file-upload';
+import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
 import {CircleAlert} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {
@@ -132,6 +133,7 @@ export function UploadPackageDialog({
         <DialogHeader>
           <DialogTitle>{t('installer.uploadPackage')}</DialogTitle>
         </DialogHeader>
+        <OfflineManualGuide />
 
         <div className='space-y-4 py-4'>
 

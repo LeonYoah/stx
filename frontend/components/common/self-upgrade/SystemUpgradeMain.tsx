@@ -48,6 +48,7 @@ import {
   STAGE_BLOCK_REASON_KEY,
   isHostUpgradeSucceeded,
   stageBlockKind,
+  offlineStageBlockKind,
   statusPillClass,
   translateSafe,
   type SelfUpgradeAction,
@@ -257,6 +258,11 @@ export function SystemUpgradeMain() {
     stageBlock === null || stageBlock === 'staging'
       ? null
       : t(STAGE_BLOCK_REASON_KEY[stageBlock]);
+  const offlineStageBlock = offlineStageBlockKind(status);
+  const offlineStageBlockedReason =
+    offlineStageBlock === null || offlineStageBlock === 'staging'
+      ? null
+      : t(STAGE_BLOCK_REASON_KEY[offlineStageBlock]);
 
   const hostUpgradeSucceeded = isHostUpgradeSucceeded(status);
   const canUpgrade =
@@ -796,6 +802,7 @@ export function SystemUpgradeMain() {
                 stage={status.stage}
                 canStage={canStage}
                 stageBlockedReason={stageBlockedReason}
+                offlineStageBlockedReason={offlineStageBlockedReason}
                 activeAction={activeAction}
                 fileUploadRef={fileUploadRef}
                 onDownload={() => handleDownload()}

@@ -25,6 +25,7 @@ import {Button} from '@/components/arc/button/button';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {TruncatedText} from '@/components/common/layout/TruncatedText';
+import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
 import {FileUpload, type FileUploadHandle} from '@/components/ui/file-upload';
 import {Progress} from '@/components/ui/progress';
 import type {StageState} from '@/lib/services/self-upgrade';
@@ -53,6 +54,7 @@ export interface StageSectionProps {
   stage?: StageState;
   canStage: boolean;
   stageBlockedReason: string | null;
+  offlineStageBlockedReason?: string | null;
   activeAction: SelfUpgradeAction;
   fileUploadRef: RefObject<FileUploadHandle | null>;
   onDownload: () => void | Promise<void>;
@@ -66,6 +68,7 @@ export function StageSection({
   stage,
   canStage,
   stageBlockedReason,
+  offlineStageBlockedReason = null,
   activeAction,
   fileUploadRef,
   onDownload,
@@ -80,21 +83,21 @@ export function StageSection({
     activeAction !== null && !downloadLoading && !importLoading && !cancelLoading;
   const assets = stage?.assets ?? [];
   const stageBusy = activeAction !== null;
-  const uploadBlocked = Boolean(stageBlockedReason) || !canStage || stageBusy;
+  const uploadBlocked = Boolean(offlineStageBlockedReason) || stageBusy;
 
   const importTrigger = (
-    <DisabledReasonTooltip reason={stageBlockedReason}>
+    <DisabledReasonTooltip reason={offlineStageBlockedReason}>
       <Button
         type='button'
         size='sm'
         variant='secondary'
         loading={importLoading}
         data-testid='self-upgrade-import'
-        aria-disabled={stageBlockedReason ? 'true' : undefined}
-        disabled={!stageBlockedReason && !importLoading && (stageBusy || !canStage)}
+        aria-disabled={offlineStageBlockedReason ? 'true' : undefined}
+        disabled={!offlineStageBlockedReason && !importLoading && uploadBlocked}
         onClick={(e) => {
           e.stopPropagation();
-          if (stageBlockedReason || uploadBlocked) {
+          if (offlineStageBlockedReason || uploadBlocked) {
             return;
           }
           fileUploadRef.current?.open();
@@ -157,7 +160,8 @@ export function StageSection({
           </div>
         </TabsContent>
         <TabsContent value='offline' className='mt-3! space-y-3'>
-          {stageBlockedReason ? (
+          <OfflineManualGuide />
+          {offlineStageBlockedReason ? (
             <div
               data-testid='self-upgrade-offline-upload'
               aria-disabled='true'

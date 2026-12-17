@@ -699,7 +699,7 @@ func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, f
 				s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
 					message := locale.Pick(ctx, "Agent 未升级", "agent not upgraded")
 					if n.Status == NodeUpgradeOffline {
-						message = locale.Pick(ctx, "Agent 离线，重连后再同步伴生组件", "agent offline; sync companion components after reconnecting")
+						message = locale.Pick(ctx, "Agent 离线，重连后再同步运行期 JAR", "agent offline; sync runtime JARs after reconnecting")
 					}
 					st.ProxyStatus, st.ProxyMessage = ProxySkipped, message
 				})
@@ -1021,7 +1021,7 @@ func (s *Service) prepareCompanionSyncNodes(ctx context.Context, taskID, target 
 		state := AgentNodeUpgrade{HostID: node.HostID, HostName: node.HostName, IPAddress: node.IPAddress, AgentID: node.AgentID, FromVersion: node.Version, CurrentVersion: node.Version, TargetVersion: target, UpdatedAt: &now}
 		if node.Online {
 			state.Status = NodeUpgradeSucceeded
-			state.Message = locale.Pick(ctx, "仅同步伴生组件", "only syncing companion components")
+			state.Message = locale.Pick(ctx, "仅同步运行期 JAR", "only syncing runtime JARs")
 		} else {
 			state.Status = NodeUpgradeOffline
 			state.Message = locale.Pick(ctx, "Agent 离线，重连后可再次同步", "agent offline; sync again after it reconnects")
@@ -1043,13 +1043,13 @@ func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, ap
 	s.markStepRunning(taskID, StepAgent)
 	if !apply {
 		if syncJarsOnly {
-			s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步伴生组件", "only syncing companion components"))
+			s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步运行期 JAR", "only syncing runtime JARs"))
 		} else {
 			msg := s.planAgentsDryRun(ctx, taskID, target)
 			s.markStepDone(taskID, StepAgent, StepSucceeded, msg)
 		}
 		s.markStepRunning(taskID, StepProxy)
-		s.markStepDone(taskID, StepProxy, StepSucceeded, locale.Pick(ctx, "演练模式：不会实际同步伴生组件", "dry-run: no companion components changed"))
+		s.markStepDone(taskID, StepProxy, StepSucceeded, locale.Pick(ctx, "演练模式：不会实际同步运行期 JAR", "dry-run: no runtime JARs changed"))
 		s.markStepRunning(taskID, StepVerify)
 		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "演练模式：未实际变更节点", "dry-run: no nodes changed"))
 		s.finishAgentRollout(ctx, taskID, target, false)
@@ -1060,7 +1060,7 @@ func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, ap
 			s.failExecute(taskID, StepAgent, err, CodeStepFailAgent, err.Error())
 			return
 		}
-		s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步伴生组件", "only syncing companion components"))
+		s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步运行期 JAR", "only syncing runtime JARs"))
 	}
 
 	if ctx.Err() != nil {
@@ -1096,7 +1096,7 @@ func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, ap
 
 	s.markStepRunning(taskID, StepVerify)
 	if syncJarsOnly {
-		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "伴生组件同步完成", "companion component sync completed"))
+		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "运行期 JAR 同步完成", "runtime JAR sync completed"))
 		s.finishAgentRollout(ctx, taskID, target, partial)
 		return
 	}

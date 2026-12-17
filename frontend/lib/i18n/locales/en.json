@@ -1483,7 +1483,7 @@
       "rbacDetailsToggle": "Details",
       "rbacDetailsSummary": "Required {requiredOk}/{requiredTotal}, Extended {extendedOk}/{extendedTotal}"
     },
-    "agentLagNotice": "Online agents are behind control plane version {version}",
+    "agentLagNotice": "Online agents are behind STX server version {version}",
     "agentLagAction": "Open system upgrade"
   },
   "cluster": {
@@ -7755,8 +7755,8 @@
     "targetVersion": "Target version",
     "targetVersionPlaceholder": "For example 1.8.0",
     "scanDone": "Directory scan completed",
-    "syncCompanionButton": "Sync companion components",
-    "syncCompanionTitle": "Confirm companion component sync",
+    "syncCompanionButton": "Sync Proxy and Preview Sink",
+    "syncCompanionTitle": "Confirm Proxy and Preview Sink sync",
     "syncCompanionDesc": "Only changed Proxy and Preview Sink JARs are updated. The Proxy restarts only when a Proxy JAR changes, and SeaTunnel jobs are unaffected.",
     "targetVersionRequired": "Please select a target version",
     "noCandidates": "No stageable upgrade packages were found in the server directory"

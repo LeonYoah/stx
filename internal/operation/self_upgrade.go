@@ -59,7 +59,7 @@ func selfUpgradeOperationSpecs() []OperationSpec {
 			[]InputSpec{
 				{Name: "mode", Location: InputBody, Description: "Execution mode: apply (default) or dry_run"},
 				{Name: "dry_run", Location: InputBody, Description: "Rehearse without modifying any Agent host"},
-				{Name: "sync_jars_only", Location: InputBody, Description: "Synchronize companion jars without upgrading Agent binaries"},
+				{Name: "sync_jars_only", Location: InputBody, Description: "Synchronize runtime JARs (Proxy and Preview Sink) without upgrading Agent binaries"},
 			},
 			"stx self-upgrade rollout-agents --confirm", true),
 		selfUpgradeOp("self_upgrade.task.get", []string{"self-upgrade", "task", "get"}, "Get an STX self-upgrade task",

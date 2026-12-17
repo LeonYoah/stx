@@ -1483,7 +1483,7 @@
       "rbacDetailsToggle": "明细",
       "rbacDetailsSummary": "核心 {requiredOk}/{requiredTotal}，扩展 {extendedOk}/{extendedTotal}"
     },
-    "agentLagNotice": "在线 Agent 版本低于控制面版本 {version}",
+    "agentLagNotice": "在线 Agent 版本低于 STX 服务端版本 {version}",
     "agentLagAction": "前往系统升级"
   },
   "cluster": {

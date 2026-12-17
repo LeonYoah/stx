@@ -216,7 +216,7 @@ SeaTunnel/Hazelcast 进程与作业不受影响。--dry-run（mode=dry_run）只
 		},
 	}
 	rolloutAgentsCmd.Flags().BoolVar(&rolloutDryRun, "dry-run", false, "Rehearse agent rollout without modifying nodes")
-	rolloutAgentsCmd.Flags().BoolVar(&rolloutSyncJars, "sync-jars", false, "Synchronize companion jars without upgrading Agent binaries")
+	rolloutAgentsCmd.Flags().BoolVar(&rolloutSyncJars, "sync-jars", false, "Synchronize runtime JARs (Proxy and Preview Sink) without upgrading Agent binaries")
 	rolloutAgentsCmd.Flags().BoolVar(&rolloutWait, "wait", false, "Wait until the rollout task completes")
 	rolloutAgentsCmd.Flags().DurationVar(&rolloutTimeout, "timeout", 6*time.Minute, "Maximum duration to wait when --wait is set")
 	addSelfUpgradeWriteFlags(rolloutAgentsCmd, &rolloutWrite)

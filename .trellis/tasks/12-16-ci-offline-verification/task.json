@@ -15,7 +15,7 @@
   "branch": "pr-275-ci-offline",
   "base_branch": "main",
   "worktree_path": "/Users/mac/orca/workspaces/stx/pr-275-ci-offline",
-  "commit": "9ad77573d",
+  "commit": "4b1d16a04",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -32,6 +32,6 @@
     ".github/workflows/e2e.yml",
     ".github/workflows/upgrade-from-latest.yml"
   ],
-  "notes": "已修复第二轮审查缺陷：run-offline-netns.sh 改用临时 inner.sh 保留标准输入并确保 EXIT 清理，sudo 回退保留环境且用 setpriv 恢复调用用户；netns-port-bridge.py 增加懒连接反向桥接，真实安装器转发 HDFS 七端口并接入 scheduler-real 回调；升级脚本修正带 v 的离线包名、按实际存在的 systemd unit 配置、保留 CLI 用户环境并隔离 API fallback curl；离线页面 mock、异步等待、诊断信息和 Node fetch 超时已补齐。Linux 特权容器端口桥接自测通过，前端 TypeScript、lint、离线 Playwright、路由范围和仓库检查通过；全量 Vitest 仍有既有无关测试失败，macOS 无法直接运行内核 netns，Docker 验证命令已通过；PR #274 合入后仍需迁移 self-upgrade-offline.spec.ts 的守卫导入，并补充纯离线断言。",
+  "notes": "已完成第二轮终检修复：run-offline-netns.sh 仅在 sudo 回退且调用方非 root 时启用 setpriv，直接 unshare -rn 保留 user namespace 的 UID 映射，sudo 探针与实际调用均保留环境并将被测命令恢复为调用用户；webhook sink 写入自身 PID，停止时先终止命名空间内 Python 进程并清理 sudo 包装进程；删除离线运行检查中的冗余 system-upgrade 状态 mock。非 root UID 1001 的特权 Ubuntu 24.04 容器已分别通过直接 unshare -rn 和 sudo -n -E unshare -n 回退两条路径，后者断言被测命令 UID 为 1001；静态检查、桥接单测、前端离线守卫、TypeScript、lint、离线 Playwright、范围路由和仓库检查均通过。PR #274 合入后仍需迁移 self-upgrade-offline.spec.ts 的守卫导入并补充纯离线断言。",
   "meta": {}
 }

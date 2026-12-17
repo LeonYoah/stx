@@ -721,6 +721,70 @@ export function ClusterMain() {
       }),
     [selectedClusters],
   );
+  const batchAllAppInstances = useMemo(
+    () =>
+      selectedClusters.length > 0 &&
+      selectedClusters.every(
+        (c) => getClusterDeleteK8sKind(c) === 'app_instance',
+      ),
+    [selectedClusters],
+  );
+  const batchAllAppTemplates = useMemo(
+    () =>
+      selectedClusters.length > 0 &&
+      selectedClusters.every(
+        (c) => getClusterDeleteK8sKind(c) === 'app_template',
+      ),
+    [selectedClusters],
+  );
+  const batchHasOptionalForce = batchHasBareMetal || batchHasK8sSession;
+  const batchDeleteMeta = batchHasOptionalForce
+    ? batchForceDelete
+      ? {
+          title: t('cluster.batchDeleteConfirmTitle'),
+          description: t('cluster.batchForceDeleteConfirmDesc', {
+            count: selectedIds.size,
+          }),
+          confirmLabel:
+            batchHasK8sSession && !batchHasBareMetal
+              ? t('cluster.k8s.confirmForceDeleteAction')
+              : t('cluster.list.confirmForceDeleteAction'),
+          confirmVariant: 'danger' as const,
+        }
+      : {
+          title: t('cluster.batchRemoveConfirmTitle'),
+          description: t('cluster.batchDeleteConfirmDesc', {
+            count: selectedIds.size,
+          }),
+          confirmLabel: t('cluster.list.confirmRemoveAction'),
+          confirmVariant: 'primary' as const,
+        }
+    : batchAllAppInstances
+      ? {
+          title: t('cluster.batchDeleteConfirmTitle'),
+          description: t('cluster.k8s.batchDeleteEphemeralDesc', {
+            count: selectedIds.size,
+          }),
+          confirmLabel: t('cluster.k8s.confirmDeleteEphemeralAction'),
+          confirmVariant: 'danger' as const,
+        }
+      : batchAllAppTemplates
+        ? {
+            title: t('cluster.batchDeleteConfirmTitle'),
+            description: t('cluster.k8s.batchDeleteAppTemplatesDesc', {
+              count: selectedIds.size,
+            }),
+            confirmLabel: t('cluster.k8s.confirmDeleteAppTemplateAction'),
+            confirmVariant: 'danger' as const,
+          }
+        : {
+            title: t('cluster.batchDeleteConfirmTitle'),
+            description: t('cluster.batchDeleteConfirmDesc', {
+              count: selectedIds.size,
+            }),
+            confirmLabel: t('common.delete'),
+            confirmVariant: 'danger' as const,
+          };
 
   const runBatchDelete = useCallback(async () => {
     const ids = Array.from(selectedIds);
@@ -1434,19 +1498,17 @@ export function ClusterMain() {
             setBatchForceDelete(false);
           }
         }}
-        title={t('cluster.batchDeleteConfirmTitle')}
-        description={t('cluster.batchDeleteConfirmDesc', {
-          count: selectedIds.size,
-        })}
+        title={batchDeleteMeta.title}
+        description={batchDeleteMeta.description}
         cancelLabel={t('common.cancel')}
-        confirmLabel={t('common.delete')}
-        confirmVariant='danger'
+        confirmLabel={batchDeleteMeta.confirmLabel}
+        confirmVariant={batchDeleteMeta.confirmVariant}
         loading={batchBusy}
         dialogTestId='cluster-batch-delete-dialog'
         onConfirm={() => void runBatchDelete()}
       >
-        <div className='space-y-2.5'>
-          {batchHasBareMetal || batchHasK8sSession ? (
+        {batchHasOptionalForce ? (
+          <div className='space-y-2.5'>
             <Checkbox
               checked={batchForceDelete}
               onCheckedChange={(v) => setBatchForceDelete(v === true)}
@@ -1458,8 +1520,8 @@ export function ClusterMain() {
                     : t('cluster.forceDeleteOption')
               }
             />
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </ConfirmDialog>
 
       <ConfirmDialog

@@ -36,13 +36,17 @@ class TestCopyConventions(unittest.TestCase):
                     {
                         "badSlot": "单 Worker 槽位数",
                         "badCompanion": "清理伴生 STX Java Proxy",
+                        "badControlPlane": "仅从控制面解绑",
+                        "badNodeRecord": "移除集群与节点登记",
                         "badVersion": "需要 3.2.0 版本",
                         "goodSlot": "单 Worker Slot 数",
                         "goodProxy": "STX Java Proxy",
                         "goodConnector": "附带连接器",
+                        "goodServer": "STX 服务端",
                         "goodVersion": "需要 3.1.0 后续版本",
                         "ignoredSlot": "旧槽位 copy-lint:ignore",
                         "ignoredCompanion": "旧伴生文案 copy-lint:ignore",
+                        "ignoredControlPlane": "旧控制面文案 copy-lint:ignore",
                         "ignoredVersion": "旧 3.2.0 copy-lint:ignore",
                     },
                     ensure_ascii=False,
@@ -53,6 +57,9 @@ class TestCopyConventions(unittest.TestCase):
                 json.dumps(
                     {
                         "badImage": "apache/seatunnel:3.2.0",
+                        "badControlPlane": "Unbinds from the control plane",
+                        "badControlPlaneHyphen": "control-plane record",
+                        "goodServer": "STX server",
                         "goodVersion": "versions after 3.1.0",
                     }
                 ),
@@ -66,9 +73,25 @@ class TestCopyConventions(unittest.TestCase):
                 ("zh.json", "FORBIDDEN_ZH_COMPANION_TERM", "badCompanion: matched '伴生' (use 'STX Java Proxy' or '附带连接器')"),
                 rules,
             )
+            self.assertIn(
+                ("zh.json", "FORBIDDEN_ZH_CONTROL_PLANE_TERM", "badControlPlane: matched '控制面' (use 'STX' or 'STX 服务端')"),
+                rules,
+            )
+            self.assertIn(
+                ("zh.json", "FORBIDDEN_USER_TSDB_JARGON", "badNodeRecord: matched '节点登记' (use 改用 STX 列表移除说明)"),
+                rules,
+            )
             self.assertIn(("zh.json", "UNRELEASED_VERSION_COPY", "badVersion: matched '3.2.0'"), rules)
             self.assertIn(("en.json", "UNRELEASED_VERSION_COPY", "badImage: matched '3.2.0'"), rules)
-            self.assertEqual(len(violations), 4)
+            self.assertIn(
+                ("en.json", "FORBIDDEN_EN_CONTROL_PLANE_TERM", "badControlPlane: matched 'control plane' (use 'STX' or 'STX server')"),
+                rules,
+            )
+            self.assertIn(
+                ("en.json", "FORBIDDEN_EN_CONTROL_PLANE_TERM", "badControlPlaneHyphen: matched 'control plane' (use 'STX' or 'STX server')"),
+                rules,
+            )
+            self.assertEqual(len(violations), 8)
 
     def test_scan_locales_blocks_user_facing_engine_jargon(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -167,6 +190,9 @@ class TestCopyConventions(unittest.TestCase):
                         "const key = <span>engine.observability</span>;",
                         "const jargon = '首末桶 自动分桶 被时间窗裁掉 10 秒对账 抓取失败 被反压';",
                         "const storage = 's3a://桶名';",
+                        "const cp = '由控制面下发';",
+                        "const companion = '清理伴生组件';",
+                        "const nodeRecord = '移除节点登记';",
                         "const translated = <span>{formatPartialErrorKeys(keys)}</span>;",
                     ]
                 ),
@@ -177,7 +203,9 @@ class TestCopyConventions(unittest.TestCase):
             self.assertEqual(rule_names.count("FORBIDDEN_PARTIAL_ERRORS_JOIN"), 1)
             self.assertEqual(rule_names.count("FORBIDDEN_RAW_ENGINE_EVENT_LABEL"), 1)
             self.assertEqual(rule_names.count("FORBIDDEN_VISIBLE_ENGINE_KEY"), 1)
-            self.assertEqual(rule_names.count("FORBIDDEN_USER_TSDB_JARGON"), 6)
+            self.assertEqual(rule_names.count("FORBIDDEN_USER_TSDB_JARGON"), 7)
+            self.assertEqual(rule_names.count("FORBIDDEN_ZH_CONTROL_PLANE_TERM"), 1)
+            self.assertEqual(rule_names.count("FORBIDDEN_ZH_COMPANION_TERM"), 1)
 
     def test_scan_help_hint_copy_blocks_long_or_multiline_locale_content(self):
         with tempfile.TemporaryDirectory() as tmp:

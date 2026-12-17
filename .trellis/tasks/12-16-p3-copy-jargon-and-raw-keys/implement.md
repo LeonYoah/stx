@@ -18,6 +18,8 @@
 - [ ] 为配置字段增加中英文标签，隐藏纯内部字段。
 - [ ] 统一“采集失败”“背压”“时间窗口”和行速率单位。
 - [ ] 检查 PlatformTab 的源码化术语，能删的删除，必要信息使用轻量帮助提示。
+- [ ] 重构单集群、批量集群与主机删除确认文案和按钮语义（`getClusterDeleteDialogMeta`、`ClusterMain.tsx`、`write_execution.go`、`delete_confirm_test.go`）。
+- [ ] 全局替换 `zh.json`、`en.json`、`k8s-rbac-templates.ts` 和 `.trellis/spec/` 中的 `控制面` / `control plane`、`伴生` 与 `节点登记`。
 
 ## 门禁脚本
 
@@ -25,6 +27,7 @@
 - [ ] 增加用户可见英文速率单位检查。
 - [ ] 增加内部配置键检查。
 - [ ] 增加原始事件标签检查，允许映射表和技术展开区域。
+- [ ] 增加 `控制面`、`control plane`、`伴生`（TSX）与 `节点登记` 守卫规则。
 - [ ] 增加未知 `partial_errors` key 的兜底测试。
 - [ ] 更新 `check_copy_conventions_test.py`，覆盖正例、反例和合法豁免。
 

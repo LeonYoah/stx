@@ -30,6 +30,8 @@ JSX_LABEL_RE = re.compile(r"\b(?:copiedLabel|failedLabel)=\{")
 FORBIDDEN_LOCALE_COPY_RE = re.compile(r"\*/proxy|\bin_cluster\b|\bapiserver_proxy\b")
 FORBIDDEN_ZH_LOCALE_SLOT_RE = re.compile(r"槽位")
 FORBIDDEN_ZH_LOCALE_COMPANION_RE = re.compile(r"伴生")
+FORBIDDEN_ZH_LOCALE_CONTROL_PLANE_RE = re.compile(r"控制面")
+FORBIDDEN_EN_LOCALE_CONTROL_PLANE_RE = re.compile(r"\bcontrol[- ]plane\b", re.IGNORECASE)
 UNRELEASED_LOCALE_VERSION_RE = re.compile(r"(?<![\d.])3\.2\.0(?![\d.])")
 FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE | re.ASCII)
 FORBIDDEN_PARTIAL_ERRORS_JOIN = re.compile(r"partial_errors\s*\)?\.join\s*\(")
@@ -42,6 +44,7 @@ FORBIDDEN_USER_TSDB_JARGON = {
     "10 秒对账": "改用当前合计",
     "抓取失败": "改用采集失败",
     "被反压": "改用背压",
+    "节点登记": "改用 STX 列表移除说明",
 }
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
@@ -499,6 +502,10 @@ def scan_locales(locales_dir: Path = LOCALES_DIR):
                 violations.append((rel, 0, "FORBIDDEN_ZH_SLOT_TERM", f"{key}: matched '槽位' (use 'Slot')"))
             if is_zh and FORBIDDEN_ZH_LOCALE_COMPANION_RE.search(value):
                 violations.append((rel, 0, "FORBIDDEN_ZH_COMPANION_TERM", f"{key}: matched '伴生' (use 'STX Java Proxy' or '附带连接器')"))
+            if is_zh and FORBIDDEN_ZH_LOCALE_CONTROL_PLANE_RE.search(value):
+                violations.append((rel, 0, "FORBIDDEN_ZH_CONTROL_PLANE_TERM", f"{key}: matched '控制面' (use 'STX' or 'STX 服务端')"))
+            if FORBIDDEN_EN_LOCALE_CONTROL_PLANE_RE.search(value):
+                violations.append((rel, 0, "FORBIDDEN_EN_CONTROL_PLANE_TERM", f"{key}: matched 'control plane' (use 'STX' or 'STX server')"))
             if UNRELEASED_LOCALE_VERSION_RE.search(value):
                 violations.append((rel, 0, "UNRELEASED_VERSION_COPY", f"{key}: matched '3.2.0'"))
             if BRAND_IGNORE_MARK not in value:
@@ -538,6 +545,10 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
         if not is_test_file and "event-copy.ts" not in rel and FORBIDDEN_RAW_ENGINE_EVENT_LABEL.search(line):
             violations.append((rel, lineno, "FORBIDDEN_RAW_ENGINE_EVENT_LABEL", line.strip()))
         if not is_test_file and not line.lstrip().startswith(("//", "*", "/*")):
+            if FORBIDDEN_ZH_LOCALE_CONTROL_PLANE_RE.search(line):
+                violations.append((rel, lineno, "FORBIDDEN_ZH_CONTROL_PLANE_TERM", f"{line.strip()} (use 'STX' or 'STX 服务端')"))
+            if FORBIDDEN_ZH_LOCALE_COMPANION_RE.search(line):
+                violations.append((rel, lineno, "FORBIDDEN_ZH_COMPANION_TERM", f"{line.strip()} (use 'STX Java Proxy' or '附带连接器')"))
             for term, suggestion in FORBIDDEN_USER_TSDB_JARGON.items():
                 if term in line:
                     violations.append((rel, lineno, "FORBIDDEN_USER_TSDB_JARGON", f"{line.strip()} (use {suggestion})"))
@@ -571,7 +582,7 @@ def main():
     print(f"copy conventions: {len(all_violations)} violation(s):")
     for rel, lineno, rule, snippet in all_violations:
         print(f"  {rel}:{lineno} [{rule}] {snippet[:100]}")
-    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；HelpHint 只承接 ≤35 字单行行内短提示，长文案改用 HelpPopover；中文术语用 Slot（不用槽位）、用 STX Java Proxy 或附带连接器（不用伴生）；品牌名统一使用 STX；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
+    print("修复方式：复制统一走 writeClipboard / Arc CopyButton；反馈文案由组件内部 i18n 控制；HelpHint 只承接 ≤35 字单行行内短提示，长文案改用 HelpPopover；中文术语用 Slot（不用槽位）、用 STX Java Proxy 或附带连接器（不用伴生）、用 STX 或 STX 服务端（不用控制面 / control plane），禁用节点登记等内部术语；品牌名统一使用 STX；locale 文案禁止出现 3.2.0、*/proxy 或 in_cluster/apiserver_proxy。")
     return 1
 
 

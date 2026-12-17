@@ -93,6 +93,13 @@ Checkpoint DDL 和历史状态使用相同的状态函数。原始数据展开�
 
 `DashboardPanel` 的数据量 `hint` 只在确实有数据起点时显示 `since`。没有数据起点时不传通用自动分桶说明。KPI 的当前合计文案去掉采集周期。
 
+## 集群与主机删除确认交互与全局术语清理
+
+- `frontend/components/common/cluster/useClusterLifecycle.tsx` 新增 `getClusterDeleteDialogMeta(cluster, forceDelete, t)` 作为单集群删除弹窗的唯一文案与按钮变体裁决源，`ClusterDetail.tsx` 直接复用；`ClusterDeleteConfirmBody` 移除重复 `<p>` 段落，仅保留复选框与 K8s 纳管待删资源清单。
+- `frontend/components/common/cluster/ClusterMain.tsx` 的批量删除弹窗随 `batchForceDelete` 与选中集合类型（含纯临时实例 / 应用模板）动态切换标题、正文、确认按钮文案和 `primary`/`danger` 变体。
+- `internal/apps/cluster/write_execution.go` 同步重写中英文删除确认影响说明，移除 `控制面登记`、`解绑`、`control-plane record`、`Unbinding`。
+- 全站 `zh.json` / `en.json`、`frontend/lib/k8s-rbac-templates.ts` 与 `.trellis/spec/` 清理全部 `控制面`、`control plane`、`伴生` 与 `节点登记`，改为 `STX` / `STX 服务端`（英文 `STX` / `STX server`）与 `附带` / `运行期组件`。
+
 ## 文案门禁实现
 
 在 `scripts/check_copy_conventions.py` 增加面向 TSX 和 locale JSON 的扫描函数。扫描前先去除许可证头、机器指令、注释和测试专用段落，避免误报。
@@ -103,6 +110,9 @@ Checkpoint DDL 和历史状态使用相同的状态函数。原始数据展开�
 - `FORBIDDEN_VISIBLE_RATE_UNIT`
 - `FORBIDDEN_VISIBLE_ENGINE_KEY`
 - `FORBIDDEN_RAW_ENGINE_EVENT_LABEL`
+- `FORBIDDEN_ZH_CONTROL_PLANE_TERM` / `FORBIDDEN_EN_CONTROL_PLANE_TERM`（阻止 locale 与非测试 `.ts/.tsx` 出现 `控制面` 和 locale 出现 `control plane` / `control-plane`）
+- `FORBIDDEN_ZH_COMPANION_TERM`（由 locale 扩展到非测试 `.ts/.tsx`）
+- `节点登记` 纳入用户可见术语黑名单
 
 白名单只允许以下情况。
 

@@ -25,6 +25,7 @@ import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {
   ClusterDeleteConfirmBody,
   getClusterActionFlags,
+  getClusterDeleteDialogMeta,
   resolveClusterDeleteForce,
 } from './useClusterLifecycle';
 import {
@@ -2404,11 +2405,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             setForceDelete(false);
           }
         }}
-        title={t('cluster.deleteCluster')}
-        description={t('cluster.deleteConfirm', {name: cluster.name})}
+        {...getClusterDeleteDialogMeta(cluster, forceDelete, t)}
         cancelLabel={t('common.cancel')}
-        confirmLabel={t('cluster.list.confirmDeleteAction')}
-        confirmVariant='danger'
         onConfirm={handleDelete}
       >
         <ClusterDeleteConfirmBody

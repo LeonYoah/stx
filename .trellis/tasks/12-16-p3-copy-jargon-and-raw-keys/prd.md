@@ -13,7 +13,9 @@
 - `JobEventTimelineDialog.tsx` 的生命周期子项直接显示 `LIFECYCLE_*`，事件摘要和详情中的 `SCHEMA_CHANGE_*`、`JOB_STATUS`、`READER_MESSAGE_DELAYED` 没有统一映射。
 - `CheckpointPanels.tsx` 直接显示 DDL 事件枚举、Checkpoint 状态和技术字段。`MetricsTrendView.tsx` 的注释直接显示后端事件类型，趋势单位还包含 `records/s` 和 `rec/s`。
 - 页面出现 `抓取失败`、`被反压`、`时间窗` 等用词不统一。普通页面还会把 `engine.observability`、`external_url`、`preview_sink_jar` 等配置键交给用户。
-- `scripts/check_copy_conventions.py` 当前主要检查剪贴板、品牌、部分中文术语和帮助提示长度，没有检查内部指标键、速率单位、`partial_errors.join` 和内部配置键泄露。
+- 集群与主机删除确认弹窗的默认行为（仅从 STX 列表移除）与标题/按钮文案（“删除集群”）冲突，物理机与 K8s 共用一段重复提示，且包含 `控制面`、`解绑`、`节点登记`、`工作负载` 等工程术语。
+- `zh.json`、`en.json`、K8s RBAC 模板与规范中混用 `控制面` / `control plane` 与 `伴生` 等内部架构词。
+- `scripts/check_copy_conventions.py` 当前主要检查剪贴板、品牌、部分中文术语和帮助提示长度，没有检查内部指标键、速率单位、`partial_errors.join`、内部配置键泄露以及 `控制面` / `control plane` / `伴生`（TSX）/ `节点登记`。
 
 ## 两张清单
 
@@ -42,6 +44,8 @@
 | `MetricsTrendView.tsx` | `SCHEMA_CHANGE_*`、`LIFECYCLE_*` 和硬编码单位 | 使用共享事件标签函数和 i18n 单位键。主图、Tooltip、顶部摘要一致 |
 | 集群和平台页面 | `抓取失败`、`被反压`、`engine.observability`、`external_url`、`preview_sink_jar` | `抓取失败`改为“采集失败”。`被反压`改为“背压”。配置键改为“引擎观测开关”“回调地址”“预览采集插件”等用户能理解的名称 |
 | `PlatformTab.tsx` | 过于接近源码的连接器、端点和配置词 | 保留对判断平台状态有用的短标签。低频技术细节放入轻量 `HelpHint` 或技术展开区域 |
+| 集群与主机删除确认弹窗及后端删除说明 | `控制面`、`解绑`、`节点登记`、重复描述及与默认行为矛盾的红色按钮 | 删除弹窗只保留一段直白正文；物理机与 K8s Session 未勾选时标题和按钮使用“移除集群 / 仅从 STX 移除”（主按钮），勾选后切换为“删除集群 / 停止并删除集群（或移除并删除部署）”（危险按钮）；同步更新后端 `write_execution.go` |
+| 全局 `zh.json` / `en.json` / K8s YAML 模板 / 规范文档 | 70 处 `控制面`、66 处 `control plane`、`伴生` 术语 | 统一替换为 `STX` / `STX 服务端`（英文 `STX` / `STX server`）以及 `附带` / `运行期组件` / `STX Java Proxy 和 stx-preview-sink` |
 
 ## 术语表
 
@@ -67,6 +71,8 @@
 - [ ] TSX 用户可见位置不再硬编码 `records/s`、`rec/s`、`行/s` 和裸 `/s`。
 - [ ] 新增文案门禁可以捕获 `partial_errors.join`、工程指标键、内部配置键和英文速率单位，同时允许合理的源码字段、接口类型、测试夹具和 `s3.bucket` 等合法技术词。
 - [ ] 现有剪贴板、帮助提示、品牌、翻译覆盖和无普通注释检查继续通过。
+- [ ] 单集群、批量集群、主机删除确认弹窗和后端删除确认说明不再出现 `控制面`、`解绑`、`节点登记`，未勾选与勾选状态在文案和按钮语义上清晰区分。
+- [ ] 全站 `zh.json` / `en.json`、非测试 TSX 与文档规范完成 `控制面` / `control plane` 和 `伴生` 清零，并通过静态门禁守卫。
 
 ## 规则检查决策
 
@@ -79,6 +85,7 @@
 - `engine.observability`、`preview_sink_jar`、普通页面中的 `external_url` 禁止直接出现在 JSX 文本和 i18n 值。配置编辑器、接口类型和明确的技术展开区域允许。
 - 事件枚举只允许出现在映射表、接口类型、测试夹具和技术展开数据，不允许作为普通标签直接渲染。
 - `partial_errors` key 映射必须有未知值兜底，不能把原始 key 直接输出。
+- `zh.json`、非测试 `.ts/.tsx` 中的 `控制面`、`伴生`、`节点登记` 以及 locale JSON 中的 `control plane` / `control-plane` 均由 `check_copy_conventions.py` 拦截（CLI 参数如 `--control-plane` 和测试文件不误报）。
 
 ## 范围外
 

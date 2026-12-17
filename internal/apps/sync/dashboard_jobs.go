@@ -267,12 +267,30 @@ func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.
 	if err != nil {
 		return nil, err
 	}
+	eventJobIDs := make([]uint, 0, len(events))
+	seenEventJobIDs := map[uint]struct{}{}
+	for _, event := range events {
+		if event.JobInstanceID == nil || *event.JobInstanceID == 0 {
+			continue
+		}
+		if _, ok := seenEventJobIDs[*event.JobInstanceID]; ok {
+			continue
+		}
+		seenEventJobIDs[*event.JobInstanceID] = struct{}{}
+		eventJobIDs = append(eventJobIDs, *event.JobInstanceID)
+	}
+	eventBriefs := jobBriefsForAnnotations(ctx, s, actor, eventJobIDs)
 	for _, event := range events {
 		item := JobAnnotation{TsMs: event.EventTimeMs, Kind: "schema_change", Title: event.EventType}
-		if event.JobInstanceID != nil {
+		if event.JobInstanceID != nil && *event.JobInstanceID > 0 {
 			item.JobID = *event.JobInstanceID
-			if brief, ok := outJobBriefsForAnnotations(ctx, s, actor, []uint{*event.JobInstanceID}); ok {
-				item.Title = fmt.Sprintf("%s · %s", event.EventType, brief)
+			if brief, ok := eventBriefs[*event.JobInstanceID]; ok {
+				if brief.Viewable {
+					item.Viewable = true
+					if briefName := strings.TrimSpace(brief.Name); briefName != "" {
+						item.Title = fmt.Sprintf("%s · %s", event.EventType, briefName)
+					}
+				}
 			} else {
 				item.Title = fmt.Sprintf("%s · %s", event.EventType, locale.Pick(ctx, "已清理作业", "Cleaned-up job"))
 			}
@@ -282,17 +300,15 @@ func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.
 	return out, nil
 }
 
-func outJobBriefsForAnnotations(ctx context.Context, s *Service, actor executionapp.Actor, ids []uint) (string, bool) {
+func jobBriefsForAnnotations(ctx context.Context, s *Service, actor executionapp.Actor, ids []uint) map[uint]JobBrief {
+	if len(ids) == 0 {
+		return map[uint]JobBrief{}
+	}
 	briefs, err := s.DescribeJobsForDashboard(ctx, actor, ids)
-	if err != nil || len(briefs) == 0 {
-		return "", false
+	if err != nil {
+		return map[uint]JobBrief{}
 	}
-	for _, brief := range briefs {
-		if name := strings.TrimSpace(brief.Name); name != "" {
-			return name, true
-		}
-	}
-	return "", false
+	return briefs
 }
 
 func (s *Service) ResolveTaskNamesForActor(ctx context.Context, actor executionapp.Actor, taskIDs []uint) map[uint]string {

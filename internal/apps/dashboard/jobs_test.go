@@ -25,6 +25,7 @@ import (
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
@@ -97,7 +98,6 @@ func TestJobDashboardAggregatesOverTheWindow(t *testing.T) {
 	if got.WindowSeconds != 3600 || len(got.Throughput) != 4 || len(got.Throughput[1].Points) != 1 || len(got.Throughput[2].Points) != 0 {
 		t.Fatalf("throughput = %+v", got.Throughput)
 	}
-	// 平均写入速率 = 窗口写入行数 / 3600；0 行的作业不进榜。/ Average rate = rows / 3600; zero-row jobs are left out.
 	if len(got.TopWrite) != 2 || got.TopWrite[0].JobID != 1 || got.TopWrite[0].Value != 2 || got.TopWrite[1].Value != 1 {
 		t.Fatalf("top write = %+v", got.TopWrite)
 	}
@@ -118,8 +118,6 @@ func TestJobDashboardAggregatesOverTheWindow(t *testing.T) {
 			t.Fatalf("equal values must keep their own vertex: %+v", got.Hotspots)
 		}
 	}
-	// 作业 1 的 7200 行平均分给 Doris / Console；作业 2 的 3600 行全给 Doris。
-	// Job 1's 7200 rows split across Doris / Console; job 2's 3600 rows all go to Doris.
 	flow := map[string]float64{}
 	for _, link := range got.Flow {
 		flow[link.Source+">"+link.Sink] = link.Value
@@ -159,5 +157,37 @@ func TestJobDashboardScopesAndDegrades(t *testing.T) {
 	}
 	if _, err := newTestJobService(&fakeJobSource{}, &queries).GetJobDashboard(context.Background(), executionapp.Actor{}, 0, "3h", nil, 16); !errors.Is(err, ErrInvalidJobDashboardQuery) {
 		t.Fatalf("bad range err = %v", err)
+	}
+}
+
+func TestJobDashboardUsesCleanedUpPlaceholderForMissingJob(t *testing.T) {
+	withPrometheus(t, true)
+	source := &fakeJobSource{}
+	svc := NewJobDashboardService(source)
+	svc.now = func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) }
+	svc.rangeQuery = func(context.Context, string, time.Time, time.Time, int) ([]promquery.Series, error) {
+		return nil, nil
+	}
+	svc.instantQuery = func(_ context.Context, q string, _ time.Time) ([]promquery.Sample, error) {
+		if strings.Contains(q, "increase(stx_job_sink_write_rows_total") {
+			return []promquery.Sample{{Metric: map[string]string{"job_id": "99"}, Value: 1800}}, nil
+		}
+		return nil, nil
+	}
+
+	gotZh, err := svc.GetJobDashboard(context.Background(), executionapp.Actor{UserID: 2}, 0, "1h", nil, 16)
+	if err != nil {
+		t.Fatalf("zh dashboard: %v", err)
+	}
+	if len(gotZh.TopWrite) != 1 || gotZh.TopWrite[0].Name != "已清理作业" || gotZh.TopWrite[0].Viewable {
+		t.Fatalf("zh top write = %+v", gotZh.TopWrite)
+	}
+
+	gotEn, err := svc.GetJobDashboard(locale.WithLocale(context.Background(), locale.EN), executionapp.Actor{UserID: 2}, 0, "1h", nil, 16)
+	if err != nil {
+		t.Fatalf("en dashboard: %v", err)
+	}
+	if len(gotEn.TopWrite) != 1 || gotEn.TopWrite[0].Name != "Cleaned-up job" || gotEn.TopWrite[0].Viewable {
+		t.Fatalf("en top write = %+v", gotEn.TopWrite)
 	}
 }

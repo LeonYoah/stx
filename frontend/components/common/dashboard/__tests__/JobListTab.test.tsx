@@ -271,7 +271,7 @@ describe('JobListTab', () => {
       stop_with_savepoint: false,
     });
     expect(
-      await screen.findByText('完成 1 个，失败 0 个，跳过 1 个'),
+      await screen.findByText('完成 1 个，失败 0 个，跳过 0 个'),
     ).toBeTruthy();
   });
 

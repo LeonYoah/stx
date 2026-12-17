@@ -76,6 +76,7 @@ import {normalizeJobDag} from './dag-model';
 import {useJobPlanDag} from './use-job-realtime';
 import {extractK8sEventsSnapshot} from '@/lib/sync-snapshots';
 import type {JobDetailTab} from './types';
+import {jobDisplayName} from '../job-table/job-table-format';
 
 const JobTopology = dynamic(() => import('./JobTopology'), {
   ssr: false,
@@ -265,7 +266,7 @@ export function JobDetailDialog({
   const clusterId = getSyncJobClusterId(job);
   const engineJobId = String(job.engine_job_id || '').trim();
   const local = submitSpecExecutionMode(job.submit_spec) === 'local';
-  const eventsSupported = !local && Boolean(engineJobId);
+  const eventsSupported = !local;
   const submitSpec = submitSpecObj;
   const applicationId = String(submitSpec['application_id'] || '').trim();
   const ephemeralClusterId = Number(submitSpec['ephemeral_cluster_id']) || 0;
@@ -299,7 +300,7 @@ export function JobDetailDialog({
         data-testid='sync-job-detail'
         title={
           <span className='flex flex-wrap items-center gap-2 pr-4'>
-            <span>{t('title', {id: job.id})}</span>
+            <span>{jobDisplayName(job)}</span>
             <Badge tone={jobStatusTone(displayStatus)} size='sm' dot outline>
               {getJobStatusLabel(displayStatus)}
             </Badge>

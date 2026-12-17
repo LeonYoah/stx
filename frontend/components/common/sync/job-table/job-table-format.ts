@@ -20,11 +20,6 @@ import {formatCompactNumber} from '@/components/common/dashboard/dashboard-forma
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
 import type {SyncJobInstance, SyncJobSummary} from '@/lib/services/sync';
 
-/**
- * 作业显示名：提交时的作业名优先，其次任务名，最后用实例 ID（与后端 jobDisplayName 一致）。
- * Job display name: the submitted job name first, then the task name, then the instance ID (matches the backend's
- * jobDisplayName).
- */
 export function jobDisplayName(job: {
   id: number;
   submit_spec?: {job_name?: unknown} | null;

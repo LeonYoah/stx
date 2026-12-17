@@ -43,6 +43,7 @@ import {
   JobDetailHost,
   JobTable,
   JobTableToolbar,
+  canApplyJobBulkAction,
   mergeKnownJobs,
   useJobBulkActions,
   useJobList,
@@ -196,17 +197,23 @@ export function JobListTab({
     if (list.loading) {
       return;
     }
-    appliedDeepLinkRef.current = jobId;
     let cancelled = false;
     void services.sync
       .getJob(jobId)
       .then((job) => {
-        if (!cancelled && job) {
+        if (cancelled) {
+          return;
+        }
+        appliedDeepLinkRef.current = jobId;
+        if (job) {
           setDetail({job: job as SyncJobSummary, tab: 'topology'});
+        } else {
+          toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
         }
       })
       .catch(() => {
         if (!cancelled) {
+          appliedDeepLinkRef.current = jobId;
           toast.warning(tAlert('deepLinkJobNotFound', {id: jobId}));
         }
       });
@@ -292,6 +299,21 @@ export function JobListTab({
         .map((id) => knownJobs.get(id))
         .filter((job): job is SyncJobSummary => job != null),
     [selected, knownJobs],
+  );
+  const selectedJobsByAction = useMemo(
+    () => ({
+      stop: selectedJobs.filter((job) => canApplyJobBulkAction('stop', job)),
+      recover: selectedJobs.filter((job) =>
+        canApplyJobBulkAction('recover', job),
+      ),
+      forceStop: selectedJobs.filter((job) =>
+        canApplyJobBulkAction('forceStop', job),
+      ),
+      delete: selectedJobs.filter((job) =>
+        canApplyJobBulkAction('delete', job),
+      ),
+    }),
+    [selectedJobs],
   );
 
   const handleConfirm = () => {
@@ -401,9 +423,15 @@ export function JobListTab({
               type='button'
               size='sm'
               variant='secondary'
-              disabled={Boolean(bulk.running)}
+              disabled={
+                Boolean(bulk.running) || selectedJobsByAction.stop.length === 0
+              }
               onClick={() =>
-                setConfirm({action: 'stop', jobs: selectedJobs, bulk: true})
+                setConfirm({
+                  action: 'stop',
+                  jobs: selectedJobsByAction.stop,
+                  bulk: true,
+                })
               }
             >
               {t('stop')}
@@ -412,9 +440,16 @@ export function JobListTab({
               type='button'
               size='sm'
               variant='secondary'
-              disabled={Boolean(bulk.running)}
+              disabled={
+                Boolean(bulk.running) ||
+                selectedJobsByAction.recover.length === 0
+              }
               onClick={() =>
-                setConfirm({action: 'recover', jobs: selectedJobs, bulk: true})
+                setConfirm({
+                  action: 'recover',
+                  jobs: selectedJobsByAction.recover,
+                  bulk: true,
+                })
               }
             >
               {t('recover')}
@@ -423,12 +458,15 @@ export function JobListTab({
               type='button'
               size='sm'
               variant='danger'
-              disabled={Boolean(bulk.running)}
+              disabled={
+                Boolean(bulk.running) ||
+                selectedJobsByAction.forceStop.length === 0
+              }
               data-testid='home-job-bulk-force-stop'
               onClick={() =>
                 setConfirm({
                   action: 'forceStop',
-                  jobs: selectedJobs,
+                  jobs: selectedJobsByAction.forceStop,
                   bulk: true,
                 })
               }
@@ -439,10 +477,17 @@ export function JobListTab({
               type='button'
               size='sm'
               variant='danger'
-              disabled={Boolean(bulk.running)}
+              disabled={
+                Boolean(bulk.running) ||
+                selectedJobsByAction.delete.length === 0
+              }
               data-testid='home-job-bulk-delete'
               onClick={() =>
-                setConfirm({action: 'delete', jobs: selectedJobs, bulk: true})
+                setConfirm({
+                  action: 'delete',
+                  jobs: selectedJobsByAction.delete,
+                  bulk: true,
+                })
               }
             >
               {t('delete')}

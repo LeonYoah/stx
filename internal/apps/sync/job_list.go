@@ -322,7 +322,7 @@ func slimJobListRow(job *JobInstance) {
 	}
 }
 
-var jobListPreviewKeepKeys = []string{"job_status", "cancel_outcome", "cancel_timeout_seconds"}
+var jobListPreviewKeepKeys = []string{"job_name", "job_status", "cancel_outcome", "cancel_timeout_seconds"}
 
 func pruneResultPreviewForList(preview JSONMap) JSONMap {
 	keep := JSONMap{}

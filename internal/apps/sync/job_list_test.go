@@ -196,6 +196,7 @@ func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 		RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1,
 		SubmitSpec: JSONMap{"cluster_id": 1, "mode": "streaming", "submitted_content": "env {}"},
 		ResultPreview: JSONMap{
+			"job_name":         "runtime-name",
 			"job_status":       "RUNNING",
 			"metrics":          map[string]interface{}{"SinkWriteQPS": "42"},
 			"preview_content":  "source {...}",
@@ -221,13 +222,13 @@ func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 	if row.SubmitSpec["cluster_id"] == nil {
 		t.Fatalf("submit_spec metadata keys must be kept, got %+v", row.SubmitSpec)
 	}
-	wantKeys := map[string]bool{"job_status": true, "cancel_outcome": true, "cancel_timeout_seconds": true}
+	wantKeys := map[string]bool{"job_name": true, "job_status": true, "cancel_outcome": true, "cancel_timeout_seconds": true}
 	for key := range row.ResultPreview {
 		if !wantKeys[key] {
 			t.Fatalf("result_preview key %q must be pruned from list rows, got %+v", key, row.ResultPreview)
 		}
 	}
-	if row.ResultPreview["job_status"] != "RUNNING" || row.ResultPreview["cancel_outcome"] != "unknown" {
+	if row.ResultPreview["job_name"] != "runtime-name" || row.ResultPreview["job_status"] != "RUNNING" || row.ResultPreview["cancel_outcome"] != "unknown" {
 		t.Fatalf("kept keys mangled: %+v", row.ResultPreview)
 	}
 	if row.Live != nil || row.TaskName != "" {

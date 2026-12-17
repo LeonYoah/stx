@@ -109,8 +109,8 @@ ORIG_PATH="$PATH"
 UNSHARE_MODE=()
 if unshare -rn -- bash -c 'ip link set lo up && command -v ip >/dev/null' >/dev/null 2>&1; then
   UNSHARE_MODE=(unshare -rn)
-elif sudo -n -E unshare -n -- bash -c 'ip link set lo up && command -v ip >/dev/null' >/dev/null 2>&1; then
-  UNSHARE_MODE=(sudo -n -E unshare -n)
+elif sudo -n unshare -n -- bash -c 'PATH="$PATH:/usr/sbin:/sbin"; ip link set lo up && command -v ip >/dev/null' >/dev/null 2>&1; then
+  UNSHARE_MODE=(sudo -n unshare -n)
 else
   if [[ "$REQUIRE_NETNS" == true || "${CI:-false}" == true ]]; then fail '无法创建网络命名空间，已拒绝在线回退。请启用 unshare 或配置免密 sudo。'; fi
   printf '[offline-netns][警告] 无法创建网络命名空间，改为不启用内核断网。\n' >&2
@@ -158,26 +158,52 @@ for index in "${!REVERSE_HOST_PORTS[@]}"; do
   [[ -f "$ready_path" ]] || fail "反向主机端口桥接未就绪: ${REVERSE_HOST_PORTS[$index]}"
 done
 
-export OFFLINE_NETNS_BRIDGE_SCRIPT="$BRIDGE_SCRIPT"
-export OFFLINE_NETNS_SOCKET_DIR="$TEMP_DIR"
-export OFFLINE_NETNS_FORWARD_LIST=""
-for index in "${!LISTEN_PORTS[@]}"; do OFFLINE_NETNS_FORWARD_LIST+="${LISTEN_PORTS[$index]}:${TARGET_PORTS[$index]},"; done
-export OFFLINE_NETNS_REVERSE_LIST=""
-for index in "${!REVERSE_HOST_PORTS[@]}"; do OFFLINE_NETNS_REVERSE_LIST+="${REVERSE_HOST_PORTS[$index]}:${REVERSE_NETNS_PORTS[$index]},"; done
-export OFFLINE_NETNS_VERIFY="$VERIFY_ONLY"
-export OFFLINE_NETNS_ORIG_UID="$ORIG_UID"
-export OFFLINE_NETNS_ORIG_GID="$ORIG_GID"
+FORWARD_LIST=""
+for index in "${!LISTEN_PORTS[@]}"; do FORWARD_LIST+="${LISTEN_PORTS[$index]}:${TARGET_PORTS[$index]},"; done
+REVERSE_LIST=""
+for index in "${!REVERSE_HOST_PORTS[@]}"; do REVERSE_LIST+="${REVERSE_HOST_PORTS[$index]}:${REVERSE_NETNS_PORTS[$index]},"; done
+
+CALLER_ENV_FILE="$TEMP_DIR/caller.env"
+EXEC_HELPER="$TEMP_DIR/exec-with-env.py"
+NETNS_ENV_FILE="$TEMP_DIR/netns.env"
+env -0 >"$CALLER_ENV_FILE"
+cat >"$EXEC_HELPER" <<'EXEC_SCRIPT'
+import os
+import sys
+
+env_path = sys.argv[1]
+cmd = sys.argv[2:]
+with open(env_path, "rb") as fh:
+    raw = fh.read()
+env = {}
+for entry in raw.split(b"\x00"):
+    if not entry or b"=" not in entry:
+        continue
+    key, value = entry.split(b"=", 1)
+    env[os.fsdecode(key)] = os.fsdecode(value)
+os.execvpe(cmd[0], cmd, env)
+EXEC_SCRIPT
+
+{
+  printf 'BRIDGE_SCRIPT=%q\n' "$BRIDGE_SCRIPT"
+  printf 'SOCKET_DIR=%q\n' "$TEMP_DIR"
+  printf 'CALLER_ENV_FILE=%q\n' "$CALLER_ENV_FILE"
+  printf 'EXEC_HELPER=%q\n' "$EXEC_HELPER"
+  printf 'FORWARD_LIST=%q\n' "$FORWARD_LIST"
+  printf 'REVERSE_LIST=%q\n' "$REVERSE_LIST"
+  printf 'VERIFY_MODE=%q\n' "$VERIFY_ONLY"
+  printf 'ORIG_UID=%q\n' "$ORIG_UID"
+  printf 'ORIG_GID=%q\n' "$ORIG_GID"
+  printf 'DROP_PRIVS=%q\n' "$OFFLINE_NETNS_DROP_PRIVS"
+  printf 'ORIG_PATH=%q\n' "$ORIG_PATH"
+} >"$NETNS_ENV_FILE"
 
 cat >"$TEMP_DIR/inner.sh" <<'INNER_SCRIPT'
 set -euo pipefail
-BRIDGE_SCRIPT="${OFFLINE_NETNS_BRIDGE_SCRIPT:?}"
-SOCKET_DIR="${OFFLINE_NETNS_SOCKET_DIR:?}"
-FORWARD_LIST="${OFFLINE_NETNS_FORWARD_LIST:-}"
-REVERSE_LIST="${OFFLINE_NETNS_REVERSE_LIST:-}"
-VERIFY_MODE="${OFFLINE_NETNS_VERIFY:-false}"
-ORIG_UID="${OFFLINE_NETNS_ORIG_UID:?}"
-ORIG_GID="${OFFLINE_NETNS_ORIG_GID:?}"
-DROP_PRIVS="${OFFLINE_NETNS_DROP_PRIVS:-false}"
+NETNS_ENV_FILE="${1:?}"
+shift
+source "$NETNS_ENV_FILE"
+export PATH="$ORIG_PATH:/usr/sbin:/sbin"
 NETNS_PIDS=()
 stop_netns_bridges() {
   local pid
@@ -249,16 +275,16 @@ VERIFY_SCRIPT
 fi
 if (($# > 0)); then
   rc=0
-  "${RUN_AS[@]}" "$@" || rc=$?
+  "${RUN_AS[@]}" python3 "$EXEC_HELPER" "$CALLER_ENV_FILE" "$@" || rc=$?
   exit "$rc"
 fi
 INNER_SCRIPT
 
 run_in_namespace() {
-  if [[ "${UNSHARE_MODE[0]}" == sudo ]]; then
-    "${UNSHARE_MODE[@]}" -- env "PATH=$ORIG_PATH" bash "$TEMP_DIR/inner.sh" "${COMMAND[@]}"
+  if ((${#COMMAND[@]} > 0)); then
+    "${UNSHARE_MODE[@]}" -- bash "$TEMP_DIR/inner.sh" "$NETNS_ENV_FILE" "${COMMAND[@]}"
   else
-    "${UNSHARE_MODE[@]}" -- bash "$TEMP_DIR/inner.sh" "${COMMAND[@]}"
+    "${UNSHARE_MODE[@]}" -- bash "$TEMP_DIR/inner.sh" "$NETNS_ENV_FILE"
   fi
 }
 run_in_namespace

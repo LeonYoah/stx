@@ -625,6 +625,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Prewarm Go modules and backend build cache
+        run: |
+          go mod download
+          go build -o /dev/null .
+
       - name: Install frontend dependencies
         run: |
           cd frontend
@@ -850,7 +855,7 @@ jobs:
       - name: Run real workbench E2E
         run: |
           cd frontend
-          E2E_OFFLINE_NETNS=1 pnpm run test:e2e:workbench-real
+          pnpm run test:e2e:workbench-real
 
       - name: Upload Playwright report
         if: always()

@@ -49,6 +49,7 @@ fi
 OFFLINE_NETNS_NAME=""
 OFFLINE_NETNS_READY=false
 OFFLINE_DROPIN_DIRS=()
+OFFLINE_WRAPPER_DIR=""
 SEEDED_FOLDER=false
 SEEDED_LEGACY_ALERT=false
 SEEDED_LEGACY_ROUTE=false
@@ -106,21 +107,38 @@ source "$SCRIPT_DIR/lib/upgrade-verify-common.sh"
 
 setup_offline_systemd_netns() {
   [[ "$OFFLINE_EXEC" == true ]] || return 0
-  require_cmds ip systemctl sudo
+  require_cmds ip systemctl sudo systemd-run
   OFFLINE_NETNS_NAME="stx-ci-upgrade-${UID:-0}-$$"
   sudo -n ip netns add "$OFFLINE_NETNS_NAME" || die "cannot create persistent network namespace $OFFLINE_NETNS_NAME"
   OFFLINE_NETNS_READY=true
   sudo -n ip netns exec "$OFFLINE_NETNS_NAME" ip link set lo up \
     || die "cannot enable loopback in $OFFLINE_NETNS_NAME"
+  local real_systemd_run
+  real_systemd_run="$(command -v systemd-run)"
+  OFFLINE_WRAPPER_DIR="/run/stx-offline-netns-bin-${OFFLINE_NETNS_NAME}"
+  sudo -n mkdir -p "$OFFLINE_WRAPPER_DIR"
+  sudo -n chmod 0755 "$OFFLINE_WRAPPER_DIR"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'exec %q -p %q "%s@"\n' "$real_systemd_run" "NetworkNamespacePath=/run/netns/${OFFLINE_NETNS_NAME}" '$'
+  } | sudo -n tee "${OFFLINE_WRAPPER_DIR}/systemd-run" >/dev/null
+  sudo -n chmod 0755 "${OFFLINE_WRAPPER_DIR}/systemd-run"
   local found_stx=false
   local service dropin_dir
   for service in stx stx-frontend; do
     if sudo -n systemctl cat "${service}.service" >/dev/null 2>&1; then
-      [[ "$service" == stx ]] && found_stx=true
       dropin_dir="/etc/systemd/system/${service}.service.d"
       sudo -n mkdir -p "$dropin_dir"
-      printf '%s\n' '[Service]' "NetworkNamespacePath=/run/netns/${OFFLINE_NETNS_NAME}" \
-        | sudo -n tee "${dropin_dir}/offline-netns.conf" >/dev/null
+      if [[ "$service" == stx ]]; then
+        found_stx=true
+        printf '%s\n' '[Service]' \
+          "NetworkNamespacePath=/run/netns/${OFFLINE_NETNS_NAME}" \
+          "Environment=PATH=${OFFLINE_WRAPPER_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+          | sudo -n tee "${dropin_dir}/offline-netns.conf" >/dev/null
+      else
+        printf '%s\n' '[Service]' "NetworkNamespacePath=/run/netns/${OFFLINE_NETNS_NAME}" \
+          | sudo -n tee "${dropin_dir}/offline-netns.conf" >/dev/null
+      fi
       OFFLINE_DROPIN_DIRS+=("$dropin_dir")
     fi
   done
@@ -134,6 +152,10 @@ setup_offline_systemd_netns() {
   if sudo -n ip netns exec "$OFFLINE_NETNS_NAME" python3 -c 'import socket; socket.create_connection(("1.1.1.1", 80), 1)' >/dev/null 2>&1; then
     die "offline network namespace unexpectedly reached public network"
   fi
+  local expected_ns watchdog_ns
+  expected_ns="$(sudo -n ip netns exec "$OFFLINE_NETNS_NAME" readlink /proc/self/ns/net)"
+  watchdog_ns="$(sudo -n "${OFFLINE_WRAPPER_DIR}/systemd-run" --wait --pipe --collect --unit "stx-self-upgrade-probe-$$" readlink /proc/self/ns/net)"
+  [[ "$watchdog_ns" == "$expected_ns" ]] || die "systemd-run watchdog wrapper did not enter $OFFLINE_NETNS_NAME"
   export OFFLINE_NETNS_NAME
   log "offline systemd network namespace: $OFFLINE_NETNS_NAME"
 }
@@ -145,6 +167,10 @@ cleanup_offline_systemd_netns() {
     sudo -n rm -f "${dropin_dir}/offline-netns.conf" || true
   done
   sudo -n systemctl daemon-reload || true
+  if [[ -n "$OFFLINE_WRAPPER_DIR" ]]; then
+    sudo -n rm -rf "$OFFLINE_WRAPPER_DIR" || true
+    OFFLINE_WRAPPER_DIR=""
+  fi
   sudo -n ip netns del "$OFFLINE_NETNS_NAME" || true
   OFFLINE_NETNS_READY=false
   OFFLINE_NETNS_NAME=""
@@ -551,25 +577,21 @@ assert_generic() {
   assert_true "no panic in backend.log" bash -c "! sudo -n grep -qE 'panic|fatal error' '$INSTALL_DIR/logs/backend.log' 2>/dev/null"
 }
 
+assert_offline_status_payload() {
+  jq -e '(.data.staging_dir | type == "string" and length > 0) and (.data.staged_candidates | type == "array")' >/dev/null <<<"$1"
+}
+
 assert_offline_capabilities() {
   [[ "$OFFLINE_EXEC" == true ]] || return 0
+  log "assertions: offline capabilities"
   local status_payload=""
-  if status_payload="$(api_call GET "/self-upgrade/status" 2>/dev/null)"; then
-    if jq -e '.data | has("staging_dir") or has("stage")' <<<"$status_payload" >/dev/null 2>&1; then
-      log "offline self-upgrade status fields are available"
-    else
-      notice "target does not expose offline self-upgrade status fields; status assertion skipped"
-    fi
-  else
-    notice "target does not expose self-upgrade status endpoint; status assertion skipped"
-  fi
+  status_payload="$(api_call GET "/self-upgrade/status" 2>/dev/null || true)"
+  assert_true "offline self-upgrade status exposes staging_dir and staged_candidates" \
+    assert_offline_status_payload "$status_payload"
+  assert_true "cli exposes self-upgrade stage scan" cli_has self-upgrade stage scan
   local code
   code="$(run_in_service_netns curl -sS -o /dev/null -w '%{http_code}' -L "${FRONTEND_URL%/}/system-upgrade" 2>/dev/null || true)"
-  if [[ "$code" == 200 ]]; then
-    log "offline system-upgrade page is reachable"
-  else
-    notice "offline system-upgrade page returned HTTP ${code:-000}; older baseline capability skipped"
-  fi
+  assert_true "offline system-upgrade page HTTP 200" [ "$code" = "200" ]
 }
 
 assert_legacy_stack() {

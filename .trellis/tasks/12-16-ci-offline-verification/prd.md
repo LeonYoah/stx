@@ -50,10 +50,11 @@
   - 离线导入和自升级专项 E2E（覆盖单运行包 + 源码包上传、带插件离线资产包导入、服务器 `offline-bundles/` 目录本地导入、手工放盘识别 bin/插件/依赖 JAR、断网系统升级离线导入和目录扫描）；
   - `scripts/smoke-offline-bundle.sh` 离线安装和重装冒烟。
 - **B 类（两段式：准备阶段联网，执行阶段切真断网）**：
-  - `installer-real`、`config-real`、`workbench-real`、`scheduler-real`、`observability-real`、`runtime-storage-real`：在 `prepare-package` 或前置容器镜像拉取完成后，进入测试执行和浏览器验证时切入无外网环境；
+  - `installer-real`、`config-real`、`scheduler-real`、`observability-real`、`runtime-storage-real`：在 `prepare-package` 或前置容器镜像拉取完成后，进入测试执行和浏览器验证时切入无外网环境；
   - `upgrade-from-latest.yml`（`ci-upgrade-from-latest.sh`）：下载完旧版 `vN-1` 和离线升级包后，安装、升级执行和 Web UI 离线自升级验证阶段在无外网环境运行。
 - **C 类（显式在线白名单：保留后端外网，维持浏览器外网断言）**：
   - `plugin-real`（验证从 Maven 和阿里云镜像在线拉取插件目录和下载依赖）；
+  - `workbench-real`（执行前需通过 `downloadPluginApi` 在线拉取 Maven 驱动依赖并拉起 MySQL 测试容器，设置 `E2E_ONLINE_WHITELIST="maven,docker-hub"`，同时继续保留浏览器 `offline-guard` 外网断言）；
   - `upgrade-real` 和 `upgrade-real-profiles-missing` 中必须从远端下载目标版本依赖的步骤（同时补充至少一条全离线准备好的集群升级验证路径）；
   - 单元测试/集成测试中显式测试 Apache 版本刷新、在线下载安装包、在线补拉源码包、在线检查 GitHub 更新的功能用例；
   - `ci-install-smoke.sh` 的 `online` 拉取阶段、`preview-sink-compat-weekly.yml`、`k8s-engine-real` / `metrics-real` 的外部镜像准备阶段。

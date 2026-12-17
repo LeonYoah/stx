@@ -43,8 +43,10 @@
    - 进入新网络命名空间后首先拉起回环网卡：`ip link set lo up`（和 `ip addr` 校验 `127.0.0.1/8` 已就绪）。
    - 支持 `--verify` 自我检测：尝试连接非本机地址（如 `1.1.1.1:80`）必须在 1 秒内返回网络不可达，同时 `127.0.0.1` 监听端口可用。
 
-3. **环境变量和进程生命周期**：
+3. **环境变量、兼容 `sudo-rs` 和进程生命周期**：
    - 在断网命名空间内显式继承缓存目录（如 `E2E_INSTALLER_REAL_PACKAGE_CACHE_DIR`）、报告输出目录和数据库文件路径（文件系统与宿主机共享，执行结束后的 `playwright-report` 等文件天然留在外部 workspace 供 Actions 上传）。
+   - Ubuntu 26.04 等 `ubuntu-latest` 镜像默认使用 `sudo-rs`，会忽略 `-E` 并重置环境变量；`run-offline-netns.sh` 通过私有临时目录内的 `env -0` 文件、`netns.env` 和 `exec-with-env.py` 跨 `sudo -n unshare -n` 还原完整调用方环境变量，不依赖 `sudo -E`；`E2E Smoke` 在进入断网命名空间前增加 `go mod download` 和 `go build -o /dev/null .` 预热 Go 模块与构建缓存。
+   - `frontend/e2e/self-upgrade-offline.spec.ts` 已随 `main` 合入并迁移至 `./fixtures/offline-guard`。
    - 注册 `trap` 清理后台进程组，防止测试失败后端口或进程残留。
 
 ### 3.4 主机依赖端口的文件套接字桥接
@@ -59,7 +61,7 @@
 
 ### 3.5 跨版本升级的 systemd 网络命名空间
 
-`upgrade-from-latest` 通过 `install.sh` 安装的 `stx.service` 由 systemd 管理，前端 unit 若已安装也纳入隔离，不能只隔离外层 shell。`--offline-exec` 开启时，脚本创建持久命名空间并启用回环设备，按 `systemctl cat` 检查真实存在的 unit，在对应 drop-in 写入 `NetworkNamespacePath=/run/netns/<name>`，随后执行 `systemctl daemon-reload`。升级前后的 API、CLI、服务重启和页面检查都通过 `ip netns exec <name>` 运行，退出时移除 drop-in、重新加载 systemd 并删除命名空间。下载 baseline 和构建目标升级包仍在主机联网阶段完成。
+`upgrade-from-latest` 通过 `install.sh` 安装的 `stx.service` 由 systemd 管理，前端 unit 若已安装也纳入隔离，不能只隔离外层 shell。`--offline-exec` 开启时，脚本创建持久命名空间并启用回环设备，按 `systemctl cat` 检查真实存在的 unit，在对应 drop-in 写入 `NetworkNamespacePath=/run/netns/<name>`，随后执行 `systemctl daemon-reload`。由于自升级 watchdog 通过 `systemd-run --collect --unit stx-self-upgrade-<id>` 创建瞬态 unit，会默认回到宿主机命名空间并导致回环健康探活失败，脚本同时在 `/run/stx-offline-netns-bin-<name>/` 写入带 `-p NetworkNamespacePath=/run/netns/<name>` 的 `systemd-run` 包装脚本并在 `stx.service` drop-in 中置前 `PATH`（启动后即以临时 probe 校验 watchdog 确实进入同一命名空间）。升级前后的 API、CLI、服务重启和页面检查都通过 `ip netns exec <name>` 运行，退出时移除包装脚本目录、drop-in、重新加载 systemd 并删除命名空间。下载 baseline 和构建目标升级包仍在主机联网阶段完成。
 
 ---
 
@@ -90,8 +92,8 @@
 | `prepare-package` | 联网（准备阶段） | 恢复/预热 Apache SeaTunnel 2.3.13 和 3.0.0 缓存并打包上传 artifact | 仅准备基础安装包和镜像依赖 |
 | `smoke`（全部 `allSpecs`） | **全程真断网** | `run-offline-netns.sh` 内启动 mock/real 后端 + 前端 + Playwright | 全部模板 spec、离线导入（含带插件离线包、目录本地导入、手工放盘提取）、自升级纯离线导入和目录扫描 |
 | `installer-real` | **两段式断网** | 容器拉取和缓存解压在外部完成；运行后端、Agent Supervisor 和 Playwright 时切入 `run-offline-netns.sh` | 物理机集群离线安装、手工放入本地插件后离线安装到集群 |
-| `config-real` / `workbench-real` / `scheduler-real` / `observability-real` / `runtime-storage-real` | **两段式断网** | 先启动所需本地基础设施容器（如 MinIO/DB）或准备包，再在无外网环境下启动 STX 和浏览器验证 | STX 控制台和引擎/Agent 交互不依赖公网 |
-| `plugin-real` | **在线白名单** | 后端允许外网（Maven / 阿里云镜像）；浏览器继续保持外网请求拦截 | 在线插件目录刷新、多画像依赖下载 |
+| `config-real` / `scheduler-real` / `observability-real` / `runtime-storage-real` | **两段式断网** | 先启动所需本地基础设施容器（如 MinIO/DB）或准备包，再在无外网环境下启动 STX 和浏览器验证 | STX 控制台和引擎/Agent 交互不依赖公网 |
+| `plugin-real` / `workbench-real` | **在线白名单** | `plugin-real`（`maven,aliyun`）和 `workbench-real`（`maven,docker-hub`）保留后端在线依赖与容器拉取白名单；浏览器继续保持外网请求拦截 | 在线插件目录刷新、多画像依赖下载和工作台真实 MySQL 与 JDBC 插件联调 |
 | `upgrade-real` / `upgrade-real-profiles-missing` | **按用例拆段** | 保留需在线下载依赖的跨版本集群升级用例；新增一条“所有目标版本插件已离线预置”的纯断网升级子用例 | 覆盖在线补齐依赖和纯断网集群升级两条路径 |
 
 ### 5.2 `.github/workflows/upgrade-from-latest.yml` 和 `scripts/ci-upgrade-from-latest.sh`

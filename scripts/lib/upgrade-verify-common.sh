@@ -91,7 +91,7 @@ run_in_service_netns() {
     if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
       env_args+=("XDG_CONFIG_HOME=$XDG_CONFIG_HOME")
     fi
-    sudo -n -E ip netns exec "$OFFLINE_NETNS_NAME" env "${env_args[@]}" \
+    sudo -n ip netns exec "$OFFLINE_NETNS_NAME" env "${env_args[@]}" \
       setpriv --reuid="$orig_uid" --regid="$orig_gid" --init-groups "$@"
   else
     "$@"

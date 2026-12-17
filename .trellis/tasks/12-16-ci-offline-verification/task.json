@@ -25,13 +25,15 @@
     "scripts/ci/netns-port-bridge.py",
     "scripts/test-offline-netns.sh",
     "frontend/e2e/fixtures/offline-guard.ts",
+    "frontend/e2e/self-upgrade-offline.spec.ts",
     "frontend/e2e/offline-runtime.check.ts",
     "scripts/smoke-offline-bundle.sh",
     "scripts/ci-upgrade-from-latest.sh",
+    "frontend/scripts/e2e/run-real-workbench.sh",
     ".github/workflows/ci-main.yml",
     ".github/workflows/e2e.yml",
     ".github/workflows/upgrade-from-latest.yml"
   ],
-  "notes": "已完成第二轮终检修复：run-offline-netns.sh 仅在 sudo 回退且调用方非 root 时启用 setpriv，直接 unshare -rn 保留 user namespace 的 UID 映射，sudo 探针与实际调用均保留环境并将被测命令恢复为调用用户；webhook sink 写入自身 PID，停止时先终止命名空间内 Python 进程并清理 sudo 包装进程；删除离线运行检查中的冗余 system-upgrade 状态 mock。非 root UID 1001 的特权 Ubuntu 24.04 容器已分别通过直接 unshare -rn 和 sudo -n -E unshare -n 回退两条路径，后者断言被测命令 UID 为 1001；静态检查、桥接单测、前端离线守卫、TypeScript、lint、离线 Playwright、范围路由和仓库检查均通过。PR #274 合入后仍需迁移 self-upgrade-offline.spec.ts 的守卫导入并补充纯离线断言。",
+  "notes": "已合入 origin/main（含 #281）并将 frontend/e2e/self-upgrade-offline.spec.ts 迁移至 ./fixtures/offline-guard；修复 PR #275 四项 CI 失败：1）run-offline-netns.sh 和 upgrade-verify-common.sh 去掉 sudo -E 改用 env -0 文件加 exec-with-env.py 与 netns.env 还原调用方环境以兼容 sudo-rs；2）e2e.yml 的 E2E Smoke 新增 Go 模块与编译缓存预热；3）workbench-real 调整为 C 类显式白名单（E2E_OFFLINE_NETNS=0 与 E2E_ONLINE_WHITELIST=maven,docker-hub），保留浏览器 offline-guard；4）ci-upgrade-from-latest.sh 为 stx.service 注入 systemd-run 命名空间包装并在进入后校验 watchdog netns 一致性，同时收紧 #281 合入后的严格离线能力断言。",
   "meta": {}
 }

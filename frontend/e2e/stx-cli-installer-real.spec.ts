@@ -18,7 +18,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {expect, test} from '@playwright/test';
+import {expect, test} from './fixtures/offline-guard';
 
 interface CLIResult<T = unknown> {
   api_version: string;

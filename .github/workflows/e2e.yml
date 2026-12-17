@@ -625,6 +625,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Prewarm Go modules and backend build cache
+        run: |
+          go mod download
+          go build -o /dev/null .
+
       - name: Install frontend dependencies
         run: |
           cd frontend
@@ -659,7 +664,22 @@ jobs:
               ;;
           esac
           echo "Target database: ${E2E_DB_TARGET}, config path: ${E2E_CONFIG_PATH}"
-          pnpm exec playwright test ${{ needs.smoke-select.outputs.spec_args }}
+          offline_args=(--require-netns)
+          forwarded_ports=none
+          case "${E2E_DB_TARGET}" in
+            postgres)
+              offline_args+=(--forward-host-port 5432)
+              forwarded_ports=5432
+              ;;
+            mysql)
+              offline_args+=(--forward-host-port 3306)
+              forwarded_ports=3306
+              ;;
+          esac
+          echo "offline tier: kernel netns with loopback-only host port forwards"
+          echo "forwarded host ports: ${forwarded_ports}"
+          bash ../scripts/ci/run-offline-netns.sh "${offline_args[@]}" -- \
+            pnpm exec playwright test ${{ needs.smoke-select.outputs.spec_args }}
 
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
@@ -770,7 +790,7 @@ jobs:
       - name: Run real installer E2E
         run: |
           cd frontend
-          pnpm run test:e2e:installer-real
+          E2E_OFFLINE_NETNS=1 pnpm run test:e2e:installer-real
 
       - name: Upload Playwright report
         if: always()
@@ -899,7 +919,7 @@ jobs:
       - name: Run real config E2E
         run: |
           cd frontend
-          pnpm run test:e2e:config-real
+          E2E_OFFLINE_NETNS=1 pnpm run test:e2e:config-real
 
       - name: Upload Playwright report
         if: always()
@@ -1204,7 +1224,7 @@ jobs:
       - name: Run real scheduler E2E
         env:
           E2E_DS_SKIP_PULL: '1'
-        run: bash frontend/scripts/e2e/run-real-scheduler.sh
+        run: E2E_OFFLINE_NETNS=1 bash frontend/scripts/e2e/run-real-scheduler.sh
 
       - name: Upload Playwright report
         if: always()
@@ -1311,7 +1331,7 @@ jobs:
           E2E_HDFS_SKIP_PULL: '1'
         run: |
           cd frontend
-          pnpm run test:e2e:runtime-storage-real
+          E2E_OFFLINE_NETNS=1 pnpm run test:e2e:runtime-storage-real
 
       - name: Upload Playwright and HDFS HA artifacts
         if: always()

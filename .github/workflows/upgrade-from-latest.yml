@@ -208,7 +208,8 @@ jobs:
           bash scripts/ci-upgrade-from-latest.sh \
             --from "${FROM_VERSION}" \
             --target "${TARGET_VERSION}" \
-            --releases-dir dist/releases
+            --releases-dir dist/releases \
+            --offline-exec
 
       - name: Upload collected artifacts
         if: always()

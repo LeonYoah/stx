@@ -18,7 +18,7 @@
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import {expect, test} from '@playwright/test';
+import {expect, test} from './fixtures/offline-guard';
 
 function backendURL(pathname: string): string {
   const base = process.env.E2E_BACKEND_BASE_URL ?? 'http://localhost:17800';

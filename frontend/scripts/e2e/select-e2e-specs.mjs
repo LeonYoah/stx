@@ -61,6 +61,8 @@ export const globalPatterns = [
   /^frontend\/package\.json$/,
   /^frontend\/pnpm-lock\.yaml$/,
   /^frontend\/e2e\/auth\.setup\.ts$/,
+  /^frontend\/e2e\/fixtures\/offline-guard\.ts$/,
+  /^frontend\/e2e\/__tests__\/offline-guard\.test\.ts$/,
   /^frontend\/scripts\/e2e\/mock-api-server\.mjs$/,
   /^frontend\/scripts\/e2e\/select-e2e-specs\.mjs$/,
   /^frontend\/components\/ui\//,

@@ -15,7 +15,7 @@
   "branch": "pr-275-ci-offline",
   "base_branch": "main",
   "worktree_path": "/Users/mac/orca/workspaces/stx/pr-275-ci-offline",
-  "commit": "33281c9cf3afae707ed73072828ae569b0b5b56a",
+  "commit": "9ad77573d",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -32,6 +32,6 @@
     ".github/workflows/e2e.yml",
     ".github/workflows/upgrade-from-latest.yml"
   ],
-  "notes": "已实现浏览器外网守卫、全路由离线巡检、Linux 网络命名空间与文件名 AF_UNIX 端口桥接、离线安装包 network=none、CI smoke 和 real E2E 断网开关、跨版本升级 systemd 持久命名空间。PR #274 合入后仍需迁移 self-upgrade-offline.spec.ts 的守卫导入，并补充纯离线断言。macOS 上内核测试跳过，Linux 容器自测通过。",
+  "notes": "已修复第二轮审查缺陷：run-offline-netns.sh 改用临时 inner.sh 保留标准输入并确保 EXIT 清理，sudo 回退保留环境且用 setpriv 恢复调用用户；netns-port-bridge.py 增加懒连接反向桥接，真实安装器转发 HDFS 七端口并接入 scheduler-real 回调；升级脚本修正带 v 的离线包名、按实际存在的 systemd unit 配置、保留 CLI 用户环境并隔离 API fallback curl；离线页面 mock、异步等待、诊断信息和 Node fetch 超时已补齐。Linux 特权容器端口桥接自测通过，前端 TypeScript、lint、离线 Playwright、路由范围和仓库检查通过；全量 Vitest 仍有既有无关测试失败，macOS 无法直接运行内核 netns，Docker 验证命令已通过；PR #274 合入后仍需迁移 self-upgrade-offline.spec.ts 的守卫导入，并补充纯离线断言。",
   "meta": {}
 }

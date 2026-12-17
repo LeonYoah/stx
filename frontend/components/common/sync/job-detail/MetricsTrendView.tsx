@@ -746,8 +746,12 @@ function HeroStrip({
   const metrics = (job.result_preview?.metrics || {}) as Record<string, unknown>;
   const isBytes = unit === 'bytes';
   const numericMetric = (key: string) => {
-    const value = Number(metrics[key]);
-    return Number.isFinite(value) ? value : null;
+    const raw = metrics[key];
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) {
+      return null;
+    }
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? value : null;
   };
   const readQps = numericMetric('SourceReceivedQPS');
   const writeQps = numericMetric('SinkWriteQPS');
@@ -791,7 +795,9 @@ function HeroStrip({
           </div>
           <div className='mt-1 font-mono text-[26px] font-medium leading-none tracking-tight tabular-nums'>
             {item.v}
-            <small className='ml-1 text-xs font-normal text-muted-foreground'>{item.u}</small>
+            {item.v !== '-' && item.u ? (
+              <small className='ml-1 text-xs font-normal text-muted-foreground'>{item.u}</small>
+            ) : null}
           </div>
           {data?.source === 'prometheus' ? (
             <div className='mt-1 text-[11.5px] text-muted-foreground'>{t('heroFromSnapshot')}</div>

@@ -61,12 +61,20 @@ vi.mock('@/components/arc/brush-chart/brush-chart', () => ({
     label,
     data,
     annotations,
+    formatValue,
+    unit,
   }: {
     label: string;
     data: unknown[];
     annotations: {label: string}[];
+    formatValue: (value: number) => string;
+    unit?: string;
   }) => (
-    <div data-testid='brush'>
+    <div
+      data-testid='brush'
+      data-formatted-rate={[formatValue(2048), unit].filter(Boolean).join(' ')}
+      data-invalid-rate={[formatValue(Infinity), unit].filter(Boolean).join(' ')}
+    >
       {label}|{data.length}|{annotations.map((item) => item.label).join(',')}
     </div>
   ),
@@ -240,18 +248,14 @@ describe('JobsTab', () => {
       '写入 行/秒|2|作业失败',
     );
     expect(home.getJobs).toHaveBeenCalledWith({cluster_id: 2, range: '1h'});
-    // 吞吐分段控件已换成页签格：同名的 role=group 不再存在，只有 role=tablist。
-    // The segmented control became tab cells: no role=group with that label, only a tablist.
+    expect(screen.getByTestId('brush')).toHaveAttribute('data-formatted-rate', '2K 行/秒');
     const tablist = screen.getByRole('tablist', {name: '吞吐指标'});
     expect(
       screen.queryByRole('group', {name: '吞吐指标'}),
     ).toBeNull();
-    // 格子主数值是窗口均值，说明行是峰值：write [[0,5],[15000,6]] → 5.5 /s，峰值 6 /s。
-    // Cell headline is the window average, caption the peak: write → 5.5 /s, peak 6 /s.
     const writeTab = within(tablist).getByTestId('home-throughput-tab-write');
     expect(writeTab.textContent).toContain('5.5');
     expect(writeTab.textContent).toContain('峰值 6 行/秒');
-    // 空序列的格子显示「—」。/ An empty series shows "—".
     expect(
       within(tablist).getByTestId('home-throughput-tab-write_bytes')
         .textContent,
@@ -262,8 +266,6 @@ describe('JobsTab', () => {
     expect(screen.getByTestId('brush').textContent).toBe(
       '读取 行/秒|1|作业失败',
     );
-    // roving tabindex：选中格上按 →，选择跟随焦点移动到下一格。
-    // Roving tabindex: ArrowRight on the selected tab moves selection and focus together.
     const readTab = within(tablist).getByTestId(
       'home-throughput-tab-read',
     );
@@ -277,6 +279,8 @@ describe('JobsTab', () => {
     expect(screen.getByTestId('brush').textContent).toBe(
       '写入 B/s|0|作业失败',
     );
+    expect(screen.getByTestId('brush')).toHaveAttribute('data-formatted-rate', '2.0 KB/s');
+    expect(screen.getByTestId('brush')).toHaveAttribute('data-invalid-rate', '-');
     expect(
       within(screen.getByTestId('home-top-write')).getByTestId('beui-bar')
         .textContent,
@@ -301,8 +305,6 @@ describe('JobsTab', () => {
   });
 
   it('shows sub-tick nonzero rates as "<step" instead of 0', async () => {
-    // 真实 7d 窗口量级：行类 avg 0.00208 / peak 0.00417，字节类 avg 0.01875 / peak 0.0375。
-    // Real 7d-window magnitudes: rows avg 0.00208 / peak 0.00417, bytes avg 0.01875 / peak 0.0375.
     const tiny = payload('prometheus');
     tiny.throughput = [
       {
@@ -334,7 +336,6 @@ describe('JobsTab', () => {
     );
     expect(bytesTab.textContent).toContain('<1');
     expect(bytesTab.textContent).toContain('峰值 <1 B/s');
-    // 全 0 序列仍显示 0。/ An all-zero series still shows 0.
     const readTab = within(tablist).getByTestId('home-throughput-tab-read');
     expect(readTab.textContent).toContain('峰值 0 行/秒');
     expect(readTab.textContent).not.toContain('<');
@@ -348,13 +349,9 @@ describe('JobsTab', () => {
     empty.hotspots = [];
     empty.flow = [];
     home.getJobs.mockResolvedValue(empty);
-    // 数据量：不拆分且四个指标都没有行 → 面板缩矮条（分段控件随之隐藏）。
-    // Volume: unsplit with zero rows across all four metrics → strip (segmented
-    // controls go with it).
     home.getVolume.mockResolvedValue({...volumePayload(), series: []});
     renderTab();
     await screen.findByTestId('home-throughput');
-    // 等 volume 数据回来后 home-volume 才缩条。/ home-volume only strips after volume data arrives.
     await waitFor(() =>
       expect(screen.getByTestId('home-volume').className).toContain('h-11'),
     );
@@ -371,7 +368,6 @@ describe('JobsTab', () => {
       expect(strip.textContent).toContain('该时间窗内没有数据');
       expect(strip.querySelector('h3')?.textContent).toBeTruthy();
     }
-    // 矮条不渲染图表与分段控件。/ Strips render neither charts nor segmented controls.
     expect(screen.queryByTestId('beui-bar')).toBeNull();
     expect(screen.queryByText('按集群')).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
@@ -397,22 +393,18 @@ describe('JobsTab', () => {
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
       '数据量:11-15*,11-16*|全部',
     );
-    // 粒度由后端按窗口自动选：前端固定请求 auto。/ Granularity follows the window: the
-    // frontend always asks for auto.
     expect(home.getVolume).toHaveBeenCalledWith({
       cluster_id: undefined,
       granularity: 'auto',
       split: 'none',
       range: '1h',
     });
-    // 部分桶标注脚注。/ Partial buckets get a footnote.
     expect(within(panel).getByText(/首末桶被时间窗裁掉/)).toBeTruthy();
 
     fireEvent.click(within(panel).getByText('按集群'));
     expect(home.getVolume).toHaveBeenLastCalledWith(
       expect.objectContaining({split: 'cluster'}),
     );
-    // 指标切换不重新拉取：四个方向一次取回。/ The metric toggle does not refetch.
     const calls = home.getVolume.mock.calls.length;
     fireEvent.click(within(panel).getByText('读取 行'));
     expect(home.getVolume.mock.calls.length).toBe(calls);
@@ -441,9 +433,6 @@ describe('JobsTab', () => {
     });
     renderTab();
     const panel = await screen.findByTestId('home-volume');
-    // 周标签渲染成「周一–周日」，no_data 桶带 · 标记并留空柱，脚注解释两种标记。
-    // Week labels render as "Mon–Sun", no_data buckets carry a · marker and a gap bar,
-    // and footnotes explain both markers.
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
       '数据量:11/09–11/15·,11/16–11/22*|全部',
     );
@@ -466,7 +455,6 @@ describe('JobsTab', () => {
     const panel = await screen.findByTestId('home-volume');
     fireEvent.click(within(panel).getByText('按集群'));
     await within(panel).findByText('按集群');
-    // 分组名来自 groups 映射，未知名回退 #id。/ Group names come from the groups map, unknown ids fall back to #id.
     expect(
       within(panel).getByTestId('beui-bar').textContent,
     ).toContain('prod,#9');
@@ -474,9 +462,6 @@ describe('JobsTab', () => {
 
   it('keeps the date on sub-day labels spanning days and drops it within one day', async () => {
     home.getJobs.mockResolvedValue(payload('prometheus'));
-    // 跨天的小时桶：两个 "00:00" 若只截时刻会撞成同一类目。
-    // Hour buckets across midnight: two "00:00"s would collapse into one category if only
-    // the clock were kept.
     home.getVolume.mockResolvedValue({
       ...volumePayload(),
       granularity: 'hour',

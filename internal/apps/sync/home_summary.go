@@ -30,16 +30,12 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 )
 
-// homeSummaryFailedLimit / homeBackpressureThreshold 控制首页「需要处理」里的作业类条目。
-// homeSummaryFailedLimit / homeBackpressureThreshold bound the job items in the home "needs attention" strip.
 const (
 	homeSummaryFailedLimit    = 5
 	homeBackpressureThreshold = 0.7
 	homeTrendStepSeconds      = 60
 )
 
-// HomeAttentionItem 是「需要处理」条里的一项；Viewable=false 时前端只展示、不可点开。
-// HomeAttentionItem is one entry of the "needs attention" strip; Viewable=false means display-only in the UI.
 type HomeAttentionItem struct {
 	Kind      string    `json:"kind"`
 	Severity  string    `json:"severity"`
@@ -54,9 +50,6 @@ type HomeAttentionItem struct {
 	Viewable  bool      `json:"viewable"`
 }
 
-// HomeJobSummary 是首页作业类汇总：计数与速率为全局口径（所有登录用户一致），趋势来自 Prometheus。
-// HomeJobSummary is the home page job summary: counts and rates are global (same for every signed-in user) and the
-// trends come from Prometheus.
 type HomeJobSummary struct {
 	Running          int64 `json:"running"`
 	RunningStreaming int64 `json:"running_streaming"`
@@ -80,8 +73,6 @@ type HomeJobSummary struct {
 	Attention   []HomeAttentionItem `json:"attention"`
 }
 
-// GetHomeJobSummary 汇总首页作业指标。clusterID=0 表示全部集群；预览运行不计入。
-// GetHomeJobSummary aggregates the home page job metrics. clusterID=0 means all clusters; preview runs are excluded.
 func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Actor, clusterID uint, now time.Time) (*HomeJobSummary, error) {
 	out := &HomeJobSummary{
 		CDCThresholdSecond: syncalert.DefaultCDCDelayThresholdSeconds,
@@ -101,8 +92,6 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 	out.Running = total
 	var cdcJob *JobInstance
 	for _, job := range runningJobs {
-		// 模式未知的外部作业只计入 Running，不归入任一模式。
-		// External jobs with an unknown mode count toward Running only, not toward either mode.
 		switch effectiveJobMode(job) {
 		case string(TaskModeBatch):
 			out.RunningBatch++
@@ -142,8 +131,6 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 		return nil, err
 	}
 
-	// 可见范围只决定条目能否点开，不影响计数（全局口径）。
-	// Visibility only decides whether an item can be opened; counts stay global.
 	scope := &JobFilter{}
 	if err := s.scopeJobFilterForActor(ctx, actor, scope); err != nil {
 		return nil, err
@@ -190,9 +177,6 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 	return out, nil
 }
 
-// fillHomeTrends 从 Prometheus 取近 1 小时写入速率与最大 CDC 延迟趋势，并补高背压条目；不可用时只标明原因。
-// fillHomeTrends loads the last hour of write rate and max CDC delay from Prometheus and adds high-backpressure items;
-// when Prometheus is unavailable it only records why.
 func (s *Service) fillHomeTrends(ctx context.Context, out *HomeJobSummary, clusterID uint, now time.Time, running []*JobInstance, viewable func(*JobInstance) bool) {
 	if reason := promquery.UnavailableReason(); reason != "" {
 		out.TrendSource, out.TrendReason = promquery.SourceNone, reason
@@ -220,7 +204,7 @@ func (s *Service) fillHomeTrends(ctx context.Context, out *HomeJobSummary, clust
 	for _, job := range running {
 		byID[strconv.FormatUint(uint64(job.ID), 10)] = job
 	}
-	_ = s.decorateJobsForList(ctx, running) // 只用于取任务名；失败时条目退回显示作业 ID。/ Names only; items fall back to the job ID.
+	_ = s.decorateJobsForList(ctx, running)
 	for _, sample := range samples {
 		job := byID[sample.Metric["job_id"]]
 		if job == nil {
@@ -234,9 +218,6 @@ func (s *Service) fillHomeTrends(ctx context.Context, out *HomeJobSummary, clust
 	}
 }
 
-// jobViewableFunc 返回与 EvaluateJobPermissions 的 CanView 一致的判定函数；scope 已由 scopeJobFilterForActor 填好可查看任务。
-// jobViewableFunc returns a predicate matching CanView in EvaluateJobPermissions; scope already carries the
-// viewable tasks from scopeJobFilterForActor.
 func jobViewableFunc(actor executionapp.Actor, scope *JobFilter) func(*JobInstance) bool {
 	if actor.IsAdmin {
 		return func(*JobInstance) bool { return true }
@@ -260,8 +241,6 @@ func jobViewableFunc(actor executionapp.Actor, scope *JobFilter) func(*JobInstan
 	}
 }
 
-// jobDisplayName 优先用提交时的作业名，其次任务名，最后用作业 ID。
-// jobDisplayName prefers the submitted job name, then the task name, then the job ID.
 func jobDisplayName(job *JobInstance) string {
 	if name := strings.TrimSpace(stringValue(job.SubmitSpec, "job_name")); name != "" {
 		return name
@@ -272,8 +251,6 @@ func jobDisplayName(job *JobInstance) string {
 	return "#" + strconv.FormatUint(uint64(job.ID), 10)
 }
 
-// firstLine 取错误信息首行（去敏后），供条目副标题展示。
-// firstLine returns the first line of an error (redacted) for an item's subtitle.
 func firstLine(text string) string {
 	text = strings.TrimSpace(text)
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
@@ -285,8 +262,6 @@ func firstLine(text string) string {
 	return audit.RedactText(text)
 }
 
-// RunningJobCountsByCluster 供首页集群卡片显示每个集群的运行中作业数（全局口径）。
-// RunningJobCountsByCluster feeds the per-cluster running job count on the home cluster cards (global scope).
 func (s *Service) RunningJobCountsByCluster(ctx context.Context) (map[uint]int64, error) {
 	return s.repo.CountRunningJobsByCluster(ctx)
 }

@@ -363,29 +363,29 @@ func jobListMetric(metrics map[string]interface{}, key string) *float64 {
 }
 
 func resolveSourceTotal(metrics map[string]interface{}) *float64 {
-	if v := metricNumber(metrics, "SourceReceivedCount"); v != nil {
-		return finiteFloatPtr(v)
+	if v := finiteFloatPtr(metricNumber(metrics, "SourceReceivedCount")); v != nil {
+		return v
 	}
 	return tableMetricSum(metrics, "TableSourceReceivedCount", "TableSourceCommittedCount")
 }
 
 func resolveSinkTotal(metrics map[string]interface{}) *float64 {
 	if v := firstMetricNumber(metrics, "SinkWriteCount", "SinkCommittedCount"); v != nil {
-		return finiteFloatPtr(v)
+		return v
 	}
 	return tableMetricSum(metrics, "TableSinkWriteCount", "TableSinkCommittedCount")
 }
 
 func resolveSourceRate(metrics map[string]interface{}) *float64 {
-	if v := metricNumber(metrics, "SourceReceivedQPS"); v != nil {
-		return finiteFloatPtr(v)
+	if v := finiteFloatPtr(metricNumber(metrics, "SourceReceivedQPS")); v != nil {
+		return v
 	}
 	return tableMetricSum(metrics, "TableSourceReceivedQPS")
 }
 
 func resolveSinkRate(metrics map[string]interface{}) *float64 {
 	if v := firstMetricNumber(metrics, "SinkWriteQPS", "SinkCommittedQPS"); v != nil {
-		return finiteFloatPtr(v)
+		return v
 	}
 	return tableMetricSum(metrics, "TableSinkWriteQPS")
 }
@@ -463,7 +463,7 @@ func buildJobLiveMetrics(job *JobInstance) *JobLiveMetrics {
 
 func firstMetricNumber(metrics map[string]interface{}, keys ...string) *float64 {
 	for _, key := range keys {
-		if v := metricNumber(metrics, key); v != nil {
+		if v := finiteFloatPtr(metricNumber(metrics, key)); v != nil {
 			return v
 		}
 	}
@@ -480,7 +480,6 @@ func tableMetricSum(metrics map[string]interface{}, mapKeys ...string) *float64 
 			continue
 		}
 		values := map[string]float64{}
-		valid := map[string]bool{}
 		visit := func(tableKey string, rawValue interface{}) {
 			logicalKey := normalizeLogicalTableKey(tableKey)
 			if logicalKey == "" {
@@ -493,10 +492,9 @@ func tableMetricSum(metrics map[string]interface{}, mapKeys ...string) *float64 
 			if n == nil {
 				return
 			}
-			if !valid[logicalKey] || *n > values[logicalKey] {
+			if previous, exists := values[logicalKey]; !exists || *n > previous {
 				values[logicalKey] = *n
 			}
-			valid[logicalKey] = true
 		}
 		switch typed := raw.(type) {
 		case map[string]interface{}:
@@ -517,7 +515,9 @@ func tableMetricSum(metrics map[string]interface{}, mapKeys ...string) *float64 
 			for _, value := range values {
 				sum += value
 			}
-			return &sum
+			if total := finiteFloatPtr(&sum); total != nil {
+				return total
+			}
 		}
 	}
 	return nil

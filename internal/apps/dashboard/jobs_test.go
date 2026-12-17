@@ -123,8 +123,6 @@ func TestJobDashboardAggregatesOverTheWindow(t *testing.T) {
 			t.Fatalf("equal values must keep their own vertex: %+v", got.Hotspots)
 		}
 	}
-	// 作业 1 的 7200 行平均分给 Doris / Console；作业 2 的 3600 行全给 Doris。
-	// Job 1's 7200 rows split across Doris / Console; job 2's 3600 rows all go to Doris.
 	flow := map[string]float64{}
 	for _, link := range got.Flow {
 		flow[link.Source+">"+link.Sink] = link.Value

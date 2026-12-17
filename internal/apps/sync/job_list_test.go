@@ -476,6 +476,28 @@ func TestGetHomeJobSummaryCountsAndAttention(t *testing.T) {
 	}
 }
 
+func TestGetHomeJobSummaryRateFallback(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	for _, metrics := range []JSONMap{
+		{"SourceReceivedQPS": 0, "SinkWriteQPS": 0, "SinkCommittedQPS": 70, "TableSourceReceivedQPS": JSONMap{"orders": 60}},
+		{"SourceReceivedQPS": "NaN", "SinkWriteQPS": "Inf", "SinkCommittedQPS": 7, "TableSourceReceivedQPS": JSONMap{"orders": 5}},
+		{"SourceReceivedQPS": "invalid", "TableSourceReceivedQPS": JSONMap{"orders": 8}, "TableSinkWriteQPS": JSONMap{"orders": 2}},
+	} {
+		job := &JobInstance{TaskID: 1, RunType: RunTypeRun, Status: JobStatusRunning, ResultPreview: JSONMap{"metrics": metrics}}
+		if err := service.repo.db.Create(job).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	summary, err := service.GetHomeJobSummary(ctx, executionapp.Actor{IsAdmin: true}, 0, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ReadQPS != 13 || summary.WriteQPS != 9 {
+		t.Fatalf("read=%v write=%v", summary.ReadQPS, summary.WriteQPS)
+	}
+}
+
 func TestRunningJobCountsByClusterExcludesPreviews(t *testing.T) {
 	service := newTestSyncService(t)
 	seedJobListFixture(t, service)

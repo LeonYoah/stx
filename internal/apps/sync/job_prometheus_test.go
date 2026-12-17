@@ -55,8 +55,6 @@ func TestJobPrometheusExporter_observeAndDelete(t *testing.T) {
 	originalEnabled := config.Config.Observability.Enabled
 	t.Cleanup(func() { config.Config.Observability.Enabled = originalEnabled })
 	config.Config.Observability.Enabled = true
-	// Use a fresh exporter to avoid cross-test pollution of the process-wide singleton.
-	// 使用全新 exporter，避免污染进程级单例。
 	exp := newJobPrometheusExporter()
 
 	job := &JobInstance{
@@ -100,7 +98,6 @@ func TestJobPrometheusExporter_observeAndDelete(t *testing.T) {
 	}
 	for _, mf := range mfs {
 		if strings.HasPrefix(mf.GetName(), "stx_job_") && sumCounter(mf)+sumGauge(mf) != 0 && len(mf.GetMetric()) > 0 {
-			// After delete, series for this job should be gone; other jobs may remain (none here).
 			for _, m := range mf.GetMetric() {
 				for _, lp := range m.GetLabel() {
 					if lp.GetName() == "job_id" && lp.GetValue() == "42" {
@@ -365,8 +362,6 @@ func TestJobPrometheusExporter_tableCapRollsIntoOther(t *testing.T) {
 
 	tableCounts := make(map[string]interface{}, jobMetricsTableCap+2)
 	for i := 0; i < jobMetricsTableCap+2; i++ {
-		// Descending counts so sort keeps t000.. as top; overflow tables have the smallest totals.
-		// 递减计数，保证排序后靠前的表保留，溢出表并入 other。
 		tableCounts[fmt.Sprintf("t%03d", i)] = float64(jobMetricsTableCap + 2 - i)
 	}
 	job := &JobInstance{
@@ -414,16 +409,12 @@ func TestJobPrometheusExporter_tableCapRollsIntoOther(t *testing.T) {
 			}
 		}
 	}
-	// Cap named tables + one "other" bucket for the overflow.
-	// 上限内具名表 + 一个 other 桶。
 	if tableSeries != jobMetricsTableCap+1 {
 		t.Fatalf("read table series=%d want %d (cap+other)", tableSeries, jobMetricsTableCap+1)
 	}
 	if otherSeries != 1 {
 		t.Fatalf("other series=%d want 1", otherSeries)
 	}
-	// Overflow tables are the two smallest: 1 + 2 = 3.
-	// 溢出的两张最小表：1 + 2 = 3。
 	if otherValue != 3 {
 		t.Fatalf("other read value=%v want 3", otherValue)
 	}

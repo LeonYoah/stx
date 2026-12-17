@@ -49,7 +49,6 @@ import {normalizeXY, type XYSeries} from '../xy/model';
 import {niceDomain} from '../xy/scale';
 import {useControllable, useInspection} from '../xy/use-inspection';
 
-/** English defaults. Override per instance with `labels`, or app-wide with `LocaleProvider`. */
 export const barChartMessages = {
   label: 'Bar chart',
   inspect: '{label}: inspect categories',
@@ -61,30 +60,22 @@ export interface BarChartProps extends Omit<
   ComponentProps<'section'>,
   'children'
 > {
-  /** Nonnegative values aligned with categories. Missing or negative values leave a gap. */
   series: readonly XYSeries[];
-  /** Unique category labels in display order. */
   categories: readonly string[];
   layout?: 'grouped' | 'stacked';
   orientation?: 'vertical' | 'horizontal';
-  /** Order categories by their visible total. Bars glide to their new place when it changes. */
   sort?: 'none' | 'ascending' | 'descending';
-  /** Fixed top of the value axis. Defaults to a rounded value above the tallest bar. */
   max?: number;
-  /** Inspected category, by label. */
   activeId?: string | null;
   defaultActiveId?: string | null;
   onActiveChange?: (id: string | null) => void;
-  /** Series ids hidden through the legend. */
   hiddenSeries?: readonly string[];
   defaultHiddenSeries?: readonly string[];
   onHiddenSeriesChange?: (ids: readonly string[]) => void;
   formatValue?: (value: number) => string;
-  /** Axis tick labels. Defaults to compact notation (1.2K). */
   formatTick?: (value: number) => string;
   labelWidth?: number;
   label?: string;
-  /** Override any built-in string, including the shared `xyChart` ones. */
   labels?: Partial<BarChartMessages & XYChartMessages>;
   children?: ReactNode;
 }
@@ -134,7 +125,6 @@ export function useBarChartModel({
   const totals = data.categories.map((_, i) =>
     visibleRows.reduce((sum, row) => sum + (row.values[i] ?? 0), 0),
   );
-  // Visual order. Ties keep their given order so equal bars never swap places.
   const order = data.categories.map((_, i) => i);
   if (sort !== 'none')
     {order.sort(

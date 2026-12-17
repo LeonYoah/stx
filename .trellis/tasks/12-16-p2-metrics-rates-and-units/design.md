@@ -18,7 +18,7 @@
 
 ### Prometheus 导出
 
-`applyJobMetrics` 对作业级累计量和表级累计量分别使用回退函数。导出的 `stx_job_sink_rows_total` 和 `stx_job_sink_committed_rows_total` 保留现有含义。若只有提交量存在，写入量序列使用提交量作为显示回退，但不把两个序列重复相加。
+`applyJobMetrics` 对作业级累计量和表级累计量分别使用回退函数。导出的 `stx_job_sink_write_rows_total` 和 `stx_job_sink_committed_rows_total` 保留现有含义。若只有提交量存在，写入量序列使用提交量作为显示回退，但不把两个序列重复相加。
 
 实时 QPS不直接写入 Prometheus Counter。首页和列表仍从 `JobInstance.ResultPreview.metrics` 读取瞬时指标，使用相同回退函数。详情趋势使用 TSDB Counter 的 `rate`，它不改变本 PR 的字段优先级。
 
@@ -59,14 +59,14 @@ sum by (job_id) (
 )
 ```
 
-`<scrape_interval_seconds>` 来自观测配置，解析失败或非正数使用 15 秒。窗口大于 31 天时使用 `instantLongQuery`。Counter 重置由 `increase` 负责处理。2026 年 12 月 16 日在真实 embedts 引擎上验证了 1 小时窗口内 1 分钟写入 15000 行、1 小时连续写入 36000 行、单点短批、窗口内 Counter 重置和 32 天长窗口五组数据，查询均执行成功，没有 `partial_errors`。实测结果分别约为 250 行/秒、10 行/秒、单点结果为 0、重置样例约为 3.33 行/秒、长窗口为 1 行/秒。
+`<scrape_interval_seconds>` 来自观测配置，解析失败或非正数使用 15 秒。窗口大于 31 天时使用 `instantLongQuery`。Counter 重置由 `increase` 负责处理。2026 年 12 月 16 日在真实 embedts 引擎上验证了 1 小时窗口内 1 分钟写入 15000 行、1 小时连续写入 36000 行、单点短批、窗口内 Counter 重置和 32 天长窗口五组数据，查询均执行成功。实测结果分别约为 250 行/秒、10 行/秒、单点无法计算增量，因此不入榜、重置样例约为 3.33 行/秒、长窗口为 1 行/秒。
 
 ### 边界值
 
-- `last <= first` 时使用一个采集间隔。
+- 估算时长的下限为一个采集间隔，上限为窗口时长。
 - `scrape_interval_seconds <= 0` 时使用 15 秒默认值。
 - `increase` 为负数或非有限值时丢弃该样本。
-- 作业只有一个 Counter 样本时使用最小时长，不将整段窗口作为分母。
+- 作业只有一个 Counter 样本时，`increase` 无法计算增量，因此不入榜。
 - 作业在窗口开始前已经结束，但最后一个样本仍在窗口内时，只使用窗口内可见样本的有效时长。排名文案使用“窗口内平均写入速率”，不声称是完整生命周期速率。
 
 ### 性能验证

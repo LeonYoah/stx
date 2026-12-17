@@ -307,7 +307,7 @@ export function PluginDependencyConfigSection({
           '{plugins_dir}/{version}/lib/',
           '{plugins_dir}/{version}/plugins/{plugin-mapping}/',
         ]}
-        cliCommand='stx plugin dependency upload <file> --confirm'
+        cliCommand={`stx plugin dependency upload ${pluginName || '<plugin>'} <file> --seatunnel-version ${seatunnelVersion || '<version>'} --confirm`}
       />
       <div className='flex flex-col gap-3 pb-4 sm:flex-row sm:items-center sm:justify-between'>
         <div className='min-w-0 flex-1 mr-2 flex items-center gap-2'>

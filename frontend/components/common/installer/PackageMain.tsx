@@ -603,6 +603,7 @@ export function PackageMain() {
         open={offlineBundleOpen}
         onOpenChange={setOfflineBundleOpen}
         localPackages={packages?.local_packages || []}
+        storagePaths={packages?.storage_paths}
         onOpenSinglePackageUpload={() => setUploadDialogOpen(true)}
         onUploadSinglePackage={async (file, version) => {
           await uploadPackage(file, version);

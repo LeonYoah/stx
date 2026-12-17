@@ -1294,6 +1294,7 @@ func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, 
 	archivePath := sourcePath
 	temporaryPath := ""
 	if archivePath == "" {
+		_ = os.MkdirAll(s.stagingDir, 0o755)
 		tmp, err := os.CreateTemp(s.stagingDir, ".offline-import-*.tmp")
 		if err != nil {
 			if isNoSpace(err) {

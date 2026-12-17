@@ -7758,7 +7758,8 @@
     "syncCompanionButton": "同步 Proxy 和 Preview Sink",
     "syncCompanionTitle": "确认同步 Proxy 和 Preview Sink",
     "syncCompanionDesc": "仅更新有差异的 Proxy 和 Preview Sink JAR，只有 Proxy JAR 发生变化时才重启 Proxy，不影响 SeaTunnel 作业。",
-    "targetVersionRequired": "请选择目标版本"
+    "targetVersionRequired": "请选择目标版本",
+    "noCandidates": "服务器目录中暂无可预置的升级包"
   },
   "syncAlert": {
     "listSeparator": "、",

@@ -208,6 +208,7 @@ export function AgentVersionsPanel({
     return null;
   }
 
+  const onlineOutdated = agents.filter((a) => !a.up_to_date && a.online).length;
   const onlineAgents = agents.filter((a) => a.online).length;
   const offlineOutdated = agents.filter((a) => !a.up_to_date && !a.online).length;
   const effectiveBlockedReason =

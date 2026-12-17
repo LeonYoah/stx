@@ -835,6 +835,7 @@ export function SystemUpgradeMain() {
                 onDownload={() => handleDownload()}
                 onImport={(file, targetVersion) => handleImport(file, undefined, targetVersion)}
                 onScan={handleScanOfflineStage}
+                onRefreshCandidates={() => loadStatus({background: true})}
                 onCancelStage={handleCancelStage}
               />
 

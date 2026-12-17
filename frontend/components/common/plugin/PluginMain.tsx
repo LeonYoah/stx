@@ -2253,7 +2253,7 @@ export function PluginMain() {
                     '{plugins_dir}/{version}/lib/',
                     '{plugins_dir}/{version}/plugins/{plugin-mapping}/',
                   ]}
-                  cliCommand='stx plugin upload <file> --version <version> --confirm'
+                  cliCommand='stx package offline-bundle import --local <file_name> --confirm'
                 />
                 <MarketplaceMorphCatalog
                   key='local'

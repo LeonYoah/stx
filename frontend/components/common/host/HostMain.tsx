@@ -73,6 +73,10 @@ import {HostTable} from './HostTable';
 const DEFAULT_PAGE_SIZE = 10;
 const ALL_VALUE = 'all';
 
+function normalizeVersion(version: string): string {
+  return version.trim().replace(/^v/i, '');
+}
+
 type PendingDetailAction =
   | {kind: 'close'}
   | {kind: 'cancelEdit'}
@@ -171,12 +175,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         const nextHosts = result.data.hosts || [];
         setHosts(nextHosts);
         setTotal(result.data.total || 0);
-        try {
-          const upgradeStatus = await services.selfUpgrade.getStatus();
-          setControlPlaneVersion(upgradeStatus.current_version || '');
-        } catch {
-          setControlPlaneVersion('');
-        }
         setError(null);
       } else {
         setError(result.error || t('host.loadError'));
@@ -196,6 +194,21 @@ export function HostMain({initialHostId = null}: HostMainProps) {
   useEffect(() => {
     void loadHosts();
   }, [loadHosts]);
+
+  useEffect(() => {
+    let active = true;
+    void services.selfUpgrade
+      .getStatus()
+      .then((upgradeStatus) => {
+        if (active) {
+          setControlPlaneVersion(upgradeStatus.current_version || '');
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadHostDetail = useCallback(
     async (hostId: number, seed?: HostInfo) => {
@@ -464,7 +477,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     host.host_type === HostType.BARE_METAL &&
     host.is_online &&
     Boolean(host.agent_version) &&
-    compareSeatunnelVersions(host.agent_version, controlPlaneVersion) < 0,
+    compareSeatunnelVersions(normalizeVersion(host.agent_version || ''), normalizeVersion(controlPlaneVersion)) < 0,
   );
 
   return (

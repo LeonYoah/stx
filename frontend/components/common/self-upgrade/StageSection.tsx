@@ -32,7 +32,6 @@ import {Progress} from '@/components/ui/progress';
 import type {StageState, StatusResponse} from '@/lib/services/self-upgrade';
 import {Input} from '@/components/ui/input';
 import {cn} from '@/lib/utils';
-import {toast} from '@/lib/toast';
 import type {SelfUpgradeAction, SelfUpgradeTranslator} from './shared';
 
 function assetStatusLabel(
@@ -64,6 +63,7 @@ export interface StageSectionProps {
   onDownload: () => void | Promise<void>;
   onImport: (file: File, targetVersion?: string) => void | Promise<void>;
   onScan: (fileName?: string, targetVersion?: string) => void | Promise<void>;
+  onRefreshCandidates: () => void | Promise<void>;
   onCancelStage: () => void | Promise<void>;
 }
 
@@ -80,6 +80,7 @@ export function StageSection({
   onDownload,
   onImport,
   onScan,
+  onRefreshCandidates,
   onCancelStage,
 }: StageSectionProps) {
   const t = useTranslations('selfUpgrade');
@@ -186,18 +187,20 @@ export function StageSection({
             examples={['stx-upgrade-<version>-linux-<arch>.tar.gz']}
             cliCommand='stx self-upgrade stage scan --confirm'
           />
-          {status?.staged_candidates?.length ? (
+          {status?.staging_dir ? (
             <div className='space-y-2 rounded-lg border p-3'>
-              <div className='flex items-center justify-between text-xs font-medium'>
-                <span>{t('serverCandidates')}</span>
-                <Button type='button' size='sm' variant='ghost' onClick={() => void onScan()}>{t('refreshCandidates')}</Button>
+              <div className='flex items-center justify-between gap-2 text-xs font-medium'>
+                <span className='min-w-0 truncate'>{t('serverCandidates')}</span>
+                <Button type='button' size='sm' variant='ghost' onClick={() => void onRefreshCandidates()}>{t('refreshCandidates')}</Button>
               </div>
-              {status.staged_candidates.map((candidate) => (
+              {status.staged_candidates?.length ? status.staged_candidates.map((candidate) => (
                 <div key={candidate.relative_path} className='flex flex-wrap items-center justify-between gap-2 text-xs'>
                   <span className='min-w-0 truncate font-mono'>{candidate.relative_path} · {candidate.inferred_version || t('versionUnknown')}</span>
                   <Button type='button' size='sm' variant='secondary' onClick={() => void onScan(candidate.relative_path, candidate.inferred_version)}>{t('stageCandidate')}</Button>
                 </div>
-              ))}
+              )) : (
+                <div className='text-xs text-muted-foreground'>{t('noCandidates')}</div>
+              )}
             </div>
           ) : null}
           {offlineStageBlockedReason ? (
@@ -233,12 +236,11 @@ export function StageSection({
               onFileChange={(file) => {
                 if (file && !uploadBlocked) {
                   const inferred = fileVersion(file);
-                  setTargetVersion(inferred);
-                  if (!inferred) {
-                    toast.error(t('targetVersionRequired'));
-                    return;
+                  const effectiveVersion = inferred || targetVersion.trim() || undefined;
+                  if (inferred) {
+                    setTargetVersion(inferred);
                   }
-                  void onImport(file, inferred);
+                  void onImport(file, effectiveVersion);
                 }
               }}
               dropzoneContent={

@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "已修复 Round 1 审查问题：stage/scan JSON 请求体兼容空体、CLI 操作登记路径、离线包版本推断与大 ZIP 临时文件处理、目录候选字段和自覆写风险、伴生组件 dry-run 与离线节点跳过、懒提取缓存失败投毒、符号链接错误码。已补齐离线目录指引、服务器目录本地导入、升级候选扫描和版本输入、伴生组件确认入口、物理机 Agent 提示、国际化、上传超时守卫与新增单测。前端 pnpm test -- --testTimeout=20000、tsc、lint 及仓库校验脚本通过；Go 全量测试在本机被系统以退出码 137 终止，selfupgrade 定向新增及相关 rollout 测试通过，Playwright 被现有 17800 端口上的旧 stx-api 进程拦截并出现 check for updates first。",
+  "notes": "已完成 Round 2 终检修复：恢复 Agent 面板在线过期计数并修复 TS2552，刷新扫描改为重新读取状态且空目录可见，保留手填 target_version 并允许后端从归档元数据推断，补传离线包 storage_paths，修正插件与依赖上传 CLI 指引，主机页只在挂载时查询控制面版本并统一去除 v 前缀。补充 Agent JAR SHA-256/重启单测、自升级 sync_jars_only apply 与 dry-run、根目录和一级版本目录扫描、CLI stage scan/import/rollout 与本地离线包导入单测，补充 stagingDir 创建防护。最后一轮定向 Go、Agent、前端 Vitest、tsc、lint、品牌名、文案、i18n、License、普通注释和 E2E 路由检查均通过。",
   "meta": {}
 }

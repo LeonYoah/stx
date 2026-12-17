@@ -26,7 +26,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func writeReviewTarGz(t *testing.T, path, version string) {
@@ -150,4 +152,107 @@ func (r *reviewReader) Read(p []byte) (int, error) {
 	n := copy(p, r.data[r.off:])
 	r.off += n
 	return n, nil
+}
+
+func TestScanOfflineStageStagesRootAndVersionDirectoryCandidates(t *testing.T) {
+	cases := []struct {
+		name string
+		rel  string
+		ver  string
+	}{
+		{name: "root", rel: "stx-upgrade-99.1.0-linux-amd64.tar.gz", ver: "99.1.0"},
+		{name: "version directory", rel: "v99.1.1/stx-upgrade-99.1.1-linux-amd64.tar.gz", ver: "99.1.1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			service := NewService(t.TempDir())
+			candidate := filepath.Join(service.stagingDir, filepath.FromSlash(tc.rel))
+			if err := os.MkdirAll(filepath.Dir(candidate), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeReviewTarGz(t, candidate, tc.ver)
+			stage, err := service.ScanOfflineStage(context.Background(), tc.rel, tc.ver)
+			if err != nil {
+				t.Fatalf("ScanOfflineStage() error = %v", err)
+			}
+			if stage.Status != StatusStaged || stage.TargetVersion != tc.ver {
+				t.Fatalf("unexpected stage = %+v", stage)
+			}
+			if _, err := os.Stat(candidate); err != nil {
+				t.Fatalf("candidate archive missing after scan: %v", err)
+			}
+		})
+	}
+}
+
+func TestRolloutOutdatedAgentsSyncJarsOnlyApplyAndDryRun(t *testing.T) {
+	fleet := newFakeFleet(
+		FleetNode{HostID: 1, HostName: "online-engine", AgentID: "a1", Version: "2.3.13", Online: true},
+		FleetNode{HostID: 2, HostName: "online-worker", AgentID: "a2", Version: "2.3.13", Online: true},
+		FleetNode{HostID: 3, HostName: "offline", AgentID: "a3", Version: "2.3.13", Online: false},
+	)
+	service, _ := newRolloutService(t, fleet)
+	if err := os.MkdirAll(filepath.Dir(service.agentLibDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(service.agentLibDir), "stx-java-proxy-v3.jar"), []byte("proxy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(service.agentLibDir), "stx-preview-sink.jar"), []byte("preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var reconcilerCalls int
+	service.SetK8sProxyReconciler(func(context.Context) (int, int, int, error) {
+		reconcilerCalls++
+		return 0, 0, 0, nil
+	})
+	applyTask, err := service.RolloutOutdatedAgents(context.Background(), RolloutAgentsRequest{Mode: ExecModeApply, SyncJarsOnly: true})
+	if err != nil {
+		t.Fatalf("apply rollout error = %v", err)
+	}
+	waitTask(t, service, applyTask.ID, StatusSucceeded, 5*time.Second)
+	finished, err := service.GetTask(applyTask.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hostID := range []uint{1, 2} {
+		if node := nodeByHost(finished.AgentNodes, hostID); node.ProxyStatus == ProxySkipped || node.ProxyStatus == "" {
+			t.Fatalf("online node %d was not synced: %+v", hostID, node)
+		}
+	}
+	offline := nodeByHost(finished.AgentNodes, 3)
+	if offline.Status != NodeUpgradeOffline || offline.ProxyStatus != ProxySkipped || !strings.Contains(offline.ProxyMessage, "离线") {
+		t.Fatalf("offline node was not skipped clearly: %+v", offline)
+	}
+	if reconcilerCalls != 1 {
+		t.Fatalf("k8s reconciler calls = %d, want 1", reconcilerCalls)
+	}
+	fleet.mu.Lock()
+	applyCommands := len(fleet.commands)
+	fleet.mu.Unlock()
+	if applyCommands != 2 {
+		t.Fatalf("apply command count = %d, want 2", applyCommands)
+	}
+
+	dryFleet := newFakeFleet(
+		FleetNode{HostID: 4, HostName: "dry-online", AgentID: "a4", Version: "2.3.13", Online: true},
+		FleetNode{HostID: 5, HostName: "dry-offline", AgentID: "a5", Version: "2.3.13", Online: false},
+	)
+	dryService, _ := newRolloutService(t, dryFleet)
+	if err := os.MkdirAll(filepath.Dir(dryService.agentLibDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(dryService.agentLibDir), "stx-java-proxy-v3.jar"), []byte("proxy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dryTask, err := dryService.RolloutOutdatedAgents(context.Background(), RolloutAgentsRequest{Mode: ExecModeDryRun, SyncJarsOnly: true})
+	if err != nil {
+		t.Fatalf("dry-run rollout error = %v", err)
+	}
+	waitTask(t, dryService, dryTask.ID, StatusSucceeded, 5*time.Second)
+	dryFleet.mu.Lock()
+	defer dryFleet.mu.Unlock()
+	if len(dryFleet.commands) != 0 || len(dryFleet.transfers) != 0 {
+		t.Fatalf("dry-run changed nodes: commands=%v transfers=%v", dryFleet.commands, dryFleet.transfers)
+	}
 }

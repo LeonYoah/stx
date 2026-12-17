@@ -211,6 +211,7 @@ export interface AvailablePluginsResponse {
   cache_hit: boolean;
   catalog_source_mirror?: string;
   catalog_refreshed_at?: string;
+  plugins_dir?: string;
 }
 
 /**

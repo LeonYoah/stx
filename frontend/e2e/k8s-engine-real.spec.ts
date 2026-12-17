@@ -18,7 +18,7 @@
 import {execFile} from 'node:child_process';
 import fs from 'node:fs/promises';
 import {promisify} from 'node:util';
-import {expect, test, type APIRequestContext} from '@playwright/test';
+import {expect, test, type APIRequestContext} from './fixtures/offline-guard';
 
 import {
   isEphemeralAppCluster,

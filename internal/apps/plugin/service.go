@@ -245,6 +245,7 @@ func (s *Service) ListAvailablePlugins(ctx context.Context, version string, mirr
 		CacheHit:            cacheHit,
 		CatalogSourceMirror: string(sourceMirror),
 		CatalogRefreshedAt:  refreshedAt,
+		PluginsDir:          s.downloader.GetPluginsDir(),
 	}, nil
 }
 

@@ -254,6 +254,9 @@ type Service struct {
 	packageChecksums map[string]fileChecksumEntry
 	preparedPlugins  map[string]time.Time
 
+	extractedBinMu    sync.Mutex
+	extractedBinState map[string]extractedBinState
+
 	executionService *executionapp.Service
 }
 
@@ -262,6 +265,11 @@ type preparedPackageCacheEntry struct {
 	Checksum   string
 	Size       int64
 	UpdatedAt  time.Time
+}
+
+type extractedBinState struct {
+	Size            int64
+	ModTimeUnixNano int64
 }
 
 type fileChecksumEntry struct {
@@ -311,16 +319,17 @@ func NewService(packageDir string, agentManager AgentManager) *Service {
 	}
 
 	return &Service{
-		packageDir:       packageDir,
-		tempDir:          config.GetTempDir(),
-		installations:    make(map[string]*InstallationStatus),
-		installExecs:     make(map[string]*activeInstallExecution),
-		downloads:        make(map[string]*DownloadTask),
-		agentManager:     agentManager,
-		heartbeatTimeout: 2 * time.Minute,
-		preparedPackages: make(map[string]preparedPackageCacheEntry),
-		packageChecksums: make(map[string]fileChecksumEntry),
-		preparedPlugins:  make(map[string]time.Time),
+		packageDir:        packageDir,
+		tempDir:           config.GetTempDir(),
+		installations:     make(map[string]*InstallationStatus),
+		installExecs:      make(map[string]*activeInstallExecution),
+		downloads:         make(map[string]*DownloadTask),
+		agentManager:      agentManager,
+		heartbeatTimeout:  2 * time.Minute,
+		preparedPackages:  make(map[string]preparedPackageCacheEntry),
+		packageChecksums:  make(map[string]fileChecksumEntry),
+		preparedPlugins:   make(map[string]time.Time),
+		extractedBinState: make(map[string]extractedBinState),
 	}
 }
 
@@ -507,6 +516,20 @@ func (s *Service) RefreshVersions(ctx context.Context) ([]string, error) {
 	return versions, nil
 }
 
+func (s *Service) ensureBundledConnectors(ctx context.Context, version, localPath string, info os.FileInfo) {
+	state := extractedBinState{Size: info.Size(), ModTimeUnixNano: info.ModTime().UnixNano()}
+	s.extractedBinMu.Lock()
+	defer s.extractedBinMu.Unlock()
+	if previous, seen := s.extractedBinState[localPath]; seen && previous == state {
+		return
+	}
+	if _, err := s.extractBundledConnectors(version, localPath); err != nil {
+		logger.WarnF(ctx, "[Installer] bundled connectors extraction skipped: version=%s path=%s error=%v", version, localPath, err)
+		return
+	}
+	s.extractedBinState[localPath] = state
+}
+
 func compareVersions(v1, v2 string) int {
 	return seatunnel.CompareVersions(v1, v2)
 }
@@ -524,6 +547,7 @@ func (s *Service) ListAvailableVersions(ctx context.Context) (*AvailableVersions
 		RecommendedVersion:  recommended,
 		LocalPackages:       make([]PackageInfo, 0),
 		VersionCapabilities: make(map[string]seatunnel.VersionCapabilities),
+		StoragePaths:        &StoragePathsInfo{PackagesDir: s.packageDir, PluginsDir: s.pluginsDir(), OfflineBundlesDir: s.offlineBundlesDir()},
 	}
 
 	if recommended != "" {
@@ -557,6 +581,9 @@ func (s *Service) ListAvailableVersions(ctx context.Context) (*AvailableVersions
 		}
 
 		version := extractVersionFromFileName(name)
+		if strings.HasSuffix(name, "-bin.tar.gz") && version != "" {
+			s.ensureBundledConnectors(ctx, version, filepath.Join(s.packageDir, name), info)
+		}
 		uploadedAt := info.ModTime()
 
 		packageInfo := PackageInfo{

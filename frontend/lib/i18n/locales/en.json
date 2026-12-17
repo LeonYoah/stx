@@ -123,7 +123,13 @@
     "pleaseSelect": "Please select",
     "noData": "No data",
     "useCustomValue": "Use custom value: {value}",
-    "removeItem": "Remove {item}"
+    "removeItem": "Remove {item}",
+    "offlineManualGuide": {
+      "title": "Offline file placement guide",
+      "copyPath": "Copy path",
+      "copyCommand": "Copy command",
+      "naming": "Use a .tar.gz file name and place it in the directory root or a version subdirectory."
+    }
   },
   "apiErrors": {
     "network": {
@@ -391,7 +397,7 @@
         }
       },
       "list": {
-        "searchPlaceholder": "Job, task or engine job ID",
+        "searchPlaceholder": "Job, task, table or engine job ID",
         "mode": {
           "all": "All modes",
           "streaming": "Streaming",
@@ -1477,7 +1483,9 @@
       "fullDesc": "Supports namespace enumeration and isolated engine accounts per cluster.",
       "rbacDetailsToggle": "Details",
       "rbacDetailsSummary": "Required {requiredOk}/{requiredTotal}, Extended {extendedOk}/{extendedTotal}"
-    }
+    },
+    "agentLagNotice": "Online agents are behind STX server version {version}",
+    "agentLagAction": "Open system upgrade"
   },
   "cluster": {
     "title": "Cluster Management",
@@ -3929,7 +3937,10 @@
       "perJob": "Per-job logs",
       "mixedHint": "All job logs go into the shared engine log file; Studio cannot separate them by job. Use only when you must match older behavior.",
       "perJobHint": "Recommended. Each job writes its own log file so Studio can view job logs in isolation for easier troubleshooting."
-    }
+    },
+    "offlineBundleServerFiles": "Server offline bundles",
+    "offlineBundleRefresh": "Refresh",
+    "offlineBundleLocalImport": "Import locally"
   },
   "admin": {
     "userManagement": {
@@ -6090,7 +6101,7 @@
     "unifyVariantsSuccess": "{configType} unified into a single config"
   },
   "jobTable": {
-    "searchPlaceholder": "Job, task or engine job ID",
+    "searchPlaceholder": "Job, task, table or engine job ID",
     "mode": {
       "all": "All modes",
       "streaming": "Streaming",
@@ -7737,7 +7748,19 @@
     "proxyStatusBadge": "Proxy {status}",
     "stagedOlderTitle": "Staged package is older than latest",
     "rolloutBlockedUpgrading": "Upgrade in progress; Agent sync unavailable",
-    "checkBlockedUpgrading": "Upgrade in progress; check unavailable"
+    "checkBlockedUpgrading": "Upgrade in progress; check unavailable",
+    "serverCandidates": "Server candidates",
+    "refreshCandidates": "Refresh scan",
+    "versionUnknown": "Version unknown",
+    "stageCandidate": "Stage",
+    "targetVersion": "Target version",
+    "targetVersionPlaceholder": "For example 1.8.0",
+    "scanDone": "Directory scan completed",
+    "syncCompanionButton": "Sync Proxy and Preview Sink",
+    "syncCompanionTitle": "Confirm Proxy and Preview Sink sync",
+    "syncCompanionDesc": "Only changed Proxy and Preview Sink JARs are updated. The Proxy restarts only when a Proxy JAR changes, and SeaTunnel jobs are unaffected.",
+    "targetVersionRequired": "Please select a target version",
+    "noCandidates": "No stageable upgrade packages were found in the server directory"
   },
   "syncAlert": {
     "listSeparator": ", ",

@@ -17,7 +17,7 @@
 
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {expect, test} from '@playwright/test';
+import {expect, test} from './fixtures/offline-guard';
 import {loginThroughUI} from './helpers/auth';
 
 const task = {
@@ -30,13 +30,64 @@ const task = {
 };
 
 const responses = new Map<string, unknown>([
+  ['/api/v1/oauth/providers', {providers: []}],
+  ['/api/v1/version', {version: 'offline'}],
+  ['/api/v1/dashboard/home/summary', {generated_at: new Date().toISOString(), jobs: null, clusters: {total: 0, healthy: 0, degraded: 0, unhealthy: 0, nodes_online: 0, nodes_total: 0}, alerts: {active: 0, critical: 0}, attention: [], partial_errors: []}],
+  ['/api/v1/dashboard/home/volume', {oldest_sample_ms: 0, source: 'none', range: '1h', start_ms: 0, end_ms: 0, split: 'none', totals: null, buckets: [], series: [], groups: {}, partial_errors: []}],
+  ['/api/v1/hosts', {items: [], total: 0}],
+  ['/api/v1/hosts/k8s/local', {available: false, registered: false}],
   ['/api/v1/clusters', {clusters: [], total: 0}],
-  [
-    '/api/v1/dashboard/home/clusters',
-    {source: 'none', clusters: [], nodes: []},
-  ],
+  ['/api/v1/clusters/health', {total: 0, clusters: []}],
+  ['/api/v1/dashboard/home/clusters', {source: 'none', clusters: [], nodes: []}],
+  ['/api/v1/dashboard/overview', {stats: {total_hosts: 0, online_hosts: 0, total_clusters: 0, running_clusters: 0, total_nodes: 0, running_nodes: 0, total_agents: 0, online_agents: 0}, clusters: [], hosts: [], recent_activities: []}],
+  ['/api/v1/dashboard/overview/stats', {total_hosts: 0, online_hosts: 0, total_clusters: 0, running_clusters: 0, stopped_clusters: 0, error_clusters: 0, total_nodes: 0, running_nodes: 0, stopped_nodes: 0, error_nodes: 0, total_agents: 0, online_agents: 0}],
+  ['/api/v1/dashboard/overview/clusters', []],
+  ['/api/v1/dashboard/overview/hosts', []],
+  ['/api/v1/dashboard/overview/activities', []],
   ['/api/v1/sync/tree', {items: [task]}],
+  ['/api/v1/sync/global-variables', {items: [], total: 0}],
+  ['/api/v1/sync/jobs', {items: [], total: 0}],
   ['/api/v1/sync/tasks/1', task],
+  ['/api/v1/sync/tasks/1/alert', {items: []}],
+  ['/api/v1/sync/tasks/1/versions', {items: [], total: 0}],
+  ['/api/v1/packages', {versions: [], recommended_version: '', local_packages: [], version_capabilities: {}}],
+  ['/api/v1/packages/downloads', {items: [], total: 0}],
+  ['/api/v1/plugins', {plugins: [], total: 0, version: '2.3.13', cache_hit: false}],
+  ['/api/v1/plugins/local', []],
+  ['/api/v1/self-upgrade/status', {current_version: '1.7.1', overall_status: 'idle', deployment_type: 'host', checked: false, update_available: false, stage: {mode: 'offline', status: 'idle', progress: 0, assets: []}, staging_dir: './data/self-upgrade', staged_candidates: [], agents: [], agents_outdated: 0}],
+  ['/api/v1/self-upgrade/history', []],
+  ['/api/v1/monitoring/overview', {stats: {active_alerts_1h: 0}, alerts: []}],
+  ['/api/v1/monitoring/platform-health', {health_status: 'unknown', total_clusters: 0, healthy_clusters: 0, degraded_clusters: 0, unhealthy_clusters: 0, unknown_clusters: 0, active_alerts: 0, critical_alerts: 0}],
+  ['/api/v1/monitoring/notifiable-users', {items: [], total: 0}],
+  ['/api/v1/monitoring/notification-channels', {items: [], total: 0}],
+  ['/api/v1/monitoring/alert-instances', {items: [], total: 0}],
+  ['/api/v1/diagnostics/errors', {items: [], total: 0}],
+  ['/api/v1/diagnostics/errors/groups', {items: [], total: 0, page: 1, page_size: 20}],
+  ['/api/v1/diagnostics/bootstrap', {generated_at: new Date().toISOString(), default_tab: 'errors', tabs: [{key: 'errors', label: 'Errors', description: 'Errors'}, {key: 'inspections', label: 'Inspections', description: 'Inspections'}, {key: 'memories', label: 'Memories', description: 'Memories'}], cluster_options: [], entry_context: null, boundaries: []}],
+  ['/api/v1/diagnostics/inspections', {items: [], total: 0}],
+  ['/api/v1/admin/users', {items: [], total: 0}],
+  ['/api/v1/clusters/1', {cluster: null}],
+  ['/api/v1/clusters/1/upgrade/prepare', {cluster: null, plans: []}],
+]);
+
+const routes = [
+  '/dashboard',
+  '/clusters',
+  '/hosts',
+  '/workbench?task=1',
+  '/packages',
+  '/plugins',
+  '/system-upgrade',
+  '/monitoring',
+  '/diagnostics',
+  '/admin/users',
+  '/clusters/1/upgrade/prepare',
+];
+
+const renderThresholds = new Map([
+  ['/packages', 5000],
+  ['/plugins', 5000],
+  ['/system-upgrade', 5000],
 ]);
 
 test('standalone styles use local assets', () => {
@@ -54,7 +105,7 @@ test('standalone styles use local assets', () => {
   }
 });
 
-test('standalone core pages work without third-party requests', async ({
+test('standalone core pages render without external requests or console errors', async ({
   context,
   page,
   baseURL,
@@ -62,49 +113,55 @@ test('standalone core pages work without third-party requests', async ({
   if (!baseURL) {
     throw new Error('需要配置离线测试地址');
   }
-  const origin = new URL(baseURL).origin;
-  const blocked = new Set<string>();
-  context.on('request', (request) => {
-    const url = new URL(request.url());
-    if (url.origin !== origin && ['http:', 'https:'].includes(url.protocol)) {
-      blocked.add(`${request.resourceType()} ${url.origin}`);
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      consoleErrors.push(message.text());
     }
   });
+  page.on('pageerror', (error) => pageErrors.push(error.message));
   await context.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin !== origin) {
-      return route.abort('blockedbyclient');
-    }
-    if (request.method() === 'GET' && responses.has(url.pathname)) {
-      return route.fulfill({
-        json: {error_msg: '', data: responses.get(url.pathname)},
-      });
-    }
-    return route.continue();
-  });
-  await context.routeWebSocket('**/*', (socket) => {
-    const url = new URL(socket.url());
-    if (url.origin === origin.replace(/^http/, 'ws')) {
-      socket.connectToServer();
+    if (url.pathname === '/api/v1/auth/user-info' && !request.headers().cookie) {
+      await route.fulfill({json: {error_msg: '未登录', data: null}});
       return;
     }
-    blocked.add(`websocket ${url.origin}`);
-    return socket.close();
+    if (request.method() === 'GET' && responses.has(url.pathname)) {
+      await route.fulfill({
+        json: {error_msg: '', data: responses.get(url.pathname)},
+      });
+      return;
+    }
+    await route.fallback();
   });
 
-  try {
-    await loginThroughUI(page);
-    await expect(page.getByTestId('home-node-table')).toBeVisible();
-    await page.goto('/clusters');
-    await expect(page.getByTestId('cluster-main-page')).toBeVisible();
-    await page.goto('/hosts');
-    await expect(page.getByRole('heading', {level: 1})).toBeVisible();
-    await page.goto('/workbench?task=1');
-    const editor = page.locator('.monaco-editor .view-lines').first();
-    await expect(editor).toContainText('parallelism');
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  } finally {
-    expect([...blocked], '离线页面尝试访问外部资源').toEqual([]);
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      'stx:onboarding:v1:1',
+      JSON.stringify({version: 2, path: null, displayMode: 'hidden', targetClusterId: null, finished: false, completedStepIds: []}),
+    );
+  });
+  await loginThroughUI(page);
+  await expect(page.getByTestId('home-node-table')).toBeVisible();
+  for (const route of routes) {
+    const started = performance.now();
+    await page.goto(route);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('Application error: a client-side exception has occurred');
+    const elapsed = performance.now() - started;
+    const pathname = new URL(route, baseURL).pathname;
+    const threshold = renderThresholds.get(pathname);
+    if (threshold !== undefined) {
+      expect(elapsed, `${pathname} 页面渲染耗时`).toBeLessThan(threshold);
+    }
   }
+  const editor = page.locator('.monaco-editor .view-lines').first();
+  await page.goto('/workbench?task=1');
+  await expect(editor).toContainText('parallelism');
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(consoleErrors, '离线页面控制台错误').toEqual([]);
+  expect(pageErrors, '离线页面未捕获异常').toEqual([]);
 });

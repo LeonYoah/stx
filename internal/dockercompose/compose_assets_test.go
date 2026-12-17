@@ -57,8 +57,9 @@ func TestComposeBackendDoesNotMaskBundledLibAssets(t *testing.T) {
 		t.Fatalf("compose.base.yml must not mount bare /opt/stx/lib (got %s:/opt/stx/lib)", src)
 	}
 	for target, wantSrc := range map[string]string{
-		"/opt/stx/lib/packages": "./data/stx-lib/packages",
-		"/opt/stx/lib/plugins":  "./data/stx-lib/plugins",
+		"/opt/stx/lib/packages":        "./data/stx-lib/packages",
+		"/opt/stx/lib/plugins":         "./data/stx-lib/plugins",
+		"/opt/stx/lib/offline-bundles": "./data/stx-lib/offline-bundles",
 	} {
 		if got := targets[target]; got != wantSrc {
 			t.Errorf("compose.base.yml mount %s = %q, want %q", target, got, wantSrc)
@@ -118,12 +119,12 @@ func TestDockerEntrypointsRefreshBundledLibAssets(t *testing.T) {
 			}
 
 			for rel, want := range map[string]string{
-				filepath.Join("lib", "agent", "stx-agent-linux-amd64"):                "new-amd64-v1.6.0",
-				filepath.Join("lib", "agent", "stx-agent-linux-arm64"):                "new-arm64-v1.6.0",
-				filepath.Join("lib", "stx-java-proxy-v2.jar"):                         "new-proxy-v2",
-				filepath.Join("lib", "stx-java-proxy-v3.jar"):                         "new-proxy-v3",
+				filepath.Join("lib", "agent", "stx-agent-linux-amd64"):                 "new-amd64-v1.6.0",
+				filepath.Join("lib", "agent", "stx-agent-linux-arm64"):                 "new-arm64-v1.6.0",
+				filepath.Join("lib", "stx-java-proxy-v2.jar"):                          "new-proxy-v2",
+				filepath.Join("lib", "stx-java-proxy-v3.jar"):                          "new-proxy-v3",
 				filepath.Join("lib", "packages", "apache-seatunnel-2.3.13-bin.tar.gz"): "user-package-bytes",
-				filepath.Join("lib", "plugins", "connector-jdbc.jar"):                 "user-plugin-bytes",
+				filepath.Join("lib", "plugins", "connector-jdbc.jar"):                  "user-plugin-bytes",
 			} {
 				got := readFile(t, filepath.Join(baseDir, rel))
 				if got != want {

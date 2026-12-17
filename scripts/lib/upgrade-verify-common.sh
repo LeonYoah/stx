@@ -81,9 +81,26 @@ cli_config_path() {
   echo "${XDG_CONFIG_HOME:-$HOME/.config}/stx/config.yaml"
 }
 
+run_in_service_netns() {
+  if [[ -n "${OFFLINE_NETNS_NAME:-}" ]]; then
+    local orig_uid="$(id -u)"
+    local orig_gid="$(id -g)"
+    local orig_home="${HOME:-}"
+    local orig_path="${PATH:-}"
+    local env_args=("PATH=$orig_path" "HOME=$orig_home")
+    if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+      env_args+=("XDG_CONFIG_HOME=$XDG_CONFIG_HOME")
+    fi
+    sudo -n ip netns exec "$OFFLINE_NETNS_NAME" env "${env_args[@]}" \
+      setpriv --reuid="$orig_uid" --regid="$orig_gid" --init-groups "$@"
+  else
+    "$@"
+  fi
+}
+
 cli_has() {
   local out
-  out="$("$STX" "$@" --help 2>/dev/null)" || return 1
+  out="$(run_in_service_netns "$STX" "$@" --help 2>/dev/null)" || return 1
   grep -qF "stx $*" <<<"$out"
 }
 
@@ -95,7 +112,7 @@ cli_call() {
   local err_file="$work/cli-err.ndjson"
   : >"$out_file"
   : >"$err_file"
-  if "$STX" "$@" --namespace "$CLI_NS" >"$out_file" 2>"$err_file"; then
+  if run_in_service_netns "$STX" "$@" --namespace "$CLI_NS" >"$out_file" 2>"$err_file"; then
     printf -v "$outvar" '%s' "$(cat "$out_file")"
     return 0
   fi
@@ -103,7 +120,7 @@ cli_call() {
   conf_id="$(jq -Rr 'fromjson? | select(.event? == "confirmation_required") | .confirmation_id // empty' "$err_file" 2>/dev/null | head -1)"
   if [[ -n "$conf_id" ]]; then
     notice "server requested one-time confirmation ($conf_id); retrying with --confirmation-id"
-    if "$STX" "$@" --namespace "$CLI_NS" --confirmation-id "$conf_id" >"$out_file" 2>>"$err_file"; then
+    if run_in_service_netns "$STX" "$@" --namespace "$CLI_NS" --confirmation-id "$conf_id" >"$out_file" 2>>"$err_file"; then
       printf -v "$outvar" '%s' "$(cat "$out_file")"
       return 0
     fi
@@ -152,7 +169,7 @@ api_call() {
   local method="$1"
   local path="$2"
   shift 2
-  curl -fsS -X "$method" \
+  run_in_service_netns curl -fsS -X "$method" \
     -H "Authorization: Bearer $(cli_token)" \
     -H "X-STX-Client: cli" \
     -H 'Content-Type: application/json' \
@@ -172,7 +189,7 @@ api_status() {
     args+=(-H 'Content-Type: application/json' -d "$payload")
   fi
   local code
-  code="$(curl "${args[@]}" "${API_BASE}${path}" 2>/dev/null || true)"
+  code="$(run_in_service_netns curl "${args[@]}" "${API_BASE}${path}" 2>/dev/null || true)"
   echo "${code:-000}"
 }
 
@@ -182,7 +199,7 @@ wait_for_version() {
   local start now version
   start="$(date +%s)"
   while true; do
-    version="$(curl -fsS --connect-timeout 3 "${API_BASE}/version" 2>/dev/null | jq -r '.data.version // empty' 2>/dev/null || true)"
+    version="$(run_in_service_netns curl -fsS --connect-timeout 3 "${API_BASE}/version" 2>/dev/null | jq -r '.data.version // empty' 2>/dev/null || true)"
     if [[ -n "$expected" ]]; then
       if version_equals "$version" "$expected"; then
         log "server reports version $version"
@@ -204,7 +221,7 @@ wait_for_frontend() {
   local start now code
   start="$(date +%s)"
   while true; do
-    code="$(curl -sS --connect-timeout 3 -o /dev/null -w '%{http_code}' -L "${url%/}/" 2>/dev/null || true)"
+    code="$(run_in_service_netns curl -sS --connect-timeout 3 -o /dev/null -w '%{http_code}' -L "${url%/}/" 2>/dev/null || true)"
     code="${code:-000}"
     if [[ "$code" == "200" ]]; then
       log "frontend ready at ${url%/}/ (HTTP 200)"
@@ -222,7 +239,7 @@ wait_for_frontend() {
 cli_login() {
   local password="${1:-$ADMIN_PASSWORD}"
   local user="${2:-$ADMIN_USER}"
-  printf '%s' "$password" | "$STX" login \
+  printf '%s' "$password" | run_in_service_netns "$STX" login \
     --server "$SERVER_URL" \
     --username "$user" \
     --password-stdin \
@@ -250,10 +267,14 @@ start_webhook_sink() {
   local work="${WORK_DIR:-/tmp}"
   cat >"$work/sink.py" <<'PY'
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 log_path = sys.argv[2]
+pid_path = sys.argv[3]
+with open(pid_path, 'w', encoding='ascii') as fh:
+    fh.write(str(os.getpid()))
 
 class Sink(BaseHTTPRequestHandler):
     def _record(self):
@@ -275,10 +296,10 @@ class Sink(BaseHTTPRequestHandler):
 HTTPServer(('127.0.0.1', int(sys.argv[1])), Sink).serve_forever()
 PY
   : >"$log_path"
-  python3 "$work/sink.py" "$port" "$log_path" &
+  run_in_service_netns python3 "$work/sink.py" "$port" "$log_path" "$work/sink.pid" &
   SINK_PID=$!
   for _ in $(seq 1 30); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${port}/ping" 2>/dev/null; then
+    if run_in_service_netns curl -fsS -o /dev/null "http://127.0.0.1:${port}/ping" 2>/dev/null; then
       return 0
     fi
     sleep 1
@@ -287,8 +308,24 @@ PY
 }
 
 stop_webhook_sink() {
+  local sink_python_pid=""
+  local sink_pid_file="${WORK_DIR:-}/sink.pid"
+  if [[ -f "$sink_pid_file" ]]; then
+    sink_python_pid="$(cat "$sink_pid_file" 2>/dev/null || true)"
+  fi
+  if [[ -n "$sink_python_pid" ]]; then
+    if [[ -n "${OFFLINE_NETNS_NAME:-}" ]]; then
+      sudo -n kill "$sink_python_pid" 2>/dev/null || true
+    else
+      kill "$sink_python_pid" 2>/dev/null || true
+    fi
+  fi
   if [[ -n "${SINK_PID:-}" ]]; then
-    kill "$SINK_PID" 2>/dev/null || true
+    if [[ -n "${OFFLINE_NETNS_NAME:-}" ]]; then
+      sudo -n kill "$SINK_PID" 2>/dev/null || true
+    else
+      kill "$SINK_PID" 2>/dev/null || true
+    fi
     wait "$SINK_PID" 2>/dev/null || true
     SINK_PID=""
   fi
@@ -351,11 +388,11 @@ assert_common_post_upgrade() {
   local out
 
   local version
-  version="$(curl -fsS "${API_BASE}/version" 2>/dev/null | jq -r '.data.version // empty' 2>/dev/null || true)"
+  version="$(run_in_service_netns curl -fsS "${API_BASE}/version" 2>/dev/null | jq -r '.data.version // empty' 2>/dev/null || true)"
   assert_true "version==$expected_version" version_equals "$version" "$expected_version"
 
   local code
-  code="$(curl -sS -o /dev/null -w '%{http_code}' -L "${frontend_url%/}/" 2>/dev/null || true)"
+  code="$(run_in_service_netns curl -sS -o /dev/null -w '%{http_code}' -L "${frontend_url%/}/" 2>/dev/null || true)"
   code="${code:-000}"
   assert_true "frontend 200" [ "$code" = "200" ]
 

@@ -137,9 +137,9 @@ jobs:
             .github/docker/backend-entrypoint.sh .github/docker/all-in-one-entrypoint.sh
             scripts/check-k8s-manifests-schema.sh scripts/check-preview-sink-jar.sh
             scripts/lib/upgrade-verify-common.sh scripts/test-upgrade-verify-common.sh
-            scripts/ci-upgrade-from-latest.sh scripts/ci-docker-compose-upgrade.sh
+            scripts/ci-upgrade-from-latest.sh scripts/ci-docker-compose-upgrade.sh scripts/ci/run-offline-netns.sh
             scripts/ci-helm-kind-smoke.sh scripts/e2e/run-real-k8s-engine.sh
-            scripts/test-e2e-scope-routing.sh
+            scripts/test-e2e-scope-routing.sh scripts/test-offline-netns.sh
             scripts/test-release-download-lib.sh scripts/test-yaml-set-differential.sh scripts/release-deps-publish.sh
             scripts/test-release-deps.sh scripts/ci-install-smoke.sh scripts/test-offline-bundle.sh
             scripts/smoke-offline-bundle.sh scripts/e2e/run-seatunnel-metrics-real.sh
@@ -167,6 +167,12 @@ jobs:
 
       - name: offline bundle / install script tests
         run: bash scripts/test-offline-bundle.sh
+
+      - name: offline network namespace tests
+        run: |
+          python3 -m py_compile scripts/ci/netns-port-bridge.py
+          python3 -m unittest scripts/ci/test_netns_port_bridge.py
+          bash scripts/test-offline-netns.sh
 
       - name: stx_yaml_set differential vs python3 reference
         run: bash scripts/test-yaml-set-differential.sh

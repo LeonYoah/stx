@@ -378,3 +378,117 @@ func TestAgentUpdateAndRollbackPreviewSinkOnWorkerOnlyNode(t *testing.T) {
 }
 
 func currentVersionForTest() string { return selfupdate.NormalizeVersion(stxversionVersion()) }
+
+func TestAgentUpdateProxyJarsSkipsMatchingHashesWithoutBackupOrRestart(t *testing.T) {
+	installSelfUpdateHooks(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "lib")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "stx-java-proxy-v3.jar")
+	dst := filepath.Join(dir, "stx-java-proxy-v3.jar")
+	data := []byte("same-proxy")
+	if err := os.WriteFile(src, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proxyLibDirs = func() []string { return []string{dir} }
+	restarts := 0
+	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
+		restarts++
+		return nil
+	}
+	resp, err := (&Agent{}).handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
+		"jar_paths": src, "restart_running": "true",
+	}), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("proxy update failed: resp=%+v err=%v", resp, err)
+	}
+	var result proxyJarUpdateResult
+	if err := json.Unmarshal([]byte(resp.Output), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.Skipped || result.Reason != "all support jars already up to date" || len(result.Updated) != 0 || len(result.BackedUp) != 0 || restarts != 0 {
+		t.Fatalf("unexpected matching result: %+v restarts=%d", result, restarts)
+	}
+	if _, err := os.Stat(dst + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("matching jar must not create backup, err=%v", err)
+	}
+}
+
+func TestAgentUpdatePreviewSinkDoesNotRestartProxy(t *testing.T) {
+	installSelfUpdateHooks(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "lib")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proxy := filepath.Join(dir, "stx-java-proxy-v3.jar")
+	preview := filepath.Join(dir, "stx-preview-sink.jar")
+	src := filepath.Join(root, "stx-preview-sink.jar")
+	if err := os.WriteFile(proxy, []byte("proxy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(preview, []byte("old-preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("new-preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proxyLibDirs = func() []string { return []string{dir} }
+	restarts := 0
+	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
+		restarts++
+		return nil
+	}
+	resp, err := (&Agent{}).handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
+		"jar_paths": src, "restart_running": "true",
+	}), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("preview sink update failed: resp=%+v err=%v", resp, err)
+	}
+	if restarts != 0 {
+		t.Fatalf("preview sink update must not restart proxy, restarts=%d", restarts)
+	}
+	if data, err := os.ReadFile(preview); err != nil || string(data) != "new-preview" {
+		t.Fatalf("preview sink was not updated: err=%v data=%q", err, data)
+	}
+}
+
+func TestAgentUpdateProxyRestartsWhenProxyJarChanges(t *testing.T) {
+	installSelfUpdateHooks(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "lib")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "stx-java-proxy-v3.jar")
+	src := filepath.Join(root, "stx-java-proxy-v3.jar")
+	if err := os.WriteFile(dst, []byte("old-proxy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("new-proxy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proxyLibDirs = func() []string { return []string{dir} }
+	restarts := 0
+	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
+		restarts++
+		return nil
+	}
+	resp, err := (&Agent{}).handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
+		"jar_paths": src, "restart_running": "true",
+	}), nil)
+	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
+		t.Fatalf("proxy update failed: resp=%+v err=%v", resp, err)
+	}
+	if restarts != 1 {
+		t.Fatalf("proxy jar update must restart running proxy once, restarts=%d", restarts)
+	}
+	if data, err := os.ReadFile(dst); err != nil || string(data) != "new-proxy" {
+		t.Fatalf("proxy jar was not updated: err=%v data=%q", err, data)
+	}
+}

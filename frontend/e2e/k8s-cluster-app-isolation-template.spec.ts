@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {expect, test, type Page} from '@playwright/test';
+import {expect, test, type Page} from './fixtures/offline-guard';
 import {
   addInitScriptClearLocalStorageKeepOnboardingSkipped,
   dismissOnboardingPathChooserIfPresent,

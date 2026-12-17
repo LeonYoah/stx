@@ -14,21 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 在干净容器里用离线包做端到端安装冒烟（CI 与本地通用；安装本身不联网）。镜像里没有 curl 时（如 ubuntu）先用 apt 装上
-# curl，以便做 HTTP 检查；STX_SMOKE_NO_APT=1 可跳过（此时 HTTP 检查会失败而不是被跳过）。
-# End-to-end install smoke of an offline bundle in a clean container (CI and local; the install itself is offline).
-# Images without curl (e.g. ubuntu) get curl via apt first so the HTTP checks run; STX_SMOKE_NO_APT=1 skips that
-# (the HTTP checks then fail instead of being skipped).
-#   1. 解压离线包，非交互执行 ./install.sh -y --no-systemd（自定义管理员密码与端口）
-#   2. 校验内置 node --version、/api/v1/health=200、Web 首页 2xx/3xx、用新密码登录成功
-#   3. 安装摘要包含访问地址 / 账号 / 后续步骤，且不回显自定义密码
-#   4. 重装（保留配置与数据库）：端口沿用，提示管理员密码沿用
-#   Extract, run ./install.sh -y --no-systemd with a custom password and ports; check bundled node, API health,
-#   web root, login with the new password, the summary text, then a reinstall that keeps config and DB.
-#
-# 用法 / Usage: scripts/smoke-offline-bundle.sh <bundle.tar.gz> [image]
-#   image 默认按包名：*-centos7-* => centos:7，否则 ubuntu:22.04。DOCKER 默认 docker。
-
 set -euo pipefail
 
 bundle="${1:?usage: $0 <bundle.tar.gz> [image]}"
@@ -47,18 +32,12 @@ trap cleanup EXIT
 
 echo "[smoke] bundle=$(basename "$bundle") image=$image"
 
-# shellcheck disable=SC2016  # expanded inside the container
 inner='
 set -uo pipefail
 fail=0
 check() { if eval "$2"; then echo "[smoke] OK   $1"; else echo "[smoke] FAIL $1"; fail=1; fi; }
-code() { curl -s -o /dev/null -m 5 -w "%{http_code}" "$1" 2>/dev/null || true; }
-if ! command -v curl >/dev/null 2>&1 && [[ "${STX_SMOKE_NO_APT:-0}" != 1 ]] && command -v apt-get >/dev/null 2>&1; then
-  export DEBIAN_FRONTEND=noninteractive
-  for i in 1 2 3; do apt-get update -qq >/dev/null 2>&1 && break; sleep 3; done
-  apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null 2>&1 || true
-fi
-check "curl available for HTTP checks" "command -v curl >/dev/null"
+code() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{redirect:\"manual\",signal:AbortSignal.timeout(5000)}).then((response)=>{process.stdout.write(String(response.status))}).catch(()=>process.exit(1))" "$1" 2>/dev/null || true; }
+request() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{method:process.argv[2],signal:AbortSignal.timeout(10000),headers:{\"Content-Type\":\"application/json\"},body:process.argv[3]}).then(async (response)=>{process.stdout.write(await response.text())}).catch(()=>process.exit(1))" "$1" "$2" "$3" 2>/dev/null || true; }
 mkdir -p /work && cd /work
 tar -xzf /bundle/b.tar.gz
 cd stx-*-offline
@@ -89,18 +68,16 @@ check "summary shows built-in monitoring" "grep -q \"内置监控\" /tmp/install
 check "GET /api/v1/health -> 200" "[[ \$(code http://127.0.0.1:18000/api/v1/health) == 200 ]]"
 c="$(code http://127.0.0.1:18080/)"
 check "GET web / -> $c" "[[ $c =~ ^[23] ]]"
-login="$(curl -s -m 10 -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"S3cret-pw!\"}" http://127.0.0.1:18000/api/v1/auth/login || true)"
+login="$(request http://127.0.0.1:18000/api/v1/auth/login POST "{\"username\":\"admin\",\"password\":\"S3cret-pw!\"}")"
 echo "[smoke] login response: ${login:0:200}"
 check "login with the new password succeeds" "grep -q \"\\\"username\\\":\\\"admin\\\"\" <<<\"\$login\""
-bad="$(curl -s -m 10 -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"admin123\"}" http://127.0.0.1:18000/api/v1/auth/login || true)"
+bad="$(request http://127.0.0.1:18000/api/v1/auth/login POST "{\"username\":\"admin\",\"password\":\"admin123\"}")"
 check "login with admin123 is rejected" "! grep -q \"\\\"username\\\":\\\"admin\\\"\" <<<\"\$bad\""
 sleep 5
 check "built-in monitoring storage created" "[[ -d /opt/stx/data/tsdb ]]"
-# 端口冲突（非交互）必须明确失败。/ Port conflict in non-interactive mode must fail clearly.
 ./install.sh -y --no-systemd --install-dir /opt/stx-conflict --http-port 18000 --without-observability >/tmp/conflict.log 2>&1; rc=$?
 check "non-interactive port conflict fails (rc=$rc)" "[[ $rc -ne 0 ]]"
 check "conflict message names the port" "grep -q \"端口冲突\" /tmp/conflict.log && grep -q \"18000\" /tmp/conflict.log"
-# MySQL 只写配置（不启动）。/ MySQL is config-only (no start).
 ./install.sh -y --no-systemd --no-start --install-dir /opt/stx-mysql --without-observability --db-type mysql \
   --db-host 10.9.9.9 --db-port 3307 --db-user stx --db-password "p\"w\\x" --db-name stxdb >/tmp/mysql.log 2>&1; rc=$?
 check "mysql config install exit 0 (rc=$rc)" "[[ $rc -eq 0 ]]"
@@ -120,4 +97,4 @@ check "first install log never contains the custom password" "! grep -qF \"S3cre
 exit $fail
 '
 
-$DOCKER run --rm --name "$name" -e STX_SMOKE_NO_APT="${STX_SMOKE_NO_APT:-0}" -v "$bundle:/bundle/b.tar.gz:ro" "$image" bash -c "$inner"
+$DOCKER run --rm --name "$name" --network=none -v "$bundle:/bundle/b.tar.gz:ro" "$image" bash -c "$inner"

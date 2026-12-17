@@ -1,4 +1,4 @@
-# 实施计划：离线包导入优化、手工落盘指引和节点伴生组件同步
+# 实施计划：离线包导入优化、手工落盘指引和节点运行组件同步
 
 > 严格在评审确认 `prd.md`、`design.md` 和本文件后，再执行 `python3 ./.trellis/scripts/task.py start 12-16-offline-import-and-asset-sync` 进入 Phase 2。
 
@@ -42,7 +42,7 @@
    - 新增 `stx self-upgrade stage scan` CLI 子命令及 `--file`、`--target-version` 参数，并更新 `stx self-upgrade import` 支持 `--target-version`。
 3. 补充 `internal/apps/selfupgrade/service_test.go` 和 `internal/cmd/self_upgrade_test.go`：覆盖无网未 check 直接离线导入、文件名推断版本、低版本拦截、目录扫描、路径穿越拒绝场景。
 
-### Step 4：物理机伴生组件同版本差异同步（P2）
+### Step 4：物理机 Proxy 和 Preview Sink 同版本差异同步（P2）
 1. 修改 `agent/cmd/self_update_commands.go` 和 `self_update_commands_test.go`：
    - `handleAgentUpdateProxyJars` 在写文件前校验 `sha256`，内容一致时跳过覆盖且不加入 `result.Updated`。
    - 仅当本次实际更新的列表中包含 `stx-java-proxy-*.jar` 且 `restart_running == "true"` 时重启 running proxy；纯更新 `stx-preview-sink*.jar` 或全部跳过均不重启。
@@ -65,7 +65,7 @@
    - `StageSection.tsx`（含目录扫描候选列表）
 4. 调整 `frontend/components/common/self-upgrade/shared.tsx`、`SystemUpgradeMain.tsx`、`AgentNodesPanel.tsx`：
    - 离线标签页不再受 `checkFirst` 禁用，支持文件名版本回显和手动修订；
-   - `AgentVersionsPanel` 增加同版本「同步伴生组件」操作及确认弹窗。
+   - `AgentVersionsPanel` 增加同版本「同步节点运行组件」操作及确认弹窗。
 5. 在 `frontend/components/common/host/HostMain.tsx` 补充落后 Agent 轻量跳转提示条。
 6. 完整更新 `frontend/lib/i18n/locales/zh.json` 和 `en.json`（禁止遗漏键或直接写中文硬编码）。
 7. 运行 `kubai-design-tips` skill 对新增和改动的前端面板执行一次质感及响应式宽度自审。

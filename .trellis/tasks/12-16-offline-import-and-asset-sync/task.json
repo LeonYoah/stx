@@ -1,8 +1,8 @@
 {
   "id": "offline-import-and-asset-sync",
   "name": "offline-import-and-asset-sync",
-  "title": "离线包导入优化、手工落盘指引和节点伴生组件同步",
-  "description": "解决弱网和纯离线环境下 STX 各类离线包导入超时、自升级死锁、缺目录指引及重装后物理机伴生组件同版本补推问题",
+  "title": "离线包导入优化、手工落盘指引和节点运行组件同步",
+  "description": "解决弱网和纯离线环境下 STX 各类离线包导入超时、自升级死锁、缺目录指引及重装后物理机 Proxy 和 Preview Sink 同版本补推问题",
   "status": "planning",
   "dev_type": null,
   "scope": "installer,selfupgrade,plugin,docker,cli,frontend",

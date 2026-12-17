@@ -1,12 +1,12 @@
-# 技术设计：离线包导入优化、手工落盘指引和节点伴生组件同步
+# 技术设计：离线包导入优化、手工落盘指引和节点运行组件同步
 
 ## 1. 架构和契约概览
 
-本设计在保持既有控制面存储结构、安装向导和跨版本自升级交接机制兼容的前提下，补齐以下四条链路：
+本设计在保持既有 STX 服务端存储结构、安装向导和跨版本自升级交接机制兼容的前提下，补齐以下四条链路：
 1. **路径透出**：后端按运行期生效配置返回真实目录路径，前端统一使用折叠指引展示目录、命名规则和本机 CLI 命令。
 2. **免上传本地导入和扫描**：`offline-bundles` 支持直接按文件名导入本地已放盘压缩包；`selfupgrade` 支持扫描 `./data/self-upgrade/` 中的升级包直接完成预置。
 3. **纯离线自升级和无超时上传**：解除 `ImportOffline` 对在线 `Check` 状态的强依赖；所有大文件上传放开 60 秒默认超时。
-4. **同版本伴生 JAR 差异同步**：扩展 `RolloutOutdatedAgents` 支持仅同步伴生 JAR 模式，Agent 按 SHA-256 幂等对比后再决定是否覆盖和重启 proxy。
+4. **同版本运行期 JAR 差异同步**：扩展 `RolloutOutdatedAgents` 支持仅同步运行期 JAR 模式，Agent 按 SHA-256 幂等对比后再决定是否覆盖和重启 proxy。
 
 ---
 
@@ -82,15 +82,15 @@
      - 在 `internal/operation/self_upgrade.go` 注册 `self_upgrade.stage.scan`（`RiskR1`，需要 `--confirm`，更新 `route_baseline.json`）。
      - 在 `internal/cmd/self_upgrade.go` 增加 `stx self-upgrade stage scan [--file <relative_path>] [--target-version <ver>] --confirm`。
 
-### 2.4 物理机伴生 JAR 同版本同步（`internal/apps/selfupgrade` + `agent`）
+### 2.4 物理机运行期 JAR 同版本同步（`internal/apps/selfupgrade` + `agent`）
 
-1. **控制面扩展 `POST /api/v1/self-upgrade/agents/rollout`**
+1. **STX 服务端扩展 `POST /api/v1/self-upgrade/agents/rollout`**
    - `RolloutAgentsRequest` 新增 `SyncJarsOnly bool`（JSON key `sync_jars_only`）。
    - `Service.RolloutOutdatedAgents` 分支逻辑：
      - 当 `!req.SyncJarsOnly` 时保持原有行为（仅升级落后 Agent，`outdated == 0 && !dryRun` 返回 `ErrAlreadyLatest`）。
      - 当 `req.SyncJarsOnly == true` 时：
        - `nodes` 不按版本号过滤，面向所有**在线**节点（含纯 Worker 节点）执行；离线节点记为 `offline` 或 `skipped` 并说明重连后补推。
-       - 跳过 `StepAgent` 二进制替换（步骤标记为 `skipped` 并写明“仅同步伴生组件”），直接构造节点列表执行 `rolloutProxyJars`。
+       - 跳过 `StepAgent` 二进制替换（步骤标记为 `skipped` 并写明“仅同步运行期 JAR”），直接构造节点列表执行 `rolloutProxyJars`。
        - `rolloutProxyJars` 原先只对 `n.Status == NodeUpgradeSucceeded` 的节点推送，在 `sync_jars_only` 模式下放行所有在线节点，推送 `s.proxyJarsFor(target)`（已包含 `stx-java-proxy-*.jar` 和 `stx-preview-sink*.jar`），同时继续调用 `k8sProxyReconciler`。
    - **Operation 和 CLI**：
      - 更新 `internal/operation/self_upgrade.go` 中 `self_upgrade.agents.rollout` 描述和参数文档，在 `internal/cmd/self_upgrade.go` 的 `rollout-agents` 增加 `--sync-jars` 布尔参数。
@@ -124,10 +124,10 @@
 3. **系统升级页改造（`StageSection.tsx` / `shared.tsx` / `SystemUpgradeMain.tsx` / `AgentNodesPanel.tsx`）**
    - **解除离线死锁**：在 `shared.tsx` 新增 `offlineStageBlockKind(status, newerThanStaged)`（或区分 `mode: 'online' | 'offline'` 的阻塞判断）：在线下载仍要求先检查有新版，离线导入仅受 `docker` / `kubernetes` / `upgrading` / `staging` / `completed` 约束，不再被 `checkFirst` 或 `alreadyStaged` 拦截（离线包覆盖替换也允许重新导入）。
    - **服务器目录扫描列表**：`StageSection` 的「离线导入」标签页上方或下方收拢展示「服务器目录扫描」（显示 `staging_dir` 和候选文件列表，支持「刷新扫描」和「直接预置」；无文件时显示简洁引导）。
-   - **同版本伴生组件同步**：`AgentVersionsPanel.tsx` 当存在在线节点且未处于升级中时，若 `outdated === 0` 则在原有同步按钮位置显示次级按钮「同步伴生组件（Proxy / Preview Sink）」并弹出影响面确认框（明确说明仅比对哈希更新 JAR，仅在 Proxy JAR 变更时重启 Proxy，绝不影响 SeaTunnel 作业）。
+   - **同版本运行期组件同步**：`AgentVersionsPanel.tsx` 当存在在线节点且未处于升级中时，若 `outdated === 0` 则在原有同步按钮位置显示次级按钮「同步节点运行组件（Proxy / Preview Sink）」并弹出影响面确认框（明确说明仅比对哈希更新 JAR，仅在 Proxy JAR 变更时重启 Proxy，绝不影响 SeaTunnel 作业）。
 
 4. **主机页落后 Agent 提示（`HostMain.tsx`）**
-   - 主机管理页在读取控制面状态或主机 Agent 版本字段后，若发现存在落后于当前控制面版本的在线物理机节点，在列表上方展示可关闭或轻量的提示条，附带跳转 `/system-upgrade` 的链接按钮（无落后节点时不渲染）。
+   - 主机管理页在读取 STX 服务端状态或主机 Agent 版本字段后，若发现存在落后于当前 STX 服务端版本的在线物理机节点，在列表上方展示可关闭或轻量的提示条，附带跳转 `/system-upgrade` 的链接按钮（无落后节点时不渲染）。
 
 ---
 
@@ -142,11 +142,11 @@
 
 ## 5. 部署和集群形态兼容矩阵
 
-| 部署 / 升级形态 | 离线包导入和扫描 | 伴生 JAR 同步 | 引擎进程影响 |
+| 部署 / 升级形态 | 离线包导入和扫描 | 运行期 JAR 同步 | 引擎进程影响 |
 | :--- | :--- | :--- | :--- |
 | **裸机单机 / 混合节点** | 支持界面上传（`timeout: 0`）、手工放 `packages_dir` / `plugins_dir` / `self-upgrade/` 目录扫描和本机 CLI 导入 | 支持落盘并同步 `stx-java-proxy` 和 `stx-preview-sink`；仅 Proxy 变更时重启 Proxy | SeaTunnel 引擎进程和作业不中断 |
 | **裸机 Master + 纯 Worker 分离** | 同上；纯 Worker 无 proxy 安装目录时 `stx-preview-sink.jar` 落盘到 `~/.stx/agent/lib/` | 仅推送 `stx-preview-sink*.jar` 到纯 Worker 并按 SHA-256 跳过重复，不触发 Proxy 重启 | SeaTunnel 作业不中断 |
-| **Docker Compose** | `packages`、`plugins`、`offline-bundles` 均有宿主机挂载卷；宿主机自升级入口保持禁用并提示拉取新镜像 | 换镜像重启自动刷新容器内 `/opt/stx/lib/`；远端虚拟机 Agent 可通过「同步升级落后 Agent / 同步伴生组件」同步 | 容器内引擎无影响 |
+| **Docker Compose** | `packages`、`plugins`、`offline-bundles` 均有宿主机挂载卷；宿主机自升级入口保持禁用并提示拉取新镜像 | 换镜像重启自动刷新容器内 `/opt/stx/lib/`；远端虚拟机 Agent 可通过「同步升级落后 Agent / 同步节点运行组件」同步 | 容器内引擎无影响 |
 | **K8s Session（STX 部署）** | K8s 部署以镜像/Helm 管理 STX 自身，禁用宿主机自升级导入 | 启动 2 秒对账和同步操作继续按 SHA-256 热更新已挂载集群的 Proxy 和 Preview Sink ConfigMap；存量未挂载 Preview Sink 集群不改 StatefulSet | 不触发引擎 Pod 静默重启 |
 | **K8s Session（接入型） / Application** | 支持安装包/离线资产包导入（用于控制台管理） | 不修改外部 Workload；K8s Java Proxy 按配置模式对账 | 不修改外部集群资源 |
 
@@ -156,4 +156,4 @@
 
 - **接口向后兼容**：`AvailableVersions`、`AvailablePluginsResponse`、`StatusResponse`、`RolloutAgentsRequest` 新增字段均为可选字段（`omitempty`），旧版客户端、旧版 CLI 无需改动即可继续工作。
 - **Agent 幂等回滚**：Agent 侧 `handleAgentUpdateProxyJars` 仍保留 `.bak` 备份；`stx-preview-sink*.jar` 更新失败时可通过 `undo()` 原地恢复。
-- **局部回退点**：若某项前端展示或扫描功能发现异常，可独立开关或回退对应提交，不影响控制面核心任务调度和已有安装升级流程。
+- **局部回退点**：若某项前端展示或扫描功能发现异常，可独立开关或回退对应提交，不影响 STX 服务端核心任务调度和已有安装升级流程。

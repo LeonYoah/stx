@@ -29,8 +29,6 @@ import {
   resolveJobInitiatorName,
 } from '../job-table-format';
 
-// 迁移自 dashboard/job-list-utils 的用例；新基建（时长 / 速率对 / 发起人）在同文件补齐。
-// Migrated from dashboard/job-list-utils; the new helpers (duration / rate pair / initiator) are covered here too.
 describe('job-table-format', () => {
   it('prefers the submitted job name, then the task name', () => {
     expect(
@@ -102,7 +100,6 @@ describe('job-table-format', () => {
       created_at: '2026-11-14T10:00:00Z',
     };
     expect(jobDurationSeconds(finished, null)).toBe(600);
-    // 运行中：基准时刻是列表刷新时刻。/ Running jobs measure against the list refresh instant.
     const running = {
       status: 'running' as const,
       started_at: '2026-11-14T10:00:00Z',
@@ -112,7 +109,6 @@ describe('job-table-format', () => {
     expect(
       jobDurationSeconds(running, Date.parse('2026-11-14T10:05:00Z')),
     ).toBe(300);
-    // 没有基准时刻或没有开始时间时不估算。/ No estimate without a start or a base instant.
     expect(jobDurationSeconds(running, null)).toBe(0);
     expect(
       jobDurationSeconds(
@@ -131,7 +127,6 @@ describe('job-table-format', () => {
   it('formats job durations precisely down to the second, scaling units with magnitude', () => {
     const units = {d: ' 天', h: ' 小时', m: ' 分', s: ' 秒'};
     expect(formatJobDurationSeconds(42, units)).toBe('42 秒');
-    // 分钟级起秒位补零，运行中跳动时宽度稳定。/ From minutes up, the seconds segment pads so ticking stays aligned.
     expect(formatJobDurationSeconds(5 * 60 + 3, units)).toBe('5 分 03 秒');
     expect(formatJobDurationSeconds(10 * 60, units)).toBe('10 分 00 秒');
     expect(formatJobDurationSeconds(3 * 3600 + 12 * 60 + 5, units)).toBe(
@@ -140,7 +135,6 @@ describe('job-table-format', () => {
     expect(formatJobDurationSeconds(2 * 86400 + 4 * 3600 + 3 * 60 + 2, units)).toBe(
       '2 天 04 小时 03 分 02 秒',
     );
-    // 恰好一天整：天之后的单位全零仍要补位。/ Exactly one day still pads the trailing units.
     expect(formatJobDurationSeconds(86400, units)).toBe(
       '1 天 00 小时 00 分 00 秒',
     );
@@ -148,8 +142,9 @@ describe('job-table-format', () => {
   });
 
   it('formats read/write rate and total pairs with placeholders', () => {
-    expect(formatRatePair(1234, 500)).toBe('1.2K / 500/s');
-    expect(formatRatePair(undefined, 5)).toBe('- / 5/s');
+    expect(formatRatePair(1234, 500)).toBe('1.2K / 500 rows/s');
+    expect(formatRatePair(undefined, 5)).toBe('- / 5 rows/s');
+    expect(formatRatePair(5, undefined, '行/秒')).toBe('5 / - 行/秒');
     expect(formatRatePair(undefined, undefined)).toBe('-');
     expect(formatTotalPair(6000, 3000)).toBe('6K / 3K');
     expect(formatTotalPair(undefined, undefined)).toBe('-');

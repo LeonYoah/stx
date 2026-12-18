@@ -225,10 +225,10 @@ describe('JobTable column registry', () => {
     ];
     renderTable(items);
     expect(
-      within(screen.getByTestId('job-row-1')).getByText('8 / 4/s'),
+      within(screen.getByTestId('job-row-1')).getByText('8 / 4 行/秒'),
     ).toBeTruthy();
     const avg = within(screen.getByTestId('job-row-2')).getByText(
-      '均 10 / 5/s',
+      '均 10 / 5 行/秒',
     );
     expect(avg.getAttribute('title')).toContain('平均速率');
     expect(avg.className).toContain('text-muted-foreground');

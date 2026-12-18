@@ -32,6 +32,7 @@ FORBIDDEN_ZH_LOCALE_SLOT_RE = re.compile(r"槽位")
 FORBIDDEN_ZH_LOCALE_COMPANION_RE = re.compile(r"伴生")
 UNRELEASED_LOCALE_VERSION_RE = re.compile(r"(?<![\d.])3\.2\.0(?![\d.])")
 FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE | re.ASCII)
+FORBIDDEN_VISIBLE_RATE_UNIT = re.compile(r"(?:records|rec)/s|行/s")
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
@@ -504,6 +505,7 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
         else path.name
     )
     is_clipboard_lib = rel == CLIPBOARD_LIB
+    is_test_file = "__tests__" in path.parts or path.name.endswith((".test.tsx", ".test.ts"))
     violations = []
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -518,6 +520,8 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
             violations.append((rel, lineno, "JSX_FEEDBACK_LABEL", line.strip()))
         if BRAND_IGNORE_MARK not in line and FORBIDDEN_BRAND_NAME_RE.search(line):
             violations.append((rel, lineno, "FORBIDDEN_BRAND_NAME", line.strip()))
+        if path.suffix == ".tsx" and not is_test_file and FORBIDDEN_VISIBLE_RATE_UNIT.search(line):
+            violations.append((rel, lineno, "FORBIDDEN_VISIBLE_RATE_UNIT", line.strip()))
     return violations
 
 

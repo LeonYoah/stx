@@ -3972,7 +3972,7 @@ export function formatRateDisplay(
   const numeric =
     typeof value === 'number' ? value : Number(String(value).trim());
   if (!Number.isFinite(numeric)) {
-    return String(value);
+    return '-';
   }
   return String(Math.round(numeric * 100) / 100);
 }

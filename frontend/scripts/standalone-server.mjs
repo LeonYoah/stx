@@ -20,6 +20,9 @@ import {createRequire} from 'node:module';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+const require = createRequire(import.meta.url);
+const pageRoot =
+  /^\/(admin|audit-logs|callback|clusters|commands|dashboard|diagnostics|e2e-lab|hosts|login|monitoring|packages|plugins|sync|system-upgrade|workbench)(?:\/|$)/;
 const passThrough =
   /^\/(api|monaco|brand|favicon|icons|fonts|cursors|_next)(\/|$)|^\/(favicon\.ico|version\.json)$/;
 const mountPattern = /^(?:\/(?!\.{1,2}(?:\/|$))[a-zA-Z0-9._~-]+)*$/;
@@ -30,21 +33,41 @@ const obsoleteHeaders = new Set([
   'accept-ranges',
 ]);
 
+function inferMount(path) {
+  if (passThrough.test(path) || pageRoot.test(path)) {
+    return '';
+  }
+  const candidate = path.match(/^.*?\/stx(?=\/|$)/)?.[0];
+  if (!candidate) {
+    return '';
+  }
+  const suffix = path.slice(candidate.length);
+  return !suffix ||
+    suffix === '/' ||
+    pageRoot.test(suffix) ||
+    passThrough.test(suffix)
+    ? candidate
+    : '';
+}
+
 export function resolveMount(url, forwarded, marker) {
   const [path] = url.split('?', 1);
   if (!path.startsWith('/') || path.includes('//') || path.includes('\\')) {
     return null;
   }
-  const inferred = passThrough.test(path)
-    ? ''
-    : (path.match(/^.*?\/stx(?=\/|$)/)?.[0] ?? '');
   const prefix =
-    forwarded === undefined ? inferred : forwarded.replace(/\/$/, '');
+    forwarded === undefined ? inferMount(path) : forwarded.replace(/\/$/, '');
   if (!mountPattern.test(prefix)) {
     return null;
   }
   const retained = path === prefix || path.startsWith(`${prefix}/`);
   const route = (retained ? path.slice(prefix.length) : path) || '/';
+  let assetPath;
+  try {
+    assetPath = decodeURI(route);
+  } catch {
+    return null;
+  }
   let search = url.slice(path.length);
   if (route === '/_next/image') {
     const params = new URLSearchParams(search);
@@ -52,22 +75,27 @@ export function resolveMount(url, forwarded, marker) {
     if (
       image?.startsWith(`${prefix}/`) &&
       !image.startsWith('//') &&
+      !image.startsWith(`${marker}/`) &&
       params.getAll('url').length === 1
     ) {
       params.set('url', marker + image.slice(prefix.length));
       search = `?${params}`;
     }
   }
+  const internalPath = route.replace(
+    /^(\/api\/v1\/clusters\/\d+\/webui)\/$/,
+    '$1',
+  );
   return {
     prefix,
     route,
-    internalURL: marker + (route === '/' ? '' : route) + search,
+    assetPath,
+    internalURL: marker + (route === '/' ? '' : internalPath) + search,
   };
 }
 
 export async function startServer() {
   const dir = dirname(fileURLToPath(import.meta.url));
-  const require = createRequire(import.meta.url);
   process.env.NODE_ENV = 'production';
   process.chdir(dir);
   const {config} = require('./.next/required-server-files.json');
@@ -81,8 +109,6 @@ export async function startServer() {
   const port = Number(process.env.PORT) || 3000;
   process.env.__NEXT_PRIVATE_ORIGIN = `http://${hostname.includes(':') ? `[${hostname}]` : hostname}:${port}`;
   const {getRequestHandlers} = require('next/dist/server/lib/start-server');
-  const {MockedResponse} = require('next/dist/server/lib/mock-request');
-  const compress = require('next/dist/compiled/compression')();
   const server = createServer();
   const handlers = await getRequestHandlers({
     dir,
@@ -92,6 +118,30 @@ export async function startServer() {
     server,
   });
 
+  attachGateway(server, handlers, marker, templates);
+  if (Number(process.env.KEEP_ALIVE_TIMEOUT) > 0) {
+    server.keepAliveTimeout = Number(process.env.KEEP_ALIVE_TIMEOUT);
+  }
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      handlers.closeUpgraded();
+      server.close(async () => {
+        await handlers.server.close();
+        process.exit(0);
+      });
+    });
+  }
+  server.listen(port, hostname);
+}
+
+export function attachGateway(server, handlers, marker, templates) {
+  const {MockedResponse} = require('next/dist/server/lib/mock-request');
+  const compression = require('next/dist/compiled/compression');
+  const compress = compression({
+    filter: (req, res) =>
+      !/^text\/event-stream/i.test(res.getHeader('content-type')) &&
+      compression.filter(req, res),
+  });
   function prepareRequest(req) {
     const mount = resolveMount(
       req.url,
@@ -100,7 +150,11 @@ export async function startServer() {
     );
     if (mount) {
       req.url = mount.internalURL;
-      delete req.headers['x-forwarded-prefix'];
+      if (mount.prefix && mount.route.startsWith('/api/')) {
+        req.headers['x-forwarded-prefix'] = mount.prefix;
+      } else {
+        delete req.headers['x-forwarded-prefix'];
+      }
     }
     return mount;
   }
@@ -112,7 +166,7 @@ export async function startServer() {
       return;
     }
     const {prefix, route} = mount;
-    if (passThrough.test(route) && !templates.has(route)) {
+    if (passThrough.test(route) && !templates.has(mount.assetPath)) {
       return handlers.requestHandler(req, res);
     }
     delete req.headers.range;
@@ -121,20 +175,23 @@ export async function startServer() {
     const page = new MockedResponse();
     await handlers.requestHandler(req, page);
     await page.hasStreamed;
+    const rewrite = (value) =>
+      typeof value === 'string'
+        ? value
+            .replaceAll(marker, prefix)
+            .replaceAll(encodeURIComponent(marker), encodeURIComponent(prefix))
+        : value;
     res.statusCode = page.statusCode;
     for (const [key, value] of Object.entries(page.getHeaders())) {
       if (!obsoleteHeaders.has(key)) {
         res.setHeader(
           key,
-          typeof value === 'string' ? value.replaceAll(marker, prefix) : value,
+          Array.isArray(value) ? value.map(rewrite) : rewrite(value),
         );
       }
     }
     res.appendHeader('Vary', 'X-Forwarded-Prefix');
-    const body = Buffer.concat(page.buffers)
-      .toString('utf8')
-      .replaceAll(marker, prefix);
-    res.end(body);
+    res.end(rewrite(Buffer.concat(page.buffers).toString('utf8')));
   }
 
   server.on('request', (req, res) =>
@@ -154,17 +211,4 @@ export async function startServer() {
     }
     handlers.upgradeHandler(req, socket, head).catch(() => socket.destroy());
   });
-  if (Number(process.env.KEEP_ALIVE_TIMEOUT) > 0) {
-    server.keepAliveTimeout = Number(process.env.KEEP_ALIVE_TIMEOUT);
-  }
-  for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => {
-      handlers.closeUpgraded();
-      server.close(async () => {
-        await handlers.server.close();
-        process.exit(0);
-      });
-    });
-  }
-  server.listen(port, hostname);
 }

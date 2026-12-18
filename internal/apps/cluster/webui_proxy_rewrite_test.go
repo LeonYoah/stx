@@ -223,6 +223,8 @@ func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	htmlReq.Header.Set("Accept-Encoding", "gzip")
+	htmlReq.Header.Set("X-Forwarded-Prefix", "/platform/data/stx/")
+	mounted := "/platform/data/stx" + prefix
 	htmlResp, err := http.DefaultClient.Do(htmlReq)
 	if err != nil {
 		t.Fatalf("request k8s webui index: %v", err)
@@ -236,10 +238,10 @@ func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
 	if htmlResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for k8s webui index, got %d: %s", htmlResp.StatusCode, htmlBody)
 	}
-	if !strings.Contains(htmlBody, `src="`+prefix+`/assets/index-CHQzneZq.js"`) {
+	if !strings.Contains(htmlBody, `src="`+mounted+`/assets/index-CHQzneZq.js"`) {
 		t.Fatalf("expected asset script src rewritten to prefix, got: %s", htmlBody)
 	}
-	if !strings.Contains(htmlBody, `<base href="`+prefix+`/">`) || !strings.Contains(htmlBody, `data-stx-webui-prefix-patch="1"`) {
+	if !strings.Contains(htmlBody, `<base href="`+mounted+`/">`) || !strings.Contains(htmlBody, `var p="`+mounted+`"`) {
 		t.Fatalf("expected base href and prefix patch injected, got: %s", htmlBody)
 	}
 
@@ -258,5 +260,19 @@ func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
 	}
 	if !strings.Contains(jsBody, `"`+prefix+`/assets/logo.png"`) || !strings.Contains(jsBody, `baseURL:"`+prefix+`"`) {
 		t.Fatalf("expected js asset literal and baseURL rewritten, got: %s", jsBody)
+	}
+}
+
+func TestWebUIProxyPrefix(t *testing.T) {
+	const route = "/api/v1/clusters/7/webui"
+	for _, values := range [][]string{nil, {"/"}, {"//host"}, {"/a//b"}, {"/../stx"}, {"/a/./b"}, {"/a%2fb"}, {`/a"><script>`}, {"/one", "/two"}, {"/a,b"}, {"relative"}, {`/a\b`}} {
+		if got := webUIProxyPrefix(http.Header{"X-Forwarded-Prefix": values}, 7); got != route {
+			t.Errorf("%q: got %q", values, got)
+		}
+	}
+	for _, prefix := range []string{"/stx", "/platform/data/stx", "/apps/console-1.2"} {
+		if got := webUIProxyPrefix(http.Header{"X-Forwarded-Prefix": {prefix}}, 7); got != prefix+route {
+			t.Errorf("%q: got %q", prefix, got)
+		}
 	}
 }

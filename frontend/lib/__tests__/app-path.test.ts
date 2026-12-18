@@ -42,6 +42,24 @@ describe('app path helpers', () => {
     expect(normalizeAppBasePath('')).toBe('');
   });
 
+  it.each(['', '/stx', '/platform/data/stx'])(
+    'keeps repeated calls stable under %s',
+    (base) => {
+      process.env.NEXT_PUBLIC_BASE_PATH = base;
+      for (const path of [
+        '/',
+        '/api/v1/version',
+        '/stx2',
+        '/login?logout=true#ok',
+      ]) {
+        expect(withAppBasePath(withAppBasePath(path))).toBe(base + path);
+      }
+      for (const suffix of ['', '?tab=jobs', '#run']) {
+        expect(withAppBasePath(base + suffix)).toBe(base + suffix);
+      }
+    },
+  );
+
   it('prefixes local paths once', () => {
     process.env.NEXT_PUBLIC_BASE_PATH = '/stx';
     expect(getAppBasePath()).toBe('/stx');

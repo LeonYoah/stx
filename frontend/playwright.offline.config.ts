@@ -23,7 +23,7 @@ const backend = `http://${host}:18136`;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: 'offline-runtime.check.ts',
+  testMatch: ['offline-runtime.check.ts', 'runtime-version.spec.ts'],
   timeout: 60000,
   expect: {timeout: 10000},
   use: {baseURL, serviceWorkers: 'block'},

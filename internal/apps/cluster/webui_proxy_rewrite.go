@@ -26,6 +26,23 @@ import (
 	"strings"
 )
 
+var mountSegment = regexp.MustCompile(`^[a-zA-Z0-9._~-]+$`)
+
+func webUIProxyPrefix(header http.Header, clusterID uint64) string {
+	route := "/api/v1/clusters/" + strconv.FormatUint(clusterID, 10) + "/webui"
+	values := header.Values("X-Forwarded-Prefix")
+	if len(values) != 1 || !strings.HasPrefix(values[0], "/") {
+		return route
+	}
+	prefix := strings.TrimSuffix(values[0], "/")
+	for _, segment := range strings.Split(strings.TrimPrefix(prefix, "/"), "/") {
+		if segment == "." || segment == ".." || !mountSegment.MatchString(segment) {
+			return route
+		}
+	}
+	return prefix + route
+}
+
 var vueHistoryBaseRe = regexp.MustCompile(`history:([A-Za-z_$][\w$]*)\("/"\)`)
 
 var vueHistoryBaseSingleRe = regexp.MustCompile(`history:([A-Za-z_$][\w$]*)\('/'\)`)
@@ -50,6 +67,9 @@ func seaTunnelWebUIModifyResponse(prefix string) func(*http.Response) error {
 
 		content := rewriteSeaTunnelWebUIContent(string(body), contentType, prefix)
 
+		resp.Header.Add("Vary", "X-Forwarded-Prefix")
+		resp.Header.Del("ETag")
+		resp.Header.Del("Last-Modified")
 		resp.Body = io.NopCloser(strings.NewReader(content))
 		resp.ContentLength = int64(len(content))
 		resp.Header.Set("Content-Length", strconv.Itoa(len(content)))

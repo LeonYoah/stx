@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {backpressureTone, latestVertexBusy} from '../job-detail/dag-model';
 import {getObservabilityMode, getRealtimeEntry} from '../sync-studio-utils';
 import {
@@ -180,6 +180,20 @@ describe('job event timeline helpers', () => {
 });
 
 describe('buildObserveURL', () => {
+  it('mounts the local proxy once and preserves the native origin', () => {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/platform/data/stx');
+    try {
+      const proxy = '/api/v1/clusters/3/webui/';
+      const mounted = `/platform/data/stx${proxy}`;
+      for (const path of [proxy, mounted]) {
+        expect(buildObserveURL(path, '#/jobs/{job_id}', 'a/b')).toBe(`${mounted}#/jobs/a%2Fb`);
+      }
+      expect(buildObserveURL('http://10.0.0.1:8080', '')).toBe('http://10.0.0.1:8080/');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('opens the job detail hash route when a job id is given', () => {
     expect(buildObserveURL('/api/v1/clusters/3/webui/', '#/jobs/{job_id}', '1001')).toBe(
       '/api/v1/clusters/3/webui/#/jobs/1001',

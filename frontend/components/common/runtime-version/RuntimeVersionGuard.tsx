@@ -57,7 +57,9 @@ export function RuntimeVersionGuard() {
 
   useEffect(() => {
     let latest = 0;
+    let pendingChunkFailure = false;
     async function checkVersions(chunkFailed = false) {
+      pendingChunkFailure ||= chunkFailed;
       const id = ++latest;
       const [frontendVersion, backendVersion] = await Promise.all([
         CapabilityService.getFrontendVersion().catch(() => undefined),
@@ -68,6 +70,8 @@ export function RuntimeVersionGuard() {
       if (id !== latest) {
         return;
       }
+      const showChunkFailure = pendingChunkFailure;
+      pendingChunkFailure = false;
       const detected = detectRuntimeVersionIssue({
         bundleVersion,
         frontendVersion,
@@ -83,7 +87,7 @@ export function RuntimeVersionGuard() {
         if (detected) {
           return detected;
         }
-        if (chunkFailed || current?.kind === 'chunk') {
+        if (showChunkFailure || current?.kind === 'chunk') {
           return {kind: 'chunk'};
         }
         return frontendVersion ? null : current;

@@ -26,8 +26,6 @@ import (
 	"time"
 )
 
-// TestBuildDiagnosticMetricFindingsOnlyLinksBreachedInstances 验证同一信号的正常实例不会继承其他实例的告警。
-// TestBuildDiagnosticMetricFindingsOnlyLinksBreachedInstances keeps a healthy instance separate from another breached instance.
 func TestBuildDiagnosticMetricFindingsOnlyLinksBreachedInstances(t *testing.T) {
 	start := time.Date(2026, 9, 24, 9, 0, 0, 0, time.UTC)
 	point := func(minute int, value float64) diagnosticPrometheusPoint {
@@ -69,8 +67,6 @@ func TestBuildDiagnosticMetricFindingsOnlyLinksBreachedInstances(t *testing.T) {
 	}
 }
 
-// TestDiagnosticMetricEvidenceNoFabricatedTrend 验证零发现、单点和采样缺口不会被画成连续曲线。
-// TestDiagnosticMetricEvidenceNoFabricatedTrend checks zero findings, single samples and missing intervals.
 func TestDiagnosticMetricEvidenceNoFabricatedTrend(t *testing.T) {
 	start := time.Date(2026, 9, 24, 9, 0, 0, 0, time.UTC)
 	point := func(minute int, value float64) diagnosticPrometheusPoint {
@@ -109,8 +105,6 @@ func TestDiagnosticMetricEvidenceNoFabricatedTrend(t *testing.T) {
 	}
 }
 
-// TestDiagnosticReportSignalInstances 验证各实例的采样独立展示，缺口不连线。
-// TestDiagnosticReportSignalInstances checks per-instance samples and disconnected gaps in the generated HTML.
 func TestDiagnosticReportSignalInstances(t *testing.T) {
 	start := time.Date(2026, 9, 24, 9, 0, 0, 0, time.UTC)
 	point := func(minute int, value float64) diagnosticPrometheusPoint {
@@ -158,11 +152,7 @@ func TestDiagnosticReportSignalInstances(t *testing.T) {
 	}
 }
 
-// TestDiagnosticReportIncompleteCollection 验证失败的采集不会被写成零问题。
-// TestDiagnosticReportIncompleteCollection ensures failed collection is not presented as a clean run.
 func TestDiagnosticReportIncompleteCollection(t *testing.T) {
-	// 渲染步骤在任务结束前运行，running 不能被误写成采集失败。
-	// The report step runs before finalization; running is not a collection failure.
 	running := buildDiagnosticBundleHTMLPayload(&DiagnosticTask{ID: 28, Status: DiagnosticTaskStatusRunning}, nil, t.TempDir(), nil)
 	if running.CollectionIncomplete {
 		t.Fatal("running render stage must not be labeled failed collection")
@@ -180,8 +170,6 @@ func TestDiagnosticReportIncompleteCollection(t *testing.T) {
 	}
 }
 
-// TestDiagnosticReportArtifactLinks 验证离线文件入口只指向诊断包内部，并保留原始来源信息。
-// TestDiagnosticReportArtifactLinks verifies bundle-local file links and source metadata.
 func TestDiagnosticReportArtifactLinks(t *testing.T) {
 	bundle := t.TempDir()
 	inside := filepath.Join(bundle, "config", "seatunnel.yaml")
@@ -204,7 +192,7 @@ func TestDiagnosticReportArtifactLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(document)
-	if !strings.Contains(html, `href="/api/v1/diagnostics/tasks/29/files/config/seatunnel.yaml"`) || !strings.Contains(html, "worker-03") || !strings.Contains(html, "采集文件") {
+	if !strings.Contains(html, `href="./files/config/seatunnel.yaml"`) || !strings.Contains(html, "worker-03") || !strings.Contains(html, "采集文件") {
 		t.Fatal("expected a relative artifact link with its source")
 	}
 }

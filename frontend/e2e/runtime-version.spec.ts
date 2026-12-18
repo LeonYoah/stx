@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {expect, test} from '@playwright/test';
+import {expect, test} from './fixtures/offline-guard';
 import {withAppBasePath} from '../lib/app-path';
 
 test.use({storageState: {cookies: [], origins: []}});
@@ -52,6 +52,7 @@ test('version mismatch and chunk recovery keep the current application path', as
   await expect(warning).toBeHidden();
   await page.evaluate(() => {
     window.dispatchEvent(new ErrorEvent('error', {message: 'ChunkLoadError'}));
+    document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect(actions).toHaveCount(2);
   await page.evaluate(async (login) => {

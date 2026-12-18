@@ -75,8 +75,8 @@ apiClient.interceptors.response.use(
       const currentPath =
         typeof window !== 'undefined'
           ? withoutAppBasePath(window.location.pathname) +
-            window.location.search +
-            window.location.hash
+            (window.location.search ?? '') +
+            (window.location.hash ?? '')
           : '/';
       return redirectToLogin(currentPath);
     }

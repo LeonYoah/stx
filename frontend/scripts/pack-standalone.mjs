@@ -93,11 +93,13 @@ async function prepareMountAssets(runtimeDir) {
   const staticDir = path.join(frontendDir, '.next/static');
   const templates = [];
   for (const name of await fs.readdir(staticDir, {recursive: true})) {
+    if (!/\.(js|css)$/.test(name)) {
+      continue;
+    }
+    const content = await fs.readFile(path.join(staticDir, name));
     if (
-      /\.(js|css)$/.test(name) &&
-      (await fs.readFile(path.join(staticDir, name))).includes(
-        manifest.basePath,
-      )
+      content.includes(manifest.basePath) ||
+      content.includes(encodeURIComponent(manifest.basePath))
     ) {
       templates.push('/_next/static/' + name.split(path.sep).join('/'));
     }

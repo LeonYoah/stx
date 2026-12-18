@@ -35,23 +35,29 @@ export function getAppBasePath(): string {
   return normalizeAppBasePath(process.env.NEXT_PUBLIC_BASE_PATH);
 }
 
+function hasAppBasePath(path: string, base: string): boolean {
+  return (
+    base !== '' &&
+    path.startsWith(base) &&
+    /^(?:[/?#]|$)/.test(path.slice(base.length))
+  );
+}
+
 export function withoutAppBasePath(path: string): string {
   const base = getAppBasePath();
-  if (!base || !path.startsWith(base)) {
+  if (!hasAppBasePath(path, base)) {
     return path;
   }
   const suffix = path.slice(base.length);
-  if (!suffix || /^[?#]/.test(suffix)) {
-    return `/${suffix}`;
-  }
-  return suffix.startsWith('/') ? suffix : path;
+  return suffix.startsWith('/') ? suffix : `/${suffix}`;
 }
 
 export function withAppBasePath(path: string): string {
   if (!path.startsWith('/') || path.startsWith('//')) {
     return path;
   }
-  return `${getAppBasePath()}${path}`;
+  const base = getAppBasePath();
+  return hasAppBasePath(path, base) ? path : `${base}${path}`;
 }
 
 export function loginDestination(redirect: string): string {

@@ -245,7 +245,7 @@ describe('JobsTab', () => {
     home.getJobs.mockResolvedValue(payload('prometheus'));
     renderTab({clusterId: 2});
     expect((await screen.findByTestId('brush')).textContent).toBe(
-      '写入 行/秒|2|作业失败',
+      '写入（行/秒）|2|作业失败',
     );
     expect(home.getJobs).toHaveBeenCalledWith({cluster_id: 2, range: '1h'});
     expect(screen.getByTestId('brush')).toHaveAttribute('data-formatted-rate', '2K 行/秒');
@@ -264,7 +264,7 @@ describe('JobsTab', () => {
       within(tablist).getByTestId('home-throughput-tab-read'),
     );
     expect(screen.getByTestId('brush').textContent).toBe(
-      '读取 行/秒|1|作业失败',
+      '读取（行/秒）|1|作业失败',
     );
     const readTab = within(tablist).getByTestId(
       'home-throughput-tab-read',
@@ -277,7 +277,7 @@ describe('JobsTab', () => {
     expect(bytesTab.getAttribute('aria-selected')).toBe('true');
     expect(bytesTab).toHaveFocus();
     expect(screen.getByTestId('brush').textContent).toBe(
-      '写入 B/s|0|作业失败',
+      '写入（B/s）|0|作业失败',
     );
     expect(screen.getByTestId('brush')).toHaveAttribute('data-formatted-rate', '2.0 KB/s');
     expect(screen.getByTestId('brush')).toHaveAttribute('data-invalid-rate', '-');
@@ -287,7 +287,7 @@ describe('JobsTab', () => {
     ).toBe('写入速率 Top 8:orders|平均写入速率');
     expect(
       within(screen.getByTestId('home-top-cdc')).getByText(
-        '该时间窗内没有数据',
+        '该时间窗口内没有数据',
       ),
     ).toBeTruthy();
     expect(screen.getByTestId('sankey').textContent).toBe('MySQL-CDC,未识别|1');
@@ -365,7 +365,7 @@ describe('JobsTab', () => {
     ]) {
       const strip = screen.getByTestId(testId);
       expect(strip.className).toContain('h-11');
-      expect(strip.textContent).toContain('该时间窗内没有数据');
+      expect(strip.textContent).toContain('该时间窗口内没有数据');
       expect(strip.querySelector('h3')?.textContent).toBeTruthy();
     }
     expect(screen.queryByTestId('beui-bar')).toBeNull();
@@ -391,7 +391,7 @@ describe('JobsTab', () => {
     renderTab();
     const panel = await screen.findByTestId('home-volume');
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
-      '数据量:11-15*,11-16*|全部',
+      '数据量:11-15,11-16|全部',
     );
     expect(home.getVolume).toHaveBeenCalledWith({
       cluster_id: undefined,
@@ -399,14 +399,14 @@ describe('JobsTab', () => {
       split: 'none',
       range: '1h',
     });
-    expect(within(panel).getByText(/首末桶被时间窗裁掉/)).toBeTruthy();
+    expect(within(panel).queryByText(/首末桶被时间窗裁掉/)).toBeNull();
 
     fireEvent.click(within(panel).getByText('按集群'));
     expect(home.getVolume).toHaveBeenLastCalledWith(
       expect.objectContaining({split: 'cluster'}),
     );
     const calls = home.getVolume.mock.calls.length;
-    fireEvent.click(within(panel).getByText('读取 行'));
+    fireEvent.click(within(panel).getByText('读取行数'));
     expect(home.getVolume.mock.calls.length).toBe(calls);
   });
 
@@ -434,10 +434,10 @@ describe('JobsTab', () => {
     renderTab();
     const panel = await screen.findByTestId('home-volume');
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
-      '数据量:11/09–11/15·,11/16–11/22*|全部',
+      '数据量:11/09–11/15,11/16–11/22|全部',
     );
-    expect(within(panel).getByText(/首末桶被时间窗裁掉/)).toBeTruthy();
-    expect(within(panel).getByText(/早于最早样本的桶没有数据/)).toBeTruthy();
+    expect(within(panel).queryByText(/首末桶被时间窗裁掉/)).toBeNull();
+    expect(within(panel).queryByText(/早于最早样本的桶没有数据/)).toBeNull();
   });
 
   it('names split groups from the groups map', async () => {
@@ -494,7 +494,7 @@ describe('JobsTab', () => {
     renderTab();
     const panel = await screen.findByTestId('home-volume');
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
-      '数据量:12:00*,13:00|全部',
+      '数据量:12:00,13:00|全部',
     );
   });
 });

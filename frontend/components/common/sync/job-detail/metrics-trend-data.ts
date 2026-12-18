@@ -232,7 +232,7 @@ export function toBrushAnnotations(
   return (annotations ?? []).map((item) => ({
     date: item.ts_ms,
     label: labelOf(item.kind),
-    description: item.summary || item.kind,
+    description: labelOf(item.summary || item.kind),
   }));
 }
 

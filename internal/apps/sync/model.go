@@ -459,7 +459,7 @@ func (TaskVersion) TableName() string {
 
 type JobInstance struct {
 	ID                      uint            `json:"id" gorm:"primaryKey;autoIncrement;index:idx_sync_jobs_sort_started_id,priority:2;index:idx_sync_jobs_task_sort_started_id,priority:3;index:idx_sync_jobs_status_sort_started_id,priority:3;index:idx_sync_jobs_cluster_sort_started_id,priority:3;index:idx_sync_jobs_read_total_id,priority:2;index:idx_sync_jobs_write_total_id,priority:2;index:idx_sync_jobs_read_rate_id,priority:2;index:idx_sync_jobs_write_rate_id,priority:2;index:idx_sync_jobs_source_job_name_id,priority:3"`
-	ExecutionID             string          `json:"execution_id" gorm:"size:36;index"`
+	ExecutionID             string          `json:"execution_id" gorm:"size:36"`
 	TaskID                  uint            `json:"task_id" gorm:"not null;index:idx_sync_jobs_task_status_id,priority:1;index:idx_sync_jobs_task_run_created,priority:1;index:idx_sync_jobs_task_sort_started_id,priority:1"`
 	TaskVersion             int             `json:"task_version" gorm:"not null"`
 	RunType                 RunType         `json:"run_type" gorm:"size:20;not null;index:idx_sync_jobs_task_run_created,priority:2;index:idx_sync_jobs_cluster_status_run,priority:3"`
@@ -487,9 +487,9 @@ type JobInstance struct {
 	SubmitSpec              JSONMap         `json:"submit_spec" gorm:"type:json"`
 	ResultPreview           JSONMap         `json:"result_preview" gorm:"type:json"`
 	ErrorMessage            string          `json:"error_message" gorm:"type:text"`
-	StartedAt               *time.Time      `json:"started_at" gorm:"index"`
+	StartedAt               *time.Time      `json:"started_at"`
 	FinishedAt              *time.Time      `json:"finished_at" gorm:"index;index:idx_sync_jobs_status_finished,priority:2"`
-	CreatedBy               uint            `json:"created_by" gorm:"index"`
+	CreatedBy               uint            `json:"created_by"`
 	CreatedAt               time.Time       `json:"created_at" gorm:"autoCreateTime;index;index:idx_sync_jobs_task_run_created,priority:3"`
 	UpdatedAt               time.Time       `json:"updated_at" gorm:"autoUpdateTime;index:idx_sync_jobs_status_updated,priority:2"`
 	ExternalRef             string          `json:"external_ref,omitempty" gorm:"size:255;index:idx_sync_jobs_extref_status,priority:1"`

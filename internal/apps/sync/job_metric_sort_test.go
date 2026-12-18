@@ -511,6 +511,31 @@ func TestJobListSQLiteIndexQueryPlans(t *testing.T) {
 	if !strings.Contains(planKeyword, "idx_sync_jobs_source_job_name_id") {
 		t.Fatalf("external keyword plan did not use idx_sync_jobs_source_job_name_id:\n%s\nSQL: %s", planKeyword, dry.Statement.SQL.String())
 	}
+
+	planRecoverGlobal := explainSQLiteQueryPlan(
+		t,
+		db,
+		"SELECT id FROM sync_job_instances WHERE run_type = ? AND started_at IS NOT NULL AND sort_started_at >= ? AND sort_started_at < ? ORDER BY sort_started_at DESC, id DESC LIMIT 20",
+		RunTypeRecover,
+		"2026-01-01 00:00:00",
+		"2026-12-31 23:59:59",
+	)
+	if !strings.Contains(planRecoverGlobal, "idx_sync_jobs_sort_started_id") || strings.Contains(planRecoverGlobal, "TEMP B-TREE") {
+		t.Fatalf("recover global plan did not use idx_sync_jobs_sort_started_id without temp sort:\n%s", planRecoverGlobal)
+	}
+
+	planRecoverCluster := explainSQLiteQueryPlan(
+		t,
+		db,
+		"SELECT id FROM sync_job_instances WHERE run_type = ? AND started_at IS NOT NULL AND sort_started_at >= ? AND sort_started_at < ? AND cluster_id = ? ORDER BY sort_started_at DESC, id DESC LIMIT 20",
+		RunTypeRecover,
+		"2026-01-01 00:00:00",
+		"2026-12-31 23:59:59",
+		1,
+	)
+	if !strings.Contains(planRecoverCluster, "idx_sync_jobs_cluster_sort_started_id") || strings.Contains(planRecoverCluster, "TEMP B-TREE") {
+		t.Fatalf("recover cluster plan did not use idx_sync_jobs_cluster_sort_started_id without temp sort:\n%s", planRecoverCluster)
+	}
 }
 
 func TestJobPartialUpdatesRefreshSearchAndSort(t *testing.T) {

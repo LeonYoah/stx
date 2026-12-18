@@ -33,6 +33,7 @@ import {formatDateTimeTz, resolveDisplayTimezone} from '@/lib/timezone';
 import services from '@/lib/services';
 import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
 import {getRealtimeEntry} from './sync-studio-utils';
+import {engineEventLabelKey, jobStatusLabelKey} from './event-copy';
 
 const TIMELINE_POLL_MS = 10000;
 
@@ -132,6 +133,7 @@ function EventRawData({event}: {event: SyncEngineEvent}) {
 }
 
 function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
+  const t = useTranslations('workbenchStudio.jobEvents');
   const [open, setOpen] = useState(false);
   return (
     <li>
@@ -144,7 +146,7 @@ function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
         <span className='whitespace-nowrap'>
           {formatDateTimeTz(event.event_time_ms)}
         </span>
-        <span>{event.event_type}</span>
+        <span>{t(`eventLabel.${engineEventLabelKey(event.event_type)}`)}</span>
       </button>
       {open ? <EventRawData event={event} /> : null}
     </li>
@@ -248,13 +250,14 @@ export function JobEventTimelineContent({
       const payload = (event.payload ?? {}) as Record<string, unknown>;
       switch (engineEventFamily(event.event_type)) {
         case 'status':
-          return event.job_status || '-';
+          return t(`status.${jobStatusLabelKey(event.job_status || '')}`);
         case 'delay':
           return t('delayValue', {value: `${(Number(payload.delay_ms ?? 0) / 1000).toFixed(1)}s`});
         case 'schema':
-          return schemaChangeSummary(payload) || event.event_type;
+          const summary = schemaChangeSummary(payload);
+          return summary ? `${t(`eventLabel.${engineEventLabelKey(event.event_type)}`)} · ${summary}` : t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
         default:
-          return event.event_type;
+          return t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
       }
     };
     return rows.map((row): TimelineEvent => {
@@ -274,7 +277,7 @@ export function JobEventTimelineContent({
         id: String(row.event.id),
         at: row.event.event_time_ms,
         title: eventTitle(row.event),
-        meta: `${t(`family.${family}`)} · ${row.event.event_type}`,
+        meta: t(`family.${family}`),
         detail: <EventRawData event={row.event} />,
         tone: eventTone(row.event),
         icon: FAMILY_ICON[family],

@@ -62,6 +62,7 @@ import {
   type NamedSeries,
   type TrendWindow,
 } from './metrics-trend-data';
+import {engineEventLabelKey} from '../event-copy';
 
 const RANGES = ['15m', '1h', '6h', '24h', '7d', '30d', '90d', '1y'] as const;
 const LIFETIME = 'lifetime';
@@ -105,6 +106,7 @@ export function MetricsTrendView({
   unit?: MetricUnitMode;
 }) {
   const t = useTranslations('workbenchStudio.jobDetail.metricsView');
+  const tEvents = useTranslations('workbenchStudio.jobEvents');
   const isBytes = unit === 'bytes';
   const {locale} = useLocale();
   const intlLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
@@ -222,9 +224,9 @@ export function MetricsTrendView({
       if (t.has(`annotations.${kind}`)) {
         return t(`annotations.${kind}`);
       }
-      return kind;
+      return tEvents(`eventLabel.${engineEventLabelKey(kind)}`);
     },
-    [t],
+    [t, tEvents],
   );
 
   const charts = useMemo(() => {

@@ -368,8 +368,8 @@ func TestDeleteClusterConfirmationImpactDistinguishesK8sAndBareMetal(t *testing.
 	if strings.Contains(k8sAdoptedImpact, "Agent") || strings.Contains(k8sAdoptedImpact, "安装目录") {
 		t.Fatalf("k8s adopted delete impact must not mention bare-metal Agent install dir, got %q", k8sAdoptedImpact)
 	}
-	if !strings.Contains(k8sAdoptedImpact, "解绑") || !strings.Contains(k8sAdoptedImpact, "STX Java Proxy") {
-		t.Fatalf("expected k8s adopted delete impact to describe unbinding and proxy cleanup, got %q", k8sAdoptedImpact)
+	if !strings.Contains(k8sAdoptedImpact, "仅从 STX 移除") || !strings.Contains(k8sAdoptedImpact, "STX Java Proxy") || strings.Contains(k8sAdoptedImpact, "控制面") {
+		t.Fatalf("expected k8s adopted delete impact to describe STX removal and proxy cleanup without jargon, got %q", k8sAdoptedImpact)
 	}
 
 	k8sAdoptedForceResp := performClusterDeleteRequest(env.router, http.MethodDelete, fmt.Sprintf("/clusters/%d?force_delete=true", k8sAdopted.ID), "impact-k8s-adopt-force-1", "", true, "web")

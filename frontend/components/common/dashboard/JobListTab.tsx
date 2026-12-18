@@ -68,7 +68,6 @@ const VALID_SORTS: readonly string[] = [
   'write_rate',
   'read_total',
   'write_total',
-  'cdc_delay',
 ];
 
 interface PendingJobConfirm {

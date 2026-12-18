@@ -18,11 +18,7 @@
 import {renderHook, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {SyncJobInstance, SyncJobListData} from '@/lib/services/sync';
-import {
-  buildJobListParams,
-  resolveJobListSort,
-  useJobList,
-} from '../use-job-list';
+import {buildJobListParams, useJobList} from '../use-job-list';
 import {DEFAULT_JOB_LIST_QUERY, type JobListQuery} from '../types';
 
 Object.defineProperty(document, 'visibilityState', {
@@ -71,8 +67,8 @@ const query = (extra: Partial<JobListQuery> = {}): JobListQuery => ({
   ...extra,
 });
 
-describe('resolveJobListSort / buildJobListParams', () => {
-  it('only restricts CDC delay to the running group', () => {
+describe('buildJobListParams', () => {
+  it('passes metric sorts through without a status filter', () => {
     for (const sort of [
       'rate',
       'read_rate',
@@ -80,17 +76,9 @@ describe('resolveJobListSort / buildJobListParams', () => {
       'read_total',
       'write_total',
     ] as const) {
-      expect(resolveJobListSort({sort, statusGroup: ''})).toBe(sort);
+      const params = buildJobListParams({kind: 'all'}, query({sort}), 50);
+      expect(params.sort).toBe(sort);
     }
-    expect(resolveJobListSort({sort: 'cdc_delay', statusGroup: 'failed'})).toBe(
-      'started_at',
-    );
-    expect(resolveJobListSort({sort: 'rate', statusGroup: 'running'})).toBe(
-      'rate',
-    );
-    expect(
-      resolveJobListSort({sort: 'cdc_delay', statusGroup: 'running'}),
-    ).toBe('cdc_delay');
   });
 
   it('sends no run-type params for either scope: preview and formal runs are merged', () => {

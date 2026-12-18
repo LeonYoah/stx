@@ -123,7 +123,7 @@ func TestJobNameSearchAndAverageRateSort(t *testing.T) {
 
 func TestJobMetricSortIncludesJobsBeyondFirstTwoThousand(t *testing.T) {
 	service := newTestSyncService(t)
-	jobs := make([]JobInstance, jobListInMemorySortLimit+1)
+	jobs := make([]JobInstance, 2001)
 	for i := range jobs {
 		jobs[i] = JobInstance{TaskID: 1, RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1}
 	}

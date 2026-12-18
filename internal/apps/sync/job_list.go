@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"sort"
 	"strings"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
@@ -38,10 +37,7 @@ const (
 	jobListSortWriteRate  = "write_rate"
 	jobListSortReadTotal  = "read_total"
 	jobListSortWriteTotal = "write_total"
-	jobListSortCDCDelay   = "cdc_delay"
 )
-
-const jobListInMemorySortLimit = 2000
 
 const (
 	JobStatusGroupRunning  = "running"
@@ -149,26 +145,9 @@ func normalizeJobListFilter(filter *JobFilter) error {
 	switch filter.Sort {
 	case "", jobListSortAttention, jobListSortStartedAt, jobListSortCreatedAt, jobListSortFinishedAt, jobListSortDuration, jobListSortReadTotal, jobListSortWriteTotal, jobListSortReadRate, jobListSortWriteRate:
 		return nil
-	case jobListSortCDCDelay:
-		if !onlyRunningStatuses(filter.Statuses) {
-			return fmt.Errorf("%w: sort %s requires status_group=running", ErrInvalidJobListQuery, filter.Sort)
-		}
-		return nil
 	default:
 		return fmt.Errorf("%w: unsupported sort %q", ErrInvalidJobListQuery, filter.Sort)
 	}
-}
-
-func onlyRunningStatuses(statuses []JobStatus) bool {
-	if len(statuses) == 0 {
-		return false
-	}
-	for _, status := range statuses {
-		if jobStatusGroupOf(status) != JobStatusGroupRunning {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *Service) ListJobsWithOptions(ctx context.Context, actor executionapp.Actor, filter *JobFilter, opts JobListOptions) (*JobListData, error) {
@@ -185,16 +164,7 @@ func (s *Service) ListJobsWithOptions(ctx context.Context, actor executionapp.Ac
 		return nil, err
 	}
 
-	var (
-		jobs  []*JobInstance
-		total int64
-		err   error
-	)
-	if filter.Sort == jobListSortCDCDelay {
-		jobs, total, err = s.listJobsByCDCDelay(ctx, filter)
-	} else {
-		jobs, total, err = s.ListJobs(ctx, filter)
-	}
+	jobs, total, err := s.ListJobs(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -249,44 +219,6 @@ func (s *Service) scopeJobFilterForActor(ctx context.Context, actor executionapp
 		}
 	}
 	return nil
-}
-
-func (s *Service) listJobsByCDCDelay(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
-	all := *filter
-	all.Page, all.Size, all.Sort = 1, jobListInMemorySortLimit, jobListSortAttention
-	jobs, total, err := s.ListJobs(ctx, &all)
-	if err != nil {
-		return nil, 0, err
-	}
-	asc := filter.Order == "asc"
-	value := func(job *JobInstance) float64 {
-		if job.CDCDelay != nil && job.CDCDelay.Fresh {
-			return float64(job.CDCDelay.LatestMs)
-		}
-		return -1
-	}
-	sort.SliceStable(jobs, func(i, j int) bool {
-		if asc {
-			return value(jobs[i]) < value(jobs[j])
-		}
-		return value(jobs[i]) > value(jobs[j])
-	})
-	size := filter.Size
-	if size <= 0 {
-		return jobs, total, nil
-	}
-	start := 0
-	if filter.Page > 1 {
-		start = (filter.Page - 1) * size
-	}
-	if start >= len(jobs) {
-		return []*JobInstance{}, total, nil
-	}
-	end := start + size
-	if end > len(jobs) {
-		end = len(jobs)
-	}
-	return jobs[start:end], total, nil
 }
 
 func (s *Service) decorateJobsForList(ctx context.Context, jobs []*JobInstance) error {

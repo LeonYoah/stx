@@ -423,7 +423,6 @@
           "totals": "读取 / 写入条数",
           "ended": "结束时间"
         },
-        "sortNeedsRunning": "选中「运行中」后可按速率或延迟排序",
         "taskRef": "任务 #{id}",
         "ranFor": "已运行 {duration}",
         "tookFor": "耗时 {duration}",
@@ -6139,7 +6138,6 @@
       "actions": "操作"
     },
     "sortColumn": "按 {column} 排序",
-    "sortNeedsRunning": "选中「运行中」后可按 CDC 延迟排序",
     "sortMenu": {
       "label": "排序"
     },

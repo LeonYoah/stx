@@ -23,7 +23,6 @@ import type {
   SyncJobInstance,
   SyncJobListData,
   SyncJobListParams,
-  SyncJobListSort,
   SyncJobStatusGroup,
   SyncJobSummary,
 } from '@/lib/services/sync';
@@ -33,15 +32,6 @@ import {
   isJobLifecycleActive,
 } from '../sync-studio-utils';
 import type {JobListQuery, JobTableScope} from './types';
-
-export function resolveJobListSort(
-  query: Pick<JobListQuery, 'sort' | 'statusGroup'>,
-): SyncJobListSort {
-  if (query.sort === 'cdc_delay' && query.statusGroup !== 'running') {
-    return 'started_at';
-  }
-  return query.sort;
-}
 
 export function buildJobListParams(
   scope: JobTableScope,
@@ -53,7 +43,7 @@ export function buildJobListParams(
     size: pageSize,
     status_group: query.statusGroup || undefined,
     keyword: query.keyword || undefined,
-    sort: resolveJobListSort(query),
+    sort: query.sort,
     order: query.order,
     with_counts: 1,
     with_live: 1,

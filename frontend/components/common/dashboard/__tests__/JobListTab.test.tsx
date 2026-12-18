@@ -190,6 +190,20 @@ describe('JobListTab', () => {
     expect(sync.listJobs.mock.calls[0][0].range).toBeUndefined();
   });
 
+  it.each(['', 'running'])(
+    'falls back to start time for legacy CDC delay bookmarks with status "%s"',
+    async (status) => {
+      renderTab({status, sort: 'cdc_delay'});
+      await screen.findByTestId('home-job-row-1');
+      expect(sync.listJobs.mock.calls[0][0]).toMatchObject({
+        status_group: status || undefined,
+        sort: 'started_at',
+        order: 'desc',
+        with_live: 1,
+      });
+    },
+  );
+
   it.each(['rate', 'read_rate', 'write_rate', 'read_total', 'write_total'])(
     'keeps %s sorting for all jobs',
     async (sort) => {

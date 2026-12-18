@@ -42,6 +42,17 @@ describe('job-table-format', () => {
       'task-a',
     );
     expect(jobDisplayName({id: 3, submit_spec: {}})).toBe('#3');
+    expect(
+      jobDisplayName({
+        id: 4,
+        submit_spec: {},
+        result_preview: {job_name: 'preview-name'},
+        engine_job_id: 'engine-4',
+      }),
+    ).toBe('preview-name');
+    expect(
+      jobDisplayName({id: 5, submit_spec: {}, engine_job_id: 'engine-5'}),
+    ).toBe('engine-5');
   });
 
   it('builds the workbench deep link', () => {

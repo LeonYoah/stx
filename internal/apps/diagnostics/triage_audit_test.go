@@ -121,7 +121,8 @@ func TestCollectTriageJobsRespectsActorScopeAndSeparateLimits(t *testing.T) {
 		finished_at DATETIME,
 		created_at DATETIME,
 		updated_at DATETIME,
-		created_by INTEGER
+		created_by INTEGER,
+		source TEXT
 	)`).Error; err != nil {
 		t.Fatalf("create sync_job_instances: %v", err)
 	}
@@ -135,8 +136,8 @@ func TestCollectTriageJobsRespectsActorScopeAndSeparateLimits(t *testing.T) {
 		}
 	}
 	if err := database.Exec(
-		`INSERT INTO sync_job_instances (id, task_id, cluster_id, status, error_message, created_at, updated_at, created_by) VALUES (7, 7, 6, 'failed', 'password=secret', ?, ?, 11), (8, 8, 6, 'failed', 'other user', ?, ?, 22)`,
-		now, now, now, now,
+		`INSERT INTO sync_job_instances (id, task_id, cluster_id, status, error_message, created_at, updated_at, created_by, source) VALUES (7, 7, 6, 'failed', 'password=secret', ?, ?, 11, 'stx'), (8, 8, 6, 'failed', 'other user', ?, ?, 22, 'stx'), (9, 9, 7, 'running', '', ?, ?, 22, 'external')`,
+		now, now, now, now, now, now,
 	).Error; err != nil {
 		t.Fatal(err)
 	}

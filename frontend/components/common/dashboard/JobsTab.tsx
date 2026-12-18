@@ -199,7 +199,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
         name:
           volumeSplit === 'none'
             ? t('volume.all')
-            : (volumeData?.groups?.[row.group_id] ?? `#${row.group_id}`),
+            : (volumeData?.groups?.[row.group_id] ?? (row.group_id === '0' ? t('volume.externalJobs') : `#${row.group_id}`)),
         color: VOLUME_COLORS[index % VOLUME_COLORS.length],
         values: row.totals.map((value, i) => (buckets[i]?.no_data ? NaN : value)),
       })),

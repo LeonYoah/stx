@@ -48,12 +48,19 @@ func TestParseJobPluginsFromVertexNames(t *testing.T) {
 	if s, k := parseJobPlugins(&JobInstance{}); s != nil || k != nil {
 		t.Fatalf("empty dag = %v %v", s, k)
 	}
+	mapDag := JSONMap{"job_dag": JSONMap{"vertexInfoMap": map[string]any{
+		"source": map[string]any{"vertexName": "pipeline [Source[0]-Kafka]"},
+		"sink":   map[string]any{"vertexName": "pipeline [Sink[0]-Doris]"},
+	}}}
+	sources, sinks = parseJobPlugins(&JobInstance{ResultPreview: mapDag})
+	if !reflect.DeepEqual(sources, []string{"Kafka"}) || !reflect.DeepEqual(sinks, []string{"Doris"}) {
+		t.Fatalf("map sources %v sinks %v", sources, sinks)
+	}
 }
 
 func TestJobRunCalendarBucketsByDisplayDay(t *testing.T) {
 	service := newTestSyncService(t)
 	db := service.repo.db
-	// 2026-11-15 是周日；Asia/Shanghai 下 UTC 16:30 已是次日。/ 2026-11-15 is a Sunday; 16:30 UTC is the next day in Shanghai.
 	previous := timex.DisplayTimezone()
 	if err := timex.SetDisplayTimezone("Asia/Shanghai"); err != nil {
 		t.Fatal(err)
@@ -79,10 +86,6 @@ func TestJobRunCalendarBucketsByDisplayDay(t *testing.T) {
 	if cal.EndDate != "2026-11-15" || len(cal.Runs) != 2 {
 		t.Fatalf("calendar = %+v", cal)
 	}
-	// 两周日历的列是 11-02 周与 11-09 周。最后一列周日（索引 6）：2 次运行、1 次失败；
-	// UTC 11-09 16:30 在上海已是 11-10 周二，落在第二列索引 1；预览运行不计。
-	// The two columns are the weeks of 11-02 and 11-09. Sunday of the last column (index 6): 2 runs, 1 failure;
-	// 16:30 UTC on 11-09 is Tuesday 11-10 in Shanghai, so it lands in column 2 index 1; previews do not count.
 	if cal.Runs[1][6] != 2 || cal.Failed[1][6] != 1 || cal.Runs[1][1] != 1 || cal.Runs[1][0] != 0 || cal.Runs[0][1] != 0 {
 		t.Fatalf("runs = %v failed = %v", cal.Runs, cal.Failed)
 	}
@@ -111,9 +114,35 @@ func TestJobAnnotationsAndDescribe(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobID := recover.ID
-	if err := db.Create(&EngineEvent{ClusterID: 1, EventType: "SCHEMA_CHANGE_ADD_COLUMN", EventTimeMs: start.Add(4 * time.Hour).UnixMilli(),
-		JobInstanceID: &jobID, DedupeKey: "k1", ReceivedAt: start}).Error; err != nil {
-		t.Fatal(err)
+	viewableJobID := uint(2)
+	tombstoneExtID := uint(777)
+	tombstonePrivateID := uint(778)
+	missingJobID := uint(999)
+	tombstones := []*JobTombstone{
+		{JobInstanceID: tombstoneExtID, ClusterID: 1, EngineJobID: "ext-777", JobName: "ext-finance-sync", DeletedAt: start},
+		{JobInstanceID: tombstonePrivateID, ClusterID: 1, EngineJobID: "priv-778", JobName: "", DeletedAt: start},
+	}
+	for _, tombstone := range tombstones {
+		if err := db.Create(tombstone).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	schemaEvents := []*EngineEvent{
+		{ClusterID: 1, EventType: "SCHEMA_CHANGE_ADD_COLUMN", EventTimeMs: start.Add(4 * time.Hour).UnixMilli(),
+			JobInstanceID: &jobID, DedupeKey: "k1", ReceivedAt: start},
+		{ClusterID: 1, EventType: "SCHEMA_CHANGE_ADD_COLUMN", EventTimeMs: start.Add(5 * time.Hour).UnixMilli(),
+			JobInstanceID: &viewableJobID, DedupeKey: "k2", ReceivedAt: start},
+		{ClusterID: 1, EventType: "SCHEMA_CHANGE_ADD_COLUMN", EventTimeMs: start.Add(6 * time.Hour).UnixMilli(),
+			JobInstanceID: &tombstoneExtID, DedupeKey: "k3", ReceivedAt: start},
+		{ClusterID: 1, EventType: "SCHEMA_CHANGE_ADD_COLUMN", EventTimeMs: start.Add(7 * time.Hour).UnixMilli(),
+			JobInstanceID: &tombstonePrivateID, DedupeKey: "k4", ReceivedAt: start},
+		{ClusterID: 1, EventType: "SCHEMA_CHANGE_ADD_COLUMN", EventTimeMs: start.Add(8 * time.Hour).UnixMilli(),
+			JobInstanceID: &missingJobID, DedupeKey: "k5", ReceivedAt: start},
+	}
+	for _, event := range schemaEvents {
+		if err := db.Create(event).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	other := executionapp.Actor{UserID: 2}
 	items, err := service.JobAnnotationsBetween(ctx, other, 0, start, end)
@@ -121,22 +150,56 @@ func TestJobAnnotationsAndDescribe(t *testing.T) {
 		t.Fatalf("annotations: %v", err)
 	}
 	kinds := map[string]int{}
+	schemaTitles := map[uint]JobAnnotation{}
 	for _, item := range items {
 		kinds[item.Kind]++
-		if item.Kind == "job_recovered" && item.Viewable {
-			t.Fatalf("recover of a private task must not be viewable for user 2: %+v", item)
+		if item.Kind == "job_recovered" && (item.Viewable || item.Title != "无权查看的作业") {
+			t.Fatalf("recover of a private task must be redacted for user 2: %+v", item)
+		}
+		if item.Kind == "job_failed" && item.TaskID == privateTask.ID && (item.Viewable || item.Title != "无权查看的作业") {
+			t.Fatalf("failed private task must be redacted for user 2: %+v", item)
+		}
+		if item.Kind == "job_failed" && item.TaskID != privateTask.ID && (!item.Viewable || item.Title != "orders-cdc") {
+			t.Fatalf("failed public task must keep name: %+v", item)
+		}
+		if item.Kind == "schema_change" {
+			schemaTitles[item.JobID] = item
 		}
 	}
-	if kinds["job_failed"] != 2 || kinds["job_recovered"] != 1 || kinds["schema_change"] != 1 {
+	if privateItem, ok := schemaTitles[jobID]; !ok || privateItem.Title != "SCHEMA_CHANGE_ADD_COLUMN" || privateItem.Viewable {
+		t.Fatalf("private schema event must not expose job name or cleaned placeholder: %+v", privateItem)
+	}
+	if viewableItem, ok := schemaTitles[viewableJobID]; !ok || viewableItem.Title != "SCHEMA_CHANGE_ADD_COLUMN · orders-cdc" || !viewableItem.Viewable {
+		t.Fatalf("viewable schema event = %+v", viewableItem)
+	}
+	if tombstoneExtItem, ok := schemaTitles[tombstoneExtID]; !ok || tombstoneExtItem.Title != "SCHEMA_CHANGE_ADD_COLUMN · ext-finance-sync" || tombstoneExtItem.Viewable {
+		t.Fatalf("tombstone external schema event = %+v", tombstoneExtItem)
+	}
+	if tombstonePrivateItem, ok := schemaTitles[tombstonePrivateID]; !ok || tombstonePrivateItem.Title != "SCHEMA_CHANGE_ADD_COLUMN · 已清理作业" || tombstonePrivateItem.Viewable {
+		t.Fatalf("tombstone private schema event = %+v", tombstonePrivateItem)
+	}
+	if missingItem, ok := schemaTitles[missingJobID]; !ok || missingItem.Title != "SCHEMA_CHANGE_ADD_COLUMN · 已清理作业" || missingItem.Viewable {
+		t.Fatalf("missing schema event = %+v", missingItem)
+	}
+	if kinds["job_failed"] != 2 || kinds["job_recovered"] != 1 || kinds["schema_change"] != 5 {
 		t.Fatalf("annotation kinds = %v", kinds)
 	}
 
-	briefs, err := service.DescribeJobsForDashboard(ctx, other, []uint{2, jobID, 999})
+	briefs, err := service.DescribeJobsForDashboard(ctx, other, []uint{2, jobID, tombstoneExtID, tombstonePrivateID, 999})
 	if err != nil {
 		t.Fatalf("describe: %v", err)
 	}
-	if len(briefs) != 2 || !briefs[2].Viewable || briefs[jobID].Viewable || briefs[2].Name != "orders-cdc" || briefs[2].ClusterID != 1 {
-		t.Fatalf("briefs = %+v", briefs)
+	if len(briefs) != 4 || !briefs[2].Viewable || briefs[2].Name != "orders-cdc" || briefs[2].ClusterID != 1 {
+		t.Fatalf("viewable brief = %+v", briefs)
+	}
+	if briefs[jobID].Viewable || briefs[jobID].Name != "无权查看的作业" {
+		t.Fatalf("private brief must redact name = %+v", briefs[jobID])
+	}
+	if briefs[tombstoneExtID].Viewable || !briefs[tombstoneExtID].Tombstoned || briefs[tombstoneExtID].Name != "ext-finance-sync" {
+		t.Fatalf("tombstone external brief = %+v", briefs[tombstoneExtID])
+	}
+	if briefs[tombstonePrivateID].Viewable || !briefs[tombstonePrivateID].Tombstoned || briefs[tombstonePrivateID].Name != "已清理作业" {
+		t.Fatalf("tombstone private brief = %+v", briefs[tombstonePrivateID])
 	}
 }
 

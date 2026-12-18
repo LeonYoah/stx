@@ -32,7 +32,7 @@ const FORCE_STOPPABLE: SyncJobStatus[] = [
   'doing_savepoint',
   'failing',
 ];
-const RECOVERABLE: SyncJobStatus[] = ['failed', 'canceled'];
+const RECOVERABLE: SyncJobStatus[] = ['failed', 'canceled', 'savepoint_done'];
 const DELETABLE: SyncJobStatus[] = ['success', 'savepoint_done', 'failed', 'canceled'];
 
 /** 判断作业能否执行批量动作；不能的会被跳过。/ Whether a job is eligible for a bulk action; ineligible jobs are skipped. */
@@ -40,6 +40,9 @@ export function canApplyJobBulkAction(
   action: JobBulkAction,
   job: SyncJobSummary,
 ): boolean {
+  if (action === 'recover' && job.source === 'external') {
+    return false;
+  }
   const allowed =
     action === 'stop'
       ? STOPPABLE
@@ -48,7 +51,22 @@ export function canApplyJobBulkAction(
         : action === 'recover'
           ? RECOVERABLE
           : DELETABLE;
-  return allowed.includes(job.status);
+  if (!allowed.includes(job.status)) {
+    return false;
+  }
+  if (action === 'stop' && job.can_stop !== undefined) {
+    return job.can_stop;
+  }
+  if (action === 'forceStop' && job.can_force_stop !== undefined) {
+    return job.can_force_stop;
+  }
+  if (action === 'recover' && job.can_recover !== undefined) {
+    return job.can_recover;
+  }
+  if (action === 'delete' && job.can_delete !== undefined) {
+    return job.can_delete;
+  }
+  return true;
 }
 
 export interface JobBulkResult {

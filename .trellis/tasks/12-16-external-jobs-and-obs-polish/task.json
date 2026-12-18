@@ -1,0 +1,30 @@
+{
+  "id": "external-jobs-and-obs-polish",
+  "name": "external-jobs-and-obs-polish",
+  "title": "外部作业与观测体验完善",
+  "description": "",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "codex",
+  "assignee": "codex",
+  "createdAt": "2026-12-16",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "docs/external-jobs-obs-prd",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-16-p1-external-jobs-first-class",
+    "12-16-p2-metrics-rates-and-units",
+    "12-16-p3-copy-jargon-and-raw-keys"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

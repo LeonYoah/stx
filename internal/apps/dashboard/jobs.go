@@ -35,6 +35,7 @@ import (
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
@@ -220,7 +221,7 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 	}
 	rank := func(sample promquery.Sample, value float64) JobRank {
 		id := sampleJobID(sample)
-		item := JobRank{JobID: id, Value: value, Name: "#" + strconv.FormatUint(uint64(id), 10)}
+		item := JobRank{JobID: id, Value: value, Name: locale.Pick(ctx, "已清理作业", "Cleaned-up job")}
 		if brief, ok := briefs[id]; ok {
 			item.TaskID, item.ClusterID, item.Name, item.Viewable = brief.TaskID, brief.ClusterID, brief.Name, brief.Viewable
 		}

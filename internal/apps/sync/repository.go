@@ -697,11 +697,42 @@ func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter 
 	if filter.ClusterID > 0 {
 		query = query.Where("cluster_id = ?", filter.ClusterID)
 	}
+	if sinkTable := strings.TrimSpace(filter.SinkTable); sinkTable != "" {
+		query = r.applyJobTableFilter(query, JobTableSideSink, sinkTable, filter.ClusterID, filter.TaskID)
+	}
+	if sourceTable := strings.TrimSpace(filter.SourceTable); sourceTable != "" {
+		query = r.applyJobTableFilter(query, JobTableSideSource, sourceTable, filter.ClusterID, filter.TaskID)
+	}
 	return r.applyJobKeywordFilter(ctx, query, filter)
 }
 
 func escapeJobLikePattern(keyword string) string {
 	return "%" + strings.NewReplacer("!", "!!", "_", "!_", "%", "!%").Replace(keyword) + "%"
+}
+
+func (r *Repository) applyJobTableFilter(query *gorm.DB, side JobTableSide, needle string, clusterID, taskID uint) *gorm.DB {
+	pattern := escapeJobLikePattern(needle)
+	var prefix strings.Builder
+	var prefixArgs []any
+	if taskID > 0 {
+		prefix.WriteString("task_id = ? AND ")
+		prefixArgs = append(prefixArgs, taskID)
+	}
+	if clusterID > 0 {
+		prefix.WriteString("cluster_id = ? AND ")
+		prefixArgs = append(prefixArgs, clusterID)
+	}
+	prefix.WriteString("side = ?")
+	prefixArgs = append(prefixArgs, side)
+
+	branch1 := "SELECT job_instance_id FROM sync_job_tables WHERE " + prefix.String() + " AND table_path <> '' AND LOWER(table_path) LIKE LOWER(?) ESCAPE '!'"
+	branch2 := "SELECT job_instance_id FROM sync_job_tables WHERE " + prefix.String() + " AND table_path = '' AND LOWER(long_table_path) LIKE LOWER(?) ESCAPE '!'"
+	args := make([]any, 0, len(prefixArgs)*2+2)
+	args = append(args, prefixArgs...)
+	args = append(args, pattern)
+	args = append(args, prefixArgs...)
+	args = append(args, pattern)
+	return query.Where("id IN (SELECT job_instance_id FROM ("+branch1+" UNION "+branch2+") AS tbl_jobs)", args...)
 }
 
 func (r *Repository) applyJobKeywordFilter(ctx context.Context, query *gorm.DB, filter *JobFilter) *gorm.DB {
@@ -711,24 +742,46 @@ func (r *Repository) applyJobKeywordFilter(ctx context.Context, query *gorm.DB, 
 	}
 	pattern := escapeJobLikePattern(keyword)
 	if filter.TaskID > 0 || filter.JobID > 0 || len(filter.IDs) > 0 {
+		var scopePrefix string
+		var scopeArgs []any
+		if filter.TaskID > 0 {
+			scopePrefix = "task_id = ? AND "
+			scopeArgs = append(scopeArgs, filter.TaskID)
+		}
+		tableBranch1 := "SELECT job_instance_id FROM sync_job_tables WHERE " + scopePrefix + "side IN ('sink', 'source') AND table_path <> '' AND LOWER(table_path) LIKE LOWER(?) ESCAPE '!'"
+		tableBranch2 := "SELECT job_instance_id FROM sync_job_tables WHERE " + scopePrefix + "side IN ('sink', 'source') AND table_path = '' AND LOWER(long_table_path) LIKE LOWER(?) ESCAPE '!'"
+		tableSubquery := "SELECT job_instance_id FROM (" + tableBranch1 + " UNION " + tableBranch2 + ") AS kw_tables"
+
 		if filter.Source == JobSourceExternal {
+			args := make([]any, 0, 3+len(scopeArgs)*2+2)
+			args = append(args, pattern, keyword, keyword)
+			args = append(args, scopeArgs...)
+			args = append(args, pattern)
+			args = append(args, scopeArgs...)
+			args = append(args, pattern)
 			return query.Where(
-				"(LOWER(COALESCE(long_job_name, job_name)) LIKE LOWER(?) ESCAPE '!' OR engine_job_id = ? OR platform_job_id = ?)",
-				pattern, keyword, keyword,
+				"(LOWER(COALESCE(long_job_name, job_name)) LIKE LOWER(?) ESCAPE '!' OR engine_job_id = ? OR platform_job_id = ? OR id IN ("+tableSubquery+"))",
+				args...,
 			)
 		}
 		taskIDs := r.db.WithContext(ctx).Model(&Task{}).Select("id").Where("LOWER(name) LIKE LOWER(?) ESCAPE '!'", pattern)
 		if filter.TaskID > 0 {
 			taskIDs = taskIDs.Where("id = ?", filter.TaskID)
 		}
+		args := make([]any, 0, 4+len(scopeArgs)*2+2)
+		args = append(args, pattern, taskIDs, keyword, keyword)
+		args = append(args, scopeArgs...)
+		args = append(args, pattern)
+		args = append(args, scopeArgs...)
+		args = append(args, pattern)
 		return query.Where(
-			"(LOWER(COALESCE(long_job_name, job_name)) LIKE LOWER(?) ESCAPE '!' OR task_id IN (?) OR engine_job_id = ? OR platform_job_id = ?)",
-			pattern, taskIDs, keyword, keyword,
+			"(LOWER(COALESCE(long_job_name, job_name)) LIKE LOWER(?) ESCAPE '!' OR task_id IN (?) OR engine_job_id = ? OR platform_job_id = ? OR id IN ("+tableSubquery+"))",
+			args...,
 		)
 	}
 
-	branches := make([]string, 0, 5)
-	args := make([]any, 0, 7)
+	branches := make([]string, 0, 7)
+	args := make([]any, 0, 9)
 	branches = append(branches, "SELECT id FROM sync_job_instances WHERE engine_job_id = ?")
 	args = append(args, keyword)
 	branches = append(branches, "SELECT id FROM sync_job_instances WHERE platform_job_id = ?")
@@ -750,6 +803,16 @@ func (r *Repository) applyJobKeywordFilter(ctx context.Context, query *gorm.DB, 
 		branches = append(branches, "SELECT j.id FROM sync_job_instances AS j INNER JOIN sync_tasks AS t ON j.task_id = t.id WHERE LOWER(t.name) LIKE LOWER(?) ESCAPE '!'")
 		args = append(args, pattern)
 	}
+	var tableScopePrefix string
+	var tableScopeArgs []any
+	if filter.ClusterID > 0 {
+		tableScopePrefix = "cluster_id = ? AND "
+		tableScopeArgs = append(tableScopeArgs, filter.ClusterID)
+	}
+	branches = append(branches, "SELECT job_instance_id AS id FROM sync_job_tables WHERE "+tableScopePrefix+"side IN ('sink', 'source') AND table_path <> '' AND LOWER(table_path) LIKE LOWER(?) ESCAPE '!'")
+	args = append(args, append(append([]any{}, tableScopeArgs...), pattern)...)
+	branches = append(branches, "SELECT job_instance_id AS id FROM sync_job_tables WHERE "+tableScopePrefix+"side IN ('sink', 'source') AND table_path = '' AND LOWER(long_table_path) LIKE LOWER(?) ESCAPE '!'")
+	args = append(args, append(append([]any{}, tableScopeArgs...), pattern)...)
 
 	return query.Where("id IN (SELECT id FROM ("+strings.Join(branches, " UNION ")+") AS kw_jobs)", args...)
 }
@@ -863,6 +926,12 @@ func (r *Repository) BackfillJobDimensions(ctx context.Context, batch int) (int,
 				UpdateColumns(map[string]interface{}{"cluster_id": job.ClusterID, "job_mode": job.JobMode}).Error; err != nil {
 				return updated, err
 			}
+			if job.ClusterID != beforeCluster {
+				if err := r.db.WithContext(ctx).Model(&JobTable{}).Where("job_instance_id = ?", job.ID).
+					UpdateColumn("cluster_id", job.ClusterID).Error; err != nil {
+					return updated, err
+				}
+			}
 			updated++
 		}
 	}
@@ -933,35 +1002,96 @@ func (r *Repository) ListRecentTerminalJobInstances(ctx context.Context, limit i
 	return instances, nil
 }
 
-func (r *Repository) prepareJobUpdates(ctx context.Context, id uint, updates map[string]any) error {
+func (r *Repository) prepareJobUpdates(ctx context.Context, id uint, updates map[string]any) (*JobInstance, error) {
 	if _, computed := updates["sort_started_at"]; computed {
-		return nil
+		return nil, nil
 	}
 	for _, field := range []string{"submit_spec", "result_preview", "status", "started_at", "finished_at", "created_at"} {
 		if _, changed := updates[field]; !changed {
 			continue
 		}
 		var job JobInstance
-		if err := r.db.WithContext(ctx).Select("id", "status", "started_at", "created_at", "updated_at", "finished_at", "result_preview", jobListSubmitSpecSelect(r.db.Dialector.Name())+" AS submit_spec").Where("id = ?", id).Take(&job).Error; err != nil {
+		if err := r.db.WithContext(ctx).Select("id", "task_id", "cluster_id", "status", "started_at", "created_at", "updated_at", "finished_at", "result_preview", jobListSubmitSpecSelect(r.db.Dialector.Name())+" AS submit_spec").Where("id = ?", id).Take(&job).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrJobInstanceNotFound
+				return nil, ErrJobInstanceNotFound
 			}
-			return err
+			return nil, err
 		}
 		applyJobDerivedUpdates(&job, updates)
-		break
+		return &job, nil
 	}
-	return nil
+	return nil, nil
+}
+
+func coerceJobUpdateUint(raw any) (uint, bool) {
+	switch typed := raw.(type) {
+	case uint:
+		return typed, true
+	case int:
+		if typed >= 0 {
+			return uint(typed), true
+		}
+	case int64:
+		if typed >= 0 {
+			return uint(typed), true
+		}
+	case uint64:
+		return uint(typed), true
+	}
+	return 0, false
+}
+
+func (r *Repository) syncJobTablesFromUpdates(ctx context.Context, id uint, loaded *JobInstance, updates map[string]any) error {
+	rawPreview, hasPreview := updates["result_preview"]
+	if !hasPreview {
+		return nil
+	}
+	preview := coerceJobUpdateJSONMap(rawPreview)
+	var jobDag, metrics map[string]interface{}
+	if preview != nil {
+		jobDag = asJobStringAnyMap(preview["job_dag"])
+		metrics = asJobStringAnyMap(preview["metrics"])
+	}
+	var taskID, clusterID uint
+	if loaded != nil {
+		taskID = loaded.TaskID
+		clusterID = loaded.ClusterID
+		if clusterID == 0 {
+			clusterID = uintValue(loaded.SubmitSpec, "cluster_id")
+		}
+	} else if len(jobDag) > 0 || len(metrics) > 0 {
+		var meta JobInstance
+		if err := r.db.WithContext(ctx).Select("id", "task_id", "cluster_id").Where("id = ?", id).Take(&meta).Error; err == nil {
+			taskID = meta.TaskID
+			clusterID = meta.ClusterID
+		}
+	}
+	if rawTaskID, ok := updates["task_id"]; ok {
+		if tid, ok := coerceJobUpdateUint(rawTaskID); ok {
+			taskID = tid
+		}
+	}
+	if rawClusterID, ok := updates["cluster_id"]; ok {
+		if cid, ok := coerceJobUpdateUint(rawClusterID); ok {
+			clusterID = cid
+		}
+	}
+	desired := ExtractJobTablesFromParts(id, taskID, clusterID, jobDag, metrics)
+	return SyncJobTablesWithDB(r.db.WithContext(ctx), id, desired)
 }
 
 func (r *Repository) UpdateJobSyncMetadata(ctx context.Context, id uint, updates map[string]any) error {
 	if len(updates) == 0 {
 		return nil
 	}
-	if err := r.prepareJobUpdates(ctx, id, updates); err != nil {
+	loaded, err := r.prepareJobUpdates(ctx, id, updates)
+	if err != nil {
 		return err
 	}
-	return r.db.WithContext(ctx).Model(&JobInstance{}).Where("id = ?", id).Updates(updates).Error
+	if err := r.db.WithContext(ctx).Model(&JobInstance{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		return err
+	}
+	return r.syncJobTablesFromUpdates(ctx, id, loaded, updates)
 }
 
 func (r *Repository) FindJobInstancesBySubmitSpecSubstring(ctx context.Context, needle string, limit int) ([]*JobInstance, error) {
@@ -992,7 +1122,8 @@ func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []Jo
 	if len(expected) == 0 {
 		return ErrJobStatusChanged
 	}
-	if err := r.prepareJobUpdates(ctx, id, updates); err != nil {
+	loaded, err := r.prepareJobUpdates(ctx, id, updates)
+	if err != nil {
 		return err
 	}
 	result := r.db.WithContext(ctx).Model(&JobInstance{}).
@@ -1007,7 +1138,7 @@ func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []Jo
 		}
 		return ErrJobStatusChanged
 	}
-	return nil
+	return r.syncJobTablesFromUpdates(ctx, id, loaded, updates)
 }
 
 func (r *Repository) GetPreviewJobInstanceByPlatformOrEngineJobID(ctx context.Context, platformJobID string, engineJobID string) (*JobInstance, error) {
@@ -1038,6 +1169,9 @@ func (r *Repository) UpdateJobInstance(ctx context.Context, instance *JobInstanc
 	}
 	if result.RowsAffected == 0 {
 		return ErrJobInstanceNotFound
+	}
+	if instance.ResultPreview != nil {
+		return SyncJobTablesWithDB(r.db.WithContext(ctx), instance.ID, ExtractJobTables(instance))
 	}
 	return nil
 }

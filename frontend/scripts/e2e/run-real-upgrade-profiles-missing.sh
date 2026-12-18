@@ -16,12 +16,10 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export E2E_OFFLINE_NETNS=0
+export E2E_ONLINE_WHITELIST="release-cache"
 
-# Case A (profiles_missing fail-closed) — dedicated harness / CI job.
-# Must not share a Playwright process or TMP_DIR with upgrade-real.spec.ts:
-# both install a live SeaTunnel and Case A also seeds target jdbc with empty
-# profiles that would poison Case B's mysql metadata if storage were shared.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export E2E_REAL_PLAYWRIGHT_SPEC="${E2E_REAL_PLAYWRIGHT_SPEC:-e2e/upgrade-real-profiles-missing.spec.ts}"
 export E2E_UPGRADE_REAL_SOURCE_VERSION="${E2E_UPGRADE_REAL_SOURCE_VERSION:-2.3.13}"
 export E2E_UPGRADE_REAL_TARGET_VERSION="${E2E_UPGRADE_REAL_TARGET_VERSION:-3.0.0}"

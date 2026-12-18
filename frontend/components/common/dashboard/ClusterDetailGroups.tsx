@@ -76,13 +76,13 @@ const ALL_INSTANCES = '__all__';
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
 const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
-const unitSuffix = (unit: string) =>
+const unitSuffix = (unit: string, perSecondLabel: string) =>
   unit === 'bytes'
     ? 'B'
     : unit === 'percent'
       ? '%'
       : unit === 'per_second'
-        ? '/s'
+        ? perSecondLabel
         : unit === 'ms'
           ? 'ms'
           : '';
@@ -667,7 +667,7 @@ export function ClusterDetailGroups({
             if (key === 'deadlocked' || key === 'reject') {
               const rows =
                 key === 'deadlocked' ? metricRows.deadlocked : metricRows.reject;
-              const suffix = unitSuffix(item.unit);
+              const suffix = unitSuffix(item.unit, t('units.per_second'));
               return (
                 <div key={key} {...props}>
                   <div className='mb-2 flex items-baseline gap-2'>
@@ -883,7 +883,7 @@ export function ClusterDetailGroups({
               );
             }
 
-            const suffix = unitSuffix(item.unit);
+            const suffix = unitSuffix(item.unit, t('units.per_second'));
             const chart = charts.get(item.key);
             return (
               <div key={key} {...props}>

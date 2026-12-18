@@ -29,6 +29,7 @@ import {toast} from '@/lib/toast';
 import {Button} from '@/components/arc/button/button';
 import {useDrawerItem} from '@/components/arc/drawer/drawer';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
+import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -63,6 +64,7 @@ import {
   ListHostsRequest,
 } from '@/lib/services/host/types';
 import {cn} from '@/lib/utils';
+import {compareSeatunnelVersions} from '@/lib/seatunnel-version';
 import {CreateHostDialog} from './CreateHostDialog';
 import {HostDetail} from './HostDetail';
 import {HostInstallGuideDialog} from './HostInstallGuideDialog';
@@ -70,6 +72,10 @@ import {HostTable} from './HostTable';
 
 const DEFAULT_PAGE_SIZE = 10;
 const ALL_VALUE = 'all';
+
+function normalizeVersion(version: string): string {
+  return version.trim().replace(/^v/i, '');
+}
 
 type PendingDetailAction =
   | {kind: 'close'}
@@ -101,6 +107,8 @@ export function HostMain({initialHostId = null}: HostMainProps) {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [agentLagBannerDismissed, setAgentLagBannerDismissed] = useState(false);
+  const [controlPlaneVersion, setControlPlaneVersion] = useState('');
 
   const [selectedHostId, setSelectedHostId] = useState<number | null>(
     initialHostId,
@@ -164,7 +172,8 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         return;
       }
       if (result.success && result.data) {
-        setHosts(result.data.hosts || []);
+        const nextHosts = result.data.hosts || [];
+        setHosts(nextHosts);
         setTotal(result.data.total || 0);
         setError(null);
       } else {
@@ -185,6 +194,24 @@ export function HostMain({initialHostId = null}: HostMainProps) {
   useEffect(() => {
     void loadHosts();
   }, [loadHosts]);
+
+  useEffect(() => {
+    let active = true;
+    const getUpgradeStatus = services.selfUpgrade?.getStatus;
+    if (!getUpgradeStatus) {
+      return undefined;
+    }
+    void Promise.resolve(getUpgradeStatus.call(services.selfUpgrade))
+      .then((upgradeStatus) => {
+        if (active) {
+          setControlPlaneVersion(upgradeStatus.current_version || '');
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadHostDetail = useCallback(
     async (hostId: number, seed?: HostInfo) => {
@@ -449,6 +476,13 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         }
       : undefined;
 
+  const hasLaggingOnlineAgent = Boolean(controlPlaneVersion) && hosts.some((host) =>
+    host.host_type === HostType.BARE_METAL &&
+    host.is_online &&
+    Boolean(host.agent_version) &&
+    compareSeatunnelVersions(normalizeVersion(host.agent_version || ''), normalizeVersion(controlPlaneVersion)) < 0,
+  );
+
   return (
     <div className={cn(layout.page, layout.pageViewport)}>
       <WorkspaceHeader
@@ -501,6 +535,15 @@ export function HostMain({initialHostId = null}: HostMainProps) {
           </>
         }
       />
+
+      {hasLaggingOnlineAgent && !agentLagBannerDismissed ? (
+        <ArcAlert tone='warning' title={t('host.agentLagNotice', {version: controlPlaneVersion})} className='mb-3 flex items-center justify-between gap-3'>
+          <div className='flex shrink-0 items-center gap-2'>
+            <Button type='button' size='sm' variant='secondary' onClick={() => router.push('/system-upgrade')}>{t('host.agentLagAction')}</Button>
+            <Button type='button' size='sm' variant='ghost' onClick={() => setAgentLagBannerDismissed(true)}>{t('common.close')}</Button>
+          </div>
+        </ArcAlert>
+      ) : null}
 
       <div className={layout.toolbar}>
         <SegmentedControl

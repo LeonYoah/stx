@@ -242,6 +242,17 @@ func (j *JobInstance) BeforeCreate(tx *gorm.DB) error {
 	return nil
 }
 
+func (j *JobInstance) AfterCreate(tx *gorm.DB) error {
+	if j == nil || j.ID == 0 || len(j.ResultPreview) == 0 {
+		return nil
+	}
+	extracted := ExtractJobTables(j)
+	if len(extracted) == 0 {
+		return nil
+	}
+	return SyncJobTablesWithDB(tx, j.ID, extracted)
+}
+
 func effectiveJobMode(job *JobInstance) string {
 	if job == nil {
 		return ""

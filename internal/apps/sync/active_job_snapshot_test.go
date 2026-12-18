@@ -33,7 +33,7 @@ func setupActiveJobSnapshotTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := database.AutoMigrate(&JobInstance{}); err != nil {
+	if err := database.AutoMigrate(&JobInstance{}, &JobTable{}); err != nil {
 		t.Fatalf("migrate job instances: %v", err)
 	}
 	job := &JobInstance{

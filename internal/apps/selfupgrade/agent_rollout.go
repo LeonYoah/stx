@@ -678,7 +678,7 @@ func summarizeProxyRestarts(ctx context.Context, list []proxyRestartEntry) (stri
 	return worst, strings.Join(parts, "; ")
 }
 
-func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions) (string, bool) {
+func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, fleet AgentFleet, opts RolloutOptions, _ ...bool) (string, bool) {
 	startedAt := time.Now()
 	jars := s.proxyJarsFor(target)
 	nodes := s.taskAgentNodes(taskID)
@@ -697,7 +697,11 @@ func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, f
 			if n.Status != NodeUpgradeSucceeded {
 				skipped++
 				s.updateAgentNode(taskID, n.HostID, func(st *AgentNodeUpgrade) {
-					st.ProxyStatus, st.ProxyMessage = ProxySkipped, locale.Pick(ctx, "Agent 未升级", "agent not upgraded")
+					message := locale.Pick(ctx, "Agent 未升级", "agent not upgraded")
+					if n.Status == NodeUpgradeOffline {
+						message = locale.Pick(ctx, "Agent 离线，重连后再同步运行期 JAR", "agent offline; sync runtime JARs after reconnecting")
+					}
+					st.ProxyStatus, st.ProxyMessage = ProxySkipped, message
 				})
 				continue
 			}
@@ -952,7 +956,7 @@ func (s *Service) RolloutOutdatedAgents(ctx context.Context, req RolloutAgentsRe
 		execMode = ExecModeDryRun
 	}
 	_, outdated := s.agentVersions(ctx, target)
-	if outdated == 0 && !dryRun {
+	if outdated == 0 && !dryRun && !req.SyncJarsOnly {
 		return nil, ErrAlreadyLatest
 	}
 
@@ -992,46 +996,89 @@ func (s *Service) RolloutOutdatedAgents(ctx context.Context, req RolloutAgentsRe
 		zap.String("target_version", target),
 		zap.Int("outdated_count", outdated),
 		zap.Bool("dry_run", dryRun),
+		zap.Bool("sync_jars_only", req.SyncJarsOnly),
 	)
 
 	s.taskWg.Add(1)
 	go func() {
 		defer s.taskWg.Done()
-		s.runAgentRollout(runCtx, taskID, target, !dryRun)
+		s.runAgentRollout(runCtx, taskID, target, !dryRun, req.SyncJarsOnly)
 	}()
 	return &cp, nil
 }
 
-func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, apply bool) {
+func (s *Service) prepareCompanionSyncNodes(ctx context.Context, taskID, target string, fleet AgentFleet) error {
+	if fleet == nil {
+		return fmt.Errorf("%w: agent fleet is not available", ErrInvalidRequest)
+	}
+	nodes, err := fleet.ListNodes(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: list agent nodes: %v", ErrStepFailAgent, err)
+	}
+	now := time.Now().UTC()
+	states := make([]AgentNodeUpgrade, 0, len(nodes))
+	for _, node := range nodes {
+		state := AgentNodeUpgrade{HostID: node.HostID, HostName: node.HostName, IPAddress: node.IPAddress, AgentID: node.AgentID, FromVersion: node.Version, CurrentVersion: node.Version, TargetVersion: target, UpdatedAt: &now}
+		if node.Online {
+			state.Status = NodeUpgradeSucceeded
+			state.Message = locale.Pick(ctx, "仅同步运行期 JAR", "only syncing runtime JARs")
+		} else {
+			state.Status = NodeUpgradeOffline
+			state.Message = locale.Pick(ctx, "Agent 离线，重连后可再次同步", "agent offline; sync again after it reconnects")
+		}
+		states = append(states, state)
+	}
+	s.mu.Lock()
+	if s.task != nil && s.task.ID == taskID {
+		s.task.AgentNodes = states
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, apply, syncJarsOnly bool) {
 	fleet, opts := s.fleetAndOptions()
 	partial := false
 
 	s.markStepRunning(taskID, StepAgent)
 	if !apply {
-		msg := s.planAgentsDryRun(ctx, taskID, target)
-		s.markStepDone(taskID, StepAgent, StepSucceeded, msg)
+		if syncJarsOnly {
+			s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步运行期 JAR", "only syncing runtime JARs"))
+		} else {
+			msg := s.planAgentsDryRun(ctx, taskID, target)
+			s.markStepDone(taskID, StepAgent, StepSucceeded, msg)
+		}
 		s.markStepRunning(taskID, StepProxy)
-		s.markStepDone(taskID, StepProxy, StepSucceeded, locale.Pick(ctx, "演练模式：将同步控制面内置 proxy jar", "dry-run: would push bundled proxy jars"))
+		s.markStepDone(taskID, StepProxy, StepSucceeded, locale.Pick(ctx, "演练模式：不会实际同步运行期 JAR", "dry-run: no runtime JARs changed"))
 		s.markStepRunning(taskID, StepVerify)
 		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "演练模式：未实际变更节点", "dry-run: no nodes changed"))
 		s.finishAgentRollout(ctx, taskID, target, false)
 		return
+	}
+	if syncJarsOnly {
+		if err := s.prepareCompanionSyncNodes(ctx, taskID, target, fleet); err != nil {
+			s.failExecute(taskID, StepAgent, err, CodeStepFailAgent, err.Error())
+			return
+		}
+		s.markStepDone(taskID, StepAgent, StepSkipped, locale.Pick(ctx, "仅同步运行期 JAR", "only syncing runtime JARs"))
 	}
 
 	if ctx.Err() != nil {
 		s.failExecute(taskID, StepAgent, ErrCancelled, CodeCancelled, "agent rollout cancelled")
 		return
 	}
-	agentMsg, agentPartial, err := s.rolloutAgents(ctx, taskID, target, fleet, opts)
-	if err != nil {
-		s.failExecute(taskID, StepAgent, err, CodeStepFailAgent, err.Error())
-		return
-	}
-	if agentPartial {
-		partial = true
-		s.markStepDone(taskID, StepAgent, StepPartial, agentMsg)
-	} else {
-		s.markStepDone(taskID, StepAgent, StepSucceeded, agentMsg)
+	if !syncJarsOnly {
+		agentMsg, agentPartial, err := s.rolloutAgents(ctx, taskID, target, fleet, opts)
+		if err != nil {
+			s.failExecute(taskID, StepAgent, err, CodeStepFailAgent, err.Error())
+			return
+		}
+		if agentPartial {
+			partial = true
+			s.markStepDone(taskID, StepAgent, StepPartial, agentMsg)
+		} else {
+			s.markStepDone(taskID, StepAgent, StepSucceeded, agentMsg)
+		}
 	}
 
 	if ctx.Err() != nil {
@@ -1039,7 +1086,7 @@ func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, ap
 		return
 	}
 	s.markStepRunning(taskID, StepProxy)
-	proxyMsg, proxyPartial := s.rolloutProxyJars(ctx, taskID, target, fleet, opts)
+	proxyMsg, proxyPartial := s.rolloutProxyJars(ctx, taskID, target, fleet, opts, syncJarsOnly)
 	if proxyPartial {
 		partial = true
 		s.markStepDone(taskID, StepProxy, StepPartial, proxyMsg)
@@ -1048,6 +1095,11 @@ func (s *Service) runAgentRollout(ctx context.Context, taskID, target string, ap
 	}
 
 	s.markStepRunning(taskID, StepVerify)
+	if syncJarsOnly {
+		s.markStepDone(taskID, StepVerify, StepSucceeded, locale.Pick(ctx, "运行期 JAR 同步完成", "runtime JAR sync completed"))
+		s.finishAgentRollout(ctx, taskID, target, partial)
+		return
+	}
 	_, remainingOutdated := s.agentVersions(ctx, target)
 	if remainingOutdated > 0 {
 		partial = true

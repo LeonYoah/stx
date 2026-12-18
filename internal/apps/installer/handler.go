@@ -959,6 +959,22 @@ func (h *Handler) DeleteOfflineBundle(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": true})
 }
 
+func (h *Handler) ImportOfflineBundleByName(c *gin.Context) {
+	var req struct {
+		FileName string `json:"file_name" form:"file_name"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, offlineBundleResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	info, err := h.service.ImportOfflineBundleByName(c.Request.Context(), req.FileName)
+	if err != nil {
+		h.writePackageError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, offlineBundleResponse{Data: info})
+}
+
 func (h *Handler) ImportOfflineBundle(c *gin.Context) {
 	file, err := c.FormFile("file")
 	if err != nil || file == nil {

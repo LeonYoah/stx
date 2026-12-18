@@ -498,33 +498,52 @@ func newPackageOfflineBundleDownloadCommand(storeProvider authStoreProvider) *co
 // newPackageOfflineBundleImportCommand imports an offline bundle into local packages/plugins.
 func newPackageOfflineBundleImportCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options packageWriteOptions
+	var localName string
 	command := &cobra.Command{
-		Use:     "import <file>",
+		Use:     "import [file]",
 		Short:   "Import an offline asset bundle into local cache",
 		Example: "stx package offline-bundle import ./stx-seatunnel-offline-2.3.13.tar.gz --confirm",
-		Args:    usageArgs(cobra.ExactArgs(1)),
-		RunE: func(command *cobra.Command, args []string) error {
-			file, info, err := openPackageFile(args[0])
-			if err != nil {
-				return err
+		Args: func(command *cobra.Command, args []string) error {
+			if strings.TrimSpace(localName) != "" {
+				return usageArgs(cobra.MaximumNArgs(1))(command, args)
 			}
-			defer file.Close()
-			client, headers, err := preparePackageWrite(command, storeProvider, "package.offline-bundle.import", &options,
+			return usageArgs(cobra.ExactArgs(1))(command, args)
+		},
+		RunE: func(command *cobra.Command, args []string) error {
+			operationID := "package.offline-bundle.import"
+			if strings.TrimSpace(localName) != "" {
+				operationID = "package.offline-bundle.import-local"
+			}
+			client, headers, err := preparePackageWrite(command, storeProvider, operationID, &options,
 				"import writes package and plugin files from the bundle into STX local storage")
 			if err != nil {
 				return err
 			}
-			files := []cliClient.MultipartFile{{FieldName: "file", FileName: info.Name(), Reader: file}}
 			var data any
-			requestID, err := client.RequestMultipartFiles(command.Context(), http.MethodPost,
-				"/api/v1/packages/offline-bundles/import", nil, files, headers, &data)
-			if err != nil {
-				return err
+			if strings.TrimSpace(localName) != "" {
+				requestID, requestErr := client.RequestWithHeaders(command.Context(), http.MethodPost,
+					"/api/v1/packages/offline-bundles/import-local", map[string]any{"file_name": localName}, headers, &data)
+				if requestErr != nil {
+					return requestErr
+				}
+				return renderPackageResult(command, operationID, requestID, data, "")
 			}
-			return renderPackageResult(command, "package.offline-bundle.import", requestID, data, "")
+			file, info, openErr := openPackageFile(args[0])
+			if openErr != nil {
+				return openErr
+			}
+			defer file.Close()
+			files := []cliClient.MultipartFile{{FieldName: "file", FileName: info.Name(), Reader: file}}
+			requestID, requestErr := client.RequestMultipartFiles(command.Context(), http.MethodPost,
+				"/api/v1/packages/offline-bundles/import", nil, files, headers, &data)
+			if requestErr != nil {
+				return requestErr
+			}
+			return renderPackageResult(command, operationID, requestID, data, "")
 		},
 	}
 	addPackageWriteFlags(command, &options)
+	command.Flags().StringVar(&localName, "local", "", "Import a server-side offline bundle by file name")
 	return command
 }
 

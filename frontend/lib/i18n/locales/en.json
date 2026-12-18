@@ -123,7 +123,13 @@
     "pleaseSelect": "Please select",
     "noData": "No data",
     "useCustomValue": "Use custom value: {value}",
-    "removeItem": "Remove {item}"
+    "removeItem": "Remove {item}",
+    "offlineManualGuide": {
+      "title": "Offline file placement guide",
+      "copyPath": "Copy path",
+      "copyCommand": "Copy command",
+      "naming": "Use a .tar.gz file name and place it in the directory root or a version subdirectory."
+    }
   },
   "apiErrors": {
     "network": {
@@ -332,9 +338,11 @@
           "title": "Total throughput",
           "hint": "All jobs combined",
           "write": "Write rows/s",
+          "rowsPerSec": "rows/s",
+          "bytesPerSec": "{unit}/s",
           "read": "Read rows/s",
-          "write_bytes": "Write bytes/s",
-          "read_bytes": "Read bytes/s",
+          "write_bytes": "Write B/s",
+          "read_bytes": "Read B/s",
           "metricLabel": "Throughput metric",
           "peak": "Peak {value}",
           "avgHint": "Window average"
@@ -420,7 +428,7 @@
         }
       },
       "list": {
-        "searchPlaceholder": "Job, task or engine job ID",
+        "searchPlaceholder": "Job, task, table or engine job ID",
         "mode": {
           "all": "All modes",
           "streaming": "Streaming",
@@ -702,6 +710,7 @@
           "seconds": "seconds",
           "count": "count",
           "bytes_per_second": "B/s",
+          "bytes_rate": "{unit}/s",
           "d": "d",
           "h": "h",
           "m": "m"
@@ -1506,7 +1515,9 @@
       "fullDesc": "Supports namespace enumeration and isolated engine accounts per cluster.",
       "rbacDetailsToggle": "Details",
       "rbacDetailsSummary": "Required {requiredOk}/{requiredTotal}, Extended {extendedOk}/{extendedTotal}"
-    }
+    },
+    "agentLagNotice": "Online agents are behind STX server version {version}",
+    "agentLagAction": "Open system upgrade"
   },
   "cluster": {
     "title": "Cluster Management",
@@ -3971,7 +3982,10 @@
       "perJob": "Per-job logs",
       "mixedHint": "All job logs go into the shared engine log file; Studio cannot separate them by job. Use only when you must match older behavior.",
       "perJobHint": "Recommended. Each job writes its own log file so Studio can view job logs in isolation for easier troubleshooting."
-    }
+    },
+    "offlineBundleServerFiles": "Server offline bundles",
+    "offlineBundleRefresh": "Refresh",
+    "offlineBundleLocalImport": "Import locally"
   },
   "admin": {
     "userManagement": {
@@ -6134,7 +6148,7 @@
     "unifyVariantsSuccess": "{configType} unified into a single config"
   },
   "jobTable": {
-    "searchPlaceholder": "Job, task or engine job ID",
+    "searchPlaceholder": "Job, task, table or engine job ID",
     "mode": {
       "all": "All modes",
       "streaming": "Streaming",
@@ -6255,6 +6269,7 @@
     },
     "avgPrefix": "avg ",
     "avgRateHint": "Job finished: average rate over its run (rows ÷ duration)",
+    "rateUnit": "rows/s",
     "cleanup": {
       "title": "Job instance cleanup",
       "description": "Global settings for finished job instances of every task; a task can override them in its workbench script settings. Only database records (including engine events and preview data) are deleted; Agent local logs are kept.",
@@ -7443,7 +7458,8 @@
         "unit": {
           "rows": "rows",
           "bytes": "bytes",
-          "bytesPerSec": "bytes/s",
+          "bytesPerSec": "B/s",
+          "rowsPerSec": "rows/s",
           "seconds": "seconds"
         },
         "emptyChart": "No data for this range",
@@ -7836,7 +7852,19 @@
     "proxyStatusBadge": "Proxy {status}",
     "stagedOlderTitle": "Staged package is older than latest",
     "rolloutBlockedUpgrading": "Upgrade in progress; Agent sync unavailable",
-    "checkBlockedUpgrading": "Upgrade in progress; check unavailable"
+    "checkBlockedUpgrading": "Upgrade in progress; check unavailable",
+    "serverCandidates": "Server candidates",
+    "refreshCandidates": "Refresh scan",
+    "versionUnknown": "Version unknown",
+    "stageCandidate": "Stage",
+    "targetVersion": "Target version",
+    "targetVersionPlaceholder": "For example 1.8.0",
+    "scanDone": "Directory scan completed",
+    "syncCompanionButton": "Sync Proxy and Preview Sink",
+    "syncCompanionTitle": "Confirm Proxy and Preview Sink sync",
+    "syncCompanionDesc": "Only changed Proxy and Preview Sink JARs are updated. The Proxy restarts only when a Proxy JAR changes, and SeaTunnel jobs are unaffected.",
+    "targetVersionRequired": "Please select a target version",
+    "noCandidates": "No stageable upgrade packages were found in the server directory"
   },
   "syncAlert": {
     "listSeparator": ", ",

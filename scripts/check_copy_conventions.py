@@ -46,6 +46,7 @@ FORBIDDEN_USER_TSDB_JARGON = {
     "被反压": "改用背压",
     "节点登记": "改用 STX 列表移除说明",
 }
+FORBIDDEN_VISIBLE_RATE_UNIT = re.compile(r"(?:records|rec)/s|行/s")
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 
@@ -525,6 +526,7 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
         else path.name
     )
     is_clipboard_lib = rel == CLIPBOARD_LIB
+    is_test_file = "__tests__" in path.parts or path.name.endswith((".test.tsx", ".test.ts"))
     violations = []
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -554,6 +556,8 @@ def scan_file(path: Path, frontend_dir: Path = FRONTEND):
                     violations.append((rel, lineno, "FORBIDDEN_USER_TSDB_JARGON", f"{line.strip()} (use {suggestion})"))
         if not is_test_file and FORBIDDEN_VISIBLE_ENGINE_KEY.search(line) and "HIDDEN_CONFIG_KEYS" not in line:
             violations.append((rel, lineno, "FORBIDDEN_VISIBLE_ENGINE_KEY", line.strip()))
+        if path.suffix == ".tsx" and not is_test_file and FORBIDDEN_VISIBLE_RATE_UNIT.search(line):
+            violations.append((rel, lineno, "FORBIDDEN_VISIBLE_RATE_UNIT", line.strip()))
     return violations
 
 

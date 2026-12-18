@@ -114,6 +114,7 @@ func newAppTestDB(t *testing.T) *gorm.DB {
 		&Task{},
 		&TaskVersion{},
 		&JobInstance{},
+		&JobTable{},
 		&TaskSchedulerBinding{},
 		&GlobalVariable{},
 		&EngineEventChannel{},

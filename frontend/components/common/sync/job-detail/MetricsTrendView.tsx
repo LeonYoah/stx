@@ -539,10 +539,10 @@ export function MetricsTrendView({
       <HeroStrip job={job} data={data} unit={unit} t={t} />
 
       <div className='grid gap-4 md:grid-cols-2'>
-        <TrendSection title={t('charts.throughput')} unit={isBytes ? t('unit.bytesPerSec') : 'records/s'}>
+        <TrendSection title={t('charts.throughput')} unit={isBytes ? t('unit.bytesPerSec') : t('unit.rowsPerSec')}>
           <LineChart
             label={t('charts.throughput')}
-            unit={isBytes ? undefined : 'records/s'}
+            unit={isBytes ? undefined : t('unit.rowsPerSec')}
             data={charts.throughput.data}
             series={charts.throughput.series}
             height={200}
@@ -576,10 +576,10 @@ export function MetricsTrendView({
         </TrendSection>
         {flowSection}
         {charts.hasTableSeries ? (
-          <TrendSection title={t('charts.tableThroughput')} unit='records/s'>
+          <TrendSection title={t('charts.tableThroughput')} unit={t('unit.rowsPerSec')}>
             <LineChart
               label={t('charts.tableThroughput')}
-              unit='records/s'
+              unit={t('unit.rowsPerSec')}
               data={charts.tableThroughput.data}
               series={charts.tableThroughput.series}
               height={200}
@@ -747,15 +747,29 @@ function HeroStrip({
 }) {
   const metrics = (job.result_preview?.metrics || {}) as Record<string, unknown>;
   const isBytes = unit === 'bytes';
-  const readQps = Number(metrics.SourceReceivedQPS ?? 0);
-  const writeQps = Number(metrics.SinkWriteQPS ?? 0);
-  const readBps = Number(metrics.SourceReceivedBytesPerSeconds ?? 0);
-  const writeBps = Number(metrics.SinkWriteBytesPerSeconds ?? 0);
-  const lag = isBytes ? Math.max(0, readBps - writeBps) : Math.max(0, readQps - writeQps);
+  const numericMetric = (key: string) => {
+    const raw = metrics[key];
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) {
+      return null;
+    }
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  };
+  const readQps = numericMetric('SourceReceivedQPS');
+  const writeQps = numericMetric('SinkWriteQPS');
+  const readBps = numericMetric('SourceReceivedBytesPerSeconds');
+  const writeBps = numericMetric('SinkWriteBytesPerSeconds');
+  const lag = isBytes
+    ? readBps !== null && writeBps !== null
+      ? Math.max(0, readBps - writeBps)
+      : null
+    : readQps !== null && writeQps !== null
+      ? Math.max(0, readQps - writeQps)
+      : null;
   const cdc = job.cdc_delay?.latest_ms != null ? job.cdc_delay.latest_ms / 1000 : null;
-  const readParts = formatByteRateParts(readBps);
-  const writeParts = formatByteRateParts(writeBps);
-  const lagParts = formatByteRateParts(lag);
+  const readParts = readBps === null ? {value: '-', unit: ''} : formatByteRateParts(readBps);
+  const writeParts = writeBps === null ? {value: '-', unit: ''} : formatByteRateParts(writeBps);
+  const lagParts = lag === null ? {value: '-', unit: ''} : formatByteRateParts(lag);
   const items: {k: string; v: string; u: string; color?: string}[] = isBytes
     ? [
         {k: t('hero.readBps'), v: readParts.value, u: readParts.unit, color: TREND_COLORS.read},
@@ -765,9 +779,9 @@ function HeroStrip({
         {k: t('hero.checkpoint'), v: '-', u: 's'},
       ]
     : [
-        {k: t('hero.readQps'), v: fmtNum(readQps), u: 'rec/s', color: TREND_COLORS.read},
-        {k: t('hero.writeQps'), v: fmtNum(writeQps), u: 'rec/s', color: TREND_COLORS.write},
-        {k: t('hero.lag'), v: fmtNum(lag), u: 'rec/s'},
+        {k: t('hero.readQps'), v: fmtNum(readQps), u: t('unit.rowsPerSec'), color: TREND_COLORS.read},
+        {k: t('hero.writeQps'), v: fmtNum(writeQps), u: t('unit.rowsPerSec'), color: TREND_COLORS.write},
+        {k: t('hero.lag'), v: fmtNum(lag), u: t('unit.rowsPerSec')},
         {k: t('hero.cdc'), v: cdc == null ? '-' : cdc.toFixed(1), u: 's'},
         {k: t('hero.checkpoint'), v: '-', u: 's'},
       ];
@@ -783,7 +797,9 @@ function HeroStrip({
           </div>
           <div className='mt-1 font-mono text-[26px] font-medium leading-none tracking-tight tabular-nums'>
             {item.v}
-            <small className='ml-1 text-xs font-normal text-muted-foreground'>{item.u}</small>
+            {item.v !== '-' && item.u ? (
+              <small className='ml-1 text-xs font-normal text-muted-foreground'>{item.u}</small>
+            ) : null}
           </div>
           {data?.source === 'prometheus' ? (
             <div className='mt-1 text-[11.5px] text-muted-foreground'>{t('heroFromSnapshot')}</div>
@@ -794,7 +810,7 @@ function HeroStrip({
   );
 }
 
-function fmtNum(n: number) {
-  if (!Number.isFinite(n)) {return '-';}
+function fmtNum(n: number | null) {
+  if (n === null || !Number.isFinite(n)) {return '-';}
   return Math.round(n).toLocaleString();
 }

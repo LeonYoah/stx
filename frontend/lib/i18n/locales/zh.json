@@ -123,7 +123,13 @@
     "pleaseSelect": "请选择",
     "noData": "暂无数据",
     "useCustomValue": "使用自定义值: {value}",
-    "removeItem": "移除 {item}"
+    "removeItem": "移除 {item}",
+    "offlineManualGuide": {
+      "title": "离线文件放置指引",
+      "copyPath": "复制目录",
+      "copyCommand": "复制命令",
+      "naming": "文件名使用 .tar.gz，放在目录根部或版本子目录中。"
+    }
   },
   "apiErrors": {
     "network": {
@@ -332,9 +338,11 @@
           "title": "全局吞吐",
           "hint": "所有作业合计",
           "write": "写入（行/秒）",
+          "rowsPerSec": "行/秒",
+          "bytesPerSec": "{unit}/s",
           "read": "读取（行/秒）",
-          "write_bytes": "写入（字节/秒）",
-          "read_bytes": "读取（字节/秒）",
+          "write_bytes": "写入（B/s）",
+          "read_bytes": "读取（B/s）",
           "metricLabel": "吞吐指标",
           "peak": "峰值 {value}",
           "avgHint": "窗口均值"
@@ -420,7 +428,7 @@
         }
       },
       "list": {
-        "searchPlaceholder": "作业名、任务名、引擎作业 ID",
+        "searchPlaceholder": "作业名、任务名、表名或引擎作业 ID",
         "mode": {
           "all": "全部模式",
           "streaming": "流",
@@ -701,7 +709,8 @@
           "per_second": "每秒",
           "seconds": "秒",
           "count": "个",
-          "bytes_per_second": "字节/秒",
+          "bytes_per_second": "B/s",
+          "bytes_rate": "{unit}/s",
           "d": "天",
           "h": "小时",
           "m": "分"
@@ -1506,7 +1515,9 @@
       "fullDesc": "支持枚举命名空间并自动按集群隔离引擎运行账号。",
       "rbacDetailsToggle": "明细",
       "rbacDetailsSummary": "核心 {requiredOk}/{requiredTotal}，扩展 {extendedOk}/{extendedTotal}"
-    }
+    },
+    "agentLagNotice": "在线 Agent 版本低于 STX 服务端版本 {version}",
+    "agentLagAction": "前往系统升级"
   },
   "cluster": {
     "title": "集群管理",
@@ -3971,7 +3982,10 @@
       "perJob": "单 Job 日志",
       "mixedHint": "所有作业日志写入共享的引擎日志文件，工作台无法按任务分离查看。仅在需要兼容旧行为时使用。",
       "perJobHint": "推荐。每个作业生成单独日志文件，工作台可按任务隔离查看，便于排障。"
-    }
+    },
+    "offlineBundleServerFiles": "服务器离线包",
+    "offlineBundleRefresh": "刷新",
+    "offlineBundleLocalImport": "本地导入"
   },
   "admin": {
     "userManagement": {
@@ -6134,7 +6148,7 @@
     "unifyVariantsSuccess": "已将 {configType} 统一为单份配置"
   },
   "jobTable": {
-    "searchPlaceholder": "作业名、任务名、引擎作业 ID",
+    "searchPlaceholder": "作业名、任务名、表名或引擎作业 ID",
     "mode": {
       "all": "全部模式",
       "streaming": "流",
@@ -6255,6 +6269,7 @@
     },
     "avgPrefix": "均 ",
     "avgRateHint": "作业已结束：运行期间的平均速率（累计条数 ÷ 耗时）",
+    "rateUnit": "行/秒",
     "cleanup": {
       "title": "作业实例清理",
       "description": "全局设置，对所有任务的已结束作业实例生效；工作台脚本配置里可以单独覆盖。只删除数据库记录（含引擎事件和预览数据），不删除 Agent 本地日志。",
@@ -7443,7 +7458,8 @@
         "unit": {
           "rows": "条",
           "bytes": "字节",
-          "bytesPerSec": "字节/秒",
+          "bytesPerSec": "B/s",
+          "rowsPerSec": "行/秒",
           "seconds": "秒"
         },
         "emptyChart": "这段时间没有数据",
@@ -7836,7 +7852,19 @@
     "proxyStatusBadge": "Proxy {status}",
     "stagedOlderTitle": "已预置版本早于最新版本",
     "rolloutBlockedUpgrading": "升级进行中，暂不可同步 Agent",
-    "checkBlockedUpgrading": "升级进行中，暂不可检查更新"
+    "checkBlockedUpgrading": "升级进行中，暂不可检查更新",
+    "serverCandidates": "服务器候选包",
+    "refreshCandidates": "刷新扫描",
+    "versionUnknown": "未识别版本",
+    "stageCandidate": "直接预置",
+    "targetVersion": "目标版本",
+    "targetVersionPlaceholder": "例如 1.8.0",
+    "scanDone": "已完成目录扫描",
+    "syncCompanionButton": "同步 Proxy 和 Preview Sink",
+    "syncCompanionTitle": "确认同步 Proxy 和 Preview Sink",
+    "syncCompanionDesc": "仅更新有差异的 Proxy 和 Preview Sink JAR，只有 Proxy JAR 发生变化时才重启 Proxy，不影响 SeaTunnel 作业。",
+    "targetVersionRequired": "请选择目标版本",
+    "noCandidates": "服务器目录中暂无可预置的升级包"
   },
   "syncAlert": {
     "listSeparator": "、",

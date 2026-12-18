@@ -80,6 +80,7 @@ export function OperatorList({
   onSelectVertex: (vertexId: number | null) => void;
 }) {
   const t = useTranslations('workbenchStudio.jobDetail');
+  const tStudio = useTranslations('workbenchStudio');
   const [sort, setSort] = useState<{key: SortKey; desc: boolean}>({key: 'vertexId', desc: false});
 
   const rows = useMemo(() => {
@@ -192,7 +193,9 @@ export function OperatorList({
                   <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.stats?.writeCount)}</TableCell>
                   <TableCell className='px-2 py-1.5 font-mono'>{formatBytes(row.stats?.writeBytes)}</TableCell>
                   <TableCell className='px-2 py-1.5 font-mono'>
-                    {typeof row.qps === 'number' ? `${formatCount(row.qps)}/s` : '-'}
+                    {typeof row.qps === 'number' && Number.isFinite(row.qps)
+                      ? `${formatCount(row.qps)} ${tStudio('metricFlowRowsPerSecondUnit')}`
+                      : '-'}
                   </TableCell>
                   <TableCell className='px-2 py-1.5 font-mono'>{formatPercent(row.busy)}</TableCell>
                   <TableCell className={cn('px-2 py-1.5 font-mono', backpressureTone(row.backpressured ?? 0))}>

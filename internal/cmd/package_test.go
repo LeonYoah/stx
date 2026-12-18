@@ -228,3 +228,36 @@ func writePackageCapabilitiesWithMode(t *testing.T, writer http.ResponseWriter, 
 		t.Fatalf("写入能力响应失败 / write capability response failed: %v", err)
 	}
 }
+
+func TestPackageOfflineBundleImportLocal(t *testing.T) {
+	var gotName string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writePackageCapabilities(t, writer, "package.offline-bundle.import-local")
+		case "/api/v1/packages/offline-bundles/import-local":
+			if request.Method != http.MethodPost || request.Header.Get("X-STX-Confirm") != "true" {
+				t.Fatalf("unexpected import-local request: method=%s headers=%v", request.Method, request.Header)
+			}
+			var body struct {
+				FileName string `json:"file_name"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			gotName = body.FileName
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"seatunnel_version": "2.3.13"}})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	stdout, stderr, exitCode := runPackageCommand(t, store, "package", "offline-bundle", "import", "--local", "stx-seatunnel-offline-2.3.13.tar.gz", "--confirm")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("import-local exit=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
+	}
+	if gotName != "stx-seatunnel-offline-2.3.13.tar.gz" || !strings.Contains(stdout, "package.offline-bundle.import-local") {
+		t.Fatalf("unexpected import-local result: name=%q stdout=%s", gotName, stdout)
+	}
+}

@@ -658,16 +658,16 @@ export function MetricsDialogContent({
     ? byteTotals.writeBps !== null
       ? formatByteRateParts(byteTotals.writeBps)
       : {value: '-', unit: ''}
-    : {
-        value: formatRateDisplay(
+    : (() => {
+        const value = formatRateDisplay(
           getMetricValue(rawMetrics, 'SinkWriteQPS') as
             | number
             | string
             | null
             | undefined,
-        ),
-        unit: t('metricFlowRowsPerSecondUnit'),
-      };
+        );
+        return {value, unit: value === '-' ? '' : t('metricFlowRowsPerSecondUnit')};
+      })();
 
   const maxTableScale = Math.max(
     1,
@@ -770,11 +770,13 @@ export function MetricsDialogContent({
               color='var(--series-2)'
               height={30}
               interactive
-              formatValue={(value) =>
-                isBytes
-                  ? formatByteRateCompact(value)
-                  : `${formatRateDisplay(value)} ${t('metricFlowRowsPerSecondUnit')}`
-              }
+              formatValue={(value) => {
+                if (isBytes) {
+                  return formatByteRateCompact(value);
+                }
+                const formatted = formatRateDisplay(value);
+                return formatted === '-' ? '-' : `${formatted} ${t('metricFlowRowsPerSecondUnit')}`;
+              }}
             />
           ) : null}
         </MetricFlowKpi>

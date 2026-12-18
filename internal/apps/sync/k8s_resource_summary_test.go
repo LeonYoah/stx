@@ -74,7 +74,7 @@ func TestRecordK8sAppResourcePeakSQLiteLookupAndSamples(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite failed: %v", err)
 	}
-	if err := database.AutoMigrate(&JobInstance{}); err != nil {
+	if err := database.AutoMigrate(&JobInstance{}, &JobTable{}); err != nil {
 		t.Fatalf("automigrate failed: %v", err)
 	}
 	repo := NewRepository(database)

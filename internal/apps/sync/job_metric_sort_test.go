@@ -24,6 +24,7 @@ import (
 	"time"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -511,30 +512,64 @@ func TestJobListSQLiteIndexQueryPlans(t *testing.T) {
 	if !strings.Contains(planKeyword, "idx_sync_jobs_source_job_name_id") {
 		t.Fatalf("external keyword plan did not use idx_sync_jobs_source_job_name_id:\n%s\nSQL: %s", planKeyword, dry.Statement.SQL.String())
 	}
+}
 
-	planRecoverGlobal := explainSQLiteQueryPlan(
-		t,
-		db,
-		"SELECT id FROM sync_job_instances WHERE run_type = ? AND started_at IS NOT NULL AND sort_started_at >= ? AND sort_started_at < ? ORDER BY sort_started_at DESC, id DESC LIMIT 20",
-		RunTypeRecover,
-		"2026-01-01 00:00:00",
-		"2026-12-31 23:59:59",
-	)
-	if !strings.Contains(planRecoverGlobal, "idx_sync_jobs_sort_started_id") || strings.Contains(planRecoverGlobal, "TEMP B-TREE") {
-		t.Fatalf("recover global plan did not use idx_sync_jobs_sort_started_id without temp sort:\n%s", planRecoverGlobal)
+func TestRecoverJobsStartedBetweenSQLiteQueryPlans(t *testing.T) {
+	repo := newTestSyncService(t).repo
+	db := repo.db
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	middle, end := start.Add(time.Hour), start.Add(2*time.Hour)
+	before := start.Add(-time.Second)
+	jobs := []JobInstance{
+		{ID: 1, RunType: RunTypeRecover, ClusterID: 1, StartedAt: &start},
+		{ID: 2, RunType: RunTypeRecover, ClusterID: 1, StartedAt: &middle},
+		{ID: 3, RunType: RunTypeRecover, ClusterID: 1, StartedAt: &middle},
+		{ID: 4, RunType: RunTypeRecover, ClusterID: 2, StartedAt: &middle},
+		{ID: 5, RunType: RunTypeRecover, ClusterID: 1, StartedAt: &end},
+		{ID: 6, RunType: RunTypeRecover, ClusterID: 1, StartedAt: &before},
+		{ID: 7, RunType: RunTypeRecover, ClusterID: 1, CreatedAt: middle},
+		{ID: 8, RunType: RunTypeRun, ClusterID: 1, StartedAt: &middle},
 	}
-
-	planRecoverCluster := explainSQLiteQueryPlan(
-		t,
-		db,
-		"SELECT id FROM sync_job_instances WHERE run_type = ? AND started_at IS NOT NULL AND sort_started_at >= ? AND sort_started_at < ? AND cluster_id = ? ORDER BY sort_started_at DESC, id DESC LIMIT 20",
-		RunTypeRecover,
-		"2026-01-01 00:00:00",
-		"2026-12-31 23:59:59",
-		1,
-	)
-	if !strings.Contains(planRecoverCluster, "idx_sync_jobs_cluster_sort_started_id") || strings.Contains(planRecoverCluster, "TEMP B-TREE") {
-		t.Fatalf("recover cluster plan did not use idx_sync_jobs_cluster_sort_started_id without temp sort:\n%s", planRecoverCluster)
+	require.NoError(t, db.Create(&jobs).Error)
+	require.NotNil(t, jobs[6].SortStartedAt)
+	var query string
+	var args []any
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:recover_sql", func(tx *gorm.DB) {
+		if tx.DryRun {
+			query = tx.Statement.SQL.String()
+			args = append([]any(nil), tx.Statement.Vars...)
+		}
+	}))
+	dry := NewRepository(db.Session(&gorm.Session{DryRun: true}))
+	for _, tc := range []struct {
+		clusterID uint
+		index     string
+		want      []uint
+	}{
+		{0, "idx_sync_jobs_sort_started_id", []uint{4, 3, 2, 1}},
+		{1, "idx_sync_jobs_cluster_sort_started_id", []uint{3, 2, 1}},
+	} {
+		t.Run(tc.index, func(t *testing.T) {
+			query = ""
+			_, err := dry.ListRecoverJobsStartedBetween(ctx, start, end, tc.clusterID, dashboardAnnotationLimit)
+			require.NoError(t, err)
+			require.Contains(t, query, "run_type = ?")
+			require.Equal(t, tc.clusterID > 0, strings.Contains(query, "cluster_id = ?"))
+			require.Contains(t, query, "started_at IS NOT NULL")
+			require.Contains(t, query, "sort_started_at >= ? AND sort_started_at < ?")
+			require.Contains(t, query, "ORDER BY sort_started_at DESC, id DESC")
+			plan := explainSQLiteQueryPlan(t, db, query, args...)
+			require.Contains(t, plan, tc.index)
+			require.NotContains(t, plan, "TEMP B-TREE")
+			got, err := repo.ListRecoverJobsStartedBetween(ctx, start, end, tc.clusterID, dashboardAnnotationLimit)
+			require.NoError(t, err)
+			var ids []uint
+			for _, job := range got {
+				ids = append(ids, job.ID)
+			}
+			require.Equal(t, tc.want, ids)
+		})
 	}
 }
 

@@ -90,6 +90,10 @@ export function resolveMount(url, forwarded, marker) {
     prefix,
     route,
     assetPath,
+    redirect:
+      internalPath.endsWith('/') && passThrough.test(internalPath)
+        ? prefix + internalPath.slice(0, -1) + search
+        : null,
     internalURL: marker + (route === '/' ? '' : internalPath) + search,
   };
 }
@@ -165,7 +169,18 @@ export function attachGateway(server, handlers, marker, templates) {
       res.writeHead(400).end();
       return;
     }
-    const {prefix, route} = mount;
+    const {prefix, route, redirect} = mount;
+    if (redirect) {
+      res
+        .writeHead(308, {
+          Location: redirect,
+          Refresh: `0;url=${redirect}`,
+          Vary: 'X-Forwarded-Prefix',
+          'Content-Type': 'text/plain; charset=utf-8',
+        })
+        .end(redirect);
+      return;
+    }
     if (passThrough.test(route) && !templates.has(mount.assetPath)) {
       return handlers.requestHandler(req, res);
     }

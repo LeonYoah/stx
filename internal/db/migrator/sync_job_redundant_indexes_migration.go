@@ -35,7 +35,6 @@ var redundantSyncJobInstanceIndexes = []string{
 	"idx_sync_job_instances_cluster_id",
 	"idx_sync_job_instances_source",
 	"idx_sync_job_instances_external_ref",
-	"idx_sync_job_instances_run_type",
 	"idx_sync_job_instances_job_mode",
 	"idx_sync_job_instances_sync_state",
 	"idx_sync_job_instances_task_deleted_at",
@@ -111,7 +110,7 @@ indexes:
 
 func markSyncJobIndexCleanupApplied(database *gorm.DB) error {
 	const name = syncJobRedundantIndexCleanupMigrationName
-	err := markSchemaMigrationApplied(database, name, "drop 13 redundant single-column indexes on sync_job_instances")
+	err := markSchemaMigrationApplied(database, name, "drop 12 redundant single-column indexes on sync_job_instances")
 	if err == nil {
 		return nil
 	}

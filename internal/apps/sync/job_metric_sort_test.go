@@ -517,7 +517,10 @@ func TestJobListSQLiteIndexQueryPlans(t *testing.T) {
 func TestRecoverJobsStartedBetweenSQLiteQueryPlans(t *testing.T) {
 	repo := newTestSyncService(t).repo
 	db := repo.db
-	ctx := context.Background()
+	ctx := t.Context()
+	const runTypeIndex = "idx_sync_job_instances_run_type"
+	require.True(t, db.Migrator().HasIndex(&JobInstance{}, runTypeIndex))
+	require.False(t, db.Migrator().HasIndex(&JobInstance{}, "idx_sync_job_instances_started_at"))
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	middle, end := start.Add(time.Hour), start.Add(2*time.Hour)
 	before := start.Add(-time.Second)
@@ -543,14 +546,15 @@ func TestRecoverJobsStartedBetweenSQLiteQueryPlans(t *testing.T) {
 	}))
 	dry := NewRepository(db.Session(&gorm.Session{DryRun: true}))
 	for _, tc := range []struct {
+		name      string
 		clusterID uint
-		index     string
+		timeIndex string
 		want      []uint
 	}{
-		{0, "idx_sync_jobs_sort_started_id", []uint{4, 3, 2, 1}},
-		{1, "idx_sync_jobs_cluster_sort_started_id", []uint{3, 2, 1}},
+		{"global", 0, "idx_sync_jobs_sort_started_id", []uint{4, 3, 2, 1}},
+		{"cluster", 1, "idx_sync_jobs_cluster_sort_started_id", []uint{3, 2, 1}},
 	} {
-		t.Run(tc.index, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			query = ""
 			_, err := dry.ListRecoverJobsStartedBetween(ctx, start, end, tc.clusterID, dashboardAnnotationLimit)
 			require.NoError(t, err)
@@ -560,8 +564,12 @@ func TestRecoverJobsStartedBetweenSQLiteQueryPlans(t *testing.T) {
 			require.Contains(t, query, "sort_started_at >= ? AND sort_started_at < ?")
 			require.Contains(t, query, "ORDER BY sort_started_at DESC, id DESC")
 			plan := explainSQLiteQueryPlan(t, db, query, args...)
-			require.Contains(t, plan, tc.index)
-			require.NotContains(t, plan, "TEMP B-TREE")
+			t.Log(plan)
+			require.Contains(t, plan, "SEARCH sync_job_instances USING INDEX")
+			if !strings.Contains(plan, runTypeIndex) {
+				require.Contains(t, plan, tc.timeIndex)
+				require.NotContains(t, plan, "TEMP B-TREE")
+			}
 			got, err := repo.ListRecoverJobsStartedBetween(ctx, start, end, tc.clusterID, dashboardAnnotationLimit)
 			require.NoError(t, err)
 			var ids []uint

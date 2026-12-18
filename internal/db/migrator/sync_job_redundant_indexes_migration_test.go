@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,11 +79,13 @@ func TestDropRedundantSyncJobIndexes(t *testing.T) {
 			require.NoError(t, dropRedundantSyncJobIndexes(t.Context(), database))
 			requireCleanupFlag(t, database, false)
 			require.NoError(t, database.AutoMigrate(&syncapp.JobInstance{}))
+			requireRunTypeIndex(t, database)
 			for _, tc := range []struct {
 				name string
 				run  func(*testing.T, *gorm.DB)
 			}{
 				{"cleanup", checkIndexCleanup},
+				{"previously_cleaned", checkPreviouslyCleanedIndexes},
 				{"missing_replacements", checkMissingReplacements},
 				{"partial_failure", checkPartialDrop},
 				{"concurrent_flag", checkConcurrentCleanupFlag},
@@ -103,6 +106,38 @@ func requireCleanupFlag(t *testing.T, database *gorm.DB, want bool) {
 	require.Equal(t, want, applied)
 }
 
+const runTypeIndex = "idx_sync_job_instances_run_type"
+
+func requireRunTypeIndex(t *testing.T, database *gorm.DB) {
+	t.Helper()
+	indexes, err := database.Migrator().GetIndexes(&syncapp.JobInstance{})
+	require.NoError(t, err)
+	var names []string
+	for _, index := range indexes {
+		if slices.Equal(index.Columns(), []string{"run_type"}) {
+			names = append(names, index.Name())
+		}
+	}
+	require.Equal(t, []string{runTypeIndex}, names)
+}
+
+func checkPreviouslyCleanedIndexes(t *testing.T, database *gorm.DB) {
+	job := &syncapp.JobInstance{}
+	require.NoError(t, database.Migrator().DropIndex(job, runTypeIndex))
+	const name = syncJobRedundantIndexCleanupMigrationName
+	require.NoError(t, markSchemaMigrationApplied(database, name, "previous cleanup"))
+	var before, after SchemaFlag
+	require.NoError(t, database.Where("name = ?", name).Take(&before).Error)
+	for range 2 {
+		require.NoError(t, database.AutoMigrate(job))
+		require.NoError(t, dropRedundantSyncJobIndexes(t.Context(), database))
+		requireRunTypeIndex(t, database)
+		require.False(t, database.Migrator().HasIndex(job, "idx_sync_job_instances_started_at"))
+	}
+	require.NoError(t, database.Where("name = ?", name).Take(&after).Error)
+	require.Equal(t, before, after)
+}
+
 func checkIndexCleanup(t *testing.T, database *gorm.DB) {
 	capture := newMigrationSQLCaptureLogger()
 	database = database.Session(&gorm.Session{Logger: capture})
@@ -112,7 +147,6 @@ func checkIndexCleanup(t *testing.T, database *gorm.DB) {
 		"idx_sync_job_instances_cluster_id":                 "cluster_id",
 		"idx_sync_job_instances_source":                     "source",
 		"idx_sync_job_instances_external_ref":               "external_ref",
-		"idx_sync_job_instances_run_type":                   "run_type",
 		"idx_sync_job_instances_job_mode":                   "job_mode",
 		"idx_sync_job_instances_sync_state":                 "sync_state",
 		"idx_sync_job_instances_task_deleted_at":            "task_deleted_at",
@@ -121,7 +155,8 @@ func checkIndexCleanup(t *testing.T, database *gorm.DB) {
 		"idx_sync_job_instances_started_at":                 "started_at",
 		"idx_sync_job_instances_created_by":                 "created_by",
 	}
-	require.Equal(t, len(redundantSyncJobInstanceIndexes), len(legacyIndexColumns))
+	require.Len(t, legacyIndexColumns, 12)
+	require.Len(t, redundantSyncJobInstanceIndexes, 12)
 
 	for idxName, col := range legacyIndexColumns {
 		require.NoError(t, database.Exec(fmt.Sprintf("CREATE INDEX %s ON sync_job_instances (%s)", idxName, col)).Error)
@@ -130,9 +165,11 @@ func checkIndexCleanup(t *testing.T, database *gorm.DB) {
 
 	capture.reset()
 	require.NoError(t, dropRedundantSyncJobIndexes(t.Context(), database))
-	assert.Equal(t, len(redundantSyncJobInstanceIndexes), capture.countContaining("DROP INDEX"))
+	assert.Equal(t, 12, capture.countContaining("DROP INDEX"))
+	requireCleanupFlag(t, database, true)
+	requireRunTypeIndex(t, database)
 
-	for _, idxName := range redundantSyncJobInstanceIndexes {
+	for idxName := range legacyIndexColumns {
 		assert.False(t, database.Migrator().HasIndex(&syncapp.JobInstance{}, idxName), "expected redundant index %s to be dropped", idxName)
 	}
 
@@ -163,11 +200,15 @@ func checkIndexCleanup(t *testing.T, database *gorm.DB) {
 	}
 
 	capture.reset()
+	require.NoError(t, database.AutoMigrate(&syncapp.JobInstance{}))
 	require.NoError(t, dropRedundantSyncJobIndexes(t.Context(), database))
+	requireRunTypeIndex(t, database)
+	assert.Zero(t, capture.countContaining("CREATE INDEX", runTypeIndex))
 	assert.Zero(t, capture.countContaining("DROP INDEX"))
 
 	var flag SchemaFlag
 	require.NoError(t, database.Where("name = ?", syncJobRedundantIndexCleanupMigrationName).Take(&flag).Error)
+	require.Contains(t, flag.Detail, "drop 12 ")
 }
 
 func checkMissingReplacements(t *testing.T, database *gorm.DB) {
@@ -199,9 +240,9 @@ func checkMissingReplacements(t *testing.T, database *gorm.DB) {
 }
 
 func checkPartialDrop(t *testing.T, database *gorm.DB) {
-	const blocked = "idx_sync_job_instances_run_type"
+	const blocked = "idx_sync_job_instances_job_mode"
 	const removed = "idx_sync_job_instances_created_by"
-	require.NoError(t, database.Exec("CREATE INDEX "+blocked+" ON sync_job_instances (run_type)").Error)
+	require.NoError(t, database.Exec("CREATE INDEX "+blocked+" ON sync_job_instances (job_mode)").Error)
 	require.NoError(t, database.Exec("CREATE INDEX "+removed+" ON sync_job_instances (created_by)").Error)
 	var attempts int
 	require.NoError(t, database.Callback().Raw().Before("gorm:raw").Register("test:drop_failure", func(tx *gorm.DB) {

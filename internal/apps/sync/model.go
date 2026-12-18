@@ -28,12 +28,8 @@ import (
 	"github.com/LeonYoah/stx/internal/db"
 )
 
-// JSONMap represents JSON object payload stored in database.
-// JSONMap 表示存储在数据库中的 JSON 对象载荷。
 type JSONMap map[string]interface{}
 
-// Value implements the driver.Valuer interface.
-// Value 实现 driver.Valuer 接口。
 func (m JSONMap) Value() (driver.Value, error) {
 	if m == nil {
 		return nil, nil
@@ -41,8 +37,6 @@ func (m JSONMap) Value() (driver.Value, error) {
 	return json.Marshal(m)
 }
 
-// Scan implements the sql.Scanner interface.
-// Scan 实现 sql.Scanner 接口。
 func (m *JSONMap) Scan(value interface{}) error {
 	bytes, err := db.JSONScanBytes(value)
 	if err != nil {
@@ -55,12 +49,8 @@ func (m *JSONMap) Scan(value interface{}) error {
 	return json.Unmarshal(bytes, m)
 }
 
-// JSONStringSlice represents one JSON-encoded string array.
-// JSONStringSlice 表示一个 JSON 编码的字符串数组。
 type JSONStringSlice []string
 
-// Value implements the driver.Valuer interface.
-// Value 实现 driver.Valuer 接口。
 func (s JSONStringSlice) Value() (driver.Value, error) {
 	if s == nil {
 		return nil, nil
@@ -68,8 +58,6 @@ func (s JSONStringSlice) Value() (driver.Value, error) {
 	return json.Marshal(s)
 }
 
-// Scan implements the sql.Scanner interface.
-// Scan 实现 sql.Scanner 接口。
 func (s *JSONStringSlice) Scan(value interface{}) error {
 	bytes, err := db.JSONScanBytes(value)
 	if err != nil {
@@ -82,8 +70,6 @@ func (s *JSONStringSlice) Scan(value interface{}) error {
 	return json.Unmarshal(bytes, s)
 }
 
-// TaskStatus represents sync task lifecycle status.
-// TaskStatus 表示同步任务生命周期状态。
 type TaskStatus string
 
 const (
@@ -92,8 +78,6 @@ const (
 	TaskStatusArchived  TaskStatus = "archived"
 )
 
-// TaskMode represents sync task runtime mode.
-// TaskMode 表示同步任务运行模式。
 type TaskMode string
 
 const (
@@ -101,8 +85,6 @@ const (
 	TaskModeBatch     TaskMode = "batch"
 )
 
-// TaskNodeType represents sync workspace node type.
-// TaskNodeType 表示同步工作台节点类型。
 type TaskNodeType string
 
 const (
@@ -110,8 +92,6 @@ const (
 	TaskNodeTypeFile   TaskNodeType = "file"
 )
 
-// ContentFormat represents the editor content format.
-// ContentFormat 表示编辑器内容格式。
 type ContentFormat string
 
 const (
@@ -119,8 +99,6 @@ const (
 	ContentFormatJSON  ContentFormat = "json"
 )
 
-// RunType represents sync job instance run type.
-// RunType 表示同步作业实例运行类型。
 type RunType string
 
 const (
@@ -131,9 +109,6 @@ const (
 	RunTypeExternal RunType = "external"
 )
 
-// JobSource 表示作业由谁提交：STX 自己提交，或在 SeaTunnel 集群上被外部（CLI、REST、其他调度器）提交后由对账发现。
-// JobSource tells who submitted a job: STX itself, or an external client (CLI, REST, other schedulers) whose job
-// the reconciler discovered on the SeaTunnel cluster.
 type JobSource string
 
 const (
@@ -141,8 +116,6 @@ const (
 	JobSourceExternal JobSource = "external"
 )
 
-// JobStatus represents sync job instance status.
-// JobStatus 表示同步作业实例状态。
 type JobStatus string
 
 const (
@@ -150,22 +123,14 @@ const (
 	JobStatusRunning         JobStatus = "running"
 	JobStatusCancelRequested JobStatus = "cancel_requested"
 	JobStatusCancelling      JobStatus = "cancelling"
-	// JobStatusDoingSavepoint mirrors SeaTunnel DOING_SAVEPOINT (stop-with-savepoint in progress).
-	// JobStatusDoingSavepoint 对应引擎 DOING_SAVEPOINT（带 Savepoint 停止进行中）。
-	JobStatusDoingSavepoint JobStatus = "doing_savepoint"
-	// JobStatusFailing mirrors SeaTunnel FAILING (transitioning to FAILED).
-	// JobStatusFailing 对应引擎 FAILING（正在失败、尚未 FAILED）。
-	JobStatusFailing  JobStatus = "failing"
-	JobStatusSuccess  JobStatus = "success"
-	JobStatusFailed   JobStatus = "failed"
-	JobStatusCanceled JobStatus = "canceled"
-	// JobStatusSavepointDone mirrors SeaTunnel SAVEPOINT_DONE (terminal after savepoint stop).
-	// JobStatusSavepointDone 对应引擎 SAVEPOINT_DONE（Savepoint 停止完成的终态）。
-	JobStatusSavepointDone JobStatus = "savepoint_done"
+	JobStatusDoingSavepoint  JobStatus = "doing_savepoint"
+	JobStatusFailing         JobStatus = "failing"
+	JobStatusSuccess         JobStatus = "success"
+	JobStatusFailed          JobStatus = "failed"
+	JobStatusCanceled        JobStatus = "canceled"
+	JobStatusSavepointDone   JobStatus = "savepoint_done"
 )
 
-// JobSyncState 描述 STX 与 SeaTunnel 引擎状态对齐的新鲜度，不等同于作业生命周期 status。
-// JobSyncState describes how fresh STX's cached engine view is; it is not the job lifecycle status.
 type JobSyncState string
 
 const (
@@ -175,25 +140,14 @@ const (
 	JobSyncStateUnknown  JobSyncState = "unknown"
 )
 
-// TaskAccessLevel 表示工作台同步任务的团队共享访问级别。
-// TaskAccessLevel represents the workspace sharing access level of a sync task.
 type TaskAccessLevel string
 
 const (
-	// TaskAccessLevelPrivate 私有：仅所有者、管理员与指定共建者可见、可编辑运行。
-	// TaskAccessLevelPrivate restricts visibility and editing to the owner, admins and named collaborators.
-	TaskAccessLevelPrivate TaskAccessLevel = "private"
-	// TaskAccessLevelPublicReadOnly 公开只读：全员可查看，仅所有者、管理员与共建者可编辑运行。
-	// TaskAccessLevelPublicReadOnly lets everyone view while only owner, admins and collaborators may edit or run.
+	TaskAccessLevelPrivate        TaskAccessLevel = "private"
 	TaskAccessLevelPublicReadOnly TaskAccessLevel = "public_readonly"
-	// TaskAccessLevelPublicEditable 公开可协作：全员可查看、编辑与运行；删除与权限管理仍归所有者/管理员。
-	// TaskAccessLevelPublicEditable lets everyone view, edit and run; delete and permission management stay owner/admin only.
 	TaskAccessLevelPublicEditable TaskAccessLevel = "public_editable"
 )
 
-// normalizeTaskAccessLevel 把外部输入归一化为合法的三态共享级别，其余值返回 ErrInvalidTaskAccessLevel。
-// normalizeTaskAccessLevel normalizes external input into a valid three-state access level;
-// any other value returns ErrInvalidTaskAccessLevel.
 func normalizeTaskAccessLevel(raw string) (TaskAccessLevel, error) {
 	switch TaskAccessLevel(strings.ToLower(strings.TrimSpace(raw))) {
 	case TaskAccessLevelPrivate:
@@ -207,8 +161,6 @@ func normalizeTaskAccessLevel(raw string) (TaskAccessLevel, error) {
 	}
 }
 
-// Task represents one sync studio workspace node.
-// Task 表示一个数据同步工作台节点。
 type Task struct {
 	ID                      uint                 `json:"id" gorm:"primaryKey;autoIncrement"`
 	ParentID                *uint                `json:"parent_id,omitempty" gorm:"index;index:idx_sync_tasks_parent_name,priority:1"`
@@ -242,19 +194,10 @@ type Task struct {
 	TimeoutDefaults         *TaskTimeoutDefaults `json:"timeout_defaults,omitempty" gorm:"-"`
 }
 
-// TableName returns the sync task table name.
-// TableName 返回同步任务表名。
 func (Task) TableName() string {
 	return "sync_tasks"
 }
 
-// AccessLevel 解析任务的共享访问级别，是共享权限判断的唯一入口。
-// 历史记录只有 is_public：false 视为私有，其余（含缺失）保持公开只读的安全默认；
-// access_level 存了脏字符串时回退到 is_public 推导，避免异常数据让读取崩溃。
-// AccessLevel resolves the task's sharing level and is the single entry point for sharing checks.
-// Legacy rows only carry is_public: false maps to private and everything else (including a missing
-// key) stays public-read-only; a dirty access_level falls back to the is_public derivation so
-// malformed data cannot break reads.
 func (t *Task) AccessLevel() TaskAccessLevel {
 	if t == nil || t.Definition == nil {
 		return TaskAccessLevelPublicReadOnly
@@ -269,9 +212,6 @@ func (t *Task) AccessLevel() TaskAccessLevel {
 	return t.legacyIsPublicAccessLevel()
 }
 
-// legacyIsPublicAccessLevel 按历史 is_public 字段推导共享级别：false 为私有，其余为公开只读。
-// legacyIsPublicAccessLevel derives the sharing level from the legacy is_public field:
-// false means private; any other value means public-read-only.
 func (t *Task) legacyIsPublicAccessLevel() TaskAccessLevel {
 	val, exists := t.Definition["is_public"]
 	if !exists {
@@ -290,13 +230,10 @@ func (t *Task) legacyIsPublicAccessLevel() TaskAccessLevel {
 	return TaskAccessLevelPublicReadOnly
 }
 
-// IsPublic 表示任务是否对团队可见，等价于访问级别不是私有。
-// IsPublic reports whether this task is publicly visible in the workspace (non-private access level).
 func (t *Task) IsPublic() bool {
 	return t.AccessLevel() != TaskAccessLevelPrivate
 }
 
-// CollaboratorIDs returns the list of user IDs specified as co-developers.
 func (t *Task) CollaboratorIDs() []uint {
 	if t == nil || t.Definition == nil {
 		return nil
@@ -352,7 +289,6 @@ func (t *Task) CollaboratorIDs() []uint {
 	return ids
 }
 
-// HasCollaborator checks if the given user ID is in collaborators list.
 func (t *Task) HasCollaborator(userID uint) bool {
 	if userID == 0 {
 		return false
@@ -365,11 +301,6 @@ func (t *Task) HasCollaborator(userID uint) bool {
 	return false
 }
 
-// CanUserEdit 裁决编辑、保存、发布、运行与预览等协作权限；
-// 删除任务与修改共享设置不走这里，分别由 DeleteTaskForActor 与 canManageTaskPermissions 校验所有者/管理员。
-// CanUserEdit decides collaborative rights such as editing, saving, publishing, running and previewing;
-// deleting the task or changing sharing settings is checked separately by DeleteTaskForActor and
-// canManageTaskPermissions, which require the owner or an admin.
 func (t *Task) CanUserEdit(userID uint, isAdmin bool) bool {
 	if isAdmin {
 		return true
@@ -386,12 +317,10 @@ func (t *Task) CanUserEdit(userID uint, isAdmin bool) bool {
 	return t.AccessLevel() == TaskAccessLevelPublicEditable
 }
 
-// CanUserRun reports whether the given user can run/submit/preview this task.
 func (t *Task) CanUserRun(userID uint, isAdmin bool) bool {
 	return t.CanUserEdit(userID, isAdmin)
 }
 
-// CanUserView reports whether the given user can view this task.
 func (t *Task) CanUserView(userID uint, isAdmin bool) bool {
 	if isAdmin {
 		return true
@@ -405,7 +334,6 @@ func (t *Task) CanUserView(userID uint, isAdmin bool) bool {
 	return t.IsPublic()
 }
 
-// DecoratePermissions populates permission flags based on the caller's identity.
 func (t *Task) DecoratePermissions(userID uint, isAdmin bool) {
 	if t == nil {
 		return
@@ -418,8 +346,6 @@ func (t *Task) DecoratePermissions(userID uint, isAdmin bool) {
 	t.TaskAccessLevel = t.AccessLevel()
 }
 
-// TaskPermissions 只包含独立权限接口对外提供的共享字段。
-// TaskPermissions contains only the sharing fields exposed by the dedicated permissions API.
 type TaskPermissions struct {
 	TaskID          uint            `json:"task_id"`
 	AccessLevel     TaskAccessLevel `json:"access_level"`
@@ -431,8 +357,6 @@ type TaskPermissions struct {
 	IsCollaborator  bool            `json:"is_collaborator"`
 }
 
-// TaskVersion stores one immutable snapshot of a sync file task.
-// TaskVersion 存储同步文件任务的一次不可变快照。
 type TaskVersion struct {
 	ID                    uint          `json:"id" gorm:"primaryKey;autoIncrement"`
 	TaskID                uint          `json:"task_id" gorm:"not null;index:idx_sync_task_versions_task_ver,priority:1"`
@@ -451,8 +375,6 @@ type TaskVersion struct {
 	CreatedAt             time.Time     `json:"created_at" gorm:"autoCreateTime"`
 }
 
-// TableName returns the sync task version table name.
-// TableName 返回同步任务版本表名。
 func (TaskVersion) TableName() string {
 	return "sync_task_versions"
 }
@@ -462,7 +384,7 @@ type JobInstance struct {
 	ExecutionID             string          `json:"execution_id" gorm:"size:36"`
 	TaskID                  uint            `json:"task_id" gorm:"not null;index:idx_sync_jobs_task_status_id,priority:1;index:idx_sync_jobs_task_run_created,priority:1;index:idx_sync_jobs_task_sort_started_id,priority:1"`
 	TaskVersion             int             `json:"task_version" gorm:"not null"`
-	RunType                 RunType         `json:"run_type" gorm:"size:20;not null;index:idx_sync_jobs_task_run_created,priority:2;index:idx_sync_jobs_cluster_status_run,priority:3"`
+	RunType                 RunType         `json:"run_type" gorm:"size:20;not null;index;index:idx_sync_jobs_task_run_created,priority:2;index:idx_sync_jobs_cluster_status_run,priority:3"`
 	PlatformJobID           string          `json:"platform_job_id" gorm:"size:32;index"`
 	EngineJobID             string          `json:"engine_job_id" gorm:"size:255;index;index:idx_cluster_engine_job,priority:2"`
 	RecoveredFromInstanceID *uint           `json:"recovered_from_instance_id,omitempty"`
@@ -503,24 +425,16 @@ type JobInstance struct {
 	CanForceStop            bool            `json:"can_force_stop" gorm:"-"`
 }
 
-// TableName returns the sync job instance table name.
-// TableName 返回同步作业实例表名。
 func (JobInstance) TableName() string {
 	return "sync_job_instances"
 }
 
 const (
-	// GlobalVariableTypeString represents a plain text variable.
-	// GlobalVariableTypeString 表示普通文本变量。
 	GlobalVariableTypeString = "string"
 
-	// GlobalVariableTypeSecret represents a password/secret variable that is never displayed after creation.
-	// GlobalVariableTypeSecret 表示密码/机密变量，创建或更新后不回显明文。
 	GlobalVariableTypeSecret = "secret"
 )
 
-// GlobalVariable represents one workspace-wide runtime variable.
-// GlobalVariable 表示一个工作台级别的全局运行时变量。
 type GlobalVariable struct {
 	ID          uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	Key         string    `json:"key" gorm:"size:120;not null;uniqueIndex"`
@@ -532,14 +446,10 @@ type GlobalVariable struct {
 	UpdatedAt   time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
-// TableName returns the sync global variable table name.
-// TableName 返回同步全局变量表名。
 func (GlobalVariable) TableName() string {
 	return "sync_global_variables"
 }
 
-// MaskSecret returns a safe copy with value masked to "******" if it is a secret variable.
-// MaskSecret 若为敏感机密变量，返回变量值脱敏为 "******" 的安全副本。
 func (v *GlobalVariable) MaskSecret() *GlobalVariable {
 	if v == nil {
 		return nil
@@ -551,8 +461,6 @@ func (v *GlobalVariable) MaskSecret() *GlobalVariable {
 	return &clone
 }
 
-// PreviewSession stores one incremental preview session snapshot.
-// PreviewSession 存储一次增量预览会话快照。
 type PreviewSession struct {
 	ID                  uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	JobInstanceID       uint       `json:"job_instance_id" gorm:"uniqueIndex;not null"`
@@ -629,8 +537,6 @@ func (PreviewSchemaEvent) TableName() string {
 	return "sync_preview_schema_events"
 }
 
-// Curated template section / origin constants.
-// 精选模板分区与来源常量。
 const (
 	CuratedSectionEnv       = "env"
 	CuratedSectionSource    = "source"
@@ -647,8 +553,6 @@ const (
 	CuratedModeAny       = "ANY"
 )
 
-// CuratedTemplate stores one user-owned or forked curated template row.
-// CuratedTemplate 存储用户自建或从内置 fork 的精选模板行。
 type CuratedTemplate struct {
 	ID          uint            `json:"id" gorm:"primaryKey;autoIncrement"`
 	BuiltinID   string          `json:"builtin_id" gorm:"size:120;index:idx_sync_curated_owner_builtin,priority:2"`
@@ -665,8 +569,6 @@ type CuratedTemplate struct {
 	UpdatedAt   time.Time       `json:"updated_at" gorm:"autoUpdateTime;index:idx_sync_curated_owner_updated,priority:2"`
 }
 
-// TableName returns the curated template table name.
-// TableName 返回精选模板表名。
 func (CuratedTemplate) TableName() string {
 	return "sync_curated_templates"
 }

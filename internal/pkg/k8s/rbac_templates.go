@@ -75,8 +75,8 @@ func RenderMinimalRBACYAMLWithOptions(namespace, managerSA string, opts MinimalR
 	manager := normalizeManagerSA(managerSA)
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(`# STX 控制面单命名空间权限模板 / STX single-namespace control-plane RBAC template
-# 仅授权 STX 控制面在当前命名空间内部署、更新与读取日志 / Scoped strictly to control-plane deploy, update, and logs in one namespace
+	b.WriteString(fmt.Sprintf(`# STX 服务端单命名空间权限模板 / STX server single-namespace RBAC template
+# 仅授权 STX 服务端在当前命名空间内部署、更新与读取日志 / Scoped strictly to STX server deploy, update, and logs in one namespace
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -222,8 +222,8 @@ roleRef:
 func RenderSeaTunnelRunnerRBACYAML(namespace, runnerSA string) string {
 	ns := normalizeTemplateNamespace(namespace)
 	runner := normalizeRunnerSA(runnerSA)
-	return fmt.Sprintf(`# SeaTunnel 引擎运行账号权限模板（与 STX 控制面账号完全独立）
-# Standalone SeaTunnel engine runner RBAC template (isolated from STX control-plane SA)
+	return fmt.Sprintf(`# SeaTunnel 引擎运行账号权限模板（与 STX 服务端账号完全独立）
+# Standalone SeaTunnel engine runner RBAC template (isolated from STX server SA)
 # 仅在启用 K8s API 节点发现或需要绑定专属 Pod 身份时应用；默认 DNS 服务发现无需任何 K8s API 权限
 # Apply only when using K8s API discovery or dedicated pod identity; default DNS discovery needs zero K8s API permissions
 apiVersion: v1
@@ -264,8 +264,8 @@ func RenderSeaTunnelAppRunnerRBACYAML(namespace, appSA string) string {
 	if sa == "" {
 		sa = DefaultSeaTunnelAppServiceAccount
 	}
-	return fmt.Sprintf(`# SeaTunnel Kubernetes Application 引擎运行账号权限模板（与 STX 控制面账号完全独立）
-# Standalone SeaTunnel Kubernetes Application engine RBAC template (isolated from STX control-plane SA)
+	return fmt.Sprintf(`# SeaTunnel Kubernetes Application 引擎运行账号权限模板（与 STX 服务端账号完全独立）
+# Standalone SeaTunnel Kubernetes Application engine RBAC template (isolated from STX server SA)
 # Application 模式下 Master Pod 需按需动态创建与回收 Worker Pod，请提前在目标命名空间应用此模板
 # Required in Application mode so the Master Pod can dynamically create and reclaim Worker Pods
 apiVersion: v1
@@ -307,8 +307,8 @@ func RenderNodeMetricsClusterRoleYAML(managerSA string, namespaces ...string) st
 	manager := normalizeManagerSA(managerSA)
 	name := manager + "-node-metrics"
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(`# STX 控制面节点级资源监控权限模板（可选增强层：Kubelet stats/summary 与 Node Conditions）
-# STX control-plane node-level resource monitoring template (optional: kubelet stats/summary and node conditions)
+	b.WriteString(fmt.Sprintf(`# STX 服务端节点级资源监控权限模板（可选增强层：Kubelet stats/summary 与 Node Conditions）
+# STX server node-level resource monitoring template (optional: kubelet stats/summary and node conditions)
 # 仅当需要在 K8s 面板展示 PVC 磁盘用量与节点压力状态时应用；容器 CPU/内存基础层无需此 ClusterRole
 # Apply only when PVC usage and node pressure visibility is wanted; container CPU/memory works without it
 apiVersion: rbac.authorization.k8s.io/v1

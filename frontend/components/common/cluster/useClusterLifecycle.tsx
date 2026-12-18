@@ -138,6 +138,106 @@ export function resolveClusterDeleteForce(
   return forceDelete;
 }
 
+export interface ClusterDeleteDialogMeta {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  confirmVariant: 'primary' | 'danger';
+}
+
+export type ClusterDeleteTranslator = ReturnType<typeof useTranslations>;
+
+export function getClusterDeleteDialogMeta(
+  cluster: Pick<ClusterInfo, 'name' | 'infra_type' | 'config'> | null,
+  forceDelete: boolean,
+  t: ClusterDeleteTranslator,
+): ClusterDeleteDialogMeta {
+  if (!cluster) {
+    return {
+      title: '',
+      description: '',
+      confirmLabel: '',
+      confirmVariant: 'primary',
+    };
+  }
+  const k8sKind = getClusterDeleteK8sKind(cluster);
+  if (k8sKind === 'app_template') {
+    return {
+      title: t('cluster.k8s.deleteAppTemplateTitle'),
+      description: t('cluster.k8s.deleteAppTemplateDesc', {
+        name: cluster.name,
+      }),
+      confirmLabel: t('cluster.k8s.confirmDeleteAppTemplateAction'),
+      confirmVariant: 'danger',
+    };
+  }
+  if (k8sKind === 'app_instance') {
+    return {
+      title: t('cluster.k8s.deleteEphemeralTitle'),
+      description: t('cluster.k8s.deleteEphemeralDesc', {
+        name: cluster.name,
+      }),
+      confirmLabel: t('cluster.k8s.confirmDeleteEphemeralAction'),
+      confirmVariant: 'danger',
+    };
+  }
+  if (k8sKind === 'stx_deployed') {
+    return forceDelete
+      ? {
+          title: t('cluster.deleteCluster'),
+          description: t('cluster.k8s.deleteDeployedForceDesc', {
+            name: cluster.name,
+          }),
+          confirmLabel: t('cluster.k8s.confirmForceDeleteAction'),
+          confirmVariant: 'danger',
+        }
+      : {
+          title: t('cluster.removeClusterTitle'),
+          description: t('cluster.k8s.deleteDeployedDesc', {
+            name: cluster.name,
+          }),
+          confirmLabel: t('cluster.list.confirmRemoveAction'),
+          confirmVariant: 'primary',
+        };
+  }
+  if (k8sKind === 'adopted') {
+    return forceDelete
+      ? {
+          title: t('cluster.deleteCluster'),
+          description: t('cluster.k8s.deleteAdoptedForceDesc', {
+            name: cluster.name,
+          }),
+          confirmLabel: t('cluster.k8s.confirmForceDeleteAction'),
+          confirmVariant: 'danger',
+        }
+      : {
+          title: t('cluster.removeClusterTitle'),
+          description: t('cluster.k8s.deleteAdoptedDesc', {
+            name: cluster.name,
+          }),
+          confirmLabel: t('cluster.list.confirmRemoveAction'),
+          confirmVariant: 'primary',
+        };
+  }
+  return forceDelete
+    ? {
+        title: t('cluster.deleteCluster'),
+        description: t('cluster.deleteClusterForceConfirmDesc', {
+          name: cluster.name,
+        }),
+        confirmLabel: t('cluster.list.confirmForceDeleteAction'),
+        confirmVariant: 'danger',
+      }
+    : {
+        title: t('cluster.removeClusterTitle'),
+        description: t('cluster.removeClusterConfirmDesc', {
+          name: cluster.name,
+        }),
+        confirmLabel: t('cluster.list.confirmRemoveAction'),
+        confirmVariant: 'primary',
+      };
+}
+
 export interface ClusterDeleteConfirmBodyProps {
   cluster: Pick<ClusterInfo, 'infra_type' | 'config'> | null;
   forceDelete: boolean;
@@ -155,17 +255,6 @@ export function ClusterDeleteConfirmBody({
     ? getK8sAdoptedCleanupTargets(cluster)
     : {namespace: '', targets: []};
 
-  const description =
-    k8sKind === 'app_template'
-      ? t('cluster.k8s.deleteAppTemplateDesc')
-      : k8sKind === 'app_instance'
-        ? t('cluster.k8s.deleteEphemeralDesc')
-        : k8sKind === 'adopted'
-          ? t('cluster.k8s.deleteAdoptedDesc')
-          : k8sKind === 'stx_deployed'
-            ? t('cluster.k8s.deleteDeployedDesc')
-            : t('cluster.deleteConfirmWarning');
-
   const checkboxLabel =
     k8sKind === 'stx_deployed'
       ? t('cluster.k8s.forceDeleteDeployedOption')
@@ -175,33 +264,32 @@ export function ClusterDeleteConfirmBody({
           ? t('cluster.forceDeleteOption')
           : null;
 
+  if (!checkboxLabel) {
+    return null;
+  }
+
   return (
-    <div className='space-y-2.5'>
-      <p className='text-sm text-muted-foreground'>{description}</p>
-      {checkboxLabel ? (
-        <div className='space-y-2 pt-1'>
-          <Checkbox
-            checked={forceDelete}
-            onCheckedChange={(v) => onForceDeleteChange(v === true)}
-            label={checkboxLabel}
-          />
-          {k8sKind === 'adopted' &&
-          forceDelete &&
-          adoptedCleanup.targets.length > 0 ? (
-            <div
-              className='rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground space-y-1'
-              data-testid='cluster-delete-adopted-targets'
-            >
-              <div>
-                {t('cluster.k8s.forceDeleteAdoptedTargetsLabel', {
-                  namespace: adoptedCleanup.namespace || 'default',
-                })}
-              </div>
-              <div className='font-mono text-foreground'>
-                {adoptedCleanup.targets.join(', ')}
-              </div>
-            </div>
-          ) : null}
+    <div className='space-y-2 pt-1'>
+      <Checkbox
+        checked={forceDelete}
+        onCheckedChange={(v) => onForceDeleteChange(v === true)}
+        label={checkboxLabel}
+      />
+      {k8sKind === 'adopted' &&
+      forceDelete &&
+      adoptedCleanup.targets.length > 0 ? (
+        <div
+          className='rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground space-y-1'
+          data-testid='cluster-delete-adopted-targets'
+        >
+          <div>
+            {t('cluster.k8s.forceDeleteAdoptedTargetsLabel', {
+              namespace: adoptedCleanup.namespace || 'default',
+            })}
+          </div>
+          <div className='font-mono text-foreground'>
+            {adoptedCleanup.targets.join(', ')}
+          </div>
         </div>
       ) : null}
     </div>
@@ -397,6 +485,11 @@ export function useClusterLifecycle(
 
   const isDestructiveLifecycle =
     pendingLifecycle?.operation === OperationType.STOP;
+  const deleteDialogMeta = getClusterDeleteDialogMeta(
+    pendingDelete,
+    forceDelete,
+    t,
+  );
 
   const dialogs = (
     <>
@@ -430,15 +523,11 @@ export function useClusterLifecycle(
             setForceDelete(false);
           }
         }}
-        title={t('cluster.deleteCluster')}
-        description={
-          pendingDelete
-            ? t('cluster.deleteConfirm', {name: pendingDelete.name})
-            : ''
-        }
+        title={deleteDialogMeta.title}
+        description={deleteDialogMeta.description}
         cancelLabel={t('common.cancel')}
-        confirmLabel={t('cluster.list.confirmDeleteAction')}
-        confirmVariant='danger'
+        confirmLabel={deleteDialogMeta.confirmLabel}
+        confirmVariant={deleteDialogMeta.confirmVariant}
         onConfirm={() => {
           if (pendingDelete) {
             const force = resolveClusterDeleteForce(

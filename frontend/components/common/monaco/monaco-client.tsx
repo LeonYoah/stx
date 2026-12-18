@@ -18,7 +18,8 @@
 'use client';
 
 import {loader} from '@monaco-editor/react';
+import {withAppBasePath} from '@/lib/app-path';
 
-loader.config({paths: {vs: '/monaco/vs'}});
+loader.config({paths: {vs: withAppBasePath('/monaco/vs')}});
 
 export {default, DiffEditor, useMonaco} from '@monaco-editor/react';

@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import {MonacoEditor} from '@/components/common/monaco';
 import {useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
@@ -159,7 +160,7 @@ export function StudioErrorDiagnosticsView({
       {error.action ? (
         <div className='flex justify-end'>
           <Button asChild size='sm' className='h-8 gap-1.5'>
-            <a href={error.action.href} target='_blank' rel='noopener noreferrer'>
+            <a href={withAppBasePath(error.action.href)} target='_blank' rel='noopener noreferrer'>
               {error.action.label}
               <ExternalLink className='size-3.5' />
             </a>

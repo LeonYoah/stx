@@ -17,6 +17,7 @@
 
 'use client';
 
+import {loginDestination} from '@/lib/app-path';
 import {useEffect, useState} from 'react';
 import {useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -65,7 +66,7 @@ export function CallbackHandler({className, ...props}: CallbackHandlerProps) {
 
         setTimeout(() => {
           void beginWelcomeSplashTransition().then(() => {
-            window.location.href = targetPath;
+            window.location.href = loginDestination(targetPath);
           });
         }, 1000);
       } catch (err) {

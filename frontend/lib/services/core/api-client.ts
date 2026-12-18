@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {withAppBasePath, withoutAppBasePath} from '@/lib/app-path';
 import axios, {AxiosError, AxiosResponse} from 'axios';
 import {ApiError, ApiResponse} from './types';
 import {getCurrentLocale} from '@/lib/i18n/config';
@@ -22,7 +23,7 @@ import {translateApiError} from '@/lib/i18n/api-error-text';
 import {resolveApiResponseError} from './api-error';
 
 const apiClient = axios.create({
-  baseURL: '/api/v1',
+  baseURL: withAppBasePath('/api/v1'),
   timeout: 60000,
   withCredentials: true,
   headers: {
@@ -58,7 +59,7 @@ function redirectToLogin(currentPath: string): Promise<never> {
       currentPath === '/' || currentPath === ''
         ? '/login'
         : `/login?redirect=${encodeURIComponent(currentPath)}`;
-    window.location.href = redirect;
+    window.location.href = withAppBasePath(redirect);
   }
 
   return new Promise<never>(() => {});
@@ -67,10 +68,16 @@ function redirectToLogin(currentPath: string): Promise<never> {
 apiClient.interceptors.response.use(
   (response: AxiosResponse<ApiResponse>) => response,
   async (error: AxiosError<ApiError | Blob | string>) => {
-    const isLoginRequest = error.config?.url?.includes('/auth/login') ?? false;
-    if (error.response?.status === 401 && !isLoginRequest) {
+    const isPublicRequest =
+      error.config?.url === '/version' ||
+      error.config?.url?.includes('/auth/login');
+    if (error.response?.status === 401 && !isPublicRequest) {
       const currentPath =
-        typeof window !== 'undefined' ? window.location.pathname : '/';
+        typeof window !== 'undefined'
+          ? withoutAppBasePath(window.location.pathname) +
+            window.location.search +
+            window.location.hash
+          : '/';
       return redirectToLogin(currentPath);
     }
 

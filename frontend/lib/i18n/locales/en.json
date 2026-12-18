@@ -131,6 +131,12 @@
       "naming": "Use a .tar.gz file name and place it in the directory root or a version subdirectory."
     }
   },
+  "runtimeVersion": {
+    "frontendStale": "A newer frontend is available (page v{bundleVersion}, latest v{frontendVersion}). Save your changes before refreshing.",
+    "backendMismatch": "Frontend and backend versions differ (frontend v{frontendVersion}, backend v{backendVersion}). Ask your administrator to check the deployed versions and restart the frontend.",
+    "chunkLoadFailed": "A page resource failed to load. The browser cache may be stale. Save your changes before refreshing.",
+    "refresh": "Clear cache and refresh"
+  },
   "apiErrors": {
     "network": {
       "timeout": "Request timed out. Check your network connection.",

@@ -10,11 +10,11 @@
 
 html[data-studio-resizing='x'],
 html[data-studio-resizing='x'] * {
-  cursor: url('/cursors/ew-resize.png') 16 16, col-resize !important;
+  cursor: url('../../../public/cursors/ew-resize.png') 16 16, col-resize !important;
   cursor:
     image-set(
-      url('/cursors/ew-resize.png') 1x,
-      url('/cursors/ew-resize-2x.png') 2x
+      url('../../../public/cursors/ew-resize.png') 1x,
+      url('../../../public/cursors/ew-resize-2x.png') 2x
     )
     16 16,
     col-resize !important;
@@ -23,11 +23,11 @@ html[data-studio-resizing='x'] * {
 
 html[data-studio-resizing='y'],
 html[data-studio-resizing='y'] * {
-  cursor: url('/cursors/ns-resize.png') 16 16, row-resize !important;
+  cursor: url('../../../public/cursors/ns-resize.png') 16 16, row-resize !important;
   cursor:
     image-set(
-      url('/cursors/ns-resize.png') 1x,
-      url('/cursors/ns-resize-2x.png') 2x
+      url('../../../public/cursors/ns-resize.png') 1x,
+      url('../../../public/cursors/ns-resize-2x.png') 2x
     )
     16 16,
     row-resize !important;

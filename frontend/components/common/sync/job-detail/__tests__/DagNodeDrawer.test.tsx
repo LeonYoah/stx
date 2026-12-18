@@ -20,7 +20,7 @@ import {NextIntlClientProvider} from 'next-intl';
 import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
-import {normalizeJobDag, type DagVertex} from '../dag-model';
+import {buildMetricIndex, normalizeJobDag, type DagVertex} from '../dag-model';
 import {DagNodeDrawer} from '../DagNodeDrawer';
 
 vi.mock('@/lib/toast', () => ({toast: {success: vi.fn()}}));
@@ -156,5 +156,32 @@ describe('DagNodeDrawer', () => {
       ),
     );
     expect(screen.queryByTestId('dag-node-k8s-app-snapshot-hint')).toBeNull();
+  });
+
+  it('formats per-table QPS with localized rows-per-second unit', () => {
+    const labels = zh.workbenchStudio.jobDetail;
+    const vertex = sourceVertex();
+    const metricIndex = buildMetricIndex(
+      {
+        TableSourceReceivedCount: {'Source[0].db.public.mt_orders': 1000},
+        TableSourceReceivedQPS: {'Source[0].db.public.mt_orders': 120},
+      },
+      [vertex],
+    );
+    render(
+      wrap(
+        <DagNodeDrawer
+          vertex={vertex}
+          mode='runtime'
+          metricIndex={metricIndex}
+          full={false}
+          onToggleFull={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    fireEvent.mouseDown(screen.getByRole('tab', {name: labels.tab.metrics}), {button: 0});
+    expect(screen.getByText('120 行/秒')).toBeInTheDocument();
+    expect(screen.queryByText('120/s')).toBeNull();
   });
 });

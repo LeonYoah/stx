@@ -99,10 +99,10 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 			out.RunningStreaming++
 		}
 		metrics := jobMetrics(job)
-		if v := metricNumber(metrics, "SinkWriteQPS"); v != nil {
+		if v := resolveSinkRate(metrics); v != nil {
 			out.WriteQPS += *v
 		}
-		if v := metricNumber(metrics, "SourceReceivedQPS"); v != nil {
+		if v := resolveSourceRate(metrics); v != nil {
 			out.ReadQPS += *v
 		}
 		if job.CDCDelay != nil && job.CDCDelay.Fresh && (cdcJob == nil || job.CDCDelay.LatestMs > cdcJob.CDCDelay.LatestMs) {

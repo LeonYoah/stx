@@ -35,7 +35,7 @@
 | [进程剖析 pprof](./pprof.md) | 本机 loopback 监听、管理员 API/CLI、内嵌 tsdb 接口怎么测 | 已填写 |
 | [外部接入地址解析与防回退](./external-url-resolution.md) | `app.external_url` 留空语义、Agent/回调优先级、Docker/主机/K8s 默认行为与 AST 白名单门禁 | 已填写 |
 | [全局部署模式模型](../guides/deployment-mode-model.md) | Standalone / K8s Session / K8s Application / 规划 YARN 术语、`internal/pkg/infra` 单一真源与双 SA 边界 | 已填写 |
-| [跨版本升级与运行期伴生资产连续性规范](../guides/upgrade-and-asset-continuity.md) | N-1 → N 自升级 `finishRestart` 补拷自愈、K8s 存量零静默重启红线、纯 Worker 分发与多节点一致校验 | 已填写 |
+| [跨版本升级与运行期附带组件连续性规范](../guides/upgrade-and-asset-continuity.md) | N-1 → N 自升级 `finishRestart` 补拷自愈、K8s 存量零静默重启红线、纯 Worker 分发与多节点一致校验 | 已填写 |
 
 ---
 
@@ -57,7 +57,7 @@
 - 涉及 `max_samples`、抓取 `sample_limit` 或序列规模基准时，阅读[内嵌 tsdb 容量与默认值](./embedded-tsdb-capacity.md)。
 - 涉及进程剖析、pprof 监听或测量内嵌 tsdb 接口耗时时，阅读[进程剖析 pprof](./pprof.md)。
 - 涉及外部可访问地址、`app.external_url`、`STX_PUBLIC_URL`、Agent 安装接入端点或引擎回调 URL 解析时，阅读[外部接入地址解析与防回退](./external-url-resolution.md)。
-- 涉及新增运行期伴生资产、自升级、Agent 更新、Docker/Helm 分发或 K8s StatefulSet 挂载调谐时，阅读[跨版本升级与运行期伴生资产连续性规范](../guides/upgrade-and-asset-continuity.md)。
+- 涉及新增运行期附带组件、自升级、Agent 更新、Docker/Helm 分发或 K8s StatefulSet 挂载调谐时，阅读[跨版本升级与运行期附带组件连续性规范](../guides/upgrade-and-asset-continuity.md)。
 - 新增源文件、方法或用户可见文案时，按[质量规范](./quality-guidelines.md)检查注释、License 头和语言输出。
 
 ## 质量检查

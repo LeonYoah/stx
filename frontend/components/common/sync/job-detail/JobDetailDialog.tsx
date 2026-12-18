@@ -77,27 +77,34 @@ import {useJobPlanDag} from './use-job-realtime';
 import {extractK8sEventsSnapshot} from '@/lib/sync-snapshots';
 import type {JobDetailTab} from './types';
 
+const HIDDEN_CONFIG_KEYS = ['engine.observability', 'external_url', 'preview_sink_jar'];
+
+function isHiddenConfigKey(key: string): boolean {
+  const normalized = key.trim().toLowerCase();
+  return HIDDEN_CONFIG_KEYS.some((item) => normalized === item || normalized.endsWith(`.${item}`));
+}
+
 const JobTopology = dynamic(() => import('./JobTopology'), {
   ssr: false,
   loading: () => <Skeleton className='h-full w-full rounded-lg' />,
 });
 
 const SUBMIT_SPEC_FIELDS = [
-  'job_name',
-  'format',
-  'cluster_id',
-  'execution_backend',
-  'application_id',
-  'namespace',
-  'service_account',
-  'ephemeral_cluster_id',
-  'engine_api_mode',
-  'engine_base_url',
-  'engine_version',
-  'trigger_source',
-  'start_with_savepoint',
-  'stop_timeout_seconds',
-  'target_host_id',
+  {key: 'job_name', label: 'jobName'},
+  {key: 'format', label: 'format'},
+  {key: 'cluster_id', label: 'cluster'},
+  {key: 'execution_backend', label: 'executionBackend'},
+  {key: 'application_id', label: 'applicationId'},
+  {key: 'namespace', label: 'namespace'},
+  {key: 'service_account', label: 'serviceAccount'},
+  {key: 'ephemeral_cluster_id', label: 'ephemeralCluster'},
+  {key: 'engine_version', label: 'engineVersion'},
+  {key: 'trigger_source', label: 'triggerSource'},
+  {key: 'start_with_savepoint', label: 'startWithSavepoint'},
+  {key: 'stop_timeout_seconds', label: 'stopTimeout'},
+  {key: 'target_host_id', label: 'targetHost'},
+  {key: 'restore_mode', label: 'restoreMode'},
+  {key: 'restore_source_job_id', label: 'restoreSourceJob'},
 ] as const;
 
 export interface JobDetailActionContext {
@@ -205,6 +212,10 @@ export function JobDetailDialog({
             : null,
       ).envOptions,
     [hasRuntimeDag, hasPlanFallbackDag, runtimeJobDag, planFallbackDag],
+  );
+  const visibleEnvOptions = useMemo(
+    () => Object.entries(envOptions).filter(([key]) => !isHiddenConfigKey(key)),
+    [envOptions],
   );
   const eventsSnapshot = useMemo(
     () => extractK8sEventsSnapshot(job?.result_preview),
@@ -656,10 +667,10 @@ export function JobDetailDialog({
                 <section>
                   <h3 className='mb-1.5 text-xs font-semibold'>{t('config.env')}</h3>
                   <dl className='divide-y divide-border/50 rounded-md border border-border/60 text-xs'>
-                    {Object.keys(envOptions).length === 0 ? (
+                    {visibleEnvOptions.length === 0 ? (
                       <div className='px-2.5 py-2 text-muted-foreground'>{t('config.empty')}</div>
                     ) : (
-                      Object.entries(envOptions).map(([key, value]) => (
+                      visibleEnvOptions.map(([key, value]) => (
                         <div key={key} className='grid grid-cols-[minmax(140px,40%)_1fr] gap-2 px-2.5 py-1.5'>
                           <dt className='break-all font-mono text-muted-foreground'>{key}</dt>
                           <dd className='break-all font-mono'>{value}</dd>
@@ -671,10 +682,10 @@ export function JobDetailDialog({
                 <section>
                   <h3 className='mb-1.5 text-xs font-semibold'>{t('config.submit')}</h3>
                   <dl className='divide-y divide-border/50 rounded-md border border-border/60 text-xs'>
-                    {SUBMIT_SPEC_FIELDS.filter((key) => submitSpec[key] !== undefined).map((key) => (
-                      <div key={key} className='grid grid-cols-[minmax(140px,40%)_1fr] gap-2 px-2.5 py-1.5'>
-                        <dt className='break-all font-mono text-muted-foreground'>{key}</dt>
-                        <dd className='break-all font-mono'>{stringifyValue(submitSpec[key])}</dd>
+                    {SUBMIT_SPEC_FIELDS.filter((field) => submitSpec[field.key] !== undefined).map((field) => (
+                      <div key={field.key} className='grid grid-cols-[minmax(140px,40%)_1fr] gap-2 px-2.5 py-1.5'>
+                        <dt className='min-w-0 text-muted-foreground'>{t(`config.fields.${field.label}`)}</dt>
+                        <dd className='min-w-0 break-words font-mono'>{stringifyValue(submitSpec[field.key])}</dd>
                       </div>
                     ))}
                   </dl>

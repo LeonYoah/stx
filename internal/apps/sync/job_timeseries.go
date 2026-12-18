@@ -356,10 +356,7 @@ func (s *Service) loadTimeseriesAnnotations(ctx context.Context, instance *JobIn
 		default:
 			// keep original kind for other lifecycle events
 		}
-		summary := strings.TrimSpace(ev.EventType)
-		if summary == "" {
-			summary = kind
-		}
+		summary := kind
 		out = append(out, JobTimeseriesAnnotation{
 			TsMs:    ts,
 			Kind:    kind,

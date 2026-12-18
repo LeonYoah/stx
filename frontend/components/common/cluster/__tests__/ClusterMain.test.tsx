@@ -18,6 +18,7 @@
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import buttonStyles from '@/components/arc/button/button.module.css';
 import {toast} from '@/lib/toast';
 import zh from '@/lib/i18n/locales/zh.json';
 import {
@@ -999,10 +1000,14 @@ describe('ClusterMain', () => {
     const forceCheckbox = within(dialog).getByRole('checkbox');
     expect(forceCheckbox).not.toBeChecked();
     expect(forceCheckbox).not.toBeDisabled();
+    expect(dialog).toHaveTextContent(zh.cluster.batchRemoveConfirmTitle);
+    expect(dialog).toHaveTextContent('仅从 STX 列表移除所选 3 个集群');
+    const removeBtn = within(dialog).getByRole('button', {
+      name: zh.cluster.list.confirmRemoveAction,
+    });
+    expect(removeBtn).toHaveClass(buttonStyles.primary);
 
-    fireEvent.click(
-      within(dialog).getByRole('button', {name: zh.common.delete}),
-    );
+    fireEvent.click(removeBtn);
 
     await waitFor(() => {
       expect(deleteClusterSafe).toHaveBeenCalledTimes(3);
@@ -1065,13 +1070,21 @@ describe('ClusterMain', () => {
     const forceCheckbox = within(dialog).getByRole('checkbox');
     expect(forceCheckbox).not.toBeChecked();
     expect(forceCheckbox).not.toBeDisabled();
+    expect(
+      within(dialog).getByRole('button', {
+        name: zh.cluster.list.confirmRemoveAction,
+      }),
+    ).toHaveClass(buttonStyles.primary);
 
     fireEvent.click(forceCheckbox);
     expect(forceCheckbox).toBeChecked();
+    expect(dialog).toHaveTextContent(zh.cluster.batchDeleteConfirmTitle);
+    const forceDeleteBtn = within(dialog).getByRole('button', {
+      name: zh.cluster.list.confirmForceDeleteAction,
+    });
+    expect(forceDeleteBtn).toHaveClass(buttonStyles.danger);
 
-    fireEvent.click(
-      within(dialog).getByRole('button', {name: zh.common.delete}),
-    );
+    fireEvent.click(forceDeleteBtn);
 
     await waitFor(() => {
       expect(deleteClusterSafe).toHaveBeenCalledWith(51, {forceDelete: true});
@@ -1120,7 +1133,7 @@ describe('ClusterMain', () => {
     const singleDialog = await screen.findByRole('alertdialog');
     fireEvent.click(
       within(singleDialog).getByRole('button', {
-        name: zh.cluster.list.confirmDeleteAction,
+        name: zh.cluster.k8s.confirmDeleteEphemeralAction,
       }),
     );
 
@@ -1141,7 +1154,9 @@ describe('ClusterMain', () => {
     );
     const batchDialog = await screen.findByTestId('cluster-batch-delete-dialog');
     fireEvent.click(
-      within(batchDialog).getByRole('button', {name: zh.common.delete}),
+      within(batchDialog).getByRole('button', {
+        name: zh.cluster.k8s.confirmDeleteEphemeralAction,
+      }),
     );
 
     await waitFor(() => {
@@ -1263,11 +1278,17 @@ describe('ClusterMain', () => {
     const dialog41 = await screen.findByRole('alertdialog');
     const checkbox41 = within(dialog41).getByRole('checkbox');
     expect(checkbox41).not.toBeChecked();
-    fireEvent.click(
-      within(dialog41).getByRole('button', {
-        name: zh.cluster.list.confirmDeleteAction,
-      }),
-    );
+    expect(dialog41).toHaveTextContent(zh.cluster.removeClusterTitle);
+    expect(
+      within(dialog41).getAllByText(
+        zh.cluster.k8s.deleteDeployedDesc.replace('{name}', 'k8s-deployed-demo'),
+      ),
+    ).toHaveLength(1);
+    const removeBtn41 = within(dialog41).getByRole('button', {
+      name: zh.cluster.list.confirmRemoveAction,
+    });
+    expect(removeBtn41).toHaveClass(buttonStyles.primary);
+    fireEvent.click(removeBtn41);
     await waitFor(() => {
       expect(deleteClusterSafe).toHaveBeenCalledWith(41, {forceDelete: false});
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
@@ -1295,11 +1316,15 @@ describe('ClusterMain', () => {
     );
     expect(targetsBox).toHaveTextContent('statefulset/ext-master');
     expect(targetsBox).toHaveTextContent('service/ext-master-svc');
-    fireEvent.click(
-      within(dialog42).getByRole('button', {
-        name: zh.cluster.list.confirmDeleteAction,
-      }),
+    expect(dialog42).toHaveTextContent(zh.cluster.deleteCluster);
+    expect(dialog42).toHaveTextContent(
+      zh.cluster.k8s.deleteAdoptedForceDesc.replace('{name}', 'k8s-adopted-demo'),
     );
+    const forceBtn42 = within(dialog42).getByRole('button', {
+      name: zh.cluster.k8s.confirmForceDeleteAction,
+    });
+    expect(forceBtn42).toHaveClass(buttonStyles.danger);
+    fireEvent.click(forceBtn42);
     await waitFor(() => {
       expect(deleteClusterSafe).toHaveBeenCalledWith(42, {forceDelete: true});
     });
@@ -1351,5 +1376,72 @@ describe('ClusterMain', () => {
       );
     });
     successSpy.mockRestore();
+  });
+
+  it('switches bare-metal single delete dialog between plain STX removal and irreversible SeaTunnel deletion', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [
+          makeCluster({
+            id: 71,
+            name: 'standalone-prod',
+            infra_type: 'bare_metal',
+            status: ClusterStatus.RUNNING,
+          }),
+        ],
+      },
+    });
+    deleteClusterSafe.mockResolvedValue({success: true});
+
+    renderMain();
+    const row = await screen.findByTestId('cluster-row-71');
+    const moreBtn = within(row).getByRole('button', {
+      name: zh.common.moreActions,
+    });
+    fireEvent.pointerDown(moreBtn, {button: 0, ctrlKey: false});
+    fireEvent.click(moreBtn);
+    fireEvent.click(
+      await screen.findByRole('menuitem', {name: zh.common.delete}),
+    );
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(zh.cluster.removeClusterTitle);
+    const expectedUncheckedDesc = zh.cluster.removeClusterConfirmDesc.replace(
+      '{name}',
+      'standalone-prod',
+    );
+    expect(within(dialog).getAllByText(expectedUncheckedDesc)).toHaveLength(1);
+    expect(dialog.textContent).not.toContain('控制面');
+    expect(dialog.textContent).not.toContain('解绑');
+    expect(dialog.textContent).not.toContain('节点登记');
+
+    const checkbox = within(dialog).getByRole('checkbox');
+    expect(checkbox).not.toBeChecked();
+    expect(
+      within(dialog).getByRole('button', {
+        name: zh.cluster.list.confirmRemoveAction,
+      }),
+    ).toHaveClass(buttonStyles.primary);
+
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(dialog).toHaveTextContent(zh.cluster.deleteCluster);
+    const expectedCheckedDesc =
+      zh.cluster.deleteClusterForceConfirmDesc.replace(
+        '{name}',
+        'standalone-prod',
+      );
+    expect(within(dialog).getAllByText(expectedCheckedDesc)).toHaveLength(1);
+    const forceBtn = within(dialog).getByRole('button', {
+      name: zh.cluster.list.confirmForceDeleteAction,
+    });
+    expect(forceBtn).toHaveClass(buttonStyles.danger);
+
+    fireEvent.click(forceBtn);
+    await waitFor(() => {
+      expect(deleteClusterSafe).toHaveBeenCalledWith(71, {forceDelete: true});
+    });
   });
 });

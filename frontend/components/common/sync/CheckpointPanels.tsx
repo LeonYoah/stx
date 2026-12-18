@@ -115,10 +115,12 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {supportsAppMasterHttpV2} from '@/lib/seatunnel-version';
 import {isCheckpointTerminalStatus} from '@/lib/sync-snapshots';
+import {checkpointStatusLabelKey, engineEventLabelKey} from './event-copy';
 
 export function renderCheckpointFieldValue(
   key: string,
   value: unknown,
+  formatStatus?: (value: string) => string,
 ): ReactNode {
   if (typeof value === 'string') {
     if (/status/i.test(key)) {
@@ -146,7 +148,7 @@ export function renderCheckpointFieldValue(
                 'bg-muted-foreground',
             )}
           />
-          <span>{value}</span>
+          <span>{formatStatus ? formatStatus(value) : value}</span>
         </Badge>
       );
     }
@@ -493,7 +495,7 @@ export function PreviewWorkspacePanel({
                             variant='outline'
                             className='h-5 px-1.5 font-mono text-[11px] font-medium'
                           >
-                            {change.event_type}
+                            {t(`previewDdlEvent.${engineEventLabelKey(change.event_type)}`)}
                           </Badge>
                           {change.is_restore ? (
                             <Badge
@@ -981,7 +983,7 @@ export function CheckpointWorkspacePanel({
                           className='text-xs font-mono'
                         >
                           #{item.checkpoint?.checkpointId || '-'} · {dur}ms ·{' '}
-                          {item.checkpoint?.status || 'UNKNOWN'}
+                          {item.checkpoint?.status ? t(`checkpointStatusValues.${checkpointStatusLabelKey(item.checkpoint.status)}`) : t('checkpointStatusValues.other')}
                           {canInspect && ` (${t('clickToInspect')})`}
                         </TooltipContent>
                       </Tooltip>
@@ -1142,6 +1144,7 @@ export function CheckpointWorkspacePanel({
                               ? renderCheckpointFieldValue(
                                   'status',
                                   item.checkpoint.status,
+                                  (value) => t(`checkpointStatusValues.${checkpointStatusLabelKey(value)}`),
                                 )
                               : '-'}
                           </TableCell>
@@ -2554,7 +2557,7 @@ export function CheckpointInspectDialog({
             >
               #{checkpointId}
             </Badge>
-            {renderCheckpointFieldValue('status', status)}
+            {renderCheckpointFieldValue('status', status, (value) => t(`checkpointStatusValues.${checkpointStatusLabelKey(value)}`))}
             <span className='ml-auto flex items-center gap-2'>
               <span className='inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/80 px-2.5 py-1 text-xs font-normal text-muted-foreground shadow-xs'>
                 <Clock3 className='size-3.5 text-primary' />

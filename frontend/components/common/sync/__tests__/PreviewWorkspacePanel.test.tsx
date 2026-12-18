@@ -240,7 +240,7 @@ describe('PreviewWorkspacePanel', () => {
     ).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('preview-view-ddl'));
-    expect(screen.getByText('ALTER_TABLE_ADD_COLUMNS')).toBeTruthy();
+    expect(screen.getByText('新增列')).toBeTruthy();
     expect(screen.getByText(zh.workbenchStudio.previewDdlRestoreBadge)).toBeTruthy();
     expect(
       screen.getByText(zh.workbenchStudio.previewDdlSchemaVersion.replace('{version}', '2')),
@@ -289,7 +289,7 @@ describe('PreviewWorkspacePanel', () => {
       selectedDatasetName: 'db.only_ddl',
     });
 
-    expect(screen.getByText('ALTER_TABLE_DROP_COLUMNS')).toBeTruthy();
+    expect(screen.getByText('删除列')).toBeTruthy();
     expect(screen.getByText('legacy_flag')).toBeTruthy();
     expect(screen.getByText(zh.workbenchStudio.previewDdlBeforeFirstRow)).toBeTruthy();
 
@@ -398,7 +398,7 @@ describe('PreviewWorkspacePanel', () => {
     );
 
     fireEvent.click(screen.getByTestId('preview-view-ddl'));
-    expect(screen.getByText('ADD_COLUMN')).toBeTruthy();
+    expect(screen.getByText('新增列')).toBeTruthy();
     fireEvent.click(
       screen.getByRole('button', {
         name: zh.workbenchStudio.previewWarningsButton.replace('{count}', '1'),

@@ -441,7 +441,7 @@ export function ProcessEventList({
                           </span>
                         </SoftChip>
                       ) : (
-                        <NeutralChip>{event.event_type}</NeutralChip>
+                        <NeutralChip>{t('monitor.events.other')}</NeutralChip>
                       )}
                     </TableCell>
                     <TableCell className='text-sm'>

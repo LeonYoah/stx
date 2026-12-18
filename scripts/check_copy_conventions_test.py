@@ -122,7 +122,10 @@ class TestCopyConventions(unittest.TestCase):
             )
 
             rate = root / "Rate.tsx"
-            rate.write_text("const unit = 'records/s';\nconst other = 'rec/s';\n", encoding="utf-8")
+            rate.write_text(
+                "const unit = 'records/s';\nconst other = 'rec/s';\nconst mixed = '行/s';\n",
+                encoding="utf-8",
+            )
             violations = copy_lint.scan_file(bad, root)
             violations.extend(copy_lint.scan_file(rate, root))
             self.assertEqual(
@@ -133,6 +136,7 @@ class TestCopyConventions(unittest.TestCase):
                     ("Sample.tsx", 4, "FORBIDDEN_BRAND_NAME"),
                     ("Rate.tsx", 1, "FORBIDDEN_VISIBLE_RATE_UNIT"),
                     ("Rate.tsx", 2, "FORBIDDEN_VISIBLE_RATE_UNIT"),
+                    ("Rate.tsx", 3, "FORBIDDEN_VISIBLE_RATE_UNIT"),
                 ],
             )
 

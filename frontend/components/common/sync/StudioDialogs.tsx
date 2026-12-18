@@ -770,11 +770,13 @@ export function MetricsDialogContent({
               color='var(--series-2)'
               height={30}
               interactive
-              formatValue={(value) =>
-                isBytes
-                  ? formatByteRateCompact(value)
-                  : `${formatRateDisplay(value)} ${t('metricFlowRowsPerSecondUnit')}`
-              }
+              formatValue={(value) => {
+                if (isBytes) {
+                  return formatByteRateCompact(value);
+                }
+                const formatted = formatRateDisplay(value);
+                return formatted === '-' ? '-' : `${formatted} ${t('metricFlowRowsPerSecondUnit')}`;
+              }}
             />
           ) : null}
         </MetricFlowKpi>

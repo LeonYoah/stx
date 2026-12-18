@@ -32,7 +32,7 @@ FORBIDDEN_ZH_LOCALE_SLOT_RE = re.compile(r"槽位")
 FORBIDDEN_ZH_LOCALE_COMPANION_RE = re.compile(r"伴生")
 UNRELEASED_LOCALE_VERSION_RE = re.compile(r"(?<![\d.])3\.2\.0(?![\d.])")
 FORBIDDEN_BRAND_NAME_RE = re.compile(r"\bseatunnel[-_ ]?x(?!x)\b", re.IGNORECASE | re.ASCII)
-FORBIDDEN_VISIBLE_RATE_UNIT = re.compile(r"(?:records|rec)/s")
+FORBIDDEN_VISIBLE_RATE_UNIT = re.compile(r"(?:records|rec)/s|行/s")
 
 EXCLUDE_DIRS = {"node_modules", ".next", "prototype", "e2e"}
 

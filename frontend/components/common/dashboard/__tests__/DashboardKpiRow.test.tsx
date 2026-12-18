@@ -281,7 +281,7 @@ describe('DashboardKpiRow', () => {
       totals: null,
     });
     expect(screen.getByTestId('home-kpi-volume').textContent).toContain(
-      '可观测未开启',
+      '内置监控未开启',
     );
   });
 

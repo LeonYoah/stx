@@ -262,6 +262,23 @@
         "busy": "Operator busy ratio",
         "backpressure": "Backpressure",
         "jobs": "Job details",
+        "clusters": "Cluster status",
+        "alerts": "Alerts",
+        "nodes": "Node status",
+        "health": "Health status",
+        "heap": "Heap memory",
+        "memory": "Memory",
+        "cpu": "CPU",
+        "gc": "Garbage collection",
+        "job_state": "Engine job states",
+        "threads": "Threads",
+        "fds": "File descriptors",
+        "network": "Network",
+        "disk": "Disk & filesystem",
+        "pods": "Pods & node pressure",
+        "engine_ops": "Engine internals",
+        "events": "Node change events",
+        "volume": "Data volume",
         "partial": "Partial data"
       },
       "tabs": {
@@ -287,7 +304,7 @@
         "volume": "Data volume",
         "volumeContext": "Today {today} · This month {month}",
         "volumeContextSince": "Today {today} · Since {date} {month}",
-        "volumeEmpty": "Observability off",
+        "volumeEmpty": "Built-in monitoring off",
         "label": "Key metrics",
         "failedContextWithPrev": "Last 24h · {count} yesterday",
         "cdcOverContext": "Over threshold · {name}",
@@ -329,17 +346,17 @@
         },
         "topWrite": {
           "title": "Top 8 writers",
-          "hint": "Average in range · rows/s",
+          "hint": "Average rate (rows/s)",
           "series": "Average write rate"
         },
         "topCdc": {
           "title": "Top 8 CDC delay",
-          "hint": "Max in range · seconds · alert threshold 60s",
+          "hint": "Max delay (s), alert threshold 60s",
           "series": "Max CDC delay"
         },
         "flow": {
           "title": "Data flow",
-          "hint": "Source → sink connector · rows written in range",
+          "hint": "Source → sink connector (rows written)",
           "unknown": "Unknown"
         },
         "calendar": {
@@ -360,7 +377,7 @@
         },
         "checkpoint": {
           "title": "Checkpoint duration",
-          "hint": "Max in range · seconds",
+          "hint": "Max duration (s)",
           "period": "Range",
           "failures": "{name} ({count} failed)",
           "unit": "s",
@@ -370,7 +387,7 @@
         },
         "hotspots": {
           "title": "Operator hotspots",
-          "hint": "Busiest or most backpressured operators in range (needs engine observability)",
+          "hint": "Busiest or most backpressured operators (requires engine observability)",
           "job": "Job",
           "vertex": "Operator",
           "kind": "Type",
@@ -498,14 +515,14 @@
         },
         "charts": {
           "heap": "JVM heap usage",
-          "heapUnit": "Per node · %",
+          "heapUnit": "Per node (%)",
           "heapLine": "85% reference",
           "cpu": "Process CPU",
-          "cpuUnit": "Per node · cores",
+          "cpuUnit": "Per node (cores)",
           "gc": "GC time ratio",
-          "gcUnit": "Per node · %",
+          "gcUnit": "Per node (%)",
           "jobState": "Engine job states",
-          "jobStateUnit": "Jobs retained by the engine",
+          "jobStateUnit": "Jobs currently tracked by engine",
           "empty": "No data in this time range",
           "time": "Time",
           "legendClear": "Clear",
@@ -600,7 +617,7 @@
             "members_change": "membership change"
           },
           "eventsSummary": {
-            "title": "Window changes",
+            "title": "Recent node changes",
             "latest": "Latest {time} · {label}",
             "viewAll": "View all ({count})",
             "total": "{count} total"

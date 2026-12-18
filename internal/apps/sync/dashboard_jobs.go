@@ -216,10 +216,10 @@ func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.
 		return nil, err
 	}
 	for _, event := range events {
-		item := JobAnnotation{TsMs: event.EventTimeMs, Kind: "schema_change", Title: "schema_change"}
+		item := JobAnnotation{TsMs: event.EventTimeMs, Kind: "schema_change", Title: event.EventType}
 		if event.JobInstanceID != nil {
 			item.JobID = *event.JobInstanceID
-			item.Title = fmt.Sprintf("schema_change · #%d", *event.JobInstanceID)
+			item.Title = fmt.Sprintf("%s · #%d", event.EventType, *event.JobInstanceID)
 		}
 		out = append(out, item)
 	}

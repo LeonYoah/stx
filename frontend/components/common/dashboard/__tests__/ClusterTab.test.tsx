@@ -331,7 +331,7 @@ describe('ClusterTab', () => {
     });
     expect(await within(section).findByText('堆内存池')).toBeTruthy();
     const events = within(section).getByTestId('detail-events');
-    expect(events.textContent).toContain('时间窗口变动');
+    expect(events.textContent).toContain('近期节点变动');
     expect(events.textContent).toContain('节点重启 1');
     expect(events.textContent).toContain('成员数变化 1');
     expect(events.textContent).toContain('2 → 3');

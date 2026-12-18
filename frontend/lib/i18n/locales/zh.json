@@ -262,6 +262,23 @@
         "busy": "算子忙碌度",
         "backpressure": "背压",
         "jobs": "作业信息",
+        "clusters": "集群状态",
+        "alerts": "告警",
+        "nodes": "节点状态",
+        "health": "健康状态",
+        "heap": "堆内存",
+        "memory": "内存",
+        "cpu": "CPU",
+        "gc": "垃圾回收",
+        "job_state": "引擎作业状态",
+        "threads": "线程",
+        "fds": "文件描述符",
+        "network": "网络",
+        "disk": "磁盘与文件系统",
+        "pods": "容器与节点压力",
+        "engine_ops": "引擎运行细节",
+        "events": "节点变动事件",
+        "volume": "数据量统计",
         "partial": "部分数据"
       },
       "tabs": {
@@ -287,7 +304,7 @@
         "volume": "数据量",
         "volumeContext": "今日 {today} · 本月 {month}",
         "volumeContextSince": "今日 {today} · 自 {date} 起 {month}",
-        "volumeEmpty": "可观测未开启",
+        "volumeEmpty": "内置监控未开启",
         "label": "核心指标",
         "failedContextWithPrev": "近 24 小时 · 昨日 {count}",
         "cdcOverContext": "超阈值 · {name}",
@@ -314,10 +331,10 @@
         "throughput": {
           "title": "全局吞吐",
           "hint": "所有作业合计",
-          "write": "写入 行/秒",
-          "read": "读取 行/秒",
-          "write_bytes": "写入 字节/秒",
-          "read_bytes": "读取 字节/秒",
+          "write": "写入（行/秒）",
+          "read": "读取（行/秒）",
+          "write_bytes": "写入（字节/秒）",
+          "read_bytes": "读取（字节/秒）",
           "metricLabel": "吞吐指标",
           "peak": "峰值 {value}",
           "avgHint": "窗口均值"
@@ -329,17 +346,17 @@
         },
         "topWrite": {
           "title": "写入速率 Top 8",
-          "hint": "时间窗口内平均 · 行/秒",
+          "hint": "平均速率（行/秒）",
           "series": "平均写入速率"
         },
         "topCdc": {
           "title": "CDC 延迟 Top 8",
-          "hint": "时间窗口内最大 · 秒 · 告警阈值 60 秒",
+          "hint": "最大延迟（秒），告警阈值 60 秒",
           "series": "最大 CDC 延迟"
         },
         "flow": {
           "title": "数据流向",
-          "hint": "源连接器 → 目标连接器 · 时间窗口内写入行数",
+          "hint": "源连接器 → 目标连接器（写入行数）",
           "unknown": "未识别"
         },
         "calendar": {
@@ -360,7 +377,7 @@
         },
         "checkpoint": {
           "title": "Checkpoint 耗时",
-          "hint": "时间窗口内最大耗时 · 秒",
+          "hint": "最大耗时（秒）",
           "period": "时间窗口",
           "failures": "{name}（失败 {count}）",
           "unit": "秒",
@@ -370,7 +387,7 @@
         },
         "hotspots": {
           "title": "算子热点",
-          "hint": "时间窗口内忙碌度或背压最高的算子（需引擎可观测性）",
+          "hint": "忙碌度或背压最高的算子（需开启引擎观测）",
           "job": "作业",
           "vertex": "算子",
           "kind": "类型",
@@ -388,10 +405,10 @@
           "since": "数据自 {date} 起",
           "metricLabel": "数据量指标",
           "metrics": {
-            "write_rows": "写入 行",
-            "read_rows": "读取 行",
-            "write_bytes": "写入 字节",
-            "read_bytes": "读取 字节"
+            "write_rows": "写入行数",
+            "read_rows": "读取行数",
+            "write_bytes": "写入字节",
+            "read_bytes": "读取字节"
           },
           "splitLabel": "拆分",
           "splits": {
@@ -498,14 +515,14 @@
         },
         "charts": {
           "heap": "JVM 堆内存使用率",
-          "heapUnit": "按节点 · %",
+          "heapUnit": "按节点（%）",
           "heapLine": "85% 参考线",
           "cpu": "进程 CPU",
-          "cpuUnit": "按节点 · 核",
+          "cpuUnit": "按节点（核）",
           "gc": "GC 时间占比",
-          "gcUnit": "按节点 · %",
+          "gcUnit": "按节点（%）",
           "jobState": "引擎作业状态构成",
-          "jobStateUnit": "引擎保留的作业数",
+          "jobStateUnit": "作业数（引擎当前记录）",
           "empty": "该时间窗口内没有数据",
           "time": "时间",
           "legendClear": "清空",
@@ -550,7 +567,7 @@
           "reject": "线程池拒绝",
           "hzQueue": "Hazelcast 队列利用率",
           "endpoints": "指标端点不可达",
-          "perSec": "{value} /秒",
+          "perSec": "{value} 次/秒",
           "ok": "正常",
           "bad": "异常"
         },
@@ -600,7 +617,7 @@
             "members_change": "成员数变化"
           },
           "eventsSummary": {
-            "title": "时间窗口变动",
+            "title": "近期节点变动",
             "latest": "最近 {time} · {label}",
             "viewAll": "查看全部 ({count})",
             "total": "共 {count} 条"
@@ -7386,7 +7403,7 @@
         "unavailableTitle": "监控数据暂不可用",
         "unavailableBody": "监控存储尚未就绪或查询失败，稍后会自动重试。",
         "emptySnapshotHint": "当前数值仍可在「快照」中查看",
-        "engineObsEmptyTitle": "该作业未开启引擎可观测性",
+        "engineObsEmptyTitle": "该作业未开启引擎观测",
         "engineObsEmptyBody": "忙碌度与背压需要作业开启引擎观测",
         "range": "时间范围",
         "rangeLifetime": "作业全程",

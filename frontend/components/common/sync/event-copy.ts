@@ -76,7 +76,8 @@ export function engineEventLabelKey(eventType: string): EngineEventLabelKey {
 
 export function dashboardAnnotationLabelKey(kind: string, title = ''): EngineEventLabelKey {
   if (kind === 'schema_change') {
-    return engineEventLabelKey(title);
+    const head = title.split('·')[0] ?? title;
+    return engineEventLabelKey(head);
   }
   if (kind === 'job_failed') {
     return 'jobFailed';

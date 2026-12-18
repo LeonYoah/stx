@@ -237,7 +237,7 @@ describe('JobsTab', () => {
     home.getJobs.mockResolvedValue(payload('prometheus'));
     renderTab({clusterId: 2});
     expect((await screen.findByTestId('brush')).textContent).toBe(
-      '写入 行/秒|2|作业失败',
+      '写入（行/秒）|2|作业失败',
     );
     expect(home.getJobs).toHaveBeenCalledWith({cluster_id: 2, range: '1h'});
     // 吞吐分段控件已换成页签格：同名的 role=group 不再存在，只有 role=tablist。
@@ -260,7 +260,7 @@ describe('JobsTab', () => {
       within(tablist).getByTestId('home-throughput-tab-read'),
     );
     expect(screen.getByTestId('brush').textContent).toBe(
-      '读取 行/秒|1|作业失败',
+      '读取（行/秒）|1|作业失败',
     );
     // roving tabindex：选中格上按 →，选择跟随焦点移动到下一格。
     // Roving tabindex: ArrowRight on the selected tab moves selection and focus together.
@@ -275,7 +275,7 @@ describe('JobsTab', () => {
     expect(bytesTab.getAttribute('aria-selected')).toBe('true');
     expect(bytesTab).toHaveFocus();
     expect(screen.getByTestId('brush').textContent).toBe(
-      '写入 字节/秒|0|作业失败',
+      '写入（字节/秒）|0|作业失败',
     );
     expect(
       within(screen.getByTestId('home-top-write')).getByTestId('beui-bar')
@@ -411,9 +411,8 @@ describe('JobsTab', () => {
     expect(home.getVolume).toHaveBeenLastCalledWith(
       expect.objectContaining({split: 'cluster'}),
     );
-    // 指标切换不重新拉取：四个方向一次取回。/ The metric toggle does not refetch.
     const calls = home.getVolume.mock.calls.length;
-    fireEvent.click(within(panel).getByText('读取 行'));
+    fireEvent.click(within(panel).getByText('读取行数'));
     expect(home.getVolume.mock.calls.length).toBe(calls);
   });
 

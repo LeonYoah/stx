@@ -132,6 +132,10 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 
 	ensureCompositeIndexes(ctx, database)
 
+	if err := dropRedundantSyncJobIndexes(ctx, database); err != nil {
+		return fmt.Errorf("drop redundant sync job indexes failed: %w", err)
+	}
+
 	if err := deleteLegacyCustomPromQLAlertPolicies(database); err != nil {
 		return fmt.Errorf("delete legacy custom_promql alert policies failed: %w", err)
 	}

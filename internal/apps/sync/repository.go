@@ -1522,11 +1522,12 @@ func (r *Repository) ListJobTimesSince(ctx context.Context, since time.Time, clu
 func (r *Repository) ListRecoverJobsStartedBetween(ctx context.Context, start, end time.Time, clusterID uint, limit int) ([]*JobInstance, error) {
 	query := r.db.WithContext(ctx).
 		Where("run_type = ?", RunTypeRecover).
-		Where("started_at IS NOT NULL AND started_at >= ? AND started_at < ?", timex.Bound(start), timex.Bound(end))
+		Where("started_at IS NOT NULL").
+		Where("sort_started_at >= ? AND sort_started_at < ?", timex.Bound(start), timex.Bound(end))
 	if clusterID > 0 {
 		query = query.Where("cluster_id = ?", clusterID)
 	}
 	var jobs []*JobInstance
-	err := query.Order("started_at DESC").Limit(limit).Find(&jobs).Error
+	err := query.Order("sort_started_at DESC, id DESC").Limit(limit).Find(&jobs).Error
 	return jobs, err
 }

@@ -149,20 +149,33 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 		if job.FinishedAt != nil {
 			at = *job.FinishedAt
 		}
+		canView := viewable(job)
+		title := restrictedJobName(ctx)
+		detail := ""
+		if canView {
+			title = jobDisplayName(job)
+			detail = firstLine(job.ErrorMessage)
+		}
 		out.Attention = append(out.Attention, HomeAttentionItem{
-			Kind: "job_failed", Severity: "critical", Title: jobDisplayName(job), Detail: firstLine(job.ErrorMessage),
-			JobID: job.ID, TaskID: job.TaskID, At: at, Viewable: viewable(job),
+			Kind: "job_failed", Severity: "critical", Title: title, Detail: detail,
+			JobID: job.ID, TaskID: job.TaskID, At: at, Viewable: canView,
 		})
 	}
 	if cdcJob != nil {
 		seconds := float64(cdcJob.CDCDelay.LatestMs) / 1000
 		out.MaxCDCDelaySeconds = &seconds
-		out.MaxCDCJobID, out.MaxCDCTaskID, out.MaxCDCJobName = cdcJob.ID, cdcJob.TaskID, jobDisplayName(cdcJob)
+		canView := viewable(cdcJob)
+		title := restrictedJobName(ctx)
+		if canView {
+			title = jobDisplayName(cdcJob)
+			out.MaxCDCJobID, out.MaxCDCTaskID = cdcJob.ID, cdcJob.TaskID
+		}
+		out.MaxCDCJobName = title
 		if seconds >= float64(out.CDCThresholdSecond) {
 			value := seconds
 			out.Attention = append(out.Attention, HomeAttentionItem{
-				Kind: "cdc_delay", Severity: "warning", Title: jobDisplayName(cdcJob), Value: &value,
-				JobID: cdcJob.ID, TaskID: cdcJob.TaskID, At: cdcJob.CDCDelay.At, Viewable: viewable(cdcJob),
+				Kind: "cdc_delay", Severity: "warning", Title: title, Value: &value,
+				JobID: cdcJob.ID, TaskID: cdcJob.TaskID, At: cdcJob.CDCDelay.At, Viewable: canView,
 			})
 		}
 	}
@@ -211,9 +224,16 @@ func (s *Service) fillHomeTrends(ctx context.Context, out *HomeJobSummary, clust
 			continue
 		}
 		value := sample.Value
+		canView := viewable(job)
+		title := restrictedJobName(ctx)
+		detail := ""
+		if canView {
+			title = jobDisplayName(job)
+			detail = sample.Metric["edge"]
+		}
 		out.Attention = append(out.Attention, HomeAttentionItem{
-			Kind: "backpressure", Severity: "warning", Title: jobDisplayName(job), Detail: sample.Metric["edge"], Value: &value,
-			JobID: job.ID, TaskID: job.TaskID, At: time.UnixMilli(sample.TsMs).UTC(), Viewable: viewable(job),
+			Kind: "backpressure", Severity: "warning", Title: title, Detail: detail, Value: &value,
+			JobID: job.ID, TaskID: job.TaskID, At: time.UnixMilli(sample.TsMs).UTC(), Viewable: canView,
 		})
 	}
 }
@@ -239,16 +259,6 @@ func jobViewableFunc(actor executionapp.Actor, scope *JobFilter) func(*JobInstan
 		_, ok := tasks[job.TaskID]
 		return ok
 	}
-}
-
-func jobDisplayName(job *JobInstance) string {
-	if name := strings.TrimSpace(stringValue(job.SubmitSpec, "job_name")); name != "" {
-		return name
-	}
-	if job.TaskName != "" {
-		return job.TaskName
-	}
-	return "#" + strconv.FormatUint(uint64(job.ID), 10)
 }
 
 func firstLine(text string) string {

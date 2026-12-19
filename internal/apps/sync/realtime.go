@@ -39,7 +39,8 @@ const (
 
 	realtimeMasterCacheTTL = 60 * time.Second
 
-	realtimeResultCacheTTL = 2 * time.Second
+	realtimeResultCacheTTL   = 2 * time.Second
+	realtimeNegativeCacheTTL = 15 * time.Second
 
 	jobWatchWindow = 30 * time.Second
 
@@ -284,7 +285,11 @@ func (s *Service) fetchRealtimeCoalesced(ctx context.Context, client EngineRealt
 				delete(state.results, cachedKey)
 			}
 		}
-		state.results[key] = realtimeResultEntry{result: call.result, expiresAt: now.Add(realtimeResultCacheTTL)}
+		ttl := realtimeResultCacheTTL
+		if !call.result.Available {
+			ttl = realtimeNegativeCacheTTL
+		}
+		state.results[key] = realtimeResultEntry{result: call.result, expiresAt: now.Add(ttl)}
 	}
 	state.mu.Unlock()
 	close(call.done)

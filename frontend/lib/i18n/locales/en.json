@@ -424,7 +424,8 @@
             "cluster": "By cluster",
             "task": "By task"
           },
-          "all": "All"
+          "all": "All",
+          "externalJobs": "External Jobs"
         }
       },
       "list": {

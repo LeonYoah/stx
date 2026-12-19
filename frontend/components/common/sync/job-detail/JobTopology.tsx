@@ -43,19 +43,20 @@ export interface JobTopologyProps {
   metrics?: unknown;
   jobId?: number;
   realtimeEnabled?: boolean;
+  planDagEnabled?: boolean;
   running?: boolean;
   k8sAppTerminalSnapshot?: boolean;
   warnings?: string[];
   className?: string;
 }
 
-export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabled = false, running = false, k8sAppTerminalSnapshot = false, warnings, className}: JobTopologyProps) {
+export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabled = false, planDagEnabled = true, running = false, k8sAppTerminalSnapshot = false, warnings, className}: JobTopologyProps) {
   const t = useTranslations('workbenchStudio.jobDetail');
   const runtime = mode === 'runtime';
   const [selectedVertexId, setSelectedVertexId] = useState<number | null>(null);
   const [drawerFull, setDrawerFull] = useState(false);
 
-  const plan = useJobPlanDag(jobId ?? null, runtime && Boolean(jobId));
+  const plan = useJobPlanDag(jobId ?? null, runtime && Boolean(jobId) && planDagEnabled);
   const realtime = useJobRealtime(jobId ?? null, runtime && realtimeEnabled, running);
 
   const baseGraph = useMemo(() => normalizeJobDag(jobDag), [jobDag]);
@@ -138,7 +139,7 @@ export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabl
           ))}
         </div>
       ) : null}
-      <div className='flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border/60'>
+      <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border/60 sm:flex-row'>
         <div ref={splitRef} className={cn('flex min-w-0 flex-1 flex-col', drawerFull && selectedVertex && 'hidden')}>
           <div className='relative min-h-0 shrink-0' style={{height: graphHeight ?? '62%'}}>
             <JobDagCanvas
@@ -171,7 +172,14 @@ export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabl
           </div>
         </div>
         {selectedVertex ? (
-          <div className={cn('min-h-0 shrink-0', drawerFull ? 'flex-1' : 'w-[42%] min-w-[340px] max-w-[560px]')}>
+          <div
+            className={cn(
+              'min-h-0 min-w-0 shrink-0',
+              drawerFull
+                ? 'flex-1'
+                : 'h-1/2 w-full max-w-full sm:h-auto sm:w-[42%] sm:min-w-[340px] sm:max-w-[560px]',
+            )}
+          >
             <DagNodeDrawer
               vertex={selectedVertex}
               mode={mode}
@@ -179,7 +187,7 @@ export default function JobTopology({mode, jobDag, metrics, jobId, realtimeEnabl
               overlay={overlay}
               k8sAppTerminalSnapshot={k8sAppTerminalSnapshot}
               plan={
-                runtime
+                runtime && planDagEnabled
                   ? {
                       loading: plan.loading,
                       available: Boolean(plan.data?.available),

@@ -205,8 +205,9 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	discovery := s.externalDiscoveryClusters(ctx)
 	for clusterID, items := range grouped {
 		discover := discovery[clusterID]
+		forceDiscovery := discover && s.externalDiscoveryDue(clusterID, now)
 		s.reconcile.tryDispatch(ctx, clusterID, func(ctx context.Context) error {
-			if s.useEventModeReconcile(ctx, clusterID, channels) && !s.fullReconcileDue(clusterID) {
+			if s.useEventModeReconcile(ctx, clusterID, channels) && !s.fullReconcileDue(clusterID) && !forceDiscovery {
 				return s.reconcileClusterJobsLight(ctx, clusterID, items)
 			}
 			if err := s.reconcileClusterPass(ctx, clusterID, items, discover); err != nil {

@@ -27,6 +27,7 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
@@ -162,6 +163,38 @@ func TestJobDashboardScopesAndDegrades(t *testing.T) {
 	}
 	if _, err := newTestJobService(&fakeJobSource{}, &queries).GetJobDashboard(context.Background(), executionapp.Actor{}, 0, "3h", nil, 16); !errors.Is(err, ErrInvalidJobDashboardQuery) {
 		t.Fatalf("bad range err = %v", err)
+	}
+}
+
+func TestJobDashboardUsesCleanedUpPlaceholderForMissingJob(t *testing.T) {
+	withPrometheus(t, true)
+	source := &fakeJobSource{}
+	svc := NewJobDashboardService(source)
+	svc.now = func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) }
+	svc.rangeQuery = func(context.Context, string, time.Time, time.Time, int) ([]promquery.Series, error) {
+		return nil, nil
+	}
+	svc.instantQuery = func(_ context.Context, q string, _ time.Time) ([]promquery.Sample, error) {
+		if strings.Contains(q, "increase(stx_job_sink_write_rows_total") {
+			return []promquery.Sample{{Metric: map[string]string{"job_id": "99"}, Value: 1800}}, nil
+		}
+		return nil, nil
+	}
+
+	gotZh, err := svc.GetJobDashboard(context.Background(), executionapp.Actor{UserID: 2}, 0, "1h", nil, 16)
+	if err != nil {
+		t.Fatalf("zh dashboard: %v", err)
+	}
+	if len(gotZh.TopWrite) != 1 || gotZh.TopWrite[0].Name != "已清理作业" || gotZh.TopWrite[0].Viewable {
+		t.Fatalf("zh top write = %+v", gotZh.TopWrite)
+	}
+
+	gotEn, err := svc.GetJobDashboard(locale.WithLocale(context.Background(), locale.EN), executionapp.Actor{UserID: 2}, 0, "1h", nil, 16)
+	if err != nil {
+		t.Fatalf("en dashboard: %v", err)
+	}
+	if len(gotEn.TopWrite) != 1 || gotEn.TopWrite[0].Name != "Cleaned-up job" || gotEn.TopWrite[0].Viewable {
+		t.Fatalf("en top write = %+v", gotEn.TopWrite)
 	}
 }
 

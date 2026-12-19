@@ -92,6 +92,13 @@ func TestDeleteJobsForActorDeletesTerminalAndSkipsOthers(t *testing.T) {
 	if _, ok := existing["9001"]; !ok {
 		t.Fatalf("tombstoned engine job should be treated as known: %v", existing)
 	}
+	var tombstone JobTombstone
+	if err := db.Where("job_instance_id = ?", done.ID).Take(&tombstone).Error; err != nil {
+		t.Fatalf("tombstone: %v", err)
+	}
+	if tombstone.JobName == "" || tombstone.JobInstanceID != done.ID {
+		t.Fatalf("tombstone fields = %+v", tombstone)
+	}
 	if _, ok := existing["9003"]; ok {
 		t.Fatalf("unknown engine job reported as existing")
 	}
@@ -138,5 +145,65 @@ func TestDeleteJobsCascadeDedupesSharedEngineJobTombstone(t *testing.T) {
 	service.repo.db.Model(&JobInstance{}).Count(&count)
 	if count != 0 {
 		t.Fatalf("update must not re-insert a deleted job, rows = %d", count)
+	}
+}
+
+func TestDeleteJobsTombstoneRespectsTaskVisibility(t *testing.T) {
+	service := newJobDeleteTestService(t)
+	ctx := context.Background()
+	db := service.repo.db
+	publicTask := &Task{NodeType: TaskNodeTypeFile, Name: "public-orders", ClusterID: 1, CreatedBy: 1}
+	privateTask := &Task{
+		NodeType:   TaskNodeTypeFile,
+		Name:       "secret-payroll",
+		ClusterID:  1,
+		CreatedBy:  1,
+		Definition: JSONMap{"is_public": false},
+	}
+	for _, task := range []*Task{publicTask, privateTask} {
+		if err := db.Create(task).Error; err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+	}
+	publicJob := &JobInstance{TaskID: publicTask.ID, RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1, ClusterID: 1, EngineJobID: "8001"}
+	privateJob := &JobInstance{
+		TaskID:      privateTask.ID,
+		RunType:     RunTypeRun,
+		Status:      JobStatusFailed,
+		CreatedBy:   1,
+		ClusterID:   1,
+		EngineJobID: "8002",
+		SubmitSpec:  JSONMap{"job_name": "secret-payroll-run"},
+	}
+	externalJob := &JobInstance{
+		Source:        JobSourceExternal,
+		RunType:       RunTypeRun,
+		Status:        JobStatusSuccess,
+		ClusterID:     1,
+		EngineJobID:   "8003",
+		ResultPreview: JSONMap{"job_name": "ext-finance-sync"},
+	}
+	for _, job := range []*JobInstance{publicJob, privateJob, externalJob} {
+		if err := db.Create(job).Error; err != nil {
+			t.Fatalf("create job: %v", err)
+		}
+	}
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	result, err := service.DeleteJobsForActor(ctx, admin, []uint{publicJob.ID, privateJob.ID, externalJob.ID})
+	if err != nil || len(result.Deleted) != 3 {
+		t.Fatalf("delete = %+v err=%v", result, err)
+	}
+	tombstones, err := service.repo.ListJobTombstonesByInstanceIDs(ctx, []uint{publicJob.ID, privateJob.ID, externalJob.ID})
+	if err != nil {
+		t.Fatalf("list tombstones: %v", err)
+	}
+	if tombstones[publicJob.ID].JobName != "public-orders" {
+		t.Fatalf("public tombstone name = %q, want public-orders", tombstones[publicJob.ID].JobName)
+	}
+	if tombstones[privateJob.ID].JobName != "" {
+		t.Fatalf("private tombstone must not retain job name, got %q", tombstones[privateJob.ID].JobName)
+	}
+	if tombstones[externalJob.ID].JobName != "ext-finance-sync" {
+		t.Fatalf("external tombstone name = %q, want ext-finance-sync", tombstones[externalJob.ID].JobName)
 	}
 }

@@ -124,6 +124,17 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 	}
 	instance.Status = observedStatus
 	instance.ResultPreview = mergeJobRuntimeInfo(instance.ResultPreview, info)
+	submitSpecChanged := false
+	if instance.Source == JobSourceExternal && strings.TrimSpace(instance.JobMode) == "" {
+		if mode := externalJobMode(info.JobDag); mode != "" {
+			instance.JobMode = mode
+			if instance.SubmitSpec == nil {
+				instance.SubmitSpec = JSONMap{}
+			}
+			instance.SubmitSpec["mode"] = mode
+			submitSpecChanged = true
+		}
+	}
 	terminal := isFinalNormalizedJobStatus(observedStatus)
 	nowUTC := time.Now().UTC()
 	if info.Metrics != nil {
@@ -168,7 +179,7 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 		"sync_state":      JobSyncStateOK,
 		"sync_fail_count": 0,
 	}
-	if submitConfirmed {
+	if submitConfirmed || submitSpecChanged {
 		updates["submit_spec"] = instance.SubmitSpec
 	}
 	applyJobDerivedUpdates(instance, updates)

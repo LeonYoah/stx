@@ -45,10 +45,12 @@ const (
 )
 
 type JobTombstone struct {
-	ID          uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ClusterID   uint      `json:"cluster_id" gorm:"uniqueIndex:idx_sync_job_tombstone,priority:1"`
-	EngineJobID string    `json:"engine_job_id" gorm:"size:255;uniqueIndex:idx_sync_job_tombstone,priority:2"`
-	DeletedAt   time.Time `json:"deleted_at" gorm:"index"`
+	ID            uint      `json:"id" gorm:"primaryKey;autoIncrement"`
+	JobInstanceID uint      `json:"job_instance_id" gorm:"index:idx_sync_job_tombstones_instance"`
+	ClusterID     uint      `json:"cluster_id" gorm:"uniqueIndex:idx_sync_job_tombstone,priority:1"`
+	EngineJobID   string    `json:"engine_job_id" gorm:"size:255;uniqueIndex:idx_sync_job_tombstone,priority:2"`
+	JobName       string    `json:"job_name" gorm:"size:255"`
+	DeletedAt     time.Time `json:"deleted_at" gorm:"index"`
 }
 
 const (
@@ -96,6 +98,27 @@ func isJobDeletableStatus(status JobStatus) bool {
 	}
 }
 
+func tombstoneJobName(job *JobInstance, task *Task) string {
+	if job == nil {
+		return ""
+	}
+	var name string
+	if job.Source == JobSourceExternal {
+		name = jobDisplayName(job)
+	} else if task != nil && task.IsPublic() {
+		copyJob := *job
+		if strings.TrimSpace(copyJob.TaskName) == "" {
+			copyJob.TaskName = task.Name
+		}
+		name = jobDisplayName(&copyJob)
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || strings.HasPrefix(name, "#") {
+		return ""
+	}
+	return name
+}
+
 func (r *Repository) ListJobInstancesByIDs(ctx context.Context, ids []uint) ([]*JobInstance, error) {
 	var jobs []*JobInstance
 	if len(ids) == 0 {
@@ -133,6 +156,22 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 		if err := tx.db.WithContext(ctx).Where("job_instance_id IN ?", ids).Delete(&JobTable{}).Error; err != nil {
 			return err
 		}
+		taskIDs := make([]uint, 0, len(jobs))
+		seenTaskIDs := make(map[uint]struct{}, len(jobs))
+		for _, job := range jobs {
+			if job == nil || job.Source == JobSourceExternal || job.TaskID == 0 || job.TaskDeletedAt != nil {
+				continue
+			}
+			if _, ok := seenTaskIDs[job.TaskID]; ok {
+				continue
+			}
+			seenTaskIDs[job.TaskID] = struct{}{}
+			taskIDs = append(taskIDs, job.TaskID)
+		}
+		tasks, err := tx.GetTaskMetadataByIDs(ctx, taskIDs)
+		if err != nil {
+			return err
+		}
 		tombstoned := map[string]struct{}{}
 		tombstones := make([]JobTombstone, 0, len(jobs))
 		deletedAt := at.UTC()
@@ -146,22 +185,45 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 				continue
 			}
 			tombstoned[key] = struct{}{}
+			var task *Task
+			if job.Source != JobSourceExternal && job.TaskID > 0 && job.TaskDeletedAt == nil {
+				task = tasks[job.TaskID]
+			}
 			tombstones = append(tombstones, JobTombstone{
-				ClusterID:   job.ClusterID,
-				EngineJobID: engineJobID,
-				DeletedAt:   deletedAt,
+				JobInstanceID: job.ID,
+				ClusterID:     job.ClusterID,
+				EngineJobID:   engineJobID,
+				JobName:       tombstoneJobName(job, task),
+				DeletedAt:     deletedAt,
 			})
 		}
 		if len(tombstones) > 0 {
 			if err := tx.db.WithContext(ctx).Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "cluster_id"}, {Name: "engine_job_id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"deleted_at"}),
+				DoUpdates: clause.AssignmentColumns([]string{"job_instance_id", "job_name", "deleted_at"}),
 			}).CreateInBatches(&tombstones, 200).Error; err != nil {
 				return err
 			}
 		}
 		return tx.db.WithContext(ctx).Where("id IN ?", ids).Delete(&JobInstance{}).Error
 	})
+}
+
+func (r *Repository) ListJobTombstonesByInstanceIDs(ctx context.Context, ids []uint) (map[uint]JobTombstone, error) {
+	out := map[uint]JobTombstone{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []JobTombstone
+	if err := r.db.WithContext(ctx).Where("job_instance_id IN ?", ids).Order("deleted_at DESC, id DESC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if _, exists := out[row.JobInstanceID]; !exists {
+			out[row.JobInstanceID] = row
+		}
+	}
+	return out, nil
 }
 
 func (r *Repository) tombstonedEngineJobIDs(ctx context.Context, clusterID uint, engineJobIDs []string) ([]string, error) {

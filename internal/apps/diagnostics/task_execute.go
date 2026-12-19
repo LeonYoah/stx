@@ -3350,7 +3350,7 @@ func buildDiagnosticBundleHTMLThreadDumps(bundleDir string, artifacts []*diagnos
 		relPath := filepath.Join("thread-dumps", baseName)
 		var previewURL string
 		if task != nil && task.ID > 0 {
-			previewURL = fmt.Sprintf("/api/v1/diagnostics/tasks/%d/files/%s", task.ID, filepath.ToSlash(relPath))
+			previewURL = buildDiagnosticTaskPreviewFileURL(task.ID, relPath)
 		}
 
 		toolName := art.Message
@@ -4954,7 +4954,7 @@ func buildDiagnosticTaskPreviewFileURL(taskID uint, relativePath string) string 
 	for index, part := range parts {
 		parts[index] = url.PathEscape(part)
 	}
-	return fmt.Sprintf("/api/v1/diagnostics/tasks/%d/files/%s", taskID, strings.Join(parts, "/"))
+	return "./files/" + strings.Join(parts, "/")
 }
 
 func diagnosticWindowDays(start, end time.Time, loc *time.Location) []time.Time {
@@ -5114,10 +5114,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
     })();
   </script>
   <style>
-    /*
-     * 诊断报告设计规范与通用美学约定（遵照 .trellis/spec/frontend/ui-conventions.md）
-     * Diagnostic report design specifications & UI conventions.
-     */
     :root, html[data-theme="light"] {
       color-scheme: light dark;
       --bg: #f7f7f4;
@@ -5152,7 +5148,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       --code-inline-bg: #eff6ff;
       --code-inline-text: #1d4ed8;
       --code-inline-border: rgba(37, 99, 235, 0.16);
-      /* 统一圆角规范 / Standardized border radius hierarchy */
       --radius-lg: 16px;
       --radius-md: 12px;
       --radius-sm: 8px;
@@ -5254,7 +5249,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       gap: 18px;
     }
 
-    /* 报告主容器与侧栏 / Report Shell & Navigation Sidebar */
     .report-shell {
       display: grid;
       grid-template-columns: 260px minmax(0, 1fr);
@@ -5488,7 +5482,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       flex: 1 1 auto;
     }
 
-    /* 头部决策横幅（首屏聚焦、拒绝花哨渐变与堆叠） / Executive Hero Header */
     .hero {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -5564,7 +5557,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       margin-bottom: 8px;
     }
 
-    /* 状态徽标与原子组件（绝对防破碎） / Badges with atomic protection */
     .badge {
       display: inline-flex;
       align-items: center;
@@ -5586,7 +5578,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
     .status-neutral { background: var(--neutral-soft); border-color: var(--neutral-border); color: var(--neutral); }
     .status-skip { background: var(--skip-soft); border-color: var(--skip-border); color: var(--skip); }
 
-    /* 指标卡片网格与数值单行防护 / Metric & Stat Cards single-line integrity */
     .metric-grid,
     .stat-grid {
       display: grid;
@@ -5632,7 +5623,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       line-height: 1.4;
     }
 
-    /* 页面分段卡片 / Sections & Panels */
     .section {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -5707,7 +5697,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       gap: 16px;
     }
 
-    /* 属性键值列表（原子防破碎、标签对齐） / Description Lists */
     .dl {
       display: flex;
       flex-direction: column;
@@ -5803,10 +5792,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
     }
     .list-clean li { color: var(--text); }
 
-    /*
-     * 表格排版防破碎与横向溢出保护（遵循 UI 规范 12.4 策略 B）
-     * Anti-forced-wrapping table layouts with horizontal scroll protection.
-     */
     .table-wrap {
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
@@ -5844,7 +5829,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
     tr:last-child td { border-bottom: none; }
     tbody tr:hover { background: var(--panel-hover); }
 
-    /* 语义化数据列防断裂规则 / Semantic column atomic integrity classes */
     .col-time,
     .col-host,
     .col-role,
@@ -5876,7 +5860,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       word-break: keep-all;
     }
 
-    /* 进程事件与指标快照特定尺寸微调 / Process & Metric tables layout tuning */
     .process-events-table,
     .metric-signals-table {
       width: max-content;
@@ -5985,7 +5968,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       overflow-wrap: break-word;
     }
 
-    /* 行内代码与路径保护（整行展示、杜绝字中折行） / Inline Code & Path Integrity */
     code.inline {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
       background: var(--code-inline-bg);
@@ -6013,7 +5995,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       word-break: break-word;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
-    /* 配置文件页签允许横向滚动，避免较长文件名挤压内容。 / Config tabs scroll horizontally so long file names do not squeeze content. */
     .config-file-tabs {
       overflow-x: auto;
       flex-wrap: nowrap;
@@ -6326,7 +6307,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       text-overflow: ellipsis;
     }
 
-    /* 下钻穿透卡片（概览快速穿透） / Quick Drill-down Cards */
     .overview-drill-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -6369,7 +6349,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       line-height: 1.5;
     }
 
-    /* 二级内部 Tab 标签栏 / Inner Tab Toolbars */
     .inner-tab-toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -6414,7 +6393,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       font-size: 13px;
     }
 
-    /* 附录已确认正常项检查网格 / Appendix Passed Check Items Grid */
     .passed-checklist-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -6455,7 +6433,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       margin-top: 2px;
     }
 
-    /* 采集备注与诊断警告卡片 / Collection Notes & Warning Callouts */
     .collection-notes-card {
       border: 1px solid var(--warn-border);
       background: var(--warn-soft);
@@ -6484,7 +6461,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       font-size: 12px;
     }
 
-    /* 调试与内部路径折叠区 / Debug & Internal Path Collapsible Section */
     .debug-details {
       margin-top: 14px;
       border: 1px dashed var(--border);
@@ -6505,8 +6481,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       margin-top: 10px;
     }
 
-    /* 报告首页和发现页保留 Web 导航，借鉴参考图的留白和证据顺序，不使用 PDF 分页。 */
-    /* Keep Web navigation while borrowing the references' spacing and evidence order, not their PDF pagination. */
     .sidebar-run-meta {
       display: flex;
       flex-direction: column;
@@ -6689,8 +6663,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
     .report-zero p { color: var(--muted); margin: 0 0 16px; font-size: 14px; max-width: 62ch; }
     .report-zero-inline { padding: 40px 20px; }
     .report-zero-inline p { margin: 0; }
-    /* 指标和发现项只在信号与实例明确时关联；横轴使用真实采样时间。 */
-    /* Link findings to metrics only by explicit signal and instance; use real sample timestamps on the x-axis. */
     .finding-trend { margin: 22px 0 0 44px; padding: 19px 22px; border: 1px solid var(--border); background: var(--panel); min-width: 0; }
     .finding-trend-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
     .finding-trend-head strong { color: var(--text); font-size: 15px; }
@@ -6710,8 +6682,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
     .evidence-trend-point:focus-visible { stroke: var(--warn); stroke-width: 3; outline: none; }
     .evidence-trend-axis { fill: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
     .finding-trend-single { padding: 22px 0; color: var(--muted); font-size: 13px; }
-    /* 时间线与指标采用可核查的单列布局，避免把不同实例的采样挤在一起。 */
-    /* Keep timestamped events and per-instance samples readable in one column. */
     .report-data-section { box-shadow: none; }
     .report-data-section .section-heading { margin-bottom: 25px; }
     .report-data-section .section-heading p { margin: 7px 0 0; }
@@ -6790,8 +6760,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
       }
     }
 
-    /* 原型的纸面式信息布局；仅更换展示方式，不更改观测数据。 */
-    /* Editorial report layout from the approved prototype; collected observations are unchanged. */
     :root, html[data-theme="light"] {
       --bg:#f6f6f2; --panel:#fff; --panel-soft:#f7f8f8; --panel-hover:#f1f3f3;
       --border:#dce1e4; --border-strong:#c4cdd2; --text:#172942; --text-sub:#3b4b60;
@@ -8100,7 +8068,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
           buttons.forEach((button) => {
             button.addEventListener('click', () => activate(button.dataset.innerTabKey));
             if (button.getAttribute('role') === 'tab') {
-              // 配置页签支持方向键与首尾跳转。 / Configuration tabs support arrow, Home and End keys.
               button.addEventListener('keydown', (event) => {
                 const index = buttons.indexOf(button);
                 const next = event.key === 'ArrowRight' ? (index + 1) % buttons.length
@@ -8135,8 +8102,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
           document.body.removeChild(textarea);
         }
       }
-      // 服务端报告走受权文件接口，离线报告改用包内相对路径。
-      // Server-hosted reports use the authorized file route; offline copies use bundle-relative paths.
       function initArtifactLinks() {
         document.querySelectorAll('[data-artifact-link]').forEach((link) => {
           const path = window.location.protocol === 'file:' ? link.dataset.localPath : link.dataset.serverPath;
@@ -8307,8 +8272,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
           });
         }
       }
-      // 趋势图的两段时间范围只切换现有采样，不请求或补造新数据。
-      // Trend windows switch pre-rendered real samples without fetching or inventing values.
       document.querySelectorAll('[data-trend-range]').forEach((button) => {
         button.addEventListener('click', () => {
           const group = button.dataset.trendGroup;
@@ -8325,8 +8288,6 @@ const diagnosticBundleHTMLTemplate = `<!DOCTYPE html>
           });
         });
       });
-      // 发现项列表与详情在同一页切换，保留键盘可用的返回入口。
-      // Finding list and detail share one page with a keyboard-accessible back control.
       function showFinding(id) {
         const index = document.querySelector('[data-findings-index]');
         const details = Array.from(document.querySelectorAll('[data-finding-detail]'));

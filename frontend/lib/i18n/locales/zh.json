@@ -131,6 +131,12 @@
       "naming": "文件名使用 .tar.gz，放在目录根部或版本子目录中。"
     }
   },
+  "runtimeVersion": {
+    "frontendStale": "发现新版本前端（当前页面 v{bundleVersion}，最新前端 v{frontendVersion}），请保存修改后刷新页面。",
+    "backendMismatch": "前后端版本不一致（前端 v{frontendVersion}，后端 v{backendVersion}），请联系管理员检查部署版本并重启前端。",
+    "chunkLoadFailed": "页面资源加载失败，可能是缓存未更新，请保存修改后刷新页面。",
+    "refresh": "清理缓存并刷新"
+  },
   "apiErrors": {
     "network": {
       "timeout": "请求超时，请检查网络连接",

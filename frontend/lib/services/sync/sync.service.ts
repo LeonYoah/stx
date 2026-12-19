@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
 import {downloadBlobFromEndpoint} from '../core/download';
@@ -80,16 +81,21 @@ import type {
   DolphinTaskStatus,
 } from './types';
 
-function normalizeTaskAlertConfig(data: SyncTaskAlertConfig | null | undefined): SyncTaskAlertConfig {
+function normalizeTaskAlertConfig(
+  data: SyncTaskAlertConfig | null | undefined,
+): SyncTaskAlertConfig {
   return {
     configured: Boolean(data?.configured),
     policy_id: data?.policy_id,
     enabled: data?.enabled ?? false,
     rules: Array.isArray(data?.rules) ? data!.rules : [],
     channel_ids: Array.isArray(data?.channel_ids) ? data!.channel_ids : [],
-    receiver_user_ids: Array.isArray(data?.receiver_user_ids) ? data!.receiver_user_ids : [],
+    receiver_user_ids: Array.isArray(data?.receiver_user_ids)
+      ? data!.receiver_user_ids
+      : [],
     notify_task_owner: Boolean(data?.notify_task_owner),
-    cooldown_minutes: typeof data?.cooldown_minutes === 'number' ? data.cooldown_minutes : 60,
+    cooldown_minutes:
+      typeof data?.cooldown_minutes === 'number' ? data.cooldown_minutes : 60,
     send_recovery: data?.send_recovery ?? true,
     cdc_delay_threshold_seconds: data?.cdc_delay_threshold_seconds || 60,
     cdc_delay_duration_minutes: data?.cdc_delay_duration_minutes || 5,
@@ -125,12 +131,17 @@ export class SyncService extends BaseService {
     taskId: number,
     request: SyncTaskAlertRequest,
   ): Promise<SyncTaskAlertConfig> {
-    const data = await this.put<SyncTaskAlertConfig>(`/tasks/${taskId}/alert`, request);
+    const data = await this.put<SyncTaskAlertConfig>(
+      `/tasks/${taskId}/alert`,
+      request,
+    );
     return normalizeTaskAlertConfig(data);
   }
 
   static async deleteTaskAlert(taskId: number): Promise<SyncTaskAlertConfig> {
-    const data = await this.delete<SyncTaskAlertConfig>(`/tasks/${taskId}/alert`);
+    const data = await this.delete<SyncTaskAlertConfig>(
+      `/tasks/${taskId}/alert`,
+    );
     return normalizeTaskAlertConfig(data);
   }
 
@@ -145,19 +156,19 @@ export class SyncService extends BaseService {
     return this.put<SyncTask>(`/tasks/${taskId}`, request);
   }
 
-
-
-  static async getTaskPermissions(taskId: number): Promise<SyncTaskPermissions> {
+  static async getTaskPermissions(
+    taskId: number,
+  ): Promise<SyncTaskPermissions> {
     return this.get<SyncTaskPermissions>(`/tasks/${taskId}/permissions`);
   }
-
-
 
   static async updateTaskPermissions(
     taskId: number,
     request: UpdateSyncTaskPermissionsRequest,
   ): Promise<SyncTaskPermissions> {
-    const executionHeaders = createWebExecutionHeaders('sync-task-permissions-update');
+    const executionHeaders = createWebExecutionHeaders(
+      'sync-task-permissions-update',
+    );
     return this.putWithConfig<SyncTaskPermissions>(
       `/tasks/${taskId}/permissions`,
       request,
@@ -291,7 +302,9 @@ export class SyncService extends BaseService {
   }
 
   static getAnalysisEventsUrl(analysisId: string): string {
-    return `/api/v1${this.basePath}/analyses/${encodeURIComponent(analysisId)}/events/stream`;
+    return withAppBasePath(
+      `/api/v1${this.basePath}/analyses/${encodeURIComponent(analysisId)}/events/stream`,
+    );
   }
 
   static async buildDag(
@@ -394,7 +407,9 @@ export class SyncService extends BaseService {
       query.set('pod', params.pod.trim());
     }
     const suffix = query.toString();
-    return `/api/v1${this.basePath}/jobs/${jobId}/logs/download${suffix ? `?${suffix}` : ''}`;
+    return withAppBasePath(
+      `/api/v1${this.basePath}/jobs/${jobId}/logs/download${suffix ? `?${suffix}` : ''}`,
+    );
   }
 
   static async downloadJobLogs(
@@ -426,10 +441,12 @@ export class SyncService extends BaseService {
       ApiResponse<unknown[] | {events?: unknown[]}>
     >(`${this.basePath}/jobs/${jobId}/k8s-events`, {signal});
     const data = response.data.data;
-    const rawItems = Array.isArray(data) ? data : data?.events ?? [];
+    const rawItems = Array.isArray(data) ? data : (data?.events ?? []);
     return rawItems
       .map((item) => normalizeSyncJobK8sEvent(item))
-      .filter((item): item is import('./types').SyncJobK8sEvent => item !== null);
+      .filter(
+        (item): item is import('./types').SyncJobK8sEvent => item !== null,
+      );
   }
 
   static async getJobRealtime(
@@ -445,13 +462,19 @@ export class SyncService extends BaseService {
     return {
       ...data,
       observability: data?.observability ?? {},
-      vertices: (data?.vertices ?? []).map((vertex) => ({...vertex, points: vertex.points ?? []})),
-      edges: (data?.edges ?? []).map((edge) => ({...edge, points: edge.points ?? []})),
+      vertices: (data?.vertices ?? []).map((vertex) => ({
+        ...vertex,
+        points: vertex.points ?? [],
+      })),
+      edges: (data?.edges ?? []).map((edge) => ({
+        ...edge,
+        points: edge.points ?? [],
+      })),
       hints: data?.hints ?? [],
     };
   }
 
-    static async getJobTimeseries(
+  static async getJobTimeseries(
     jobId: number,
     params?: {
       range?: string;
@@ -481,7 +504,10 @@ export class SyncService extends BaseService {
     };
   }
 
-  static async getJobPlanDag(jobId: number, params?: {signal?: AbortSignal}): Promise<SyncJobPlanDag> {
+  static async getJobPlanDag(
+    jobId: number,
+    params?: {signal?: AbortSignal},
+  ): Promise<SyncJobPlanDag> {
     const response = await apiClient.get<ApiResponse<SyncJobPlanDag>>(
       `${this.basePath}/jobs/${jobId}/plan-dag`,
       {signal: params?.signal},
@@ -499,19 +525,31 @@ export class SyncService extends BaseService {
     jobId: number,
     params?: {types?: string; page?: number; page_size?: number},
   ): Promise<SyncJobEventList> {
-    const data = await this.get<SyncJobEventList>(`/jobs/${jobId}/events`, params);
+    const data = await this.get<SyncJobEventList>(
+      `/jobs/${jobId}/events`,
+      params,
+    );
     return {total: data?.total ?? 0, events: data?.events ?? []};
   }
 
-  static async getEventChannel(clusterId: number): Promise<SyncEventChannelStatus> {
+  static async getEventChannel(
+    clusterId: number,
+  ): Promise<SyncEventChannelStatus> {
     return this.get<SyncEventChannelStatus>(`/event-channels/${clusterId}`);
   }
 
   static async updateEventChannel(
     clusterId: number,
-    request: {enabled?: boolean; rotate_token?: boolean; stx_callback_url?: string},
+    request: {
+      enabled?: boolean;
+      rotate_token?: boolean;
+      stx_callback_url?: string;
+    },
   ): Promise<SyncEventChannelStatus> {
-    return this.put<SyncEventChannelStatus>(`/event-channels/${clusterId}`, request);
+    return this.put<SyncEventChannelStatus>(
+      `/event-channels/${clusterId}`,
+      request,
+    );
   }
 
   static async recoverJob(
@@ -558,7 +596,9 @@ export class SyncService extends BaseService {
     );
   }
 
-  static async runJobCleanup(dryRun: boolean): Promise<SyncJobCleanupRunResult> {
+  static async runJobCleanup(
+    dryRun: boolean,
+  ): Promise<SyncJobCleanupRunResult> {
     const executionHeaders = createWebExecutionHeaders('sync-job-cleanup-run', {
       confirmed: true,
     });
@@ -695,21 +735,17 @@ export class SyncService extends BaseService {
     return this.post<{content: string}>('/curated-templates/render', request);
   }
 
-
-
   static async listSchedulerConnections(): Promise<{
     items: SchedulerConnection[];
   }> {
-    const data = await this.get<{items?: SchedulerConnection[]} | SchedulerConnection[]>(
-      '/scheduler-connections',
-    );
+    const data = await this.get<
+      {items?: SchedulerConnection[]} | SchedulerConnection[]
+    >('/scheduler-connections');
     if (Array.isArray(data)) {
       return {items: data ?? []};
     }
     return {items: data?.items ?? []};
   }
-
-
 
   static async createSchedulerConnection(
     request: SchedulerConnectionRequest,
@@ -724,8 +760,6 @@ export class SyncService extends BaseService {
     );
   }
 
-
-
   static async listDolphinProjects(
     connectionId: number,
   ): Promise<DolphinProject[]> {
@@ -734,8 +768,6 @@ export class SyncService extends BaseService {
     );
     return data ?? [];
   }
-
-
 
   static async listDolphinWorkflows(
     connectionId: number,
@@ -746,8 +778,6 @@ export class SyncService extends BaseService {
     );
     return data ?? [];
   }
-
-
 
   static async getDolphinWorkflow(
     connectionId: number,
@@ -765,8 +795,6 @@ export class SyncService extends BaseService {
     };
   }
 
-
-
   static async getDolphinTaskStatus(
     taskId: number,
   ): Promise<DolphinTaskStatus> {
@@ -777,19 +805,17 @@ export class SyncService extends BaseService {
     };
   }
 
-
-
   static async getDolphinScript(taskId: number): Promise<DolphinScriptResult> {
     return this.get<DolphinScriptResult>(`/tasks/${taskId}/dolphin/script`);
   }
-
-
 
   static async pushDolphin(
     taskId: number,
     request: DolphinPushRequest,
   ): Promise<DolphinPushResult> {
-    const executionHeaders = createWebExecutionHeaders('sync-task-dolphin-push');
+    const executionHeaders = createWebExecutionHeaders(
+      'sync-task-dolphin-push',
+    );
     const result = await this.postWithConfig<DolphinPushResult>(
       `/tasks/${taskId}/dolphin/push`,
       request,
@@ -801,8 +827,6 @@ export class SyncService extends BaseService {
       schedules_restored: result?.schedules_restored ?? [],
     };
   }
-
-
 
   static async unbindDolphin(taskId: number): Promise<{unbound: boolean}> {
     const executionHeaders = createWebExecutionHeaders(

@@ -33,8 +33,6 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// newCapabilityTestDB 创建能力接口所需的独立内存数据库。
-// newCapabilityTestDB creates an isolated in-memory database for capability tests.
 func newCapabilityTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -47,8 +45,6 @@ func newCapabilityTestDB(t *testing.T) *gorm.DB {
 	return database
 }
 
-// createCapabilityTestUser 创建一个可签发 CLI 令牌的用户。
-// createCapabilityTestUser creates a user that can receive a CLI token.
 func createCapabilityTestUser(t *testing.T, database *gorm.DB, active, admin bool) *auth.User {
 	t.Helper()
 	user := &auth.User{Username: "capability-user", IsActive: active, IsAdmin: admin}
@@ -61,8 +57,6 @@ func createCapabilityTestUser(t *testing.T, database *gorm.DB, active, admin boo
 	return user
 }
 
-// capabilityRouter 创建只包含能力路由的 Gin 测试路由。
-// capabilityRouter creates a Gin router containing only the capability endpoint.
 func capabilityRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -169,6 +163,10 @@ func TestVersionEndpointReturnsProductVersion(t *testing.T) {
 		t.Fatalf("version status = %d, want %d", recorder.Code, http.StatusOK)
 	}
 
+	if got := recorder.Header().Get("Cache-Control"); got != "no-store, no-cache, must-revalidate" {
+		t.Fatalf("version cache control = %q", got)
+	}
+
 	var body VersionResponse
 	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode version response: %v", err)
@@ -194,7 +192,5 @@ func TestPermissionForOperationRequiresAdmin(t *testing.T) {
 }
 
 func testNow() time.Time {
-	// 用接近当前时间签发，避免固定日期在 7d 过期后令 CI 误红。
-	// Use near-current time so a 7d TTL does not expire and flake CI.
 	return time.Now().UTC()
 }

@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import {useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {FileCode, Lightbulb} from 'lucide-react';
@@ -280,7 +281,7 @@ export function ErrorGroupDetail({
           {group.last_cluster_id ? (
             <UIButton asChild variant='outline' size='sm'>
               <a
-                href={`/clusters/${group.last_cluster_id}`}
+                href={withAppBasePath(`/clusters/${group.last_cluster_id}`)}
                 target='_blank'
                 rel='noreferrer'
               >

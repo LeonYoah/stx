@@ -23,6 +23,7 @@
  * official docs navigation, and semantic icon classification.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
 import {
   Activity,
   Cable,
@@ -394,11 +395,11 @@ export function getConnectorOfficialIconUrl(pluginName: string): string | null {
   }
   const clean = pluginName.toLowerCase().trim().replace(/^connector-/, '');
   if (OFFICIAL_ICON_MAP[clean]) {
-    return OFFICIAL_ICON_MAP[clean];
+    return withAppBasePath(OFFICIAL_ICON_MAP[clean]);
   }
   for (const [key, path] of Object.entries(OFFICIAL_ICON_MAP)) {
     if (clean === key || clean.endsWith(`-${key}`) || clean.startsWith(`${key}-`)) {
-      return path;
+      return withAppBasePath(path);
     }
   }
   return null;

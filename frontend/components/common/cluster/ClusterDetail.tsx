@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -1473,7 +1474,9 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   }
 
   const {canDelete} = getClusterActionFlags(cluster);
-  const webUIProxyURL = hasWebUI ? `/api/v1/clusters/${clusterId}/webui/` : '';
+  const webUIProxyURL = hasWebUI
+    ? withAppBasePath(`/api/v1/clusters/${clusterId}/webui/`)
+    : '';
   const k8sNs = getClusterK8sNamespace(cluster);
   const k8sImage = getClusterK8sImage(cluster);
   const k8sConfigMapName = getClusterConfigMapName(cluster);

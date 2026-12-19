@@ -80,6 +80,47 @@ async function copyOptionalDirectory(sourceDir, targetDir) {
   await fs.cp(sourceDir, targetDir, {recursive: true});
 }
 
+async function prepareMountAssets(runtimeDir) {
+  const manifest = JSON.parse(
+    await fs.readFile(
+      path.join(runtimeDir, '.next/routes-manifest.json'),
+      'utf8',
+    ),
+  );
+  if (!manifest.basePath || !manifest.basePath.startsWith('/__stx_mount_')) {
+    throw new Error('请先运行 pnpm build:standalone');
+  }
+  const staticDir = path.join(frontendDir, '.next/static');
+  const templates = [];
+  for (const name of await fs.readdir(staticDir, {recursive: true})) {
+    if (!/\.(js|css)$/.test(name)) {
+      continue;
+    }
+    const content = await fs.readFile(path.join(staticDir, name));
+    if (
+      content.includes(manifest.basePath) ||
+      content.includes(encodeURIComponent(manifest.basePath))
+    ) {
+      templates.push('/_next/static/' + name.split(path.sep).join('/'));
+    }
+  }
+  if (!templates.some((name) => name.endsWith('.js'))) {
+    throw new Error('未找到包含路径前缀的前端脚本');
+  }
+  await fs.writeFile(
+    path.join(runtimeDir, 'mount-assets.json'),
+    JSON.stringify(templates),
+  );
+  await fs.copyFile(
+    path.join(frontendDir, 'scripts/standalone-server.mjs'),
+    path.join(runtimeDir, 'standalone-server.mjs'),
+  );
+  await fs.writeFile(
+    path.join(runtimeDir, 'server.js'),
+    `import('./standalone-server.mjs').then(({startServer})=>startServer()).catch(error=>{console.error(error);process.exit(1)})\n`,
+  );
+}
+
 async function main() {
   if (!(await pathExists(standaloneDir))) {
     throw new Error('未找到 .next/standalone，请先执行 next build');
@@ -102,6 +143,7 @@ async function main() {
     : distDir;
 
   assertMonacoLoaderPresent(frontendDir);
+  await prepareMountAssets(path.dirname(standaloneEntry));
   await fs.rm(distDir, {recursive: true, force: true});
   await fs.mkdir(distDir, {recursive: true});
   await fs.cp(standaloneDir, distDir, {recursive: true});
@@ -125,7 +167,10 @@ async function main() {
           }
           if (relSuffix) {
             const destinationInDist = path.join(distDir, relSuffix);
-            const relativeTarget = path.relative(path.dirname(fullPath), destinationInDist);
+            const relativeTarget = path.relative(
+              path.dirname(fullPath),
+              destinationInDist,
+            );
             await fs.unlink(fullPath);
             await fs.symlink(relativeTarget, fullPath);
           }
@@ -147,7 +192,6 @@ async function main() {
   );
 
   assertMonacoLoaderPresent(runtimeDir);
-
   console.log(`Packed standalone output: ${entryRelativePath}`);
   console.log(
     `Runtime directory: ${path.relative(frontendDir, runtimeDir) || '.'}`,

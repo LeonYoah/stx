@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -904,7 +905,7 @@ func TestDiagnosticBundleHTMLTemplateParsesAndRendersMetricsPanels(t *testing.T)
 			Role:         "master",
 			Tool:         "jcmd Thread.print",
 			RelativePath: "thread-dumps/thread-dump-host-1-master.txt",
-			PreviewURL:   "/api/v1/diagnostics/tasks/44/files/thread-dumps/thread-dump-host-1-master.txt",
+			PreviewURL:   "./files/thread-dumps/thread-dump-host-1-master.txt",
 			SizeBytes:    2048,
 			SizeLabel:    "2.0 KB",
 			Preview:      "Full thread dump Java HotSpot...",
@@ -961,7 +962,7 @@ func TestDiagnosticBundleHTMLTemplateParsesAndRendersMetricsPanels(t *testing.T)
 	if !strings.Contains(enHTML, "View Full Log") || !strings.Contains(enHTML, "Open in New Window") {
 		t.Fatalf("expected english rendered html to contain full log actions")
 	}
-	if !strings.Contains(enHTML, "/api/v1/diagnostics/tasks/44/files/logs/host-1-master.log") {
+	if !strings.Contains(enHTML, "./files/logs/host-1-master.log") {
 		t.Fatalf("expected english rendered html to contain online preview file url")
 	}
 	if !strings.Contains(enHTML, "line-1000") || strings.Contains(enHTML, "line-1005") {
@@ -1361,5 +1362,21 @@ func TestDiagnosticHTMLReportZeroState(t *testing.T) {
 	}
 	if strings.Contains(html, "集群存在严重风险") || strings.Contains(html, "诊断结论") {
 		t.Fatal("zero-finding HTML must not state an overall cluster conclusion")
+	}
+}
+
+func TestDiagnosticPreviewLinksKeepMount(t *testing.T) {
+	for _, mount := range []string{"", "/stx", "/platform/data/stx"} {
+		base := "https://example.org" + mount + "/api/v1/diagnostics/tasks/44/"
+		page, err := url.Parse(base + "html?lang=en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{"config", "logs", "thread-dumps"} {
+			link, err := page.Parse(buildDiagnosticTaskPreviewFileURL(44, dir+"/a #1.txt"))
+			if err != nil || link.String() != base+"files/"+dir+"/a%20%231.txt" {
+				t.Fatalf("invalid preview link %v: %v", link, err)
+			}
+		}
 	}
 }

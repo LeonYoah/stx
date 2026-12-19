@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import {useCallback, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {TriangleAlert} from 'lucide-react';
@@ -95,7 +96,7 @@ export function MixedLogModeBanner({
           <div className='pt-1'>
             <Button size='sm' variant='outline' className='h-8 text-xs' asChild>
               <a
-                href={`/clusters/${clusterId}`}
+                href={withAppBasePath(`/clusters/${clusterId}`)}
                 target='_blank'
                 rel='noreferrer'
               >
@@ -183,7 +184,7 @@ export function JobLogsEmptyBanner({
         <div className='pt-1 flex items-center gap-2'>
           <Button size='sm' variant='outline' className='h-8 text-xs' asChild>
             <a
-              href={clusterId ? `/clusters/${clusterId}` : '/clusters'}
+              href={withAppBasePath(clusterId ? `/clusters/${clusterId}` : '/clusters')}
               target='_blank'
               rel='noreferrer'
             >

@@ -15,12 +15,14 @@
  * limitations under the License.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
+
 export const KAPA_SCRIPT_ID = 'st-kapa-ai-widget-script';
 export const KAPA_TRIGGER_ID = 'st-kapa-ask-ai-trigger';
 export const KAPA_DEFAULT_WEBSITE_ID = 'd9390efd-fdc5-4449-8aa1-bb2fd5fe13f3';
 export const KAPA_PROJECT_NAME = 'STX';
 export const KAPA_PROJECT_COLOR = '#2563eb';
-export const KAPA_PROJECT_MARK_PATH = '/brand/stx-mark.png';
+export const KAPA_PROJECT_MARK_PATH = withAppBasePath('/brand/stx-mark.png');
 export const KAPA_COLOR_SCHEME_SELECTOR = '.dark';
 
 export const KAPA_ALLOWED_ORIGIN_EXACT = ['https://leonyoah.github.io'] as const;

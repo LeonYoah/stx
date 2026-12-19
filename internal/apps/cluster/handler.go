@@ -1076,7 +1076,7 @@ func (h *Handler) ProxyWebUI(c *gin.Context) {
 		return
 	}
 
-	prefix := "/api/v1/clusters/" + strconv.FormatUint(clusterID, 10) + "/webui"
+	prefix := webUIProxyPrefix(c.Request.Header, clusterID)
 	proxyPath := c.Param("proxyPath")
 	if proxyPath == "" {
 		proxyPath = "/"

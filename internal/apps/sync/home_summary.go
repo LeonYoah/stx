@@ -262,16 +262,6 @@ func jobViewableFunc(actor executionapp.Actor, scope *JobFilter) func(*JobInstan
 	}
 }
 
-func jobDisplayName(job *JobInstance) string {
-	if name := strings.TrimSpace(stringValue(job.SubmitSpec, "job_name")); name != "" {
-		return name
-	}
-	if job.TaskName != "" {
-		return job.TaskName
-	}
-	return "#" + strconv.FormatUint(uint64(job.ID), 10)
-}
-
 func firstLine(text string) string {
 	text = strings.TrimSpace(text)
 	if i := strings.IndexByte(text, '\n'); i >= 0 {

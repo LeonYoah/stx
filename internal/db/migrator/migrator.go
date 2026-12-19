@@ -92,6 +92,10 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 		}
 	}
 
+	if err := ensureSyncJobRunTypeIndex(database.WithContext(ctx)); err != nil {
+		return fmt.Errorf("ensure sync job run_type index failed: %w", err)
+	}
+
 	if err := database.AutoMigrate(managedModels()...); err != nil {
 		return fmt.Errorf("auto migrate failed: %w", err)
 	}

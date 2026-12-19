@@ -19,10 +19,13 @@ package migrator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
+	"github.com/LeonYoah/stx/internal/db"
 	appLogger "github.com/LeonYoah/stx/internal/logger"
+	"github.com/go-sql-driver/mysql"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -51,6 +54,50 @@ var syncJobIndexReplacements = map[string][]string{
 	"idx_sync_job_instances_source":       {"idx_sync_jobs_source_job_name_id"},
 	"idx_sync_job_instances_external_ref": {"idx_sync_jobs_extref_status"},
 	"idx_sync_job_instances_started_at":   {"idx_sync_jobs_sort_started_id", "idx_sync_jobs_cluster_sort_started_id"},
+}
+
+const syncJobRunTypeIndex = "idx_sync_job_instances_run_type"
+
+func ensureSyncJobRunTypeIndex(database *gorm.DB) error {
+	m := database.Migrator()
+	job := &syncapp.JobInstance{}
+	if m.HasIndex(job, syncJobRunTypeIndex) || !m.HasColumn(job, "run_type") {
+		return nil
+	}
+	var err error
+	if database.Dialector.Name() == db.DatabaseTypeSQLite {
+		err = database.Exec("CREATE INDEX IF NOT EXISTS " + syncJobRunTypeIndex + " ON sync_job_instances (run_type)").Error
+	} else {
+		err = m.CreateIndex(job, syncJobRunTypeIndex)
+	}
+	if err != nil && !isDuplicateRunTypeIndex(database.Dialector.Name(), err) {
+		return err
+	}
+	indexes, checkErr := m.GetIndexes(job)
+	if checkErr != nil {
+		return errors.Join(err, checkErr)
+	}
+	for _, index := range indexes {
+		if index.Name() == syncJobRunTypeIndex && slices.Equal(index.Columns(), []string{"run_type"}) {
+			return nil
+		}
+	}
+	return errors.Join(err, fmt.Errorf("expected %s on sync_job_instances (run_type)", syncJobRunTypeIndex))
+}
+
+func isDuplicateRunTypeIndex(dialect string, err error) bool {
+	switch dialect {
+	case db.DatabaseTypeMySQL:
+		mysqlErr, ok := errors.AsType[*mysql.MySQLError](err)
+		return ok && mysqlErr.Number == 1061
+	case db.DatabaseTypePostgres:
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return true
+		}
+		var pgErr interface{ SQLState() string }
+		return errors.As(err, &pgErr) && (pgErr.SQLState() == "23505" || pgErr.SQLState() == "42P07")
+	}
+	return false
 }
 
 func dropRedundantSyncJobIndexes(ctx context.Context, database *gorm.DB) error {

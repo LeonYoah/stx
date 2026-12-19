@@ -21,24 +21,27 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-func openIndexCleanupDB(t *testing.T, dialect string) *gorm.DB {
+func indexCleanupDBConfig(t *testing.T, dialect string) config.DatabaseConfig {
 	t.Helper()
 	if dialect == db.DatabaseTypeSQLite {
-		return openTestSQLiteDB(t)
+		return config.DatabaseConfig{Enabled: true, Type: dialect, SQLitePath: filepath.Join(t.TempDir(), "indexes.db"), LogLevel: "silent"}
 	}
 	prefix := "TEST_" + strings.ToUpper(dialect) + "_"
 	host, port := os.Getenv(prefix+"HOST"), os.Getenv(prefix+"PORT")
@@ -65,6 +68,11 @@ func openIndexCleanupDB(t *testing.T, dialect string) *gorm.DB {
 	cfg.Database = fmt.Sprintf("stx_index_cleanup_%d", time.Now().UnixNano())
 	require.NoError(t, admin.Exec("CREATE DATABASE "+cfg.Database).Error)
 	t.Cleanup(func() { assert.NoError(t, admin.Exec("DROP DATABASE "+cfg.Database).Error) })
+	return cfg
+}
+
+func openIndexCleanupDB(t *testing.T, cfg config.DatabaseConfig) *gorm.DB {
+	t.Helper()
 	database, err := db.OpenDB(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.CloseDB(database)) })
@@ -74,7 +82,7 @@ func openIndexCleanupDB(t *testing.T, dialect string) *gorm.DB {
 func TestDropRedundantSyncJobIndexes(t *testing.T) {
 	for _, dialect := range []string{db.DatabaseTypeSQLite, db.DatabaseTypeMySQL, db.DatabaseTypePostgres} {
 		t.Run(dialect, func(t *testing.T) {
-			database := openIndexCleanupDB(t, dialect)
+			database := openIndexCleanupDB(t, indexCleanupDBConfig(t, dialect))
 			require.NoError(t, database.AutoMigrate(&SchemaFlag{}))
 			require.NoError(t, dropRedundantSyncJobIndexes(t.Context(), database))
 			requireCleanupFlag(t, database, false)
@@ -308,4 +316,90 @@ func TestIndexCleanupFlagRequiresConfirmedDuplicate(t *testing.T) {
 	err := markSyncJobIndexCleanupApplied(database)
 	require.ErrorIs(t, err, readErr)
 	require.ErrorIs(t, err, gorm.ErrDuplicatedKey)
+}
+
+func TestConcurrentSyncJobRunTypeIndexUpgrade(t *testing.T) {
+	for _, dialect := range []string{db.DatabaseTypeSQLite, db.DatabaseTypeMySQL, db.DatabaseTypePostgres} {
+		t.Run(dialect, func(t *testing.T) {
+			cfg := indexCleanupDBConfig(t, dialect)
+			first, second := openIndexCleanupDB(t, cfg), openIndexCleanupDB(t, cfg)
+			require.NoError(t, MigrateWithDB(first, dialect))
+			requireRunTypeIndex(t, first)
+			requireCleanupFlag(t, first, true)
+			require.NoError(t, first.Migrator().DropIndex(&syncapp.JobInstance{}, runTypeIndex))
+
+			var attempts atomic.Int32
+			release := make(chan struct{})
+			waitForBoth := func(tx *gorm.DB) {
+				sql := tx.Statement.SQL.String()
+				if !strings.HasPrefix(sql, "CREATE INDEX") || !strings.Contains(sql, runTypeIndex) {
+					return
+				}
+				if attempts.Add(1) == 2 {
+					close(release)
+				}
+				select {
+				case <-release:
+				case <-time.After(30 * time.Second):
+					tx.AddError(errors.New("both migrations must reach CREATE INDEX"))
+				}
+			}
+			results := make(chan error, 2)
+			for _, database := range []*gorm.DB{first, second} {
+				require.NoError(t, database.Callback().Raw().Before("gorm:raw").Register("test:race_run_type", waitForBoth))
+				go func() {
+					if dialect == db.DatabaseTypeSQLite {
+						results <- ensureSyncJobRunTypeIndex(database.WithContext(t.Context()))
+					} else {
+						results <- MigrateWithDB(database, dialect)
+					}
+				}()
+			}
+			for range 2 {
+				assert.NoError(t, <-results)
+			}
+			requireRunTypeIndex(t, first)
+			require.NoError(t, MigrateWithDB(second, dialect))
+			require.Equal(t, int32(2), attempts.Load())
+			requireRunTypeIndex(t, second)
+		})
+	}
+}
+
+func TestSyncJobRunTypeIndexCreationErrors(t *testing.T) {
+	for _, dialect := range []string{db.DatabaseTypeSQLite, db.DatabaseTypeMySQL, db.DatabaseTypePostgres} {
+		t.Run(dialect, func(t *testing.T) {
+			database := openIndexCleanupDB(t, indexCleanupDBConfig(t, dialect))
+			job := &syncapp.JobInstance{}
+			require.NoError(t, database.AutoMigrate(job))
+			require.NoError(t, database.Migrator().DropIndex(job, runTypeIndex))
+			var failure error = gorm.ErrDuplicatedKey
+			if dialect == db.DatabaseTypeMySQL {
+				failure = &mysql.MySQLError{Number: 1061}
+			}
+			const callback = "test:index_failure"
+			require.NoError(t, database.Callback().Raw().Before("gorm:raw").Register(callback, func(tx *gorm.DB) {
+				if !strings.HasPrefix(tx.Statement.SQL.String(), "CREATE INDEX") {
+					return
+				}
+				if failure != nil {
+					tx.AddError(failure)
+				} else {
+					tx.Statement.SQL.WriteString(" INVALID SYNTAX")
+				}
+			}))
+			require.ErrorIs(t, MigrateWithDB(database, dialect), failure)
+			failure = nil
+			require.ErrorContains(t, MigrateWithDB(database, dialect), "syntax")
+			require.NoError(t, database.Callback().Raw().Remove(callback))
+			denied := errors.New("permission denied")
+			require.NoError(t, database.Callback().Raw().After("gorm:raw").Register("test:index_denied", func(tx *gorm.DB) {
+				if strings.HasPrefix(tx.Statement.SQL.String(), "CREATE INDEX") {
+					tx.AddError(denied)
+				}
+			}))
+			require.ErrorIs(t, MigrateWithDB(database, dialect), denied)
+			requireRunTypeIndex(t, database)
+		})
+	}
 }

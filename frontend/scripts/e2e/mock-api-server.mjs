@@ -197,6 +197,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (pathname === '/api/v1/clusters/7/webui' && hasValidSession(req)) {
+    json(res, 200, {prefix: req.headers['x-forwarded-prefix'] ?? ''});
+    return;
+  }
+
   if (pathname === '/api/v1/clusters/health') {
     if (!hasValidSession(req)) {
       json(res, 401, {error_msg: '未登录', data: null});

@@ -62,6 +62,7 @@ const monitoring = vi.hoisted(() => ({listNotifiableUsers: vi.fn()}));
 vi.mock('@/lib/services', () => ({default: {sync, auth, monitoring}}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({push: vi.fn(), replace: vi.fn(), prefetch: vi.fn()}),
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock('@/components/charts/sparkline', () => ({
   Sparkline: ({label}: {label: string}) => (
@@ -254,7 +255,7 @@ describe('JobListTab', () => {
     expect(await screen.findByTestId('sparkline')).toBeTruthy();
     expect(sync.getJobSparklines).toHaveBeenCalledWith({ids: [1], range: '1h'});
     expect(
-      within(screen.getByTestId('home-job-row-1')).getByText('- / 1.2K/s'),
+      within(screen.getByTestId('home-job-row-1')).getByText('- / 1.2K 行/秒'),
     ).toBeTruthy();
   });
 
@@ -284,7 +285,7 @@ describe('JobListTab', () => {
       stop_with_savepoint: false,
     });
     expect(
-      await screen.findByText('完成 1 个，失败 0 个，跳过 1 个'),
+      await screen.findByText('完成 1 个，失败 0 个，跳过 0 个'),
     ).toBeTruthy();
   });
 
@@ -330,7 +331,7 @@ describe('JobListTab', () => {
     });
     renderTab();
     const row = await screen.findByTestId('home-job-row-3');
-    const rate = within(row).getByText('均 10 / 5/s');
+    const rate = within(row).getByText('均 10 / 5 行/秒');
     expect(rate.getAttribute('title')).toContain('平均速率');
     expect(within(row).getByText('6K / 3K')).toBeTruthy();
     expect(within(row).getByText('耗时 10 分 00 秒')).toBeTruthy();

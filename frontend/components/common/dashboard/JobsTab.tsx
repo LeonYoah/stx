@@ -54,6 +54,7 @@ import {
   summarizeRate,
 } from './dashboard-format';
 import {DashboardPanel} from './DashboardPanel';
+import {formatPartialErrorKeys} from './dashboard-copy';
 import {
   THROUGHPUT_COLOR,
   THROUGHPUT_KEYS,
@@ -61,6 +62,7 @@ import {
   type ThroughputKey,
 } from './ThroughputTabs';
 import {TrendEmptyState} from './TrendEmptyState';
+import {dashboardAnnotationLabelKey} from '@/components/common/sync/event-copy';
 import type {DashboardQuery} from './use-dashboard-query';
 import {usePolledResource} from './use-polled-resource';
 
@@ -76,21 +78,15 @@ type VolumeMetricKey = (typeof VOLUME_METRICS)[number];
 const VOLUME_SPLITS = ['none', 'cluster', 'task'] as const;
 type VolumeSplit = (typeof VOLUME_SPLITS)[number];
 
-/** 拆分序列色板：直接用共享 SERIES_PALETTE，同组在各图里同色。/ Split-series colors: reuse the shared SERIES_PALETTE so a group keeps one color across charts. */
 const VOLUME_COLORS = SERIES_PALETTE;
 
-/** 周桶标签的「MM/DD」格式化。/ MM/DD formatter for week-bucket labels. */
 const formatDay = (date: Date) =>
   `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
 
-/**
- * 首页作业页签：全局吞吐（事件标注）→ 写入 / CDC 延迟 Top 8 → 数据流向 + 运行日历 → Checkpoint + 算子热点。
- * 聚合为全局口径；未接入 Prometheus 时只有运行日历出图。
- * The home jobs tab: total throughput (with event markers) → top 8 writers / CDC delay → data flow + run calendar →
- * checkpoints + operator hotspots. Aggregates are global; without Prometheus only the run calendar renders.
- */
 export function JobsTab({query}: {query: DashboardQuery}) {
   const t = useTranslations('dashboard.home.jobsTab');
+  const tHome = useTranslations('dashboard.home');
+  const tEvents = useTranslations('workbenchStudio.jobEvents');
   const format = useFormatter();
   const locale = useLocale();
   const [metric, setMetric] = useState<ThroughputKey>('write');
@@ -112,37 +108,38 @@ export function JobsTab({query}: {query: DashboardQuery}) {
           ? {start: query.start, end: query.end}
           : {range: query.range}),
       }),
-    // 自定义时间窗固定不变，不自动刷新。/ A custom window is fixed, so it does not auto-refresh.
     query.start ? 0 : JOBS_POLL_MS,
   );
   const data = resource.data;
   const hasMetrics = data?.source === 'prometheus';
-  const isBytes = metric.endsWith('bytes');
-  const formatRate = (value: number) => `${formatCompactNumber(value)}/s`;
-  // 格子主数值按「窗口均值」格式化：行类 compact+/s；字节类 formatBytes 拆数字与单位，
-  // 单位后补 /s。/ Cell formatting for window-average values: compact+/s for rows;
-  // formatBytes splits number and unit for bytes, with /s appended to the unit.
   const formatThroughputValue = (key: ThroughputKey, value: number) => {
-    // 小于最小显示刻度的非零速率不能显示成 0（会被读成「没有流量」），用「<刻度」表示。
-    // A nonzero rate below the smallest displayable step must not render as 0
-    // (it reads as "no traffic") — show "<step" instead.
+    if (!Number.isFinite(value) || value < 0) {
+      return {text: '-', unit: ''};
+    }
     if (key.endsWith('bytes')) {
-      if (value > 0 && value < 1) {return {text: '<1', unit: 'B/s'};}
+      if (value > 0 && value < 1) {
+        return {text: '<1', unit: t('throughput.bytesPerSec', {unit: 'B'})};
+      }
       const text = formatBytes(value);
       const index = text.lastIndexOf(' ');
       return index === -1
         ? {text, unit: ''}
-        : {text: text.slice(0, index), unit: `${text.slice(index + 1)}/s`};
+        : {
+            text: text.slice(0, index),
+            unit: t('throughput.bytesPerSec', {unit: text.slice(index + 1)}),
+          };
     }
-    if (value > 0 && value < 0.1) {return {text: '<0.1', unit: '/s'};}
-    return {text: formatCompactNumber(value), unit: '/s'};
+    if (value > 0 && value < 0.1) {
+      return {text: '<0.1', unit: t('throughput.rowsPerSec')};
+    }
+    return {text: formatCompactNumber(value), unit: t('throughput.rowsPerSec')};
   };
+  const formatThroughputRate = (key: ThroughputKey, value: number) => {
+    const parts = formatThroughputValue(key, value);
+    return parts.unit ? `${parts.text} ${parts.unit}` : parts.text;
+  };
+  const formatWriteRate = (value: number) => formatThroughputRate('write', value);
 
-  // 数据量面板独立拉取：桶粒度由后端按窗口跨度自动选（auto），只有拆分会重写序列形状，
-  // 全部指标一次取回再本地切换。
-  // The volume panel fetches on its own: the backend auto-picks the bucket granularity from the
-  // window span, only the split changes the series shape, and all four metrics arrive together
-  // so the metric toggle stays local.
   const volume = usePolledResource<HomeVolume>(
     JSON.stringify([
       'volume',
@@ -165,9 +162,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
   );
   const volumeData = volume.data;
   const volumeIsBytes = volumeMetric.endsWith('bytes');
-  // 字节口径统一走 formatBytes（IEC），不再用 compact+B（compact 的 B 是 Billion 会撞名）。
-  // Byte metrics go through formatBytes (IEC) — compact+"B" collided since compact's B
-  // already means Billion.
   const formatVolume = (value: number) =>
     volumeIsBytes ? formatBytes(value) : formatCompactNumber(value);
   const volumeChart = useMemo(() => {
@@ -176,11 +170,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
       (item) => item.metric === volumeMetric,
     );
     const granularity = volumeData?.granularity;
-    // 亚日粒度的标签是 "YYYY-MM-DD HH:mm"：窗口跨天时只截 HH:mm 会出重复类目
-    // （前后两天同一时刻撞名，且 24h 窗的首尾残缺桶同名）。同日才截 HH:mm，跨天带 MM-DD。
-    // Sub-day labels look like "YYYY-MM-DD HH:mm": slicing to HH:mm duplicates categories
-    // across days (same clock time on two dates, plus the two clipped ends of a 24h
-    // window). Only same-day windows may drop the date; otherwise keep MM-DD.
     const subDay =
       granularity === 'quarter_hour' || granularity === 'hour';
     const sameDay =
@@ -191,11 +180,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
       );
     return {
       categories: buckets.map((bucket) => {
-        // 亚日粒度标签带时刻（"YYYY-MM-DD HH:mm"），同日取 "HH:mm"、跨日取 "MM-DD"；
-        // 日取 "MM-DD"，周取「周一–周日」，月原样。no_data 桶（整桶早于最早样本）加 · 标记，柱体留空。
-        // Sub-day labels carry the clock ("YYYY-MM-DD HH:mm"): same-day shows "HH:mm", multi-day
-        // shows "MM-DD"; days show "MM-DD", weeks "Mon–Sun", months stay as they are. no_data
-        // buckets (entirely before the oldest sample) get a · marker and an empty bar.
         let label: string;
         if (granularity === 'month') {
           label = bucket.label;
@@ -208,21 +192,17 @@ export function JobsTab({query}: {query: DashboardQuery}) {
         } else {
           label = sameDay ? bucket.label.slice(11) : bucket.label.slice(5);
         }
-        const marked = bucket.no_data ? `${label}·` : label;
-        return bucket.partial ? `${marked}*` : marked;
+        return label;
       }),
       series: rows.map((row, index) => ({
         id: row.group_id,
         name:
           volumeSplit === 'none'
             ? t('volume.all')
-            : (volumeData?.groups?.[row.group_id] ?? `#${row.group_id}`),
+            : (volumeData?.groups?.[row.group_id] ?? (row.group_id === '0' ? t('volume.externalJobs') : `#${row.group_id}`)),
         color: VOLUME_COLORS[index % VOLUME_COLORS.length],
-        // no_data 桶画成空柱（NaN 留缺口），不显示成 0。/ no_data buckets render as gaps (NaN), not zeros.
         values: row.totals.map((value, i) => (buckets[i]?.no_data ? NaN : value)),
       })),
-      hasPartial: buckets.some((bucket) => bucket.partial),
-      hasNoData: buckets.some((bucket) => bucket.no_data),
     };
   }, [volumeData, volumeMetric, volumeSplit, t]);
 
@@ -250,10 +230,10 @@ export function JobsTab({query}: {query: DashboardQuery}) {
     () =>
       (data?.annotations ?? []).map((item) => ({
         date: item.ts_ms,
-        label: t(`annotation.${item.kind}`),
-        description: item.title,
+        label: tEvents(`eventLabel.${dashboardAnnotationLabelKey(item.kind, item.title)}`),
+        description: tEvents(`eventLabel.${dashboardAnnotationLabelKey(item.kind, item.title)}`),
       })),
-    [data, t],
+    [data, tEvents],
   );
 
   const bars = (items: HomeJobRank[], name: string, color: string) => ({
@@ -293,7 +273,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
       return undefined;
     }
     const [y, m, d] = calendar.end_date.split('-').map(Number);
-    // beUI 日历按 UTC 日历日排布，用 UTC 构造同一天。/ beUI lays out UTC calendar days, so build the same day in UTC.
     return new Date(Date.UTC(y, m - 1, d));
   }, [calendar?.end_date]);
 
@@ -320,7 +299,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
         className='grid gap-3 lg:grid-cols-2'
         data-testid='home-jobs-loading'
       >
-        {/* 与新吞吐面板同高（指标格行 ~84px + 图表区 ~340px），加载完成不跳动。/ Matches the new throughput panel (~84px tab row + ~340px chart area) so loading does not jump. */}
         <div className='h-[424px] animate-pulse rounded-xl bg-muted/40 lg:col-span-2' />
         <div className='h-[300px] animate-pulse rounded-xl bg-muted/40' />
         <div className='h-[300px] animate-pulse rounded-xl bg-muted/40' />
@@ -346,7 +324,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
       testId='home-calendar'
     >
       <div className='overflow-x-auto'>
-        {/* beUI 日历的月份与图例走它自己的 LocaleProvider。/ beUI reads month names and legend text from its LocaleProvider. */}
         <LocaleProvider locale={locale === 'zh' ? 'zh-CN' : 'en-US'}>
           <HeatCalendar
             weeks={calendar.weeks}
@@ -361,8 +338,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 : t('calendar.unitFailed')
             }
             labels={{
-              // 带 {var} 的模板必须走 t.raw 原样交给 beUI 插值，t() 会因缺参抛 FORMATTING_ERROR。
-              // Templates with {var} must go through t.raw so beUI interpolates them; t() throws FORMATTING_ERROR on missing params.
               cell: t.raw('calendar.cell'),
               cellUndated: t.raw('calendar.cellUndated'),
               range: t.raw('calendar.range'),
@@ -381,7 +356,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
     <div className='flex flex-col gap-3' data-testid='home-jobs-tab'>
       {data?.partial_errors?.length ? (
         <p className='text-xs text-amber-600 dark:text-amber-400' role='status'>
-          {t('partial', {keys: data.partial_errors.join(', ')})}
+          {t('partial', {keys: formatPartialErrorKeys(data.partial_errors).map((key) => tHome(`partialBlocks.${key}`)).join(', ')})}
         </p>
       ) : null}
       {!hasMetrics ? (
@@ -418,15 +393,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
               <p className='mb-2 text-xs text-muted-foreground'>
                 {t('throughput.title')} · {t('throughput.hint')}
               </p>
-              {/* BrushChart 的 .line/.area/.dot 固定读 --series-1（color 无效），
-                  写系指标局部覆盖成 --series-2 让曲线跟随选中格的颜色。读系指标
-                  不能写 `--series-1: var(--series-1)`——自引用是无效值，stroke 会
-                  回退成黑色。
-                  BrushChart's .line/.area/.dot read --series-1 only (a color
-                  style does nothing), so write metrics override it to
-                  --series-2 to match the selected cell. Read metrics must NOT
-                  set `--series-1: var(--series-1)` — the self-reference is an
-                  invalid value and the stroke falls back to black. */}
               <div
                 style={
                   metric === 'write' || metric === 'write_bytes'
@@ -437,7 +403,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 <BrushChart
                   data={throughput.data}
                   label={t(`throughput.${metric}`)}
-                  unit={isBytes ? 'B/s' : '/s'}
                   height={240}
                   overviewHeight={48}
                   minSpan={throughput.minSpan}
@@ -446,7 +411,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                   formatTime={(date) =>
                     formatDateTimeMinuteTz(date.getTime()).slice(-5)
                   }
-                  formatValue={formatRate}
+                  formatValue={(value) => formatThroughputRate(metric, value)}
                   emptyLabel={t('empty')}
                 />
               </div>
@@ -461,7 +426,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 ? t('volume.since', {
                     date: formatDateTz(volumeData.oldest_sample_ms),
                   })
-                : t('volume.hint')
+                : undefined
             }
             actions={
               <div className='flex flex-wrap items-center gap-2'>
@@ -487,11 +452,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 />
               </div>
             }
-            // 只「不拆分且四个指标都没有行」才缩矮条；切到空的单指标仍保留面板内
-            // 空态，否则分段控件被藏掉、用户切不回来。
-            // Strip only when unsplit and all four metrics have no rows; an empty
-            // single metric keeps the in-panel empty state so the segmented
-            // controls stay reachable.
             empty={
               volumeData != null &&
               volumeSplit === 'none' &&
@@ -513,16 +473,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                   label={t('volume.title')}
                   formatValue={formatVolume}
                 />
-                {volumeChart.hasPartial ? (
-                  <p className='mt-1 text-xs text-muted-foreground'>
-                    {t('volume.partialHint')}
-                  </p>
-                ) : null}
-                {volumeChart.hasNoData ? (
-                  <p className='mt-1 text-xs text-muted-foreground'>
-                    {t('volume.noDataHint')}
-                  </p>
-                ) : null}
               </>
             )}
           </DashboardPanel>
@@ -543,7 +493,9 @@ export function JobsTab({query}: {query: DashboardQuery}) {
                 )}
                 orientation='horizontal'
                 label={t('topWrite.title')}
-                formatValue={formatRate}
+                formatValue={formatWriteRate}
+                formatTick={formatWriteRate}
+                labelWidth={132}
               />
             </DashboardPanel>
             <DashboardPanel
@@ -583,7 +535,6 @@ export function JobsTab({query}: {query: DashboardQuery}) {
               empty={checkpointData.length === 0}
               emptyLabel={t('empty')}
               testId='home-checkpoints'
-              // Arc BarChart 只读 --accent；在本区块内换成 Checkpoint 阶段色。/ Arc BarChart reads --accent only.
               style={{'--accent': 'var(--series-3)'} as CSSProperties}
             >
               <ArcBarChart

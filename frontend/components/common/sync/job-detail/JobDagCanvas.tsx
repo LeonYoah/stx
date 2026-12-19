@@ -108,6 +108,7 @@ function HealthBar({label, value, color, hint}: {label: string; value?: number; 
 
 const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeType>) {
   const t = useTranslations('workbenchStudio.jobDetail');
+  const tStudio = useTranslations('workbenchStudio');
   const {vertex, mode, stats, busy, backpressured, selected, dimmed, theme} = data;
   const runtime = mode === 'runtime';
 
@@ -184,7 +185,11 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
         <div className='mt-auto space-y-1.5 border-t border-border/60 px-3 pb-2.5 pt-2'>
           <div className='flex items-center gap-2 font-mono text-[11px] text-muted-foreground'>
             <span>{isSink ? t('writeShort', {value: formatCount(stats?.writeCount)}) : t('readShort', {value: formatCount(stats?.readCount)})}</span>
-            <span className='ml-auto'>{typeof qps === 'number' ? `${formatCount(qps)}/s` : ''}</span>
+            <span className='ml-auto'>
+              {typeof qps === 'number' && Number.isFinite(qps)
+                ? `${formatCount(qps)} ${tStudio('metricFlowRowsPerSecondUnit')}`
+                : ''}
+            </span>
           </div>
           <div className='flex items-center gap-3'>
             <HealthBar label='Busy' value={busy} color={nodeColors(busy, undefined)?.border} hint={t('busyMaxHint')} />

@@ -249,7 +249,7 @@ describe('DashboardKpiRow', () => {
     };
     renderRow(noTrend, false, volume);
     expect(screen.getByTestId('home-kpi-write').textContent).toContain(
-      '当前合计（10 秒对账）',
+      '当前合计',
     );
   });
 
@@ -276,7 +276,7 @@ describe('DashboardKpiRow', () => {
       totals: null,
     });
     expect(screen.getByTestId('home-kpi-volume').textContent).toContain(
-      '可观测未开启',
+      '内置监控未开启',
     );
   });
 

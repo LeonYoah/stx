@@ -57,11 +57,11 @@ STX 控制面升级后（二进制原地升级、Docker 镜像替换或 `helm up
 - **物理机/VM 节点 `stx-java-proxy`**：
   - 随主机形态 `self-upgrade execute`（及离线节点重连补升级 `HandleAgentReady`）或 K8s 控制面 `self-upgrade rollout-agents` 的 `StepProxy` 步骤，由控制面经 gRPC 向在线节点推送新版 `stx-java-proxy-v2.jar` 和 `stx-java-proxy-v3.jar`。
   - Agent 原地替换默认目录及运行中进程实际加载路径下的同名 jar（保留 `.bak` 备份），并以原启动参数热重启运行中的 `stx-java-proxy` 进程；健康检查失败时自动恢复 `.bak` 并回启。
-- **K8s 伴生 `stx-java-proxy`（`managed` 模式）**：
+- **K8s 托管 `stx-java-proxy`（`managed` 模式）**：
   - **Pod 模板哈希注解**：`Deployment.Spec.Template.ObjectMeta.Annotations` 必须携带 `stx.seatunnel.apache.org/jar-sha256`（与 jar `ConfigMap` 同键同值），解决 `SubPath` 挂载 `ConfigMap` 更新后 kubelet 不自动同步文件、且 Pod 模板未变更不触发重建的问题；更新已有 `Deployment` 时保留模板上原有的非托管注解。
-  - **控制面启动异步幂等对账**：控制面每次启动在 DB 初始化和 K8s 依赖注入完成后，后台异步幂等对账所有非临时（`auto_registered=false`）且 `java_proxy.mode=managed`（含历史空值）的 K8s Session 集群和 Application 模板（跳过 `auto_registered=true` 临时实例及 `disabled`/`external`/`reuse_cluster` 模式）。当 `ConfigMap` 或 `Deployment` 模板注解的 `stx.seatunnel.apache.org/jar-sha256` 与控制面当前对应代际（`v2`/`v3`）jar 不一致时，自动更新 `ConfigMap` 并触发 `Deployment` 零中断 `RollingUpdate`；单集群出错只记录告警日志，不中断其余集群对账。
-  - **停用状态保护（`replicas=0`）**：若用户已显式停止伴生 Proxy（`Deployment.Spec.Replicas == 0`），对账仅更新 `ConfigMap` 和 Pod 模板注解，保持 `replicas=0` 不意外拉起，待用户后续手动启动时再以新 jar 运行。
-  - **手动兜底入口**：`self-upgrade rollout-agents`（`POST /api/v1/self-upgrade/agents/rollout` 和 CLI `stx self-upgrade rollout-agents`）同步挂载上述 K8s 伴生 Proxy 对账作为手动兜底入口。
+  - **STX 服务端启动异步幂等对账**：STX 服务端每次启动在 DB 初始化和 K8s 依赖注入完成后，后台异步幂等对账所有非临时（`auto_registered=false`）且 `java_proxy.mode=managed`（含历史空值）的 K8s Session 集群和 Application 模板（跳过 `auto_registered=true` 临时实例及 `disabled`/`external`/`reuse_cluster` 模式）。当 `ConfigMap` 或 `Deployment` 模板注解的 `stx.seatunnel.apache.org/jar-sha256` 与 STX 服务端当前对应代际（`v2`/`v3`）jar 不一致时，自动更新 `ConfigMap` 并触发 `Deployment` 零中断 `RollingUpdate`；单集群出错只记录告警日志，不中断其余集群对账。
+  - **停用状态保护（`replicas=0`）**：若用户已显式停止托管 Proxy（`Deployment.Spec.Replicas == 0`），对账仅更新 `ConfigMap` 和 Pod 模板注解，保持 `replicas=0` 不意外拉起，待用户后续手动启动时再以新 jar 运行。
+  - **手动兜底入口**：`self-upgrade rollout-agents`（`POST /api/v1/self-upgrade/agents/rollout` 和 CLI `stx self-upgrade rollout-agents`）同步挂载上述 K8s 托管 Proxy 对账作为手动兜底入口。
 
 ---
 
@@ -80,14 +80,14 @@ STX 控制面升级后（二进制原地升级、Docker 镜像替换或 `helm up
 
 所有部署模式（`bare_metal`、`kubernetes_session`、`kubernetes_application_template`、`kubernetes_application_instance`、`yarn_session`）的集群删除接口（`DELETE /api/v1/clusters/:id?force_delete=false|true`）统一遵循 **「默认解绑、显式勾选才物理清理」** 契约：
 
-- **默认解绑（`force_delete=false`，非物理删除）**：
-  - **任意状态均允许执行**（包括 `running`、`deploying`、`stopped`、`error`、`created`），不得因集群处于运行中或卡在部署中而阻止用户解除控制面纳管。
+- **默认从 STX 移除（`force_delete=false`，非物理删除）**：
+  - **任意状态均允许执行**（包括 `running`、`deploying`、`stopped`、`error`、`created`），不得因集群处于运行中或卡在部署中而阻止用户从 STX 列表移除纳管。
   - **不触碰业务引擎本体**：物理机不停止运行中的 SeaTunnel 引擎进程、不卸载 Agent、不删除主机安装目录；K8s Session 不删除或修改命名空间内的 SeaTunnel `StatefulSet` / `Deployment` / `Service` / `ConfigMap`。
-  - **清理 STX 控制面伴生组件**：物理机仅停止 STX 托管的 `stx-java-proxy`；K8s Session / Application 模板清理 `java_proxy.mode=managed` 的伴生 `stx-java-proxy`（无删除权限时缩容至 0，不影响 `reuse_cluster` / `external` / `disabled`）；Application 模板同步清理其 STX 托管 ConfigMap。
-  - 移除 STX 控制面数据库中的集群与节点登记记录。
+  - **清理 STX 托管组件**：物理机仅停止 STX 托管的 `stx-java-proxy`；K8s Session / Application 模板清理 `java_proxy.mode=managed` 的托管 `stx-java-proxy`（无删除权限时缩容至 0，不影响 `reuse_cluster` / `external` / `disabled`）；Application 模板同步清理其 STX 托管 ConfigMap。
+  - 移除 STX 数据库中的集群与节点记录。
 - **物理删除 / 卸载（`force_delete=true`，前端默认不勾选、必须由用户显式勾选）**：
   - **任意状态均允许执行**，不再要求用户先手工停机再删除。
-  - **物理机 / 非 K8s 底座**：自动先向各节点 Agent 发送停止命令（停止 SeaTunnel 引擎进程与托管 `stx-java-proxy`），再删除各节点安装目录（不卸载 Agent），最后移除控制面记录。单节点移除（`RemoveNode`）仍保留运行态保护（`ErrNodeStillRunning`），防止集群存续期间误移除仍在运行的成员节点。
-  - **K8s Session（STX 部署 / 纳管已有）**：STX 部署集群卸载受管工作负载、Service 与受管 ConfigMap，纳管已有集群仅删除已登记工作负载与 Master Service，均**严禁删除外部 PVC**；卸载失败或 403 时透传错误并保留控制面记录。
+  - **物理机 / 非 K8s 底座**：自动先向各节点 Agent 发送停止命令（停止 SeaTunnel 引擎进程与托管 `stx-java-proxy`），再删除各节点安装目录（不卸载 Agent），最后移除 STX 记录。单节点移除（`RemoveNode`）仍保留运行态保护（`ErrNodeStillRunning`），防止集群存续期间误移除仍在运行的成员节点。
+  - **K8s Session（STX 部署 / 纳管已有）**：STX 部署集群卸载受管部署、Service 与受管 ConfigMap，纳管已有集群仅删除已登记部署与 Master Service，均**严禁删除外部 PVC**；卸载失败或 403 时透传错误并保留 STX 记录。
   - **K8s Application 临时实例**：删除时取消仍在运行的对应 K8s Job（不影响父模板、STX Java Proxy 与历史作业记录）。
-- **前端单一真源**：集群删除可用性与物理删除选项统一由 `frontend/components/common/cluster/useClusterLifecycle.tsx` 的 `getClusterActionFlags`、`resolveClusterDeleteForce` 和 `ClusterDeleteConfirmBody` 裁决，禁止在详情页或列表页各自手写分叉状态判断。
+- **前端单一真源与文案/按钮状态联动**：集群删除可用性与物理删除选项统一由 `frontend/components/common/cluster/useClusterLifecycle.tsx` 的 `getClusterActionFlags`、`resolveClusterDeleteForce`、`getClusterDeleteDialogMeta` 和 `ClusterDeleteConfirmBody` 裁决，禁止在详情页或列表页各自手写分叉状态判断；`ConfirmDialog` 仅保留一段不重复的正文，且物理机/K8s Session 未勾选时标题与主按钮为「移除集群 / 仅从 STX 移除」（`primary`），勾选后升级为「删除集群 / 停止并删除集群（或移除并删除部署）」（`danger`），批量删除在 `ClusterMain.tsx` 中遵循同一联动语义。用户可见文案禁止出现「控制面」「解绑」「伴生」「节点登记」。

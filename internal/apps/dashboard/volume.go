@@ -33,6 +33,7 @@ import (
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
@@ -528,6 +529,11 @@ func (s *VolumeService) resolveGroupNames(ctx context.Context, actor executionap
 			}
 		}
 	case "task":
+		for _, gid := range groups {
+			if strings.TrimSpace(gid) == "0" {
+				names[gid] = locale.Pick(ctx, "外部作业", "External Jobs")
+			}
+		}
 		if s.tasks == nil {
 			return names
 		}

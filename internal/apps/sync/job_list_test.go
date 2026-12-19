@@ -197,6 +197,7 @@ func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 		RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1,
 		SubmitSpec: JSONMap{"cluster_id": 1, "mode": "streaming", "submitted_content": "env {}"},
 		ResultPreview: JSONMap{
+			"job_name":         "runtime-name",
 			"job_status":       "RUNNING",
 			"metrics":          map[string]interface{}{"SinkWriteQPS": "42"},
 			"preview_content":  "source {...}",
@@ -222,13 +223,13 @@ func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 	if row.SubmitSpec["cluster_id"] == nil {
 		t.Fatalf("submit_spec metadata keys must be kept, got %+v", row.SubmitSpec)
 	}
-	wantKeys := map[string]bool{"job_status": true, "cancel_outcome": true, "cancel_timeout_seconds": true}
+	wantKeys := map[string]bool{"job_name": true, "job_status": true, "cancel_outcome": true, "cancel_timeout_seconds": true}
 	for key := range row.ResultPreview {
 		if !wantKeys[key] {
 			t.Fatalf("result_preview key %q must be pruned from list rows, got %+v", key, row.ResultPreview)
 		}
 	}
-	if row.ResultPreview["job_status"] != "RUNNING" || row.ResultPreview["cancel_outcome"] != "unknown" {
+	if row.ResultPreview["job_name"] != "runtime-name" || row.ResultPreview["job_status"] != "RUNNING" || row.ResultPreview["cancel_outcome"] != "unknown" {
 		t.Fatalf("kept keys mangled: %+v", row.ResultPreview)
 	}
 	if row.Live != nil || row.TaskName != "" {
@@ -456,7 +457,7 @@ func TestGetHomeJobSummaryCountsAndAttention(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	finished := now.Add(-time.Hour)
 	if err := service.repo.db.Model(&JobInstance{}).Where("status IN ?", []JobStatus{JobStatusFailed, JobStatusFailing}).
-		Update("finished_at", finished).Error; err != nil {
+		Updates(map[string]any{"finished_at": finished, "error_message": "sensitive db error"}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -473,14 +474,22 @@ func TestGetHomeJobSummaryCountsAndAttention(t *testing.T) {
 	if summary.TrendSource != "none" || len(summary.WriteTrend) != 0 {
 		t.Fatalf("trend = %s %v", summary.TrendSource, summary.WriteTrend)
 	}
-	var privateItem *HomeAttentionItem
+	var privateItem, publicItem *HomeAttentionItem
 	for i := range summary.Attention {
 		if summary.Attention[i].TaskID == privateTask.ID {
 			privateItem = &summary.Attention[i]
+		} else {
+			publicItem = &summary.Attention[i]
 		}
 	}
 	if len(summary.Attention) != 2 || privateItem == nil || privateItem.Viewable || privateItem.Kind != "job_failed" {
 		t.Fatalf("attention = %+v, want 2 failed items with the private one not viewable", summary.Attention)
+	}
+	if privateItem.Title != "无权查看的作业" || privateItem.Detail != "" {
+		t.Fatalf("private attention leaked title/detail = %+v", privateItem)
+	}
+	if publicItem == nil || !publicItem.Viewable || publicItem.Title != "orders-cdc" || publicItem.Detail != "sensitive db error" {
+		t.Fatalf("public attention = %+v", publicItem)
 	}
 
 	scoped, err := service.GetHomeJobSummary(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, 2, now)
@@ -489,6 +498,28 @@ func TestGetHomeJobSummaryCountsAndAttention(t *testing.T) {
 	}
 	if scoped.Running != 0 || scoped.Failed24h != 1 {
 		t.Fatalf("cluster 2 summary = running %d failed %d, want 0 / 1", scoped.Running, scoped.Failed24h)
+	}
+}
+
+func TestGetHomeJobSummaryRateFallback(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	for _, metrics := range []JSONMap{
+		{"SourceReceivedQPS": 0, "SinkWriteQPS": 0, "SinkCommittedQPS": 70, "TableSourceReceivedQPS": JSONMap{"orders": 60}},
+		{"SourceReceivedQPS": "NaN", "SinkWriteQPS": "Inf", "SinkCommittedQPS": 7, "TableSourceReceivedQPS": JSONMap{"orders": 5}},
+		{"SourceReceivedQPS": "invalid", "TableSourceReceivedQPS": JSONMap{"orders": 8}, "TableSinkWriteQPS": JSONMap{"orders": 2}},
+	} {
+		job := &JobInstance{TaskID: 1, RunType: RunTypeRun, Status: JobStatusRunning, ResultPreview: JSONMap{"metrics": metrics}}
+		if err := service.repo.db.Create(job).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	summary, err := service.GetHomeJobSummary(ctx, executionapp.Actor{IsAdmin: true}, 0, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ReadQPS != 13 || summary.WriteQPS != 9 {
+		t.Fatalf("read=%v write=%v", summary.ReadQPS, summary.WriteQPS)
 	}
 }
 
@@ -573,6 +604,38 @@ func TestBuildJobLiveMetricsParity(t *testing.T) {
 				},
 			},
 			want: &JobLiveMetrics{ReadTotal: f64(500), WriteTotal: f64(470), ReadQPS: f64(50), WriteQPS: f64(47), TableCount: intPtr(2)},
+		},
+		{
+			name:   "表级 SourceCommitted 与 SinkCommitted 回退",
+			status: JobStatusRunning,
+			metrics: map[string]interface{}{
+				"TableSourceCommittedCount": map[string]interface{}{
+					"Source[0].db.orders": float64(12),
+				},
+				"TableSinkCommittedCount": map[string]interface{}{
+					"Sink[0].db.orders": float64(9),
+				},
+			},
+			want: &JobLiveMetrics{ReadTotal: f64(12), WriteTotal: f64(9), TableCount: intPtr(1)},
+		},
+		{
+			name:   "表级零值优先于提交量",
+			status: JobStatusRunning,
+			metrics: map[string]interface{}{
+				"TableSourceReceivedCount": map[string]interface{}{
+					"Source[0].db.orders": float64(0),
+				},
+				"TableSourceCommittedCount": map[string]interface{}{
+					"Source[0].db.orders": float64(12),
+				},
+				"TableSinkWriteCount": map[string]interface{}{
+					"Sink[0].db.orders": float64(0),
+				},
+				"TableSinkCommittedCount": map[string]interface{}{
+					"Sink[0].db.orders": float64(9),
+				},
+			},
+			want: &JobLiveMetrics{ReadTotal: f64(0), WriteTotal: f64(0), TableCount: intPtr(1)},
 		},
 		{
 			name:   "表级写侧先 TableSinkWriteCount 再 TableSinkCommittedCount",

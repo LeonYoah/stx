@@ -285,7 +285,7 @@ function RatesCell({job, ctx}: CellProps) {
           title={rates.average ? ctx.t('avgRateHint') : undefined}
         >
           {rates.average ? ctx.t('avgPrefix') : ''}
-          {formatRatePair(rates.read, rates.write)}
+          {formatRatePair(rates.read, rates.write, ctx.t('rateUnit'))}
         </span>
       )}
     </div>

@@ -301,11 +301,16 @@ func externalJobMode(jobDag map[string]interface{}) string {
 	if len(jobDag) == 0 {
 		return ""
 	}
-	if env, ok := jobDag["envOptions"].(map[string]interface{}); ok {
-		if raw, ok := env["job.mode"]; ok {
-			if mode := normalizeJobMode(fmt.Sprint(raw)); mode != "" {
-				return mode
-			}
+	var env map[string]interface{}
+	switch raw := jobDag["envOptions"].(type) {
+	case map[string]interface{}:
+		env = raw
+	case JSONMap:
+		env = map[string]interface{}(raw)
+	}
+	if raw, ok := env["job.mode"]; ok {
+		if mode := normalizeJobMode(fmt.Sprint(raw)); mode != "" {
+			return mode
 		}
 	}
 	return string(TaskModeBatch)

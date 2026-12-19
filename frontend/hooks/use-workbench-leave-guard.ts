@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withoutAppBasePath} from '@/lib/app-path';
 import {usePathname, useRouter} from 'next/navigation';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {isLeavingWorkbenchPath} from '@/components/common/sync/sync-studio-utils';
@@ -82,7 +83,7 @@ export function useWorkbenchLeaveGuard(options: {
       if (anchor.target === '_blank' || anchor.hasAttribute('download')) {
         return;
       }
-      const href = anchor.getAttribute('href');
+      const href = withoutAppBasePath(anchor.getAttribute('href') || '');
       if (!href || !isLeavingWorkbenchPath(href, pathname || '/workbench')) {
         return;
       }

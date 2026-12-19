@@ -24,8 +24,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// VersionData 是公开的产品版本信息（不含操作能力列表）。
-// VersionData is public product version info without the operation capability list.
 type VersionData struct {
 	Version       string `json:"version"`
 	GitCommit     string `json:"git_commit"`
@@ -33,20 +31,17 @@ type VersionData struct {
 	MinCLIVersion string `json:"min_cli_version"`
 }
 
-// VersionResponse 是产品版本查询的标准 API 响应。
-// VersionResponse is the standard API response for product version discovery.
 type VersionResponse struct {
 	ErrorMsg string      `json:"error_msg"`
 	Data     VersionData `json:"data"`
 }
 
-// Version 返回当前服务端产品版本，无需登录（版本非敏感）。
-// Version returns the current server product version without authentication (version is non-sensitive).
 // @Tags capability
 // @Produce json
 // @Success 200 {object} VersionResponse
 // @Router /api/v1/version [get]
 func Version(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
 	info := stxversion.Current()
 	c.JSON(http.StatusOK, VersionResponse{Data: VersionData{
 		Version:       info.Version,

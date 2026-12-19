@@ -19,7 +19,7 @@ import {render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, describe, expect, it} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
-import type {DagVertex} from '../dag-model';
+import {buildMetricIndex, type DagVertex, type MetricIndex} from '../dag-model';
 import {OperatorList} from '../OperatorList';
 
 const originalOffsetHeight = Object.getOwnPropertyDescriptor(
@@ -75,12 +75,17 @@ function vertices(count: number): DagVertex[] {
   }));
 }
 
-function renderList(count: number, mode: 'plan' | 'runtime' = 'plan') {
+function renderList(
+  count: number,
+  mode: 'plan' | 'runtime' = 'plan',
+  metricIndex?: MetricIndex,
+) {
   return render(
     <NextIntlClientProvider locale='zh' messages={zh}>
       <OperatorList
         vertices={vertices(count)}
         mode={mode}
+        metricIndex={metricIndex}
         selectedVertexId={null}
         onSelectVertex={() => {}}
       />
@@ -109,5 +114,14 @@ describe('OperatorList', () => {
     const {container} = renderList(500, 'runtime');
     const paddingCell = container.querySelector('tbody tr[aria-hidden="true"] td');
     expect(paddingCell).toHaveAttribute('colspan', '10');
+  });
+
+  it('formats runtime operator QPS with localized rows-per-second unit', () => {
+    mockLayoutMetrics();
+    const list = vertices(1);
+    const metricIndex = buildMetricIndex({SourceReceivedQPS: 120}, list);
+    renderList(1, 'runtime', metricIndex);
+    expect(screen.getByText('120 行/秒')).toBeInTheDocument();
+    expect(screen.queryByText('120/s')).toBeNull();
   });
 });

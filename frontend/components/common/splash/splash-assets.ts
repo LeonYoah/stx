@@ -21,14 +21,14 @@
  * particle-target sampling.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
 import {createRandom} from './splash-timeline';
 
 /** 品牌字体（Michroma）/ Brand display font (Michroma). */
 export const BRAND_FONT_FAMILY = '"Michroma"';
 /** 中文欢迎语字体 / Chinese greeting font. */
 export const GREETING_FONT_FAMILY = '"STX Splash Greeting"';
-/** 品牌图形资源 / Brand mark asset. */
-export const BRAND_MARK_SRC = '/brand/stx-mark.png';
+export const BRAND_MARK_SRC = withAppBasePath('/brand/stx-mark.png');
 
 /** 品牌图层：清晰位图 + 粒子目标点 / Brand layer: crisp bitmap + particle targets. */
 export interface BrandArt {

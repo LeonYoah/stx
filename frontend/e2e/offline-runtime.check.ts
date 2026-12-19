@@ -18,7 +18,11 @@
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {expect, test} from './fixtures/offline-guard';
-import {loginThroughUI} from './helpers/auth';
+import {
+  addInitScriptClearLocalStorageKeepOnboardingSkipped,
+  e2eCredentials,
+  loginThroughUI,
+} from './helpers/auth';
 
 const task = {
   id: 1,
@@ -165,3 +169,62 @@ test('standalone core pages render without external requests or console errors',
   expect(consoleErrors, '离线页面控制台错误').toEqual([]);
   expect(pageErrors, '离线页面未捕获异常').toEqual([]);
 });
+
+for (const prefix of ['', '/stx', '/platform/data/stx', '/apps/console']) {
+  test(`standalone navigation and Monaco under ${prefix || '/'}`, async ({
+    page,
+  }) => {
+    const forwarded = prefix === '/apps/console';
+    const base = forwarded ? '' : prefix;
+    const headers: Record<string, string> = forwarded ? {'X-Forwarded-Prefix': prefix} : {};
+    const login = await page.request.post(`${base}/api/v1/auth/login`, {
+      data: e2eCredentials,
+      headers,
+    });
+    expect(login.ok()).toBe(true);
+    const webUI = await page.request.get(`${base}/api/v1/clusters/7/webui/`, {
+      headers,
+      maxRedirects: 0,
+    });
+    expect(webUI.status()).toBe(200);
+    expect(await webUI.json()).toEqual({prefix});
+    await addInitScriptClearLocalStorageKeepOnboardingSkipped(page);
+    const outside: string[] = [];
+    await page.route('**/*', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (!url.pathname.startsWith(`${prefix}/`)) {
+        outside.push(url.pathname);
+        return route.fallback();
+      }
+      url.pathname = url.pathname.slice(prefix.length);
+      if (responses.has(url.pathname)) {
+        return route.fulfill({
+          json: {error_msg: '', data: responses.get(url.pathname)},
+        });
+      }
+      if (forwarded) {
+        return route.fallback({
+          url: url.href,
+          headers: {...request.headers(), 'X-Forwarded-Prefix': prefix},
+        });
+      }
+      return route.fallback();
+    });
+    let loaderReady = false;
+    page.on('response', (response) => {
+      if (new URL(response.url()).pathname.endsWith('/monaco/vs/loader.js')) {
+        loaderReady = response.ok();
+      }
+    });
+    await page.goto(`${prefix}/workbench?task=1`);
+    await expect(
+      page.locator('.monaco-editor .view-lines').first(),
+    ).toContainText('parallelism');
+    expect(loaderReady).toBe(true);
+    await page.locator(`a[href="${prefix}/dashboard"]:visible`).first().click();
+    await expect(page).toHaveURL(`${prefix}/dashboard`);
+    await expect(page.getByTestId('home-node-table')).toBeVisible();
+    expect(outside).toEqual([]);
+  });
+}

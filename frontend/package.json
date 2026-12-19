@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
-    "build:standalone": "next build",
+    "build:standalone": "STX_STANDALONE_BUILD=1 next build",
     "pack:standalone": "pnpm build:standalone && node scripts/pack-standalone.mjs",
     "start": "next start",
     "lint": "eslint .",

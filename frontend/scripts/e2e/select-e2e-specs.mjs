@@ -27,6 +27,7 @@ const defaultE2eDir = path.join(repoRoot, 'frontend', 'e2e');
 
 export const allSpecs = [
   'e2e/login-ui.spec.ts',
+  'e2e/runtime-version.spec.ts',
   'e2e/dashboard.spec.ts',
   'e2e/plugin-dependency-template.spec.ts',
   'e2e/install-wizard-template.spec.ts',
@@ -74,6 +75,18 @@ export const globalPatterns = [
 ];
 
 export const groups = [
+  {
+    name: 'runtime-version',
+    patterns: [
+      /^frontend\/components\/common\/runtime-version\//,
+      /^frontend\/lib\/(app-path|runtime-version)\.ts$/,
+      /^frontend\/next\.config\.ts$/,
+      /^frontend\/scripts\/(pack-standalone|standalone-server|write-version-metadata)\.mjs$/,
+      /^frontend\/e2e\/runtime-version\.spec\.ts$/,
+      /^internal\/apps\/capability\/version\.go$/,
+    ],
+    specs: ['e2e/runtime-version.spec.ts'],
+  },
   {
     name: 'plugin',
     patterns: [

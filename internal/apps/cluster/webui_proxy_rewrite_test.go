@@ -20,11 +20,13 @@ package cluster
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
@@ -159,8 +161,13 @@ func TestRewriteSeaTunnelWebUIContent_doesNotBroadenNonAssetRoots(t *testing.T) 
 	}
 }
 
-func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
+func newWebUIUpstream(t *testing.T) *httptest.Server {
+	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.Header().Set("ETag", `"upstream"`)
+		w.Header().Set("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+		w.Header().Set("X-Test-Prefix", r.Header.Get("X-Forwarded-Prefix"))
 		switch r.URL.Path {
 		case "/":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -172,8 +179,32 @@ func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer upstream.Close()
+	t.Cleanup(upstream.Close)
+	return upstream
+}
 
+func TestProxyWebUI_HostRewritesAssetsAndPrefix(t *testing.T) {
+	upstream := newWebUIUpstream(t)
+	addr := upstream.Listener.Addr().(*net.TCPAddr)
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	hosts := NewMockHostProvider()
+	now := time.Now()
+	hosts.AddHost(&HostInfo{ID: 1, IPAddress: addr.IP.String(), LastHeartbeat: &now})
+	clusterObj := &Cluster{Name: "host-webui", ClusterCode: "hostwebui", DeploymentMode: DeploymentModeSeparated, Version: "3.1.0", Status: ClusterStatusRunning}
+	if err := repo.Create(context.Background(), clusterObj); err != nil {
+		t.Fatal(err)
+	}
+	node := &ClusterNode{ClusterID: clusterObj.ID, HostID: 1, Role: NodeRoleMaster, APIPort: addr.Port}
+	if err := repo.AddNode(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	checkWebUIProxy(t, NewService(repo, hosts, nil), clusterObj.ID)
+}
+
+func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
+	upstream := newWebUIUpstream(t)
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
 	repo := NewRepository(db)
@@ -208,55 +239,69 @@ func TestProxyK8sWebUI_RewritesAssetsAndPrefix(t *testing.T) {
 		t.Fatalf("create cluster: %v", err)
 	}
 
+	checkWebUIProxy(t, svc, clusterObj.ID)
+}
+
+func checkWebUIProxy(t *testing.T, svc *Service, clusterID uint) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	handler := NewHandler(svc, nil)
 	router.Any("/api/v1/clusters/:id/webui", handler.ProxyWebUI)
 	router.Any("/api/v1/clusters/:id/webui/*proxyPath", handler.ProxyWebUI)
+	proxy := httptest.NewServer(router)
+	defer proxy.Close()
 
-	prefix := "/api/v1/clusters/" + strconv.FormatUint(uint64(clusterObj.ID), 10) + "/webui"
-	proxyServer := httptest.NewServer(router)
-	defer proxyServer.Close()
+	route := "/api/v1/clusters/" + strconv.FormatUint(uint64(clusterID), 10) + "/webui"
+	for _, mount := range []string{"/platform/data/stx", ""} {
+		prefix := mount + route
+		for _, path := range []string{"/", "/assets/index-CHQzneZq.js"} {
+			req, err := http.NewRequest(http.MethodGet, proxy.URL+route+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept-Encoding", "gzip")
+			if mount != "" {
+				req.Header.Set("X-Forwarded-Prefix", mount+"/")
+			}
+			resp, err := proxy.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := string(raw)
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Test-Prefix") != prefix {
+				t.Fatalf("%s: status=%d headers=%v body=%s", prefix+path, resp.StatusCode, resp.Header, body)
+			}
+			vary := strings.Join(resp.Header.Values("Vary"), ",")
+			if !strings.Contains(vary, "Accept-Encoding") || !strings.Contains(vary, "X-Forwarded-Prefix") || resp.Header.Get("ETag") != "" || resp.Header.Get("Last-Modified") != "" {
+				t.Fatalf("%s: unexpected cache headers %v", prefix+path, resp.Header)
+			}
+			if path == "/" {
+				if !strings.Contains(body, `src="`+prefix+`/assets/index-CHQzneZq.js"`) || !strings.Contains(body, `<base href="`+prefix+`/">`) || !strings.Contains(body, `var p="`+prefix+`"`) {
+					t.Fatalf("%s: unexpected HTML %s", prefix+path, body)
+				}
+			} else if !strings.Contains(body, `"`+prefix+`/assets/logo.png"`) || !strings.Contains(body, `baseURL:"`+prefix+`"`) {
+				t.Fatalf("%s: unexpected JavaScript %s", prefix+path, body)
+			}
+		}
+	}
+}
 
-	htmlReq, err := http.NewRequest(http.MethodGet, proxyServer.URL+prefix+"/", nil)
-	if err != nil {
-		t.Fatal(err)
+func TestWebUIProxyPrefix(t *testing.T) {
+	const route = "/api/v1/clusters/7/webui"
+	for _, values := range [][]string{nil, {"/"}, {"//host"}, {"/a//b"}, {"/../stx"}, {"/a/./b"}, {"/a%2fb"}, {`/a"><script>`}, {"/one", "/two"}, {"/a,b"}, {"relative"}, {`/a\b`}} {
+		if got := webUIProxyPrefix(http.Header{"X-Forwarded-Prefix": values}, 7); got != route {
+			t.Errorf("%q: got %q", values, got)
+		}
 	}
-	htmlReq.Header.Set("Accept-Encoding", "gzip")
-	htmlResp, err := http.DefaultClient.Do(htmlReq)
-	if err != nil {
-		t.Fatalf("request k8s webui index: %v", err)
-	}
-	defer htmlResp.Body.Close()
-	htmlBytes, err := io.ReadAll(htmlResp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	htmlBody := string(htmlBytes)
-	if htmlResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for k8s webui index, got %d: %s", htmlResp.StatusCode, htmlBody)
-	}
-	if !strings.Contains(htmlBody, `src="`+prefix+`/assets/index-CHQzneZq.js"`) {
-		t.Fatalf("expected asset script src rewritten to prefix, got: %s", htmlBody)
-	}
-	if !strings.Contains(htmlBody, `<base href="`+prefix+`/">`) || !strings.Contains(htmlBody, `data-stx-webui-prefix-patch="1"`) {
-		t.Fatalf("expected base href and prefix patch injected, got: %s", htmlBody)
-	}
-
-	jsResp, err := http.Get(proxyServer.URL + prefix + "/assets/index-CHQzneZq.js")
-	if err != nil {
-		t.Fatalf("request k8s webui js asset: %v", err)
-	}
-	defer jsResp.Body.Close()
-	jsBytes, err := io.ReadAll(jsResp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jsBody := string(jsBytes)
-	if jsResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for k8s webui js asset, got %d: %s", jsResp.StatusCode, jsBody)
-	}
-	if !strings.Contains(jsBody, `"`+prefix+`/assets/logo.png"`) || !strings.Contains(jsBody, `baseURL:"`+prefix+`"`) {
-		t.Fatalf("expected js asset literal and baseURL rewritten, got: %s", jsBody)
+	for _, prefix := range []string{"/stx", "/platform/data/stx", "/apps/console-1.2"} {
+		if got := webUIProxyPrefix(http.Header{"X-Forwarded-Prefix": {prefix}}, 7); got != prefix+route {
+			t.Errorf("%q: got %q", prefix, got)
+		}
 	}
 }

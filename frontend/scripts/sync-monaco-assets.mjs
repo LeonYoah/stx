@@ -16,10 +16,11 @@
  */
 
 import {
+  chmodSync,
   cpSync,
   existsSync,
-  mkdtempSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -28,8 +29,12 @@ import {
 import {createRequire} from 'node:module';
 import path from 'node:path';
 
-const vsDir = path.join('public', 'monaco', 'vs');
-export const MONACO_LOADER_RELATIVE_PATH = path.join(vsDir, 'loader.js');
+const monacoVersionMarker = '.monaco-version';
+const monacoVersionDirectory = path.join('public', 'monaco', 'vs');
+export const MONACO_LOADER_RELATIVE_PATH = path.join(
+  monacoVersionDirectory,
+  'loader.js',
+);
 
 export function assertMonacoLoaderPresent(rootDir) {
   const loaderPath = path.join(rootDir, MONACO_LOADER_RELATIVE_PATH);
@@ -43,17 +48,19 @@ export function syncMonacoAssets({frontendDir, force = false}) {
   const requireFromFrontend = createRequire(
     path.join(frontendDir, 'package.json'),
   );
-  const pkgPath = requireFromFrontend.resolve('monaco-editor/package.json');
-  const {version} = JSON.parse(readFileSync(pkgPath, 'utf8'));
-  const source = path.join(path.dirname(pkgPath), 'min', 'vs');
-  const target = path.join(frontendDir, vsDir);
-  const marker = '.monaco-version';
-  const current = () =>
+  const packagePath = requireFromFrontend.resolve('monaco-editor/package.json');
+  const {version} = JSON.parse(readFileSync(packagePath, 'utf8'));
+  const source = path.join(path.dirname(packagePath), 'min', 'vs');
+  const target = path.join(frontendDir, monacoVersionDirectory);
+  const markerPath = path.join(target, monacoVersionMarker);
+  const isCurrent = () =>
     existsSync(path.join(target, 'loader.js')) &&
-    existsSync(path.join(target, marker)) &&
-    readFileSync(path.join(target, marker), 'utf8') === version;
-  if (!force && current()) {
-    return {synced: false};
+    existsSync(markerPath) &&
+    readFileSync(markerPath, 'utf8') === version;
+
+  if (!force && isCurrent()) {
+    chmodSync(target, 0o755);
+    return {synced: false, version};
   }
 
   mkdirSync(path.dirname(target), {recursive: true});
@@ -63,17 +70,19 @@ export function syncMonacoAssets({frontendDir, force = false}) {
     if (!existsSync(path.join(stage, 'loader.js'))) {
       throw new Error(`Missing Monaco loader.js in ${source}`);
     }
-    writeFileSync(path.join(stage, marker), version);
+    writeFileSync(path.join(stage, monacoVersionMarker), version);
+    chmodSync(stage, 0o755);
     rmSync(target, {recursive: true, force: true});
     try {
       renameSync(stage, target);
     } catch (error) {
-      if (!current()) {
+      if (!isCurrent()) {
         throw error;
       }
     }
   } finally {
     rmSync(stage, {recursive: true, force: true});
   }
-  return {synced: true};
+
+  return {synced: true, version};
 }

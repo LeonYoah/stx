@@ -19,13 +19,11 @@
   top: 0;
   bottom: 0;
   width: 1px;
-  /* C · Figma 小三角：两个实心三角中间留缝。Chrome 要 PNG；2x 给高分屏。
-     C · Figma triangles with a gap. Chrome needs PNG; 2x for retina. */
-  cursor: url('/cursors/ew-resize.png') 16 16, col-resize;
+  cursor: url('../../../public/cursors/ew-resize.png') 16 16, col-resize;
   cursor:
     image-set(
-      url('/cursors/ew-resize.png') 1x,
-      url('/cursors/ew-resize-2x.png') 2x
+      url('../../../public/cursors/ew-resize.png') 1x,
+      url('../../../public/cursors/ew-resize-2x.png') 2x
     )
     16 16,
     col-resize;
@@ -33,11 +31,11 @@
 
 .handle[data-orientation='horizontal'] {
   height: 1px;
-  cursor: url('/cursors/ns-resize.png') 16 16, row-resize;
+  cursor: url('../../../public/cursors/ns-resize.png') 16 16, row-resize;
   cursor:
     image-set(
-      url('/cursors/ns-resize.png') 1x,
-      url('/cursors/ns-resize-2x.png') 2x
+      url('../../../public/cursors/ns-resize.png') 1x,
+      url('../../../public/cursors/ns-resize-2x.png') 2x
     )
     16 16,
     row-resize;

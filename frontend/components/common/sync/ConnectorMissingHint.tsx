@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import {useTranslations} from 'next-intl';
 import {AnimatedExternalLinkIcon as ExternalLink} from '@/components/icons/animated';
 import {Badge} from '@/components/ui/badge';
@@ -66,7 +67,7 @@ export function ConnectorMissingHint({
             })}
       </span>
       <a
-        href={`/plugins?q=${encodeURIComponent(keyword)}`}
+        href={withAppBasePath(`/plugins?q=${encodeURIComponent(keyword)}`)}
         target='_blank'
         rel='noopener noreferrer'
         className='inline-flex items-center gap-1 font-medium text-primary hover:underline'

@@ -173,6 +173,7 @@ export function DagNodeDrawer({
   onClose: () => void;
 }) {
   const t = useTranslations('workbenchStudio.jobDetail');
+  const tStudio = useTranslations('workbenchStudio');
   const [tab, setTab] = useState<DrawerTab>('overview');
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(TABLE_RENDER_LIMIT);
@@ -531,7 +532,11 @@ export function DagNodeDrawer({
                         </TableCell>
                         <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.count)}</TableCell>
                         <TableCell className='px-2 py-1.5 font-mono'>{formatBytes(row.bytes)}</TableCell>
-                        <TableCell className='px-2 py-1.5 font-mono'>{typeof row.qps === 'number' ? `${formatCount(row.qps)}/s` : '-'}</TableCell>
+                        <TableCell className='px-2 py-1.5 font-mono'>
+                          {typeof row.qps === 'number' && Number.isFinite(row.qps)
+                            ? `${formatCount(row.qps)} ${tStudio('metricFlowRowsPerSecondUnit')}`
+                            : '-'}
+                        </TableCell>
                         {isSink ? <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.committed)}</TableCell> : null}
                       </TableRow>
                     ))}

@@ -13,7 +13,7 @@
  */
 @font-face {
   font-family: 'STX Splash Greeting';
-  src: url('/fonts/stx-splash-greeting.woff2') format('woff2');
+  src: url('../../../public/fonts/stx-splash-greeting.woff2') format('woff2');
   font-weight: 300;
   font-style: normal;
   font-display: swap;

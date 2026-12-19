@@ -382,7 +382,7 @@ func (h *Handler) proxyK8sWebUI(c *gin.Context, clusterObj *Cluster, clusterID u
 		return
 	}
 
-	prefix := "/api/v1/clusters/" + strconv.FormatUint(uint64(clusterID), 10) + "/webui"
+	prefix := webUIProxyPrefix(c.Request.Header, uint64(clusterID))
 	proxyPath := c.Param("proxyPath")
 	if proxyPath == "" {
 		proxyPath = "/"

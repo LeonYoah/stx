@@ -482,7 +482,7 @@ export function JobListTab({
               onClick={() =>
                 setConfirm({
                   action: 'recover',
-                  jobs: selectedJobsByAction.recover,
+                  jobs: selectedJobs,
                   bulk: true,
                 })
               }

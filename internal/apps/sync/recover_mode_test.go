@@ -31,6 +31,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
+	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
@@ -473,7 +474,19 @@ func TestRecoverK8sApplicationRestoreMode(t *testing.T) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&clusterapp.Cluster{}, &clusterapp.ClusterNode{}, &Task{}, &TaskVersion{}, &JobInstance{}, &TaskSchedulerBinding{}, &GlobalVariable{}); err != nil {
+	if err := db.AutoMigrate(
+		&clusterapp.Cluster{},
+		&clusterapp.ClusterNode{},
+		&installerapp.ContainerRegistry{},
+		&Task{},
+		&TaskVersion{},
+		&JobInstance{},
+		&JobTable{},
+		&TaskSchedulerBinding{},
+		&GlobalVariable{},
+		&EngineEventChannel{},
+		&EngineEvent{},
+	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 

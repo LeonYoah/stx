@@ -99,13 +99,15 @@ const SUBMIT_SPEC_FIELDS = [
   {key: 'namespace', label: 'namespace'},
   {key: 'service_account', label: 'serviceAccount'},
   {key: 'ephemeral_cluster_id', label: 'ephemeralCluster'},
+  {key: 'engine_api_mode', label: 'engineApiMode'},
+  {key: 'engine_base_url', label: 'engineBaseUrl'},
   {key: 'engine_version', label: 'engineVersion'},
   {key: 'trigger_source', label: 'triggerSource'},
   {key: 'start_with_savepoint', label: 'startWithSavepoint'},
-  {key: 'stop_timeout_seconds', label: 'stopTimeout'},
-  {key: 'target_host_id', label: 'targetHost'},
   {key: 'restore_mode', label: 'restoreMode'},
   {key: 'restore_source_job_id', label: 'restoreSourceJob'},
+  {key: 'stop_timeout_seconds', label: 'stopTimeout'},
+  {key: 'target_host_id', label: 'targetHost'},
 ] as const;
 
 export interface JobDetailActionContext {

@@ -366,6 +366,7 @@ func (s *Service) submitApplicationTaskInstance(
 		"platform_job_id":              platformJobID,
 		"start_with_savepoint":         startWithSavepoint,
 		"observability":                observability.toMap(),
+		"checkpoint_enabled":           jobCheckpointEnabled(task.Mode, submitBody),
 		submitSpecAppBackendKey:        backend.Name(),
 		submitSpecAppIDKey:             out.ApplicationID,
 		submitSpecAppNamespaceKey:      out.Namespace,
@@ -386,6 +387,12 @@ func (s *Service) submitApplicationTaskInstance(
 	}
 	if restoreJobID != "" {
 		spec[submitSpecRestoreJobIDKey] = restoreJobID
+	}
+	if mode := opts.restoreMode(); mode != "" {
+		spec[submitSpecRestoreModeKey] = mode
+	}
+	if src := opts.restoreSourceJobID(); src != "" {
+		spec[submitSpecRestoreSourceJobIDKey] = src
 	}
 	if len(out.Warnings) > 0 {
 		spec["application_warnings"] = out.Warnings

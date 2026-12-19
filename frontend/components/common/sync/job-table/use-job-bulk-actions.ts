@@ -19,9 +19,46 @@
 
 import {useCallback, useState} from 'react';
 import services from '@/lib/services';
-import type {SyncJobStatus, SyncJobSummary} from '@/lib/services/sync';
+import type {
+  SyncJobStatus,
+  SyncJobSummary,
+  SyncRestoreMode,
+} from '@/lib/services/sync';
+import {submitSpecExecutionMode} from '../sync-studio-utils';
 
-export type JobBulkAction = 'stop' | 'forceStop' | 'recover' | 'delete';
+export type JobBulkAction =
+  | 'stop'
+  | 'savepointStop'
+  | 'forceStop'
+  | 'recover'
+  | 'delete';
+
+export const RECOVERABLE_JOB_STATUSES = [
+  'savepoint_done',
+  'failed',
+  'canceled',
+] as const;
+
+export type JobBulkSkipReason =
+  | 'external'
+  | 'no_permission'
+  | 'local'
+  | 'preview'
+  | 'no_job_id'
+  | 'batch_no_checkpoint'
+  | 'status_filtered'
+  | 'ineligible_status';
+
+export interface JobBulkRunOptions {
+  restoreMode?: SyncRestoreMode;
+  allowedRecoverStatuses?: SyncJobStatus[];
+}
+
+export interface JobBulkSelectionSummary {
+  eligible: number;
+  skipped: number;
+  reasons: Partial<Record<JobBulkSkipReason, number>>;
+}
 
 const STOPPABLE: SyncJobStatus[] = ['pending', 'running', 'doing_savepoint'];
 const FORCE_STOPPABLE: SyncJobStatus[] = [
@@ -32,56 +69,131 @@ const FORCE_STOPPABLE: SyncJobStatus[] = [
   'doing_savepoint',
   'failing',
 ];
-const RECOVERABLE: SyncJobStatus[] = ['failed', 'canceled', 'savepoint_done'];
-const DELETABLE: SyncJobStatus[] = ['success', 'savepoint_done', 'failed', 'canceled'];
+const DELETABLE: SyncJobStatus[] = [
+  'success',
+  'savepoint_done',
+  'failed',
+  'canceled',
+];
 
-/** 判断作业能否执行批量动作；不能的会被跳过。/ Whether a job is eligible for a bulk action; ineligible jobs are skipped. */
+export function isBatchWithoutCheckpoint(job: SyncJobSummary): boolean {
+  const mode = job.mode ?? job.submit_spec.mode;
+  return mode === 'batch' && job.submit_spec.checkpoint_enabled !== true;
+}
+
+function hasPlatformJobID(job: SyncJobSummary): boolean {
+  return String(job.platform_job_id ?? '').trim() !== '';
+}
+
+function hasPermission(action: JobBulkAction, job: SyncJobSummary): boolean {
+  if (action === 'delete') {
+    return job.can_delete !== false;
+  }
+  if (action === 'forceStop') {
+    return job.can_force_stop !== false;
+  }
+  return job.can_stop !== false;
+}
+
+export function getJobBulkSkipReason(
+  action: JobBulkAction,
+  job: SyncJobSummary,
+  options?: JobBulkRunOptions,
+): JobBulkSkipReason | null {
+  if (action === 'recover') {
+    if (job.source === 'external') {
+      return 'external';
+    }
+    if (job.can_recover === false) {
+      return 'no_permission';
+    }
+    if (job.run_type === 'preview') {
+      return 'preview';
+    }
+    if (submitSpecExecutionMode(job.submit_spec) === 'local') {
+      return 'local';
+    }
+    if (!hasPlatformJobID(job)) {
+      return 'no_job_id';
+    }
+    if (!RECOVERABLE_JOB_STATUSES.includes(job.status as (typeof RECOVERABLE_JOB_STATUSES)[number])) {
+      return 'ineligible_status';
+    }
+    if (
+      options?.allowedRecoverStatuses &&
+      !options.allowedRecoverStatuses.includes(job.status)
+    ) {
+      return 'status_filtered';
+    }
+    return null;
+  }
+
+  if (!hasPermission(action, job)) {
+    return 'no_permission';
+  }
+  if (action === 'savepointStop') {
+    if (job.status !== 'running') {
+      return 'ineligible_status';
+    }
+    if (submitSpecExecutionMode(job.submit_spec) === 'local') {
+      return 'local';
+    }
+    if (isBatchWithoutCheckpoint(job)) {
+      return 'batch_no_checkpoint';
+    }
+    return null;
+  }
+  if (action === 'stop' && !STOPPABLE.includes(job.status)) {
+    return 'ineligible_status';
+  }
+  if (action === 'forceStop' && !FORCE_STOPPABLE.includes(job.status)) {
+    return 'ineligible_status';
+  }
+  if (action === 'delete' && !DELETABLE.includes(job.status)) {
+    return 'ineligible_status';
+  }
+  return null;
+}
+
 export function canApplyJobBulkAction(
   action: JobBulkAction,
   job: SyncJobSummary,
+  options?: JobBulkRunOptions,
 ): boolean {
-  if (action === 'recover' && job.source === 'external') {
-    return false;
+  return getJobBulkSkipReason(action, job, options) === null;
+}
+
+export function summarizeJobBulkSelection(
+  action: JobBulkAction,
+  jobs: SyncJobSummary[],
+  options?: JobBulkRunOptions,
+): JobBulkSelectionSummary {
+  const summary: JobBulkSelectionSummary = {
+    eligible: 0,
+    skipped: 0,
+    reasons: {},
+  };
+  for (const job of jobs) {
+    const reason = getJobBulkSkipReason(action, job, options);
+    if (reason === null) {
+      summary.eligible += 1;
+    } else {
+      summary.skipped += 1;
+      summary.reasons[reason] = (summary.reasons[reason] ?? 0) + 1;
+    }
   }
-  const allowed =
-    action === 'stop'
-      ? STOPPABLE
-      : action === 'forceStop'
-        ? FORCE_STOPPABLE
-        : action === 'recover'
-          ? RECOVERABLE
-          : DELETABLE;
-  if (!allowed.includes(job.status)) {
-    return false;
-  }
-  if (action === 'stop' && job.can_stop !== undefined) {
-    return job.can_stop;
-  }
-  if (action === 'forceStop' && job.can_force_stop !== undefined) {
-    return job.can_force_stop;
-  }
-  if (action === 'recover' && job.can_recover !== undefined) {
-    return job.can_recover;
-  }
-  if (action === 'delete' && job.can_delete !== undefined) {
-    return job.can_delete;
-  }
-  return true;
+  return summary;
 }
 
 export interface JobBulkResult {
   action: JobBulkAction;
   ok: number;
   skipped: number;
+  skipReasons: Partial<Record<JobBulkSkipReason, number>>;
   failures: {id: number; message: string}[];
   deletedIds?: number[];
 }
 
-/**
- * 批量停止 / 恢复：逐个调用现有接口（与工作台同一条路径），串行执行避免同时压向集群；结果逐条汇总，供页面内呈现。
- * Bulk stop / recover: calls the existing endpoints one by one (the same path as the workbench), serially so the
- * cluster is not hit all at once; results are collected per job for in-page display.
- */
 export function useJobBulkActions(onDone?: () => void) {
   const [running, setRunning] = useState<JobBulkAction | null>(null);
   const [result, setResult] = useState<JobBulkResult | null>(null);
@@ -90,17 +202,28 @@ export function useJobBulkActions(onDone?: () => void) {
     async (
       action: JobBulkAction,
       jobs: SyncJobSummary[],
+      options?: JobBulkRunOptions,
     ): Promise<JobBulkResult> => {
       setRunning(action);
-      const outcome: JobBulkResult = {action, ok: 0, skipped: 0, failures: []};
+      const preview = summarizeJobBulkSelection(action, jobs, options);
+      const outcome: JobBulkResult = {
+        action,
+        ok: 0,
+        skipped: preview.skipped,
+        skipReasons: preview.reasons,
+        failures: [],
+      };
       try {
+        const eligible = jobs.filter((job) =>
+          canApplyJobBulkAction(action, job, options),
+        );
         if (action === 'delete') {
-          const eligible = jobs.filter((job) => canApplyJobBulkAction(action, job));
-          outcome.skipped = jobs.length - eligible.length;
           outcome.deletedIds = [];
           if (eligible.length > 0) {
             try {
-              const res = await services.sync.deleteJobs(eligible.map((job) => job.id));
+              const res = await services.sync.deleteJobs(
+                eligible.map((job) => job.id),
+              );
               outcome.ok = res.deleted.length;
               outcome.deletedIds = res.deleted;
               outcome.skipped += res.skipped.length;
@@ -112,20 +235,24 @@ export function useJobBulkActions(onDone?: () => void) {
           }
           return outcome;
         }
-        for (const job of jobs) {
-          if (!canApplyJobBulkAction(action, job)) {
-            outcome.skipped += 1;
-            continue;
-          }
+        for (const job of eligible) {
           try {
             if (action === 'stop') {
               await services.sync.cancelJob(job.id, {
                 stop_with_savepoint: false,
               });
+            } else if (action === 'savepointStop') {
+              await services.sync.cancelJob(job.id, {
+                stop_with_savepoint: true,
+              });
             } else if (action === 'forceStop') {
               await services.sync.forceStopJob(job.id);
             } else {
-              await services.sync.recoverJob(job.id);
+              const request =
+                options?.restoreMode && options.restoreMode !== 'auto'
+                  ? {restore_mode: options.restoreMode}
+                  : undefined;
+              await services.sync.recoverJob(job.id, request);
             }
             outcome.ok += 1;
           } catch (err) {

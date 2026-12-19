@@ -202,14 +202,14 @@ func (s *Service) SubmitTaskWithExecutionOptions(ctx context.Context, id, create
 	})
 }
 
-// RecoverJobWithExecution 创建公共执行记录后恢复作业。
-// RecoverJobWithExecution recovers a job after creating its shared execution record.
 func (s *Service) RecoverJobWithExecution(ctx context.Context, sourceJobID, createdBy uint, draft *TaskDraftPayload, request ExecutionRequest) (*JobInstance, error) {
-	// 与提交相同：恢复提交与请求解绑。
-	// Same as submit: detach the recovery submit from the request.
+	return s.RecoverJobWithExecutionOptions(ctx, sourceJobID, createdBy, &RecoverJobOptions{Draft: draft}, request)
+}
+
+func (s *Service) RecoverJobWithExecutionOptions(ctx context.Context, sourceJobID, createdBy uint, opts *RecoverJobOptions, request ExecutionRequest) (*JobInstance, error) {
 	ctx = context.WithoutCancel(ctx)
 	return s.runWithExecution(ctx, createdBy, "sync.job.recover", executionapp.RiskLevelR1, request, func(runCtx context.Context) (*JobInstance, error) {
-		return s.RecoverJob(runCtx, sourceJobID, createdBy, draft)
+		return s.RecoverJobWithOptions(runCtx, sourceJobID, createdBy, opts)
 	})
 }
 
@@ -406,7 +406,7 @@ func executionStatusFromJob(status JobStatus) executionapp.Status {
 		return executionapp.StatusPending
 	case JobStatusCancelRequested:
 		return executionapp.StatusCancelRequested
-	case JobStatusCancelling:
+	case JobStatusCancelling, JobStatusDoingSavepoint:
 		return executionapp.StatusCancelling
 	case JobStatusCanceled:
 		return executionapp.StatusCancelled
@@ -427,7 +427,7 @@ func executionProgressFromJob(status JobStatus) int {
 		return 100
 	case JobStatusCancelRequested:
 		return 50
-	case JobStatusCancelling:
+	case JobStatusCancelling, JobStatusDoingSavepoint:
 		return 75
 	default:
 		return 10

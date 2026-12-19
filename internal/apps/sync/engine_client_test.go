@@ -447,3 +447,114 @@ func TestResolveK8sEndpointsMultiMasterInClusterAndExternal(t *testing.T) {
 		t.Fatalf("expected single external master endpoint, got %+v", extEndpoints)
 	}
 }
+
+func TestSeaTunnelEngineClientSubmitRestoreParams(t *testing.T) {
+	type capturedQuery struct {
+		path               string
+		jobID              string
+		restoreMode        string
+		restoreSourceJobID string
+		startWithSavepoint string
+	}
+	var captured []capturedQuery
+	mux := http.NewServeMux()
+	record := func(r *http.Request) {
+		q := r.URL.Query()
+		captured = append(captured, capturedQuery{
+			path:               r.URL.Path,
+			jobID:              q.Get("jobId"),
+			restoreMode:        q.Get("restoreMode"),
+			restoreSourceJobID: q.Get("restoreSourceJobId"),
+			startWithSavepoint: q.Get("isStartWithSavePoint"),
+		})
+	}
+	mux.HandleFunc("/submit-job", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		_ = json.NewEncoder(w).Encode(EngineSubmitResponse{JobID: r.URL.Query().Get("jobId"), JobName: "demo"})
+	})
+	mux.HandleFunc("/hazelcast/rest/maps/submit-job", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		_ = json.NewEncoder(w).Encode(EngineSubmitResponse{JobID: r.URL.Query().Get("jobId"), JobName: "demo"})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client := NewSeaTunnelEngineClient()
+	v2Endpoint := &EngineEndpoint{BaseURL: server.URL}
+	v1Endpoint := &EngineEndpoint{BaseURL: server.URL, LegacyURL: server.URL, APIMode: "v1"}
+
+	if _, err := client.Submit(context.Background(), &EngineSubmitRequest{
+		Endpoint:           v2Endpoint,
+		Format:             "hocon",
+		JobID:              "200",
+		JobName:            "demo",
+		RestoreMode:        "checkpoint",
+		RestoreSourceJobID: "100",
+		Body:               []byte("env {}"),
+	}); err != nil {
+		t.Fatalf("Submit v2 checkpoint failed: %v", err)
+	}
+
+	if _, err := client.Submit(context.Background(), &EngineSubmitRequest{
+		Endpoint:           v2Endpoint,
+		Format:             "hocon",
+		JobID:              "100",
+		JobName:            "demo",
+		RestoreMode:        "savepoint",
+		RestoreSourceJobID: "100",
+		StartWithSavepoint: true,
+		Body:               []byte("env {}"),
+	}); err != nil {
+		t.Fatalf("Submit v2 savepoint failed: %v", err)
+	}
+
+	if _, err := client.Submit(context.Background(), &EngineSubmitRequest{
+		Endpoint:           v2Endpoint,
+		Format:             "hocon",
+		JobID:              "100",
+		JobName:            "demo",
+		StartWithSavepoint: true,
+		Body:               []byte("env {}"),
+	}); err != nil {
+		t.Fatalf("Submit v2 legacy savepoint failed: %v", err)
+	}
+
+	if _, err := client.Submit(context.Background(), &EngineSubmitRequest{
+		Endpoint:           v1Endpoint,
+		Format:             "json",
+		JobID:              "200",
+		JobName:            "demo",
+		RestoreMode:        "CHECKPOINT",
+		RestoreSourceJobID: "100",
+		Body:               []byte("{}"),
+	}); err != nil {
+		t.Fatalf("Submit v1 checkpoint failed: %v", err)
+	}
+
+	if _, err := client.Submit(context.Background(), &EngineSubmitRequest{
+		Endpoint:           v1Endpoint,
+		Format:             "json",
+		JobID:              "100",
+		JobName:            "demo",
+		StartWithSavepoint: true,
+		Body:               []byte("{}"),
+	}); err != nil {
+		t.Fatalf("Submit v1 legacy savepoint failed: %v", err)
+	}
+
+	want := []capturedQuery{
+		{path: "/submit-job", jobID: "200", restoreMode: "CHECKPOINT", restoreSourceJobID: "100", startWithSavepoint: ""},
+		{path: "/submit-job", jobID: "100", restoreMode: "SAVEPOINT", restoreSourceJobID: "100", startWithSavepoint: ""},
+		{path: "/submit-job", jobID: "100", restoreMode: "", restoreSourceJobID: "", startWithSavepoint: "true"},
+		{path: "/hazelcast/rest/maps/submit-job", jobID: "200", restoreMode: "CHECKPOINT", restoreSourceJobID: "100", startWithSavepoint: ""},
+		{path: "/hazelcast/rest/maps/submit-job", jobID: "100", restoreMode: "", restoreSourceJobID: "", startWithSavepoint: "true"},
+	}
+	if len(captured) != len(want) {
+		t.Fatalf("captured %d calls, want %d", len(captured), len(want))
+	}
+	for i := range want {
+		if captured[i] != want[i] {
+			t.Fatalf("call %d = %+v, want %+v", i, captured[i], want[i])
+		}
+	}
+}

@@ -17,12 +17,31 @@
 
 import {describe, expect, it} from 'vitest';
 import type {SyncJobStatus, SyncJobSummary} from '@/lib/services/sync';
-import {canApplyJobBulkAction} from '../use-job-bulk-actions';
+import {
+  canApplyJobBulkAction,
+  getJobBulkSkipReason,
+  isBatchWithoutCheckpoint,
+  RECOVERABLE_JOB_STATUSES,
+  summarizeJobBulkSelection,
+} from '../use-job-bulk-actions';
 
-const job = (status: SyncJobStatus) => ({id: 1, status}) as SyncJobSummary;
+const job = (
+  status: SyncJobStatus,
+  extra: Partial<SyncJobSummary> = {},
+) =>
+  ({
+    id: 1,
+    status,
+    source: 'stx',
+    run_type: 'run',
+    platform_job_id: '1',
+    mode: 'streaming',
+    submit_spec: {checkpoint_enabled: true},
+    ...extra,
+  }) as SyncJobSummary;
 
-describe('canApplyJobBulkAction forceStop', () => {
-  it('accepts every unfinished status', () => {
+describe('job bulk action eligibility', () => {
+  it('accepts every unfinished force stop status and rejects terminal statuses', () => {
     for (const status of [
       'pending',
       'running',
@@ -33,9 +52,6 @@ describe('canApplyJobBulkAction forceStop', () => {
     ] as SyncJobStatus[]) {
       expect(canApplyJobBulkAction('forceStop', job(status))).toBe(true);
     }
-  });
-
-  it('skips finished jobs', () => {
     for (const status of [
       'success',
       'failed',
@@ -44,6 +60,100 @@ describe('canApplyJobBulkAction forceStop', () => {
     ] as SyncJobStatus[]) {
       expect(canApplyJobBulkAction('forceStop', job(status))).toBe(false);
     }
+  });
+
+  it('reports savepoint stop reasons', () => {
+    expect(
+      getJobBulkSkipReason(
+        'savepointStop',
+        job('running', {can_stop: false}),
+      ),
+    ).toBe('no_permission');
+    expect(
+      getJobBulkSkipReason(
+        'savepointStop',
+        job('running', {submit_spec: {execution_mode: 'local'}}),
+      ),
+    ).toBe('local');
+    expect(
+      getJobBulkSkipReason(
+        'savepointStop',
+        job('running', {
+          mode: 'batch',
+          submit_spec: {checkpoint_enabled: false},
+        }),
+      ),
+    ).toBe('batch_no_checkpoint');
+    expect(getJobBulkSkipReason('savepointStop', job('failed'))).toBe(
+      'ineligible_status',
+    );
+    expect(
+      getJobBulkSkipReason('savepointStop', job('running', {source: 'external'})),
+    ).toBeNull();
+    expect(
+      getJobBulkSkipReason(
+        'savepointStop',
+        job('running', {source: 'external', can_stop: false}),
+      ),
+    ).toBe('no_permission');
+    expect(
+      getJobBulkSkipReason(
+        'savepointStop',
+        job('running', {source: 'external', mode: 'batch', submit_spec: {}}),
+      ),
+    ).toBe('batch_no_checkpoint');
+    expect(canApplyJobBulkAction('savepointStop', job('running'))).toBe(true);
+  });
+
+  it('reports recover reasons and supports status filtering', () => {
+    expect(getJobBulkSkipReason('recover', job('failed', {source: 'external'}))).toBe(
+      'external',
+    );
+    expect(getJobBulkSkipReason('recover', job('failed', {can_recover: false}))).toBe(
+      'no_permission',
+    );
+    expect(getJobBulkSkipReason('recover', job('failed', {run_type: 'preview'}))).toBe(
+      'preview',
+    );
+    expect(
+      getJobBulkSkipReason(
+        'recover',
+        job('failed', {submit_spec: {execution_mode: 'local'}}),
+      ),
+    ).toBe('local');
+    expect(
+      getJobBulkSkipReason('recover', job('failed', {platform_job_id: ''})),
+    ).toBe('no_job_id');
+    expect(getJobBulkSkipReason('recover', job('running'))).toBe(
+      'ineligible_status',
+    );
+    expect(
+      getJobBulkSkipReason('recover', job('failed'), {
+        allowedRecoverStatuses: ['canceled'],
+      }),
+    ).toBe('status_filtered');
+    expect(RECOVERABLE_JOB_STATUSES).toEqual([
+      'savepoint_done',
+      'failed',
+      'canceled',
+    ]);
+  });
+
+  it('summarizes mixed selections and treats missing checkpoint metadata as unsafe', () => {
+    const jobs = [
+      job('running'),
+      job('running', {
+        mode: 'batch',
+        submit_spec: {},
+      }),
+      job('failed'),
+    ];
+    expect(isBatchWithoutCheckpoint(jobs[1])).toBe(true);
+    expect(summarizeJobBulkSelection('savepointStop', jobs)).toEqual({
+      eligible: 1,
+      skipped: 2,
+      reasons: {batch_no_checkpoint: 1, ineligible_status: 1},
+    });
   });
 });
 

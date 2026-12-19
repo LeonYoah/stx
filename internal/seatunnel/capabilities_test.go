@@ -193,6 +193,12 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
+func TestCompareVersionsNormalizesPrefix(t *testing.T) {
+	if got := CompareVersions("v3.1.0", "3.0.0"); got <= 0 {
+		t.Fatalf("CompareVersions with v prefix = %d, want > 0", got)
+	}
+}
+
 // TestRealtimeAndEventCapabilities 校验实时可观测性与作业状态事件的版本门槛。
 // TestRealtimeAndEventCapabilities verifies version gates for realtime observability and job state events.
 func TestRealtimeAndEventCapabilities(t *testing.T) {
@@ -246,5 +252,30 @@ func TestNeedsIMAPCheckpointMonitorWorkaround(t *testing.T) {
 		if got := NeedsIMAPCheckpointMonitorWorkaround(tc.version); got != tc.want {
 			t.Fatalf("NeedsIMAPCheckpointMonitorWorkaround(%q) = %v, want %v", tc.version, got, tc.want)
 		}
+	}
+}
+
+func TestSupportsCheckpointRestoreMode(t *testing.T) {
+	cases := []struct {
+		version string
+		want    bool
+	}{
+		{version: "", want: false},
+		{version: "2.3.12", want: false},
+		{version: "2.3.13", want: false},
+		{version: "3.0.0-SNAPSHOT", want: false},
+		{version: "3.0.0", want: true},
+		{version: "3.1.0", want: true},
+		{version: "v3.0.0", want: true},
+		{version: "V3.1.0", want: true},
+		{version: "v2.3.13", want: false},
+		{version: "v", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.version, func(t *testing.T) {
+			if got := SupportsCheckpointRestoreMode(tc.version); got != tc.want {
+				t.Fatalf("SupportsCheckpointRestoreMode(%q) = %v, want %v", tc.version, got, tc.want)
+			}
+		})
 	}
 }

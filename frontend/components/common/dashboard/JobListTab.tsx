@@ -36,15 +36,19 @@ import type {
   SyncJobListSort,
   SyncJobStatusGroup,
   SyncJobSummary,
+  SyncRestoreMode,
 } from '@/lib/services/sync';
 import {
   JobCleanupSettingsDialog,
   JobDeleteConfirmDialog,
+  JobRecoverConfirmDialog,
+  JobBulkPreviewSummary,
   JobDetailHost,
   JobTable,
   JobTableToolbar,
   canApplyJobBulkAction,
   mergeKnownJobs,
+  summarizeJobBulkSelection,
   useJobBulkActions,
   useJobList,
   useJobSparklines,
@@ -52,6 +56,7 @@ import {
   JOB_STATUS_GROUPS,
   type JobActorContext,
   type JobBulkAction,
+  type JobBulkRunOptions,
   type JobListQuery,
   type JobRowAction,
 } from '@/components/common/sync/job-table';
@@ -222,7 +227,8 @@ export function JobListTab({
     };
   }, [list.items, list.loading, searchParams, tAlert]);
   const sparklines = useJobSparklines(list.items, list.updatedAt);
-  const bulk = useJobBulkActions(list.reload);
+  const reloadJobs = list.reload;
+  const bulk = useJobBulkActions(reloadJobs);
 
   const pageJobIds = useMemo(
     () => list.items.map((job) => job.id),
@@ -247,7 +253,11 @@ export function JobListTab({
   );
 
   const runRowAction = useCallback(
-    async (action: JobRowAction, job: SyncJobSummary) => {
+    async (
+      action: JobRowAction,
+      job: SyncJobSummary,
+      restoreMode?: SyncRestoreMode,
+    ) => {
       try {
         if (action === 'delete') {
           const res = await services.sync.deleteJobs([job.id]);
@@ -263,7 +273,12 @@ export function JobListTab({
           await services.sync.forceStopJob(job.id);
           toast.success(t('action.forceStopOk', {id: job.id}));
         } else if (action === 'recover') {
-          await services.sync.recoverJob(job.id);
+          await services.sync.recoverJob(
+            job.id,
+            restoreMode && restoreMode !== 'auto'
+              ? {restore_mode: restoreMode}
+              : undefined,
+          );
           toast.success(t('action.recoverOk', {id: job.id}));
         } else {
           await services.sync.cancelJob(job.id, {
@@ -283,10 +298,10 @@ export function JobListTab({
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t('action.failed'));
       } finally {
-        list.reload();
+        reloadJobs();
       }
     },
-    [list.reload, t],
+    [reloadJobs, t],
   );
 
   const knownJobs = useMemo(() => {
@@ -315,8 +330,12 @@ export function JobListTab({
     }),
     [selectedJobs],
   );
+  const savepointSummary =
+    confirm?.action === 'savepointStop'
+      ? summarizeJobBulkSelection('savepointStop', confirm.jobs)
+      : null;
 
-  const handleConfirm = () => {
+  const handleConfirm = (options?: JobBulkRunOptions) => {
     const pending = confirm;
     setConfirm(null);
     if (!pending || pending.jobs.length === 0) {
@@ -324,7 +343,7 @@ export function JobListTab({
     }
     if (pending.bulk) {
       void bulk
-        .run(pending.action as JobBulkAction, pending.jobs)
+        .run(pending.action as JobBulkAction, pending.jobs, options)
         .then((outcome) => {
           setSelected(new Set());
           const deleted = new Set(outcome.deletedIds ?? []);
@@ -335,7 +354,7 @@ export function JobListTab({
           }
         });
     } else {
-      void runRowAction(pending.action, pending.jobs[0]);
+      void runRowAction(pending.action, pending.jobs[0], options?.restoreMode);
     }
   };
 
@@ -440,6 +459,22 @@ export function JobListTab({
               type='button'
               size='sm'
               variant='secondary'
+              disabled={Boolean(bulk.running)}
+              data-testid='home-job-bulk-savepoint-stop'
+              onClick={() =>
+                setConfirm({
+                  action: 'savepointStop',
+                  jobs: selectedJobs,
+                  bulk: true,
+                })
+              }
+            >
+              {t('savepointStop')}
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
               disabled={
                 Boolean(bulk.running) ||
                 selectedJobsByAction.recover.length === 0
@@ -447,7 +482,7 @@ export function JobListTab({
               onClick={() =>
                 setConfirm({
                   action: 'recover',
-                  jobs: selectedJobsByAction.recover,
+                  jobs: selectedJobs,
                   bulk: true,
                 })
               }
@@ -509,8 +544,21 @@ export function JobListTab({
         onConfirm={handleConfirm}
       />
 
+      <JobRecoverConfirmDialog
+        open={confirm?.action === 'recover'}
+        jobs={confirm?.jobs ?? []}
+        bulk={confirm?.bulk ?? false}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        onConfirm={handleConfirm}
+        dialogTestId='home-job-action-confirm'
+      />
+
       <ConfirmDialog
-        open={confirm !== null && confirm.action !== 'delete'}
+        open={
+          confirm !== null &&
+          confirm.action !== 'delete' &&
+          confirm.action !== 'recover'
+        }
         onOpenChange={(open) => !open && setConfirm(null)}
         title={
           confirm
@@ -519,15 +567,17 @@ export function JobListTab({
         }
         description={confirm ? t(`confirm.${confirm.action}Desc`) : ''}
         cancelLabel={t('confirm.cancel')}
-        confirmLabel={
-          confirm && confirm.action !== 'delete'
-            ? t(`confirm.${confirm.action}Confirm`)
-            : ''
-        }
-        confirmVariant={confirm?.action === 'recover' ? 'primary' : 'danger'}
+        confirmLabel={confirm ? t(`confirm.${confirm.action}Confirm`) : ''}
+        confirmVariant='danger'
+        disabled={savepointSummary ? savepointSummary.eligible === 0 : false}
         onConfirm={handleConfirm}
         dialogTestId='home-job-action-confirm'
-      />
+      >
+        {confirm?.action === 'savepointStop' &&
+        (confirm.bulk || (savepointSummary?.eligible ?? 0) === 0) ? (
+          <JobBulkPreviewSummary action='savepointStop' jobs={confirm.jobs} />
+        ) : null}
+      </ConfirmDialog>
 
       <JobDetailHost
         job={detail?.job ?? null}

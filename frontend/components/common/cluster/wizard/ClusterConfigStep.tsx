@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import React from 'react';
 import {useTranslations} from 'next-intl';
 import {Input} from '@/components/arc/input/input';
@@ -156,7 +157,7 @@ export function ClusterConfigStep({
                 type='button'
                 variant='ghost'
                 size='sm'
-                onClick={() => window.open('/packages', '_blank')}
+                onClick={() => window.open(withAppBasePath('/packages'), '_blank')}
               >
                 {t('cluster.wizard.packageManage')}
                 <ExternalLink className='size-3.5' aria-hidden />

@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -2086,7 +2087,7 @@ export function K8sAppTemplateDialog({
                                         size='sm'
                                         className='h-7 px-2 text-xs'
                                         onClick={() =>
-                                          window.open(`/hosts/${hostId}`, '_blank')
+                                          window.open(withAppBasePath(`/hosts/${hostId}`), '_blank')
                                         }
                                         data-testid='k8s-app-host-detail-link'
                                       >

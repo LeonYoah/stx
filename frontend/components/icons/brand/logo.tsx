@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
 import Image from 'next/image';
 
 interface BrandImageProps {
@@ -27,7 +28,7 @@ const BRAND_ASSET_VERSION = 'qingluan-chosen-transparent-1';
 function STXLogo({className, priority = false}: BrandImageProps) {
   return (
     <Image
-      src={`/brand/stx-logo.png`}
+      src={withAppBasePath('/brand/stx-logo.png')}
       alt='STX'
       width={752}
       height={390}
@@ -43,7 +44,7 @@ function STXLogo({className, priority = false}: BrandImageProps) {
 function STXLogoDark({className, priority = false}: BrandImageProps) {
   return (
     <Image
-      src={`/brand/stx-logo-dark.png`}
+      src={withAppBasePath('/brand/stx-logo-dark.png')}
       alt='STX'
       width={752}
       height={391}
@@ -59,7 +60,7 @@ function STXLogoDark({className, priority = false}: BrandImageProps) {
 function STXMark({className, priority = false}: BrandImageProps) {
   return (
     <Image
-      src={`/brand/stx-mark.png`}
+      src={withAppBasePath('/brand/stx-mark.png')}
       alt=''
       width={866}
       height={655}

@@ -161,8 +161,8 @@ export function renderControlPlaneK8sRbacYaml(
   const ns = normalizeNamespace(namespace);
   const manager = normalizeManagerSA(managerServiceAccount);
 
-  return `# STX 控制面单命名空间权限模板 / STX single-namespace control-plane RBAC template
-# 仅授权 STX 控制面在当前命名空间内部署、更新与读取日志 / Scoped strictly to control-plane deploy, update, and logs in one namespace
+  return `# STX 服务端单命名空间权限模板 / STX server single-namespace RBAC template
+# 仅授权 STX 服务端在当前命名空间内部署、更新与读取日志 / Scoped strictly to STX server deploy, update, and logs in one namespace
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -230,8 +230,8 @@ export function renderSeaTunnelRunnerK8sRbacYaml(
 ): string {
   const ns = normalizeNamespace(namespace);
   const runner = normalizeRunnerSA(runnerServiceAccount);
-  return `# SeaTunnel 引擎运行账号权限模板（与 STX 控制面账号完全独立）
-# Standalone SeaTunnel engine runner RBAC template (isolated from STX control-plane SA)
+  return `# SeaTunnel 引擎运行账号权限模板（与 STX 服务端账号完全独立）
+# Standalone SeaTunnel engine runner RBAC template (isolated from STX server SA)
 # 仅在启用 K8s API 节点发现或需要绑定专属 Pod 身份时应用；默认 DNS 服务发现无需任何 K8s API 权限
 # Apply only when using K8s API discovery or dedicated pod identity; default DNS discovery needs zero K8s API permissions
 apiVersion: v1
@@ -271,8 +271,8 @@ export function renderSeaTunnelAppRunnerK8sRbacYaml(
 ): string {
   const ns = normalizeNamespace(namespace);
   const appSA = normalizeAppSA(appServiceAccount);
-  return `# SeaTunnel Kubernetes Application 引擎运行账号权限模板（与 STX 控制面账号完全独立）
-# Standalone SeaTunnel Kubernetes Application engine RBAC template (isolated from STX control-plane SA)
+  return `# SeaTunnel Kubernetes Application 引擎运行账号权限模板（与 STX 服务端账号完全独立）
+# Standalone SeaTunnel Kubernetes Application engine RBAC template (isolated from STX server SA)
 # Application 模式下 Master Pod 需按需动态创建与回收 Worker Pod，请提前在目标命名空间应用此模板
 # Required in Application mode so the Master Pod can dynamically create and reclaim Worker Pods
 apiVersion: v1

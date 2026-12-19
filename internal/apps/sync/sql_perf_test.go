@@ -55,7 +55,7 @@ func TestSQLQueryCount_GetTaskTreeAndListJobs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite failed: %v", err)
 	}
-	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &GlobalVariable{}, &TaskSchedulerBinding{}); err != nil {
+	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &TaskSchedulerBinding{}); err != nil {
 		t.Fatalf("migrate failed: %v", err)
 	}
 

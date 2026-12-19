@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {loginDestination, withAppBasePath} from '@/lib/app-path';
 import {BaseService} from '../core/base.service';
 import {isLocale, saveLocale} from '@/lib/i18n/config';
 import {
@@ -91,7 +92,7 @@ export class AuthService extends BaseService {
       // 登录成功：先平滑淡入黑幕并预约开屏动画，再整页跳转。
       // Login succeeded: fade to black and arm the welcome splash, then navigate.
       await beginWelcomeSplashTransition();
-      window.location.href = redirectTo;
+      window.location.href = loginDestination(redirectTo);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '登录失败';
       console.error(errorMessage);
@@ -145,8 +146,7 @@ export class AuthService extends BaseService {
       const finalRedirect =
         redirectTo === '/login' ? '/login?logout=true' : redirectTo;
 
-      // 重定向
-      window.location.href = finalRedirect;
+      window.location.href = withAppBasePath(finalRedirect);
     } catch (error) {
       console.error(
         '登出失败:',
@@ -157,7 +157,7 @@ export class AuthService extends BaseService {
       const finalRedirect =
         redirectTo === '/login' ? '/login?logout=true' : redirectTo;
 
-      window.location.href = finalRedirect;
+      window.location.href = withAppBasePath(finalRedirect);
     }
   }
 

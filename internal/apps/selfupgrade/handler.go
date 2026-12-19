@@ -19,6 +19,7 @@ package selfupgrade
 
 import (
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -75,6 +76,7 @@ func (h *Handler) StartDownload(c *gin.Context) {
 // ImportOffline handles multipart offline import. / 处理离线导入。
 func (h *Handler) ImportOffline(c *gin.Context) {
 	sim := c.PostForm("simulate_failure")
+	targetVersion := c.PostForm("target_version")
 	file, err := c.FormFile("file")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "file is required", ErrorCode: CodeBadOfflineImport})
@@ -87,7 +89,7 @@ func (h *Handler) ImportOffline(c *gin.Context) {
 	}
 	defer f.Close()
 
-	stage, err := h.service.ImportOffline(file.Filename, f, sim)
+	stage, err := h.service.ImportOfflineWithTarget(c.Request.Context(), file.Filename, f, sim, targetVersion)
 	if err != nil {
 		c.JSON(statusFor(err), Response{ErrorMsg: err.Error(), ErrorCode: ErrorCode(err)})
 		return
@@ -96,6 +98,23 @@ func (h *Handler) ImportOffline(c *gin.Context) {
 }
 
 // GetStage returns staging snapshot. / 返回预置快照。
+func (h *Handler) ScanOfflineStage(c *gin.Context) {
+	var req struct {
+		FileName      string `json:"file_name"`
+		TargetVersion string `json:"target_version"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error(), ErrorCode: CodeInvalidRequest})
+		return
+	}
+	stage, err := h.service.ScanOfflineStage(c.Request.Context(), req.FileName, req.TargetVersion)
+	if err != nil {
+		c.JSON(statusFor(err), Response{ErrorMsg: err.Error(), ErrorCode: ErrorCode(err)})
+		return
+	}
+	c.JSON(http.StatusOK, Response{Data: stage})
+}
+
 func (h *Handler) GetStage(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: h.service.StageSnapshot()})
 }

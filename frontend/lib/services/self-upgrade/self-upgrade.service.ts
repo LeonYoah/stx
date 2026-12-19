@@ -106,17 +106,22 @@ export class SelfUpgradeService extends BaseService {
   static async importOffline(
     file: File,
     simulateFailure?: string,
+    targetVersion?: string,
   ): Promise<StageState> {
     const form = new FormData();
     form.append('file', file);
     if (simulateFailure) {
       form.append('simulate_failure', simulateFailure);
     }
+    if (targetVersion) {
+      form.append('target_version', targetVersion);
+    }
     const response = await apiClient.post<ApiResponse<StageState>>(
       this.getFullPath('/stage/import'),
       form,
       {
         headers: {'Content-Type': 'multipart/form-data'},
+        timeout: 0,
         validateStatus: (s) => [200, 400, 409, 507].includes(s),
       },
     );
@@ -128,6 +133,15 @@ export class SelfUpgradeService extends BaseService {
       );
     }
     return response.data.data;
+  }
+
+  static async scanOfflineStage(fileName?: string, targetVersion?: string): Promise<StageState> {
+    const response = await apiClient.post<ApiResponse<StageState>>(
+      this.getFullPath('/stage/scan'),
+      {file_name: fileName, target_version: targetVersion},
+      {validateStatus: (s) => [200, 400, 409].includes(s)},
+    );
+    return this.unwrap(response);
   }
 
   static async getStage(): Promise<StageState> {

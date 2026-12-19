@@ -593,7 +593,9 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 // @Param mode query string false "streaming|batch"
 // @Param source query string false "stx|external"
 // @Param cluster_id query int false "集群 ID"
-// @Param keyword query string false "作业名或任务名（模糊）、引擎作业 ID 或平台作业 ID（精确）"
+// @Param keyword query string false "作业名、任务名或同步表名（模糊）、引擎作业 ID 或平台作业 ID（精确）"
+// @Param sink_table query string false "按目标（Sink）表名或表路径模糊筛选"
+// @Param source_table query string false "按源（Source）表名或表路径模糊筛选"
 // @Param exclude_run_type query string false "排除的运行类型，逗号分隔，如 preview"
 // @Param sort query string false "attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate|cdc_delay，rate 等同 write_rate，仅 cdc_delay 需 status_group=running"
 // @Param order query string false "asc|desc" default(desc)
@@ -660,6 +662,8 @@ func (h *Handler) ListJobs(c *gin.Context) {
 	filter.Mode = strings.TrimSpace(c.Query("mode"))
 	filter.Source = JobSource(c.Query("source"))
 	filter.Keyword = strings.TrimSpace(c.Query("keyword"))
+	filter.SinkTable = strings.TrimSpace(c.Query("sink_table"))
+	filter.SourceTable = strings.TrimSpace(c.Query("source_table"))
 	filter.Sort = c.Query("sort")
 	filter.Order = c.Query("order")
 	if window, err := promquery.ParseWindow(c.Query("start"), c.Query("end"), time.Now()); err != nil {

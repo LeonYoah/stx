@@ -20,6 +20,7 @@
  * SeaTunnel 升级服务
  */
 
+import {withAppBasePath} from '@/lib/app-path';
 import {BaseService} from '../core/base.service';
 import apiClient from '../core/api-client';
 import {createWebExecutionHeaders} from '../core/execution-headers';
@@ -169,7 +170,7 @@ export class StUpgradeService extends BaseService {
   }
 
   static getTaskEventsUrl(taskId: number): string {
-    return `/api/v1${this.basePath}/tasks/${taskId}/events/stream`;
+    return withAppBasePath(`/api/v1${this.basePath}/tasks/${taskId}/events/stream`);
   }
 
   static async runPrecheckSafe(

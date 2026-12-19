@@ -15,12 +15,27 @@
  * limitations under the License.
  */
 
-import {syncMonacoAssets} from './scripts/sync-monaco-assets.mjs';
 import type {NextConfig} from 'next';
 import {PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD} from 'next/constants';
+import {syncMonacoAssets} from './scripts/sync-monaco-assets.mjs';
+
+import {
+  resolveVersionMetadata,
+  writeVersionMetadata,
+} from './scripts/write-version-metadata.mjs';
+
+const basePath =
+  process.env.STX_STANDALONE_BUILD === '1' ? '/__stx_mount_8f91__' : '';
+const metadata = resolveVersionMetadata();
+
+const noStore = {
+  key: 'Cache-Control',
+  value: 'no-store, no-cache, must-revalidate',
+};
 
 export default function nextConfig(phase: string): NextConfig {
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
+    writeVersionMetadata(__dirname, metadata);
     syncMonacoAssets({
       frontendDir: __dirname,
       force: phase === PHASE_PRODUCTION_BUILD,
@@ -29,11 +44,16 @@ export default function nextConfig(phase: string): NextConfig {
 
   return {
     output: 'standalone',
+    basePath,
+    env: {
+      NEXT_PUBLIC_BASE_PATH: basePath,
+      NEXT_PUBLIC_APP_VERSION: metadata.version,
+    },
     images: {
       localPatterns: [
-        {pathname: '/brand/**'},
-        {pathname: '/favicon/**'},
-        {pathname: '/icons/**'},
+        {pathname: `${basePath}/brand/**`},
+        {pathname: `${basePath}/favicon/**`},
+        {pathname: `${basePath}/icons/**`},
       ],
     },
     experimental: {
@@ -68,6 +88,19 @@ export default function nextConfig(phase: string): NextConfig {
               value: 'Content-Type, Authorization, Cookie',
             },
           ],
+        },
+        {
+          source: '/',
+          headers: [noStore],
+        },
+        {
+          source: '/version.json',
+          headers: [noStore],
+        },
+        {
+          source:
+            '/((?!api|_next/static|_next/image|monaco|favicon|icons|brand).*)',
+          headers: [noStore],
         },
       ];
     },

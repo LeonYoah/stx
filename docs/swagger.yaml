@@ -10592,9 +10592,17 @@ paths:
         in: query
         name: cluster_id
         type: integer
-      - description: 作业名或任务名（模糊）、引擎作业 ID 或平台作业 ID（精确）
+      - description: 作业名、任务名或同步表名（模糊）、引擎作业 ID 或平台作业 ID（精确）
         in: query
         name: keyword
+        type: string
+      - description: 按目标（Sink）表名或表路径模糊筛选
+        in: query
+        name: sink_table
+        type: string
+      - description: 按源（Source）表名或表路径模糊筛选
+        in: query
+        name: source_table
         type: string
       - description: 排除的运行类型，逗号分隔，如 preview
         in: query

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -32,11 +33,12 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
+	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
-// jobRankLimit 是 Top N 的条数；hotspotLimit 是每类算子热点的条数。
-// jobRankLimit is the Top N size; hotspotLimit is the number of hotspots per kind.
 const (
 	jobRankLimit      = 8
 	checkpointLimit   = 10
@@ -44,20 +46,14 @@ const (
 	unknownPluginName = "?"
 )
 
-// ErrInvalidJobDashboardQuery 表示作业大盘参数非法。
-// ErrInvalidJobDashboardQuery reports an invalid job dashboard parameter.
 var ErrInvalidJobDashboardQuery = errors.New("dashboard: invalid job dashboard query")
 
-// JobDashboardSource 提供作业摘要、运行日历与事件标注（sync 服务实现）。
-// JobDashboardSource supplies job summaries, the run calendar and event markers (implemented by the sync service).
 type JobDashboardSource interface {
 	DescribeJobsForDashboard(ctx context.Context, actor executionapp.Actor, ids []uint) (map[uint]syncapp.JobBrief, error)
 	JobRunCalendar(ctx context.Context, clusterID uint, weeks int, now time.Time) (*syncapp.JobCalendar, error)
 	JobAnnotationsBetween(ctx context.Context, actor executionapp.Actor, clusterID uint, start, end time.Time) ([]syncapp.JobAnnotation, error)
 }
 
-// JobRank 是 Top N / Checkpoint / 热点里的一项；作业字段来自 DB，Viewable=false 时前端不可点开。
-// JobRank is one Top N / checkpoint / hotspot entry; job fields come from the DB, and Viewable=false is display-only.
 type JobRank struct {
 	JobID      uint     `json:"job_id"`
 	TaskID     uint     `json:"task_id,omitempty"`
@@ -71,24 +67,17 @@ type JobRank struct {
 	Vertex     string   `json:"vertex,omitempty"`
 }
 
-// FlowLink 是一条源连接器 → 目标连接器的写入量。
-// FlowLink is the rows written from one source connector to one sink connector.
 type FlowLink struct {
 	Source string  `json:"source"`
 	Sink   string  `json:"sink"`
 	Value  float64 `json:"value"`
 }
 
-// ThroughputSeries 是全局吞吐的一条序列（read / write / read_bytes / write_bytes）。
-// ThroughputSeries is one global throughput series (read / write / read_bytes / write_bytes).
 type ThroughputSeries struct {
 	Key    string       `json:"key"`
 	Points [][2]float64 `json:"points"`
 }
 
-// JobDashboard 是 GET /api/v1/dashboard/home/jobs 的返回。聚合为全局口径，运行日历始终来自 DB。
-// JobDashboard is the payload of GET /api/v1/dashboard/home/jobs. Aggregates are global; the run calendar always comes
-// from the DB.
 type JobDashboard struct {
 	Source        string                  `json:"source"`
 	Reason        string                  `json:"reason,omitempty"`
@@ -108,33 +97,20 @@ type JobDashboard struct {
 	PartialErrors []string                `json:"partial_errors,omitempty"`
 }
 
-// JobDashboardService 组合 Prometheus 与 sync，生成首页作业大盘。
-// JobDashboardService combines Prometheus with sync into the home job dashboard.
 type JobDashboardService struct {
-	jobs         JobDashboardSource
-	now          func() time.Time
-	rangeQuery   rangeQueryFunc
-	instantQuery instantQueryFunc
-	// instantLongQuery 走放宽超时引擎，供 increase(x[window]) 这类扫满窗口的即时查询。
-	// instantLongQuery runs on the relaxed-timeout engine for instant queries whose range
-	// selector spans the whole window (e.g. increase(x[1y])).
+	jobs             JobDashboardSource
+	now              func() time.Time
+	rangeQuery       rangeQueryFunc
+	instantQuery     instantQueryFunc
 	instantLongQuery instantQueryFunc
 }
 
-// NewJobDashboardService 创建作业大盘服务。
-// NewJobDashboardService creates the job dashboard service.
 func NewJobDashboardService(jobs JobDashboardSource) *JobDashboardService {
 	return &JobDashboardService{jobs: jobs, now: time.Now, rangeQuery: dashboardPromCache.wrapRange(promquery.Range), instantQuery: dashboardPromCache.wrapInstant(promquery.Instant), instantLongQuery: dashboardPromCache.wrapInstant(promquery.InstantLong)}
 }
 
-// GetJobDashboard 生成作业大盘。只有时间窗非法时返回错误；其余失败记入 PartialErrors。
-// Top N / Checkpoint / 热点按整个时间窗聚合（平均速率、最大值），历史窗口与已结束作业也能出数。
-// GetJobDashboard builds the job dashboard. Only an invalid window returns an error; other failures go to
-// PartialErrors. Top N / checkpoints / hotspots aggregate over the whole window (average rate, maximum), so historic
-// windows and finished jobs still show up.
 func (s *JobDashboardService) GetJobDashboard(ctx context.Context, actor executionapp.Actor, clusterID uint, rangeKey string, custom *promquery.Window, weeks int) (*JobDashboard, error) {
 	now := s.now().UTC()
-	// 预设窗口的终点按缓存粒度取整，见 alignPresetNow。/ Preset window ends are aligned to the cache granularity; see alignPresetNow.
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidJobDashboardQuery, err)
@@ -171,17 +147,12 @@ func (s *JobDashboardService) GetJobDashboard(ctx context.Context, actor executi
 	return out, nil
 }
 
-// fillMetrics 并发执行全部 Prometheus 查询，再用 DB 补作业名并组装各区块。
-// fillMetrics runs every Prometheus query concurrently, then fills job names from the DB and assembles the blocks.
 func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard, actor executionapp.Actor, clusterID uint, start, end time.Time, step, span int) {
 	sel := ""
 	if clusterID > 0 {
 		sel = fmt.Sprintf(`cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
 	}
 	window := fmt.Sprintf("%ds", span)
-	// 吞吐速率窗口取 max(1m, step)：长步长时覆盖整个取样间隔，不会漏掉峰值。
-	// Throughput rate windows use max(1m, step): coarse steps cover the whole sampling
-	// interval instead of missing peaks.
 	rateWindow := promquery.RangeWindow(step, time.Minute)
 	tasks := []*promTask{
 		{key: "read", step: step, query: fmt.Sprintf(`sum(rate(stx_job_source_received_rows_total{%s}[%s]))`, sel, rateWindow)},
@@ -189,17 +160,13 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 		{key: "read_bytes", step: step, query: fmt.Sprintf(`sum(rate(stx_job_source_received_bytes_total{%s}[%s]))`, sel, rateWindow)},
 		{key: "write_bytes", step: step, query: fmt.Sprintf(`sum(rate(stx_job_sink_write_bytes_total{%s}[%s]))`, sel, rateWindow)},
 		{key: "written", instant: true, query: fmt.Sprintf(`sum by (job_id) (increase(stx_job_sink_write_rows_total{%s}[%s]))`, sel, window)},
+		{key: "top_write", instant: true, query: topWriteQuery(sel, window, span, dashboardScrapeIntervalSeconds())},
 		{key: "cdc", instant: true, query: fmt.Sprintf(`topk(%d, max by (job_id) (max_over_time(stx_job_cdc_delay_seconds{%s}[%s])))`, jobRankLimit, sel, window)},
 		{key: "ckpt_duration", instant: true, query: fmt.Sprintf(`topk(%d, max by (job_id) (max_over_time(stx_job_checkpoint_duration_seconds{%s}[%s])))`, checkpointLimit, sel, window)},
 		{key: "ckpt_failed", instant: true, query: fmt.Sprintf(`sum by (job_id) (increase(stx_job_checkpoint_failed_total{%s}[%s]))`, sel, window)},
 		{key: "busy", instant: true, query: fmt.Sprintf(`topk(%d, max by (job_id, vertex) (max_over_time(stx_job_vertex_busy_ratio{%s}[%s])))`, hotspotLimit, sel, window)},
 		{key: "backpressure", instant: true, query: fmt.Sprintf(`topk(%d, max by (job_id, edge) (max_over_time(stx_job_edge_backpressure_ratio{%s}[%s])))`, hotspotLimit, sel, window)},
 	}
-	// 6 条窗口级即时查询（increase/max_over_time [window]）在超过 31 天的窗口下要扫满全部
-	// 历史数据，必须走放宽超时的长引擎，否则生产密度下会超时进 partial_errors。
-	// The six window-spanning instant queries (increase/max_over_time [window]) scan the full
-	// history beyond the 31-day threshold, so they must run on the relaxed-timeout engine or
-	// they time out into partial_errors under production density.
 	instantFn := s.instantQuery
 	if end.Sub(start) > promquery.LongWindowSpan {
 		instantFn = s.instantLongQuery
@@ -232,9 +199,8 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 		out.Throughput = append(out.Throughput, ThroughputSeries{Key: key, Points: points})
 	}
 
-	// 收集所有出现的 job_id，一次查 DB 补名称、插件与可见性。/ Gather every job_id and look them up in one DB call.
 	idSet := map[uint]struct{}{}
-	for _, key := range []string{"written", "cdc", "ckpt_duration", "ckpt_failed", "busy", "backpressure"} {
+	for _, key := range []string{"written", "top_write", "cdc", "ckpt_duration", "ckpt_failed", "busy", "backpressure"} {
 		for _, sample := range byKey[key].samples {
 			if id := sampleJobID(sample); id > 0 {
 				idSet[id] = struct{}{}
@@ -255,21 +221,21 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 	}
 	rank := func(sample promquery.Sample, value float64) JobRank {
 		id := sampleJobID(sample)
-		item := JobRank{JobID: id, Value: value, Name: "#" + strconv.FormatUint(uint64(id), 10)}
+		item := JobRank{JobID: id, Value: value, Name: locale.Pick(ctx, "已清理作业", "Cleaned-up job")}
 		if brief, ok := briefs[id]; ok {
 			item.TaskID, item.ClusterID, item.Name, item.Viewable = brief.TaskID, brief.ClusterID, brief.Name, brief.Viewable
 		}
 		return item
 	}
 
-	// 写入 Top N：窗口内写入行数 / 窗口秒数 = 平均写入速率。/ Top writers: rows written in the window / window seconds.
 	written := byKey["written"].samples
-	sort.Slice(written, func(i, j int) bool { return written[i].Value > written[j].Value })
-	for _, sample := range written {
-		if sample.Value <= 0 || len(out.TopWrite) >= jobRankLimit {
+	topWrite := byKey["top_write"].samples
+	sort.Slice(topWrite, func(i, j int) bool { return topWrite[i].Value > topWrite[j].Value })
+	for _, sample := range topWrite {
+		if sample.Value <= 0 || math.IsNaN(sample.Value) || math.IsInf(sample.Value, 0) || len(out.TopWrite) >= jobRankLimit {
 			continue
 		}
-		out.TopWrite = append(out.TopWrite, rank(sample, sample.Value/float64(span)))
+		out.TopWrite = append(out.TopWrite, rank(sample, sample.Value))
 	}
 	out.TopCDC = rankedSamples(byKey["cdc"].samples, rank, jobRankLimit)
 
@@ -298,8 +264,19 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 	out.Flow = buildFlow(written, briefs)
 }
 
-// rankedSamples 按值降序取前 limit 个正值样本并转成 JobRank。
-// rankedSamples takes the top limit positive samples by value and turns them into JobRank entries.
+func dashboardScrapeIntervalSeconds() float64 {
+	if config.Config != nil {
+		if opts, err := embedts.ScrapeOptionsFromObservability(config.Config.Observability); err == nil {
+			return opts.Interval.Seconds()
+		}
+	}
+	return embedts.DefaultScrapeInterval.Seconds()
+}
+
+func topWriteQuery(selector, window string, span int, scrapeIntervalSeconds float64) string {
+	return fmt.Sprintf(`topk(%d, sum by (job_id) (increase(stx_job_sink_write_rows_total{%s}[%s])) / clamp_max(clamp_min((sum by (job_id) (count_over_time(stx_job_sink_write_rows_total{%s}[%s])) - 1) * %g, %g), %d))`, jobRankLimit, selector, window, selector, window, scrapeIntervalSeconds, scrapeIntervalSeconds, span)
+}
+
 func rankedSamples(samples []promquery.Sample, rank func(promquery.Sample, float64) JobRank, limit int) []JobRank {
 	sorted := append([]promquery.Sample{}, samples...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Value > sorted[j].Value })
@@ -313,9 +290,6 @@ func rankedSamples(samples []promquery.Sample, rank func(promquery.Sample, float
 	return out
 }
 
-// buildFlow 把每个作业的窗口写入行数分摊到它的源 → 目标插件对（多个目标时平均分摊），解析不到插件记为「?」。
-// buildFlow spreads each job's rows written in the window over its source → sink plugin pairs (evenly across several
-// sinks); unknown plugins become "?".
 func buildFlow(written []promquery.Sample, briefs map[uint]syncapp.JobBrief) []FlowLink {
 	totals := map[[2]string]float64{}
 	for _, sample := range written {
@@ -349,8 +323,6 @@ func buildFlow(written []promquery.Sample, briefs map[uint]syncapp.JobBrief) []F
 	return out
 }
 
-// sampleJobID 读样本的 job_id 标签，非法时返回 0。
-// sampleJobID reads the sample's job_id label, or 0 when it is invalid.
 func sampleJobID(sample promquery.Sample) uint {
 	id, err := strconv.ParseUint(strings.TrimSpace(sample.Metric["job_id"]), 10, 64)
 	if err != nil {
@@ -359,20 +331,14 @@ func sampleJobID(sample promquery.Sample) uint {
 	return uint(id)
 }
 
-// JobDashboardHandler 处理作业大盘接口。
-// JobDashboardHandler serves the job dashboard endpoint.
 type JobDashboardHandler struct {
 	service *JobDashboardService
 }
 
-// NewJobDashboardHandler 创建作业大盘处理器。
-// NewJobDashboardHandler creates the job dashboard handler.
 func NewJobDashboardHandler(service *JobDashboardService) *JobDashboardHandler {
 	return &JobDashboardHandler{service: service}
 }
 
-// GetJobDashboard 返回首页作业大盘。
-// GetJobDashboard returns the home job dashboard.
 // @Summary 首页作业大盘（吞吐 / Top N / 流向 / Checkpoint / 热点 / 运行日历）
 // @Tags Dashboard
 // @Produce json

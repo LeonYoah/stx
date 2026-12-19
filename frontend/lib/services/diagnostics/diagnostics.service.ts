@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
 import apiClient from '../core/api-client';
 import {BaseService} from '../core/base.service';
 import {createWebExecutionHeaders} from '../core/execution-headers';
@@ -447,7 +448,6 @@ export class DiagnosticsService extends BaseService {
     }
   }
 
-
   static async runResource(
     code: string,
     payload: RunDiagnosticsResourceRequest,
@@ -479,7 +479,10 @@ export class DiagnosticsService extends BaseService {
     options?: DiagnosticsTaskCreateRequestOptions,
   ): Promise<{success: boolean; data?: DiagnosticsTask; error?: string}> {
     try {
-      return {success: true, data: await this.runResource(code, payload, options)};
+      return {
+        success: true,
+        data: await this.runResource(code, payload, options),
+      };
     } catch (error) {
       return {
         success: false,
@@ -488,7 +491,9 @@ export class DiagnosticsService extends BaseService {
     }
   }
 
-  static async listTaskArtifacts(taskId: number): Promise<DiagnosticsArtifactListData> {
+  static async listTaskArtifacts(
+    taskId: number,
+  ): Promise<DiagnosticsArtifactListData> {
     const data = await this.get<DiagnosticsArtifactListData>(
       `/tasks/${taskId}/artifacts`,
       withDiagnosticsLanguage(),
@@ -615,7 +620,9 @@ export class DiagnosticsService extends BaseService {
     }
   }
   static getTaskEventsUrl(taskId: number): string {
-    return `/api/v1${this.basePath}/tasks/${taskId}/events/stream?lang=${getCurrentLocale()}`;
+    return withAppBasePath(
+      `/api/v1${this.basePath}/tasks/${taskId}/events/stream?lang=${getCurrentLocale()}`,
+    );
   }
   static getTaskHTMLUrl(taskId: number, download = false): string {
     const query = new URLSearchParams({
@@ -624,10 +631,12 @@ export class DiagnosticsService extends BaseService {
     if (download) {
       query.set('download', '1');
     }
-    return `/api/v1${this.basePath}/tasks/${taskId}/html?${query.toString()}`;
+    return withAppBasePath(
+      `/api/v1${this.basePath}/tasks/${taskId}/html?${query.toString()}`,
+    );
   }
   static getTaskBundleUrl(taskId: number): string {
-    return `/api/v1${this.basePath}/tasks/${taskId}/bundle`;
+    return withAppBasePath(`/api/v1${this.basePath}/tasks/${taskId}/bundle`);
   }
 
   static getTaskFileUrl(taskId: number, artifactPath: string): string {
@@ -637,7 +646,9 @@ export class DiagnosticsService extends BaseService {
       .map((part) => encodeURIComponent(part))
       .join('/');
     const query = new URLSearchParams({lang: getCurrentLocale()});
-    return `/api/v1${this.basePath}/tasks/${taskId}/files/${encodedPath}?${query.toString()}`;
+    return withAppBasePath(
+      `/api/v1${this.basePath}/tasks/${taskId}/files/${encodedPath}?${query.toString()}`,
+    );
   }
 
   static async listBuiltinConditionTemplates(): Promise<

@@ -587,3 +587,94 @@ func TestSelfUpgradeRolloutAgents(t *testing.T) {
 		t.Fatalf("unexpected rollout call: called=%v confirm=%q dryRun=%v", rolloutCalled, gotConfirm, gotDryRun)
 	}
 }
+
+func TestSelfUpgradeStageScanSendsJSON(t *testing.T) {
+	var gotFileName, gotTarget string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeSelfUpgradeCapabilities(t, writer, "self_upgrade.stage.scan", "R1")
+		case "/api/v1/self-upgrade/stage/scan":
+			var body struct {
+				FileName string `json:"file_name"`
+				Target   string `json:"target_version"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			gotFileName, gotTarget = body.FileName, body.Target
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"status": "staged", "target_version": body.Target}})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := executeCommand(NewRootCommand(), []string{"self-upgrade", "stage", "scan", "--file", "v2.3.14/stx-upgrade-v2.3.14-linux-amd64.tar.gz", "--target-version", "2.3.14", "--confirm", "--server", server.URL}, stdout, stderr); code != 0 {
+		t.Fatalf("stage scan exit=%d stderr=%s", code, stderr.String())
+	}
+	if gotFileName != "v2.3.14/stx-upgrade-v2.3.14-linux-amd64.tar.gz" || gotTarget != "2.3.14" {
+		t.Fatalf("unexpected stage scan request: file=%q target=%q", gotFileName, gotTarget)
+	}
+}
+
+func TestSelfUpgradeImportSendsTargetVersion(t *testing.T) {
+	packagePath := filepath.Join(t.TempDir(), "stx-upgrade-linux-amd64.tar.gz")
+	if err := os.WriteFile(packagePath, []byte("pkg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotTarget string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeSelfUpgradeCapabilities(t, writer, "self_upgrade.stage.import", "R1")
+		case "/api/v1/self-upgrade/stage/import":
+			if err := request.ParseMultipartForm(1024); err != nil {
+				t.Fatal(err)
+			}
+			gotTarget = request.FormValue("target_version")
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"status": "staged", "target_version": gotTarget}})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := executeCommand(NewRootCommand(), []string{"self-upgrade", "import", packagePath, "--target-version", "2.3.14", "--confirm", "--server", server.URL}, stdout, stderr); code != 0 {
+		t.Fatalf("import exit=%d stderr=%s", code, stderr.String())
+	}
+	if gotTarget != "2.3.14" {
+		t.Fatalf("target_version=%q", gotTarget)
+	}
+}
+
+func TestSelfUpgradeRolloutAgentsSyncJarsOnly(t *testing.T) {
+	var gotSync bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeSelfUpgradeCapabilities(t, writer, "self_upgrade.agents.rollout", "R1")
+		case "/api/v1/self-upgrade/agents/rollout":
+			var body struct {
+				Sync bool `json:"sync_jars_only"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			gotSync = body.Sync
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": "rollout-sync", "status": "upgrading"}})
+		case "/api/v1/self-upgrade/tasks/rollout-sync":
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": "rollout-sync", "status": "succeeded"}})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := executeCommand(NewRootCommand(), []string{"self-upgrade", "rollout-agents", "--sync-jars", "--confirm", "--wait", "--timeout", "2s", "--server", server.URL}, stdout, stderr); code != 0 {
+		t.Fatalf("rollout sync exit=%d stderr=%s", code, stderr.String())
+	}
+	if !gotSync {
+		t.Fatal("sync_jars_only was not sent")
+	}
+}

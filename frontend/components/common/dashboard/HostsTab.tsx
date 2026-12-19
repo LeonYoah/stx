@@ -50,6 +50,7 @@ import {
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {DashboardPanel} from './DashboardPanel';
+import {formatPartialErrorKeys} from './dashboard-copy';
 import {
   FOCUS_HIGHLIGHT_CLASS,
   useFocusPanelHighlight,
@@ -65,11 +66,11 @@ type K8sHostStatusKey = 'connected' | 'pending' | 'offline' | 'error';
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
 const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
-const unitSuffix = (unit: string) =>
+const unitSuffix = (unit: string, perSecondLabel: string) =>
   unit === 'percent'
     ? '%'
     : unit === 'per_second'
-      ? '/s'
+      ? perSecondLabel
       : unit === 'seconds'
         ? 's'
         : '';
@@ -77,11 +78,11 @@ const unitSuffix = (unit: string) =>
 const isByteUnit = (unit: string) =>
   unit === 'bytes' || unit === 'bytes_per_second';
 
-const formatPanelValue = (unit: string) => (value: number) =>
+const formatPanelValue = (unit: string, formatBytesRate: (value: number) => string) => (value: number) =>
   unit === 'bytes'
     ? formatBytes(value)
     : unit === 'bytes_per_second'
-      ? `${formatBytes(value)}/s`
+      ? formatBytesRate(value)
       : formatCompactNumber(value);
 
 const usageTone = (percent: number) =>
@@ -157,6 +158,7 @@ export function HostsTab({
   ) => void;
 }) {
   const t = useTranslations('dashboard.home.hostsTab');
+  const tHome = useTranslations('dashboard.home');
   const tObs = useTranslations('observability');
 
   const resource = usePolledResource<HomeHostDashboard>(
@@ -228,7 +230,7 @@ export function HostsTab({
       ) : null}
       {data?.partial_errors?.length ? (
         <p className='text-xs text-amber-600 dark:text-amber-400' role='status'>
-          {t('partial', {keys: data.partial_errors.join(', ')})}
+          {t('partial', {keys: formatPartialErrorKeys(data.partial_errors).map((key) => tHome(`partialBlocks.${key}`)).join(', ')})}
         </p>
       ) : null}
 
@@ -289,6 +291,13 @@ function HostCard({
   activeFocus?: DashboardFocusMetric | '';
 }) {
   const t = useTranslations('dashboard.home.hostsTab');
+  const formatBytesRate = (value: number) => {
+    const text = formatBytes(value);
+    const index = text.lastIndexOf(' ');
+    return index === -1
+      ? text
+      : `${text.slice(0, index)} ${t('units.bytes_rate', {unit: text.slice(index + 1)})}`;
+  };
   const durationUnits = {d: t('units.d'), h: t('units.h'), m: t('units.m')};
 
   const panelsByKey = useMemo(() => {
@@ -591,7 +600,7 @@ function HostCard({
             if (!item) {
               return null;
             }
-            const suffix = unitSuffix(item.unit);
+            const suffix = unitSuffix(item.unit, t('units.per_second'));
             const chart = charts.get(item.key);
             const panelFocusMetric: DashboardFocusMetric | undefined =
               item.key === 'cpu'
@@ -631,7 +640,7 @@ function HostCard({
                   clearLabel={t('legendClear')}
                   resetLabel={t('legendAll')}
                   categoryLabel={t('time')}
-                  formatValue={formatPanelValue(item.unit)}
+                  formatValue={formatPanelValue(item.unit, formatBytesRate)}
                 />
               </div>
             );

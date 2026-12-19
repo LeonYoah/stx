@@ -18,6 +18,7 @@ package sync
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -68,10 +69,33 @@ func resolveJobSortStartedAt(job *JobInstance) time.Time {
 	return timex.Now()
 }
 
+func jobDisplayName(job *JobInstance) string {
+	if job == nil {
+		return ""
+	}
+	for _, value := range []string{
+		stringValue(job.SubmitSpec, "job_name"),
+		stringValue(job.ResultPreview, "job_name"),
+		job.TaskName,
+		job.EngineJobID,
+	} {
+		if name := strings.TrimSpace(value); name != "" {
+			return name
+		}
+	}
+	if job.ID > 0 {
+		return "#" + strconv.FormatUint(uint64(job.ID), 10)
+	}
+	return ""
+}
+
 func ComputeJobListColumns(job *JobInstance, metrics map[string]interface{}, submitJobName, previewJobName string) JobListColumns {
 	name := strings.TrimSpace(submitJobName)
 	if name == "" {
 		name = strings.TrimSpace(previewJobName)
+	}
+	if name == "" && job != nil {
+		name = jobDisplayName(job)
 	}
 	cols := JobListColumns{SortStartedAt: resolveJobSortStartedAt(job)}
 	if utf8.RuneCountInString(name) > jobNameColumnMaxRunes {
@@ -240,6 +264,17 @@ func (j *JobInstance) BeforeCreate(tx *gorm.DB) error {
 	fillJobDimensions(j)
 	fillJobListColumns(j)
 	return nil
+}
+
+func (j *JobInstance) AfterCreate(tx *gorm.DB) error {
+	if j == nil || j.ID == 0 || len(j.ResultPreview) == 0 {
+		return nil
+	}
+	extracted := ExtractJobTables(j)
+	if len(extracted) == 0 {
+		return nil
+	}
+	return SyncJobTablesWithDB(tx, j.ID, extracted)
 }
 
 func effectiveJobMode(job *JobInstance) string {

@@ -83,6 +83,7 @@ interface PluginDetailDialogProps {
   onOpenChange: (open: boolean) => void;
   plugin: Plugin;
   seatunnelVersion?: string;
+  pluginsDir?: string;
   selectedProfileKeys?: string[];
   onSelectedProfileKeysChange?: (keys: string[]) => void;
   onDownload?: (plugin: Plugin, profileKeys: string[]) => void;
@@ -122,6 +123,7 @@ export function PluginDetailDialog({
   onOpenChange,
   plugin,
   seatunnelVersion,
+  pluginsDir,
   selectedProfileKeys = [],
   onSelectedProfileKeysChange,
   onDownload,
@@ -999,6 +1001,7 @@ export function PluginDetailDialog({
               <PluginDependencyConfigSection
                 pluginName={plugin.name}
                 seatunnelVersion={effectiveVersion}
+                pluginsDir={pluginsDir}
                 compact
                 onChanged={loadOfficialDeps}
               />

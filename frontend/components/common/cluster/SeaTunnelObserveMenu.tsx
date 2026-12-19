@@ -30,19 +30,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {withAppBasePath} from '@/lib/app-path';
 import {cn} from '@/lib/utils';
 import services from '@/lib/services';
 import type {ClusterWebUIEndpoints} from '@/lib/services/cluster';
 
-// 同一集群的地址缓存 60 秒，避免作业列表里每行都请求一次。
-// Cache endpoints per cluster for 60s so a job list does not request them once per row.
 const ENDPOINTS_TTL_MS = 60_000;
 const endpointsCache = new Map<number, {at: number; data: ClusterWebUIEndpoints}>();
 
-/**
- * 拼出观测地址：传入引擎作业 ID 时打开作业详情（hash 路由），否则打开集群首页。
- * Build an observation URL: with an engine job ID it opens the job detail (hash route), otherwise the cluster home.
- */
 export function buildObserveURL(
   baseURL: string,
   jobPathTemplate: string,
@@ -51,7 +46,7 @@ export function buildObserveURL(
   if (!baseURL) {
     return '';
   }
-  const base = baseURL.endsWith('/') ? baseURL : `${baseURL}/`;
+  const base = withAppBasePath(baseURL.endsWith('/') ? baseURL : `${baseURL}/`);
   const jobId = String(engineJobId ?? '').trim();
   if (!jobId) {
     return base;
@@ -69,13 +64,6 @@ async function loadEndpoints(clusterId: number): Promise<ClusterWebUIEndpoints> 
   return data;
 }
 
-/**
- * 通用入口"跳转到 SeaTunnel 集群观测"：可选经 STX 代理或直连原生地址，实时、离线作业和集群页都可使用。
- * 背压 DAG、指标曲线等由引擎自带的 Web UI 提供，STX 只负责跳转。
- * Shared "Open SeaTunnel cluster observation" entry: choose the STX proxy or the native address; usable for
- * streaming and batch jobs and on the cluster page. The engine's own Web UI provides the backpressure DAG and
- * metric charts; STX only links to it.
- */
 export function SeaTunnelObserveMenu({
   clusterId,
   engineJobId,
@@ -89,7 +77,6 @@ export function SeaTunnelObserveMenu({
   variant?: 'icon' | 'button';
   align?: 'start' | 'end';
   className?: string;
-  /** 按钮形态下触发器的 Tooltip 说明 / Tooltip text for the trigger in button variant */
   triggerHint?: string;
 }) {
   const t = useTranslations('cluster.observe');
@@ -166,8 +153,6 @@ export function SeaTunnelObserveMenu({
           </TooltipContent>
         </Tooltip>
       ) : (
-        // 按钮形态：调用方的说明与「背压/实时指标」说明合并进同一个 Tooltip
-        // Button variant: the caller's hint and the backpressure/live-metrics note share one tooltip
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>

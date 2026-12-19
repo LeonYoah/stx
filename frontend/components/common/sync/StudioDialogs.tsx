@@ -17,6 +17,7 @@
 
 'use client';
 
+import {withAppBasePath} from '@/lib/app-path';
 import {MonacoEditor} from '@/components/common/monaco';
 import {useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
@@ -159,7 +160,7 @@ export function StudioErrorDiagnosticsView({
       {error.action ? (
         <div className='flex justify-end'>
           <Button asChild size='sm' className='h-8 gap-1.5'>
-            <a href={error.action.href} target='_blank' rel='noopener noreferrer'>
+            <a href={withAppBasePath(error.action.href)} target='_blank' rel='noopener noreferrer'>
               {error.action.label}
               <ExternalLink className='size-3.5' />
             </a>
@@ -658,16 +659,16 @@ export function MetricsDialogContent({
     ? byteTotals.writeBps !== null
       ? formatByteRateParts(byteTotals.writeBps)
       : {value: '-', unit: ''}
-    : {
-        value: formatRateDisplay(
+    : (() => {
+        const value = formatRateDisplay(
           getMetricValue(rawMetrics, 'SinkWriteQPS') as
             | number
             | string
             | null
             | undefined,
-        ),
-        unit: t('metricFlowRowsPerSecondUnit'),
-      };
+        );
+        return {value, unit: value === '-' ? '' : t('metricFlowRowsPerSecondUnit')};
+      })();
 
   const maxTableScale = Math.max(
     1,
@@ -770,11 +771,13 @@ export function MetricsDialogContent({
               color='var(--series-2)'
               height={30}
               interactive
-              formatValue={(value) =>
-                isBytes
-                  ? formatByteRateCompact(value)
-                  : `${formatRateDisplay(value)} ${t('metricFlowRowsPerSecondUnit')}`
-              }
+              formatValue={(value) => {
+                if (isBytes) {
+                  return formatByteRateCompact(value);
+                }
+                const formatted = formatRateDisplay(value);
+                return formatted === '-' ? '-' : `${formatted} ${t('metricFlowRowsPerSecondUnit')}`;
+              }}
             />
           ) : null}
         </MetricFlowKpi>

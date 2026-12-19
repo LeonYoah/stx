@@ -145,6 +145,8 @@ type JobFilter struct {
 	Mode            string
 	ClusterID       uint
 	Keyword         string
+	SinkTable       string
+	SourceTable     string
 	Source          JobSource
 	Sort            string
 	Order           string

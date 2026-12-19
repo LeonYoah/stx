@@ -82,6 +82,7 @@ STX 控制台为 **Next.js 15**（App Router）应用，使用 **React 19**、**
 
 ## 构建与检查
 
+- 同一份 `dist-standalone` 支持根路径和 `/stx`、`/platform/data/stx` 等路径。网关保留以 `/stx` 结尾的前缀时可直接转发。若剥离前缀或使用其他目录名，网关需覆盖 `X-Forwarded-Prefix`，值为完整外部前缀。版本提示和缓存清理的回归用例见 [runtime-version.spec.ts](../../../frontend/e2e/runtime-version.spec.ts)。
 - 需要生成**可部署前端产物**时，统一使用 `cd frontend && pnpm run pack:standalone`。
   - 项目的 Docker、CI 和 PM2 发布链路依赖 `dist-standalone/`，不只依赖 `.next`。
   - `pnpm build` 仅用于排查 Next.js 原始构建，不作为默认交付命令。

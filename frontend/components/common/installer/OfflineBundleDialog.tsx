@@ -43,13 +43,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
+import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
 import {
   createOfflineBundle,
   downloadOfflineBundle,
   importOfflineBundle,
+  importLocalOfflineBundle,
   listOfflineBundles,
 } from '@/lib/services/installer';
-import type {OfflineBundleInfo, PackageInfo} from '@/lib/services/installer';
+import type {OfflineBundleInfo, PackageInfo, StoragePathsInfo} from '@/lib/services/installer';
 import {
   extractSeatunnelVersionFromPackageFileName,
   isRecommendedSeatunnelVersionFormat,
@@ -62,6 +64,7 @@ type OfflineBundleDialogProps = {
   onOpenSinglePackageUpload?: () => void;
   onUploadSinglePackage?: (file: File, version: string) => Promise<void>;
   onImported?: () => void;
+  storagePaths?: StoragePathsInfo;
 };
 
 function formatBytes(size: number): string {
@@ -89,6 +92,7 @@ export function OfflineBundleDialog({
   onOpenSinglePackageUpload,
   onUploadSinglePackage,
   onImported,
+  storagePaths,
 }: OfflineBundleDialogProps) {
   const t = useTranslations('installer');
   const commonT = useTranslations('common');
@@ -99,6 +103,7 @@ export function OfflineBundleDialog({
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [localImporting, setLocalImporting] = useState<string | null>(null);
   const [bundles, setBundles] = useState<OfflineBundleInfo[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
@@ -160,6 +165,20 @@ export function OfflineBundleDialog({
       );
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleLocalImport = async (bundle: OfflineBundleInfo) => {
+    setLocalImporting(bundle.file_name);
+    try {
+      const info = await importLocalOfflineBundle(bundle.file_name);
+      toast.success(t('offlineBundleImported', {version: info.seatunnel_version}));
+      await refreshList();
+      onImported?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('offlineBundleImportFailed'));
+    } finally {
+      setLocalImporting(null);
     }
   };
 
@@ -307,10 +326,36 @@ export function OfflineBundleDialog({
 
           <div className='min-h-0 flex-1 overflow-y-auto overflow-x-clip py-3 pr-1'>
             <TabsContent value='import' className='mt-0! space-y-4'>
+              <OfflineManualGuide
+                serverPath={storagePaths?.offline_bundles_dir}
+                examples={['stx-seatunnel-offline-<version>.tar.gz']}
+                cliCommand='stx package offline-bundle import --local <file_name> --confirm'
+              />
               <ul className='space-y-1.5 rounded-lg border bg-muted/20 px-3.5 py-3 text-xs text-muted-foreground'>
                 <li>{t('offlineImportHintBundle')}</li>
                 <li>{t('offlineImportHintSingle')}</li>
               </ul>
+              {bundles.length > 0 ? (
+                <div className='space-y-2 rounded-lg border p-3'>
+                  <div className='flex items-center justify-between text-xs font-medium'>
+                    <span>{t('offlineBundleServerFiles')}</span>
+                    <Button type='button' variant='ghost' size='sm' onClick={() => void refreshList()} disabled={loadingList}>
+                      {t('offlineBundleRefresh')}
+                    </Button>
+                  </div>
+                  {bundles.map((bundle) => (
+                    <div key={bundle.file_name} className='flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/30 px-2.5 py-2 text-xs'>
+                      <div className='min-w-0'>
+                        <div className='truncate font-mono'>{bundle.file_name}</div>
+                        <div className='text-muted-foreground'>{bundle.seatunnel_version} · {formatBytes(bundle.file_size)}</div>
+                      </div>
+                      <Button type='button' size='sm' variant='secondary' disabled={Boolean(localImporting)} onClick={() => void handleLocalImport(bundle)}>
+                        {t('offlineBundleLocalImport')}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <FileUpload
                 id='offline-assets-import-input'
                 variant='input'

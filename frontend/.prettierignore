@@ -1,3 +1,4 @@
 .next
 node_modules
 public/monaco
+public/version.json

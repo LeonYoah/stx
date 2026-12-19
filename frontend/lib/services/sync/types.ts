@@ -420,6 +420,7 @@ export interface SyncJobLiveMetrics {
 }
 
 export interface SyncJobListResultPreview {
+  job_name?: unknown;
   job_status?: unknown;
   cancel_outcome?: unknown;
   cancel_timeout_seconds?: unknown;
@@ -495,6 +496,8 @@ export type SyncJobListParams = {
   source?: SyncJobSource;
   cluster_id?: number;
   keyword?: string;
+  sink_table?: string;
+  source_table?: string;
   exclude_run_type?: string;
   sort?: SyncJobListSort;
   order?: 'asc' | 'desc';

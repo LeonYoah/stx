@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
 import type * as Monaco from 'monaco-editor';
 import type {useTranslations} from 'next-intl';
 import type {
@@ -2589,15 +2590,19 @@ export function getRealtimeEntry(job?: SyncJobSummary | null): {
   const spec = (job?.submit_spec ?? {}) as Record<string, unknown>;
   const record = (spec.observability ?? {}) as Record<string, unknown>;
   const isK8sApp = spec.execution_backend === 'kubernetes_application';
-  const clusterId = Number(spec.cluster_id ?? 0);
+  const external = job?.source === 'external';
+  const clusterId = Number(spec.cluster_id ?? job?.cluster_id ?? 0);
   const engineJobId = String(job?.engine_job_id ?? '').trim();
+  const nonLocal = submitSpecExecutionMode(job?.submit_spec) !== 'local';
   return {
-    supported: !isK8sApp && record.supported === true,
+    supported: !isK8sApp && Boolean(engineJobId) && (record.supported === true || (external && nonLocal)),
     injected: !isK8sApp && record.injected === true,
     running: REALTIME_ENGINE_RUNNING_STATUSES.has(String(job?.status ?? '')),
     webuiPath:
       !isK8sApp && clusterId > 0 && engineJobId
-        ? `/api/v1/clusters/${clusterId}/webui/#/jobs/${encodeURIComponent(engineJobId)}`
+        ? withAppBasePath(
+            `/api/v1/clusters/${clusterId}/webui/#/jobs/${encodeURIComponent(engineJobId)}`,
+          )
         : '',
   };
 }
@@ -3982,7 +3987,7 @@ export function formatRateDisplay(
   const numeric =
     typeof value === 'number' ? value : Number(String(value).trim());
   if (!Number.isFinite(numeric)) {
-    return String(value);
+    return '-';
   }
   return String(Math.round(numeric * 100) / 100);
 }
@@ -4135,7 +4140,7 @@ export function resolveFolderParent(
 
 export function resolveDefaultPreviewHTTPSinkURL(): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/api/v1/sync/preview/collect`;
+    return `${window.location.origin}${withAppBasePath('/api/v1/sync/preview/collect')}`;
   }
   return 'http://127.0.0.1:17800/api/v1/sync/preview/collect';
 }

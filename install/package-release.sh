@@ -300,6 +300,13 @@ prepare_node_runtime() {
   echo "$cache_runtime_dir"
 }
 
+stx_product_version() {
+  local raw="${1:-}"
+  raw="${raw#v}"
+  raw="${raw#V}"
+  echo "$raw"
+}
+
 build_frontend_standalone() {
   local host_arch
   host_arch="$(resolve_host_arch)"
@@ -311,6 +318,9 @@ build_frontend_standalone() {
     cd "$ROOT_DIR/frontend"
     export PATH="$runtime_dir/bin:$PATH"
     export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    export NEXT_PUBLIC_APP_VERSION="$(stx_product_version "$APP_VERSION")"
+    export NEXT_PUBLIC_APP_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    export NEXT_PUBLIC_APP_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     corepack enable >/dev/null 2>&1 || true
     corepack prepare pnpm@10.10.0 --activate >/dev/null 2>&1 || true
 
@@ -413,15 +423,6 @@ if [[ "$DEPS_ONLY" != "true" ]]; then
     exit 1
   fi
 fi
-
-# 规范化产品版本（去掉 tag 的 v 前缀）供 ldflags 注入。
-# Normalize product version (strip tag v prefix) for ldflags injection.
-stx_product_version() {
-  local raw="${1:-}"
-  raw="${raw#v}"
-  raw="${raw#V}"
-  echo "$raw"
-}
 
 # 组装写入 internal/version 的 ldflags。
 # Build ldflags that stamp internal/version variables.

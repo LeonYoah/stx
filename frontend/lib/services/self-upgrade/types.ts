@@ -78,6 +78,16 @@ export type ExecutionMode = 'apply' | 'dry_run';
 export interface RolloutAgentsPayload {
   mode?: ExecutionMode;
   dry_run?: boolean;
+  sync_jars_only?: boolean;
+}
+
+export interface StagedBundleCandidate {
+  file_name: string;
+  relative_path: string;
+  size: number;
+  mod_time: string;
+  inferred_version?: string;
+  valid_version: boolean;
 }
 
 export interface ProcessRestart {
@@ -191,6 +201,8 @@ export interface StatusResponse {
   agents?: AgentVersionInfo[];
   agents_outdated?: number;
   restart_plan?: RestartPlanInfo | null;
+  staging_dir?: string;
+  staged_candidates?: StagedBundleCandidate[];
 }
 
 export class SelfUpgradeApiError extends Error {

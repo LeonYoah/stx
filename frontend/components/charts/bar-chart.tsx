@@ -33,7 +33,6 @@
 
 'use client';
 
-// beui.dev/charts/bar-chart
 
 import {cn} from '@/lib/utils';
 import {
@@ -46,7 +45,6 @@ import {BarChartPlot} from './bar-chart/plot';
 import {BarChartTooltip} from './bar-chart/tooltip';
 import {XYDataTable} from './xy/data-table';
 
-/** Compose Plot, Tooltip and Legend, or omit children for the complete chart. */
 export function BarChart({
   series,
   categories,
@@ -62,6 +60,7 @@ export function BarChart({
   onHiddenSeriesChange,
   formatValue,
   formatTick,
+  labelWidth,
   label,
   labels,
   children,
@@ -83,6 +82,7 @@ export function BarChart({
     onHiddenSeriesChange,
     formatValue,
     formatTick,
+    labelWidth,
     label,
     labels,
   });
@@ -96,7 +96,7 @@ export function BarChart({
       >
         {children === undefined ? (
           <>
-            <BarChartPlot />
+            <BarChartPlot labelWidth={labelWidth} />
             <BarChartTooltip />
             {model.rows.length > 1 ? <BarChartLegend /> : null}
           </>

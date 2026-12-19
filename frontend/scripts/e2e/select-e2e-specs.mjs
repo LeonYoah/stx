@@ -27,11 +27,13 @@ const defaultE2eDir = path.join(repoRoot, 'frontend', 'e2e');
 
 export const allSpecs = [
   'e2e/login-ui.spec.ts',
+  'e2e/runtime-version.spec.ts',
   'e2e/dashboard.spec.ts',
   'e2e/plugin-dependency-template.spec.ts',
   'e2e/install-wizard-template.spec.ts',
   'e2e/install-wizard-negative.spec.ts',
   'e2e/offline-assets.spec.ts',
+  'e2e/self-upgrade-offline.spec.ts',
   'e2e/upgrade-prepare-template.spec.ts',
   'e2e/upgrade-prepare-negative.spec.ts',
   'e2e/k8s-host-onboarding-template.spec.ts',
@@ -60,6 +62,8 @@ export const globalPatterns = [
   /^frontend\/package\.json$/,
   /^frontend\/pnpm-lock\.yaml$/,
   /^frontend\/e2e\/auth\.setup\.ts$/,
+  /^frontend\/e2e\/fixtures\/offline-guard\.ts$/,
+  /^frontend\/e2e\/__tests__\/offline-guard\.test\.ts$/,
   /^frontend\/scripts\/e2e\/mock-api-server\.mjs$/,
   /^frontend\/scripts\/e2e\/select-e2e-specs\.mjs$/,
   /^frontend\/components\/ui\//,
@@ -71,6 +75,18 @@ export const globalPatterns = [
 ];
 
 export const groups = [
+  {
+    name: 'runtime-version',
+    patterns: [
+      /^frontend\/components\/common\/runtime-version\//,
+      /^frontend\/lib\/(app-path|runtime-version)\.ts$/,
+      /^frontend\/next\.config\.ts$/,
+      /^frontend\/scripts\/(pack-standalone|standalone-server|write-version-metadata)\.mjs$/,
+      /^frontend\/e2e\/runtime-version\.spec\.ts$/,
+      /^internal\/apps\/capability\/version\.go$/,
+    ],
+    specs: ['e2e/runtime-version.spec.ts'],
+  },
   {
     name: 'plugin',
     patterns: [
@@ -94,11 +110,13 @@ export const groups = [
       /^frontend\/e2e\/install-wizard-negative\.spec\.ts$/,
       /^frontend\/e2e\/helpers\/install-wizard-template\.ts$/,
       /^frontend\/e2e\/offline-assets\.spec\.ts$/,
+      /^frontend\/e2e\/self-upgrade-offline\.spec\.ts$/,
     ],
     specs: [
       'e2e/install-wizard-template.spec.ts',
       'e2e/install-wizard-negative.spec.ts',
       'e2e/offline-assets.spec.ts',
+      'e2e/self-upgrade-offline.spec.ts',
     ],
   },
   {

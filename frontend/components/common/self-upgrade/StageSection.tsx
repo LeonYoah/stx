@@ -17,6 +17,7 @@
 
 'use client';
 
+import {useState} from 'react';
 import type {RefObject} from 'react';
 import {useTranslations} from 'next-intl';
 import {CircleCheck, CircleX, Loader2, Package, Upload} from 'lucide-react';
@@ -25,9 +26,11 @@ import {Button} from '@/components/arc/button/button';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/arc/tabs/tabs';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {TruncatedText} from '@/components/common/layout/TruncatedText';
+import {OfflineManualGuide} from '@/components/common/layout/OfflineManualGuide';
 import {FileUpload, type FileUploadHandle} from '@/components/ui/file-upload';
 import {Progress} from '@/components/ui/progress';
-import type {StageState} from '@/lib/services/self-upgrade';
+import type {StageState, StatusResponse} from '@/lib/services/self-upgrade';
+import {Input} from '@/components/ui/input';
 import {cn} from '@/lib/utils';
 import type {SelfUpgradeAction, SelfUpgradeTranslator} from './shared';
 
@@ -51,12 +54,16 @@ export interface StageSectionProps {
   stageTab: 'online' | 'offline';
   onStageTabChange: (tab: 'online' | 'offline') => void;
   stage?: StageState;
+  status?: StatusResponse;
   canStage: boolean;
   stageBlockedReason: string | null;
+  offlineStageBlockedReason?: string | null;
   activeAction: SelfUpgradeAction;
   fileUploadRef: RefObject<FileUploadHandle | null>;
   onDownload: () => void | Promise<void>;
-  onImport: (file: File) => void | Promise<void>;
+  onImport: (file: File, targetVersion?: string) => void | Promise<void>;
+  onScan: (fileName?: string, targetVersion?: string) => void | Promise<void>;
+  onRefreshCandidates: () => void | Promise<void>;
   onCancelStage: () => void | Promise<void>;
 }
 
@@ -64,12 +71,16 @@ export function StageSection({
   stageTab,
   onStageTabChange,
   stage,
+  status,
   canStage,
   stageBlockedReason,
+  offlineStageBlockedReason = null,
   activeAction,
   fileUploadRef,
   onDownload,
   onImport,
+  onScan,
+  onRefreshCandidates,
   onCancelStage,
 }: StageSectionProps) {
   const t = useTranslations('selfUpgrade');
@@ -80,21 +91,35 @@ export function StageSection({
     activeAction !== null && !downloadLoading && !importLoading && !cancelLoading;
   const assets = stage?.assets ?? [];
   const stageBusy = activeAction !== null;
-  const uploadBlocked = Boolean(stageBlockedReason) || !canStage || stageBusy;
+  const [targetVersion, setTargetVersion] = useState('');
+  const fileVersion = (file: File) => {
+    const patterns = [
+      /^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)-(?:linux|darwin)(?:-[0-9A-Za-z._-]+)?\.(?:tar\.gz|tgz|zip)$/i,
+      /^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)\.(?:tar\.gz|tgz|zip)$/i,
+    ];
+    for (const pattern of patterns) {
+      const match = pattern.exec(file.name);
+      if (match?.[1]) {
+        return match[1];
+      }
+    }
+    return '';
+  };
+  const uploadBlocked = Boolean(offlineStageBlockedReason) || stageBusy;
 
   const importTrigger = (
-    <DisabledReasonTooltip reason={stageBlockedReason}>
+    <DisabledReasonTooltip reason={offlineStageBlockedReason}>
       <Button
         type='button'
         size='sm'
         variant='secondary'
         loading={importLoading}
         data-testid='self-upgrade-import'
-        aria-disabled={stageBlockedReason ? 'true' : undefined}
-        disabled={!stageBlockedReason && !importLoading && (stageBusy || !canStage)}
+        aria-disabled={offlineStageBlockedReason ? 'true' : undefined}
+        disabled={!offlineStageBlockedReason && !importLoading && uploadBlocked}
         onClick={(e) => {
           e.stopPropagation();
-          if (stageBlockedReason || uploadBlocked) {
+          if (offlineStageBlockedReason || uploadBlocked) {
             return;
           }
           fileUploadRef.current?.open();
@@ -157,7 +182,28 @@ export function StageSection({
           </div>
         </TabsContent>
         <TabsContent value='offline' className='mt-3! space-y-3'>
-          {stageBlockedReason ? (
+          <OfflineManualGuide
+            serverPath={status?.staging_dir}
+            examples={['stx-upgrade-<version>-linux-<arch>.tar.gz']}
+            cliCommand='stx self-upgrade stage scan --confirm'
+          />
+          {status?.staging_dir ? (
+            <div className='space-y-2 rounded-lg border p-3'>
+              <div className='flex items-center justify-between gap-2 text-xs font-medium'>
+                <span className='min-w-0 truncate'>{t('serverCandidates')}</span>
+                <Button type='button' size='sm' variant='ghost' onClick={() => void onRefreshCandidates()}>{t('refreshCandidates')}</Button>
+              </div>
+              {status.staged_candidates?.length ? status.staged_candidates.map((candidate) => (
+                <div key={candidate.relative_path} className='flex flex-wrap items-center justify-between gap-2 text-xs'>
+                  <span className='min-w-0 truncate font-mono'>{candidate.relative_path} · {candidate.inferred_version || t('versionUnknown')}</span>
+                  <Button type='button' size='sm' variant='secondary' onClick={() => void onScan(candidate.relative_path, candidate.inferred_version)}>{t('stageCandidate')}</Button>
+                </div>
+              )) : (
+                <div className='text-xs text-muted-foreground'>{t('noCandidates')}</div>
+              )}
+            </div>
+          ) : null}
+          {offlineStageBlockedReason ? (
             <div
               data-testid='self-upgrade-offline-upload'
               aria-disabled='true'
@@ -172,6 +218,13 @@ export function StageSection({
               </div>
             </div>
           ) : (
+            <>
+            <Input
+              value={targetVersion}
+              onChange={(event) => setTargetVersion(event.target.value)}
+              placeholder={t('targetVersionPlaceholder')}
+              aria-label={t('targetVersion')}
+            />
             <FileUpload
               ref={fileUploadRef}
               variant='dropzone'
@@ -182,7 +235,12 @@ export function StageSection({
               data-testid='self-upgrade-offline-upload'
               onFileChange={(file) => {
                 if (file && !uploadBlocked) {
-                  void onImport(file);
+                  const inferred = fileVersion(file);
+                  const effectiveVersion = inferred || targetVersion.trim() || undefined;
+                  if (inferred) {
+                    setTargetVersion(inferred);
+                  }
+                  void onImport(file, effectiveVersion);
                 }
               }}
               dropzoneContent={
@@ -195,6 +253,7 @@ export function StageSection({
                 </div>
               }
             />
+            </>
           )}
         </TabsContent>
       </Tabs>

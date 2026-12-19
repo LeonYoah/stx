@@ -15,12 +15,11 @@
  * limitations under the License.
  */
 
+import {withAppBasePath} from '@/lib/app-path';
+import apiClient from '../core/api-client';
+import type {ApiResponse} from '../core/types';
 import {BaseService} from '../core/base.service';
 
-/**
- * STX 产品版本信息（与后端 /api/v1/version 对齐）。
- * STX product version info aligned with backend /api/v1/version.
- */
 export interface StxVersionInfo {
   version: string;
   git_commit: string;
@@ -28,18 +27,32 @@ export interface StxVersionInfo {
   min_cli_version: string;
 }
 
-/**
- * 产品版本服务：读取服务端真实构建版本。
- * Product version service: reads the server's real build version.
- */
 export class CapabilityService extends BaseService {
   protected static readonly basePath = '';
 
-  /**
-   * 获取当前服务端产品版本（公开接口，无需登录）。
-   * Fetch the current server product version (public; no login required).
-   */
+  static async getFrontendVersion(): Promise<string | undefined> {
+    const response = await fetch(
+      `${withAppBasePath('/version.json')}?t=${Date.now()}`,
+      {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!response.ok) {
+      return;
+    }
+    const version = (await response.json())?.version;
+    return typeof version === 'string' ? version : undefined;
+  }
+
   static async getVersion(): Promise<StxVersionInfo> {
-    return this.get<StxVersionInfo>('/version');
+    const response = await apiClient.get<ApiResponse<StxVersionInfo>>(
+      '/version',
+      {
+        params: {t: Date.now()},
+        timeout: 5000,
+      },
+    );
+    return response.data.data;
   }
 }

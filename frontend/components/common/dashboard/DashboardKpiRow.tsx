@@ -27,33 +27,15 @@ import {
 } from './dashboard-format';
 import {KpiStrip, KpiStripSkeleton, type KpiStripItem} from './KpiStrip';
 
-/**
- * 指标格数值缩放：value 可能任意大（一年窗口的行数可达百亿级），统一经 scaledCompact 压到
- * ≤999.9 + 量级后缀（K/M/B），避免长数字溢出相邻格；计量单位单独进 unit，小号显示。
- * KPI value scaling: values can be arbitrarily large (a year of rows reaches tens of
- * billions), so every number goes through scaledCompact to stay ≤999.9 plus a magnitude
- * suffix (K/M/B), keeping long digits from overflowing into the neighboring cell; the
- * measure unit goes to `unit` separately and renders smaller.
- */
 function scaledKpi(value: number) {
   const scaled = scaledCompact(value);
   return {value: scaled.value, decimals: scaled.decimals, scale: scaled.unit};
 }
 
-/** 最早样本日的标注（走系统显示时区的 M/D 或本地化短日期）。/ Oldest-sample day marker in the display timezone. */
 function volumeSinceLabel(oldestMs: number): string {
   return formatDateTz(oldestMs);
 }
 
-/**
- * 首页顶部指标栏：把汇总 / 数据量接口数据映射成 KpiStripItem[]，渲染交给 KpiStrip。
- * 涨跌只用于「越大越好」的写入速率；失败数等保持中性文字。异常染色：
- * 失败 > 0 / CDC 超阈值 / 严重告警 > 0 / 集群有异常 → danger，仅降级 → warning。
- * The home KPI strip: maps summary / volume payloads to KpiStripItem[] and lets
- * KpiStrip render. Signed changes are used only for the write rate (higher is
- * better); failures stay neutral. Tints: failures > 0 / CDC over threshold /
- * critical alerts > 0 / unhealthy clusters > 0 → danger, degraded → warning.
- */
 export function DashboardKpiRow({
   summary,
   volume,
@@ -79,9 +61,6 @@ export function DashboardKpiRow({
     cdc !== undefined && jobs !== null && jobs !== undefined
       ? cdc >= jobs.cdc_threshold_seconds
       : false;
-  // 本月起点早于最早样本时，月累计实际从最早样本算起，文案要注明起始日。
-  // When the month start predates the oldest sample, the month total really starts at that
-  // sample, so the caption names the effective start date.
   const volumeTotals = volume?.totals ?? null;
   const monthClipped =
     volumeTotals !== null &&
@@ -98,9 +77,6 @@ export function DashboardKpiRow({
           month: formatCompactNumber(volumeTotals.month.write_rows),
         })
     : t('kpi.volumeEmpty');
-  // 异常优先于降级：集群有 unhealthy 就标红用异常文案，只看 degraded 时会和集群页的「异常」徽标对不上。
-  // Unhealthy outranks degraded: an unhealthy cluster tints danger with the unhealthy caption —
-  // tinting on degraded alone would contradict the cluster page's red badge.
   const degraded = clusters?.degraded ?? 0;
   const unhealthy = clusters?.unhealthy ?? 0;
   const items: KpiStripItem[] = [
@@ -131,7 +107,7 @@ export function DashboardKpiRow({
     },
     {
       key: 'cdc',
-      href: buildHref({tab: 'list', status: 'running', sort: 'cdc_delay'}),
+      href: buildHref({tab: 'jobs'}),
       label: t('kpi.cdc'),
       ...scaledKpi(Math.round(cdc ?? 0)),
       unit: t('unit.seconds').trim(),

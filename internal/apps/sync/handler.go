@@ -597,7 +597,7 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 // @Param sink_table query string false "按目标（Sink）表名或表路径模糊筛选"
 // @Param source_table query string false "按源（Source）表名或表路径模糊筛选"
 // @Param exclude_run_type query string false "排除的运行类型，逗号分隔，如 preview"
-// @Param sort query string false "attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate|cdc_delay，rate 等同 write_rate，仅 cdc_delay 需 status_group=running"
+// @Param sort query string false "attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate，rate 等同 write_rate"
 // @Param order query string false "asc|desc" default(desc)
 // @Param with_counts query int false "1 = 返回各状态组计数"
 // @Param with_live query int false "1 = 返回任务名与当前读写速率、条数与逻辑表数"

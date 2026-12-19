@@ -194,24 +194,15 @@ export function JobTable({
                 const headerNode = column.header(ctx);
                 const sortKeys =
                   column.sortKeys ?? (column.sortKey ? [column.sortKey] : []);
-                const sortable = Boolean(
-                  sortKeys.length > 0 && (column.sortableWhen?.(query) ?? true),
-                );
-                const activeSortKey = sortKeys.includes(sort)
-                  ? sort
-                  : sortKeys[0];
-                const sortedHere = sortable && sortKeys.includes(sort);
+                const sortable = sortKeys.length > 0;
+                const sortedHere = sortKeys.includes(sort);
+                const activeSortKey = sortedHere ? sort : sortKeys[0];
                 return (
                   <StudioTableColumn
                     key={column.id}
                     align={column.align}
                     allowsSorting={sortable}
                     sortDirection={sortedHere ? query.order : undefined}
-                    title={
-                      !sortable && sortKeys.length > 0
-                        ? t('sortNeedsRunning')
-                        : undefined
-                    }
                     style={{
                       minWidth: column.minWidth ?? 0,
                       width: column.width,

@@ -494,8 +494,6 @@ export const JOB_COLUMNS: JobColumnDef[] = [
     id: 'cdc',
     presets: ['global', 'task'],
     align: 'end',
-    sortKey: 'cdc_delay',
-    sortableWhen: (query) => query.statusGroup === 'running',
     visibleWhen: (items, ctx) =>
       ctx.preset === 'global' ||
       items.some(

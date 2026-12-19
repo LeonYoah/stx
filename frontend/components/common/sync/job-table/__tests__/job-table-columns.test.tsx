@@ -294,7 +294,38 @@ describe('JobTable column registry', () => {
     expect(zero.className).not.toContain('text-amber-600');
   });
 
+  it('shows the one-minute maximum on hover for a fresh CDC sample', async () => {
+    renderTable([
+      job(1, 'running', {
+        live: {cdc_delay_seconds: 12.5},
+        cdc_delay: {
+          latest_ms: 12500,
+          max_1m_ms: 18000,
+          at: '2026-11-14T10:00:00Z',
+          fresh: true,
+        },
+      }),
+    ]);
+    fireEvent.pointerMove(screen.getByTestId('job-cdc-1'), {
+      pointerType: 'mouse',
+    });
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('18.0s');
+  });
+
   describe.each(['global', 'task'] as const)('%s metric sorting', (preset) => {
+    it('shows CDC delay without a sort control for running jobs', () => {
+      const onQueryChange = renderTable(
+        [job(1, 'running', {live: {cdc_delay_seconds: 12.5}})],
+        {preset, query: {statusGroup: 'running'}},
+      );
+      const header = screen.getByText(zh.jobTable.columns.cdc).closest('th')!;
+      expect(within(header).queryByRole('button')).toBeNull();
+      expect(header).not.toHaveAttribute('title');
+      fireEvent.click(header);
+      expect(onQueryChange).not.toHaveBeenCalled();
+      expect(screen.getByTestId('job-cdc-1')).toHaveTextContent('12.5s');
+    });
+
     it.each([
       ['读取速率', 'read_rate'],
       ['写入速率', 'write_rate'],

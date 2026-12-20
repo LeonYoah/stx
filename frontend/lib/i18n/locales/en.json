@@ -6434,6 +6434,13 @@
     "testConnections": "Test Connections",
     "run": "Run",
     "savepointRecover": "Recover run",
+    "jobConfirm": {
+      "stopTitle": "Stop job #{id}?",
+      "stopDesc": "A regular stop deletes the checkpoint. You cannot recover from that checkpoint afterward.",
+      "savepointStopTitle": "Stop job #{id} with a savepoint?",
+      "savepointStopDesc": "The system creates a savepoint before stopping the job.",
+      "recoverTitle": "Recover from job #{id}?"
+    },
     "savepointRecoverTooltip": "Recover using the current draft from the latest available Savepoint or Checkpoint",
     "stop": "Stop",
     "normalStop": "Normal Stop",

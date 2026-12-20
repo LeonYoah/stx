@@ -140,9 +140,11 @@ import {isEphemeralAppCluster} from '@/lib/infra';
 import {JobDetailDialog} from '@/components/common/sync/job-detail/JobDetailDialog';
 import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
 import {
+  JobBulkPreviewSummary,
   JobDeleteConfirmDialog,
   JobTable,
   JobTableToolbar,
+  canApplyJobBulkAction,
   mergeKnownJobs,
   retainedActiveJobIds,
   useJobCheckpoint,
@@ -325,6 +327,13 @@ const OPTION_RULE_MARKER_OWNER = 'stx-option-rule';
 const STUDIO_JOB_PAGE_SIZE = 20;
 const STUDIO_JOB_POLL_MS = 30_000;
 const STUDIO_JOB_ACTIVE_POLL_MS = 5_000;
+
+const STUDIO_JOB_ACTIONS = ['stop', 'savepointStop', 'recover'] as const;
+type StudioJobAction = (typeof STUDIO_JOB_ACTIONS)[number];
+type PendingJobAction =
+  | {scope: 'single'; action: StudioJobAction; jobId: number; row?: SyncJobSummary}
+  | {scope: 'draft'; action: 'recover'; jobId: number}
+  | {scope: 'bulk'; action: StudioJobAction; jobs: SyncJobSummary[]};
 
 export function DataSyncStudio() {
   const t = useTranslations('workbenchStudio');
@@ -1034,6 +1043,8 @@ export function DataSyncStudio() {
   const {ids: jobTableSelection, setIds: setJobTableSelection} =
     usePagedSelection(jobTablePageIds);
   const jobBulk = useJobBulkActions(jobTableList.reload);
+  const [pendingJobAction, setPendingJobAction] =
+    useState<PendingJobAction | null>(null);
   const [pendingJobDelete, setPendingJobDelete] = useState<
     SyncJobSummary[] | null
   >(null);
@@ -1046,6 +1057,7 @@ export function DataSyncStudio() {
   useEffect(() => {
     setJobTableSelection(new Set());
     setJobTableSeenJobs(new Map());
+    setPendingJobAction(null);
   }, [selectedNodeId, setJobTableSelection]);
   useEffect(() => {
     if (jobTableList.items.length === 0) {
@@ -1285,12 +1297,7 @@ export function DataSyncStudio() {
       setPendingJobForceStop([job]);
       return;
     }
-    retainJob(job);
-    if (action === 'recover') {
-      handleRecoverFromHistory(job.id);
-      return;
-    }
-    void handleCancelJob(job.id, action === 'savepointStop');
+    setPendingJobAction({scope: 'single', action, jobId: job.id, row: job});
   };
   const dagNodes = useMemo(
     () => (Array.isArray(dagResult?.nodes) ? dagResult?.nodes : []),
@@ -4301,7 +4308,7 @@ export function DataSyncStudio() {
     }
   };
 
-  const handleStopActiveJob = async (mode: 'normal' | 'savepoint') => {
+  const requestActiveJobStop = (action: 'stop' | 'savepointStop') => {
     const activeJob =
       selectedJob &&
       isJobLifecycleActive(getDisplayJobLifecycleStatus(selectedJob))
@@ -4311,7 +4318,7 @@ export function DataSyncStudio() {
       toast.error(t('noActiveJob'));
       return;
     }
-    await handleCancelJob(activeJob.id, mode === 'savepoint');
+    setPendingJobAction({scope: 'single', action, jobId: activeJob.id});
   };
 
   const handleRecoverFromHistory = (jobId: number) => {
@@ -4336,6 +4343,34 @@ export function DataSyncStudio() {
         endPendingAction('recover');
       }
     })();
+  };
+
+  const confirmJobAction = () => {
+    const pending = pendingJobAction;
+    setPendingJobAction(null);
+    if (!pending) {
+      return;
+    }
+    if (pending.scope === 'bulk') {
+      pending.jobs.forEach(retainJob);
+      void jobBulk.run(pending.action, pending.jobs).then((outcome) => {
+        void loadJobs(editor.id || null);
+        setJobTableSelection(new Set(outcome.failures.map(({id}) => id)));
+      });
+      return;
+    }
+    if (pending.scope === 'draft') {
+      void handleRun('recover', pending.jobId);
+      return;
+    }
+    if (pending.row) {
+      retainJob(pending.row);
+    }
+    if (pending.action === 'recover') {
+      handleRecoverFromHistory(pending.jobId);
+    } else {
+      void handleCancelJob(pending.jobId, pending.action === 'savepointStop');
+    }
   };
 
   const updateEditorDefinition = (
@@ -5202,7 +5237,7 @@ export function DataSyncStudio() {
                         disabled:
                           activeJobs.length === 0 || actionPending !== null,
                         onSelect: () => {
-                          void handleStopActiveJob('normal');
+                          requestActiveJobStop('stop');
                         },
                       },
                     ]}
@@ -5259,7 +5294,13 @@ export function DataSyncStudio() {
                           label: t('savepointRecover'),
                           disabled: isSavepointRecoverDisabled,
                           onSelect: () => {
-                            void handleRun('recover');
+                            if (preferredRecoverSourceId !== null) {
+                              setPendingJobAction({
+                                scope: 'draft',
+                                action: 'recover',
+                                jobId: preferredRecoverSourceId,
+                              });
+                            }
                           },
                         },
                         {
@@ -5270,7 +5311,7 @@ export function DataSyncStudio() {
                             activeJobs.length === 0 ||
                             actionPending !== null,
                           onSelect: () => {
-                            void handleStopActiveJob('savepoint');
+                            requestActiveJobStop('savepointStop');
                           },
                         },
                       ],
@@ -6084,9 +6125,11 @@ export function DataSyncStudio() {
                       <BatchBar
                         placement='center'
                         selectedCount={jobTableSelection.size}
-                        selectedText={tJob('selected', {
-                          count: jobTableSelection.size,
-                        })}
+                        selectedText={
+                          <span className='whitespace-nowrap tabular-nums'>
+                            {tJob('selected', {count: jobTableSelection.size})}
+                          </span>
+                        }
                         clearLabel={tJob('clearSelection')}
                         busy={Boolean(jobBulk.running)}
                         testId='studio-job-bulk'
@@ -6119,30 +6162,58 @@ export function DataSyncStudio() {
                           jobBulk.clearResult();
                         }}
                       >
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='destructive'
-                          disabled={Boolean(jobBulk.running)}
-                          data-testid='studio-job-bulk-force-stop'
-                          onClick={() =>
-                            setPendingJobForceStop(jobTableSelectedJobs)
-                          }
-                        >
-                          {tJob('forceStop')}
-                        </Button>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='destructive'
-                          disabled={Boolean(jobBulk.running)}
-                          data-testid='studio-job-bulk-delete'
-                          onClick={() =>
-                            setPendingJobDelete(jobTableSelectedJobs)
-                          }
-                        >
-                          {tJob('delete')}
-                        </Button>
+                        <span className='flex flex-wrap items-center gap-1'>
+                          {STUDIO_JOB_ACTIONS.map((action) => (
+                            <ArcButton
+                              key={action}
+                              type='button'
+                              size='sm'
+                              variant='secondary'
+                              disabled={
+                                Boolean(jobBulk.running) ||
+                                actionPending !== null ||
+                                (action === 'recover' &&
+                                  jobTableActor.disableRecover) ||
+                                !jobTableSelectedJobs.some((job) =>
+                                  canApplyJobBulkAction(action, job),
+                                )
+                              }
+                              onClick={() =>
+                                setPendingJobAction({
+                                  scope: 'bulk',
+                                  action,
+                                  jobs: jobTableSelectedJobs,
+                                })
+                              }
+                            >
+                              {tJob(action)}
+                            </ArcButton>
+                          ))}
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='destructive'
+                            disabled={Boolean(jobBulk.running)}
+                            data-testid='studio-job-bulk-force-stop'
+                            onClick={() =>
+                              setPendingJobForceStop(jobTableSelectedJobs)
+                            }
+                          >
+                            {tJob('forceStop')}
+                          </Button>
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='destructive'
+                            disabled={Boolean(jobBulk.running)}
+                            data-testid='studio-job-bulk-delete'
+                            onClick={() =>
+                              setPendingJobDelete(jobTableSelectedJobs)
+                            }
+                          >
+                            {tJob('delete')}
+                          </Button>
+                        </span>
                       </BatchBar>
                     }
                     onRowActivate={openJobDetail}
@@ -6690,9 +6761,15 @@ export function DataSyncStudio() {
           disableRecover:
             hasActiveRun || hasActivePreview || actionPending !== null,
         }}
-        onRecover={handleRecoverFromHistory}
-        onCancel={handleCancelJob}
-        onSavepointStop={(jobId) => void handleCancelJob(jobId, true)}
+        onRecover={(jobId) =>
+          setPendingJobAction({scope: 'single', action: 'recover', jobId})
+        }
+        onCancel={(jobId) =>
+          setPendingJobAction({scope: 'single', action: 'stop', jobId})
+        }
+        onSavepointStop={(jobId) =>
+          setPendingJobAction({scope: 'single', action: 'savepointStop', jobId})
+        }
         monacoTheme={monacoTheme}
         logsSlot={
           <ConsolePanel
@@ -7061,6 +7138,47 @@ export function DataSyncStudio() {
           handleInlineCreateFolder(folderNode);
         }}
       />
+
+      <ConfirmDialog
+        open={pendingJobAction !== null}
+        onOpenChange={(open) => !open && setPendingJobAction(null)}
+        title={
+          pendingJobAction?.scope === 'bulk'
+            ? tJob(`confirm.${pendingJobAction.action}Title`, {
+                count: pendingJobAction.jobs.length,
+              })
+            : pendingJobAction
+              ? t(`jobConfirm.${pendingJobAction.action}Title`, {
+                  id: pendingJobAction.jobId,
+                })
+              : ''
+        }
+        description={
+          pendingJobAction?.scope === 'draft'
+            ? t('savepointRecoverTooltip')
+            : pendingJobAction?.action === 'recover'
+              ? tJob('recoverDialog.autoDescription')
+              : pendingJobAction && t(`jobConfirm.${pendingJobAction.action}Desc`)
+        }
+        cancelLabel={tJob('confirm.cancel')}
+        confirmLabel={
+          pendingJobAction
+            ? tJob(`confirm.${pendingJobAction.action}Confirm`)
+            : ''
+        }
+        confirmVariant={
+          pendingJobAction?.action === 'recover' ? 'primary' : 'danger'
+        }
+        onConfirm={confirmJobAction}
+        dialogTestId='studio-job-action-confirm'
+      >
+        {pendingJobAction?.scope === 'bulk' && (
+          <JobBulkPreviewSummary
+            action={pendingJobAction.action}
+            jobs={pendingJobAction.jobs}
+          />
+        )}
+      </ConfirmDialog>
 
       <JobDeleteConfirmDialog
         open={pendingJobDelete !== null}

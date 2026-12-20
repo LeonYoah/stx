@@ -7162,9 +7162,11 @@ export function DataSyncStudio() {
         }
         cancelLabel={tJob('confirm.cancel')}
         confirmLabel={
-          pendingJobAction
+          pendingJobAction?.scope === 'bulk'
             ? tJob(`confirm.${pendingJobAction.action}Confirm`)
-            : ''
+            : pendingJobAction
+              ? t(`jobConfirm.${pendingJobAction.action}Confirm`)
+              : ''
         }
         confirmVariant={
           pendingJobAction?.action === 'recover' ? 'primary' : 'danger'

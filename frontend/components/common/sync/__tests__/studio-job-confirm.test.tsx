@@ -24,6 +24,7 @@ import {
 } from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import en from '@/lib/i18n/locales/en.json';
 import zh from '@/lib/i18n/locales/zh.json';
 import {DataSyncStudio} from '../DataSyncStudio';
 
@@ -65,9 +66,8 @@ vi.mock('@/lib/services', () => {
   };
 });
 
-const {jobTable, workbenchStudio} = zh;
-
-async function renderStudio(status: 'running' | 'failed') {
+async function renderStudio(status: 'running' | 'failed', locale: 'en' | 'zh') {
+  const messages = locale === 'en' ? en : zh;
   const items = [26, 27].map((id) => ({
     id,
     task_id: 11,
@@ -82,13 +82,16 @@ async function renderStudio(status: 'running' | 'failed') {
   cancelJob.mockResolvedValue(items[0]);
   recoverJob.mockResolvedValue(items[0]);
   render(
-    <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+    <NextIntlClientProvider locale={locale} messages={messages} timeZone='UTC'>
       <DataSyncStudio />
     </NextIntlClientProvider>,
   );
-  return within(
-    await screen.findByTestId('studio-job-row-26', {}, {timeout: 5_000}),
+  const row = await screen.findByTestId(
+    'studio-job-row-26',
+    {},
+    {timeout: 5_000},
   );
+  return {row: within(row), messages};
 }
 
 describe('studio job confirmation', () => {
@@ -104,25 +107,30 @@ describe('studio job confirmation', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
-    ['row', 'stop'],
-    ['row', 'savepointStop'],
-    ['row', 'recover'],
-    ['drawer', 'stop'],
-    ['drawer', 'savepointStop'],
-    ['drawer', 'recover'],
-    ['toolbar', 'stop'],
-    ['toolbar', 'savepointStop'],
-    ['toolbar', 'recover'],
-    ['bulk', 'stop'],
-    ['bulk', 'savepointStop'],
-    ['bulk', 'recover'],
+    ['row', 'stop', 'zh'],
+    ['row', 'savepointStop', 'zh'],
+    ['row', 'recover', 'zh'],
+    ['drawer', 'stop', 'zh'],
+    ['drawer', 'savepointStop', 'zh'],
+    ['drawer', 'recover', 'zh'],
+    ['toolbar', 'stop', 'en'],
+    ['toolbar', 'savepointStop', 'en'],
+    ['toolbar', 'recover', 'en'],
+    ['bulk', 'stop', 'zh'],
+    ['bulk', 'savepointStop', 'zh'],
+    ['bulk', 'recover', 'zh'],
+    ['bulk', 'stop', 'en'],
+    ['bulk', 'savepointStop', 'en'],
+    ['bulk', 'recover', 'en'],
   ] as const)(
-    'confirms %s %s before calling the service',
+    'confirms %s %s in %s before calling the service',
     {timeout: 15_000},
-    async (entry, action) => {
-      const row = await renderStudio(
+    async (entry, action, locale) => {
+      const {row, messages} = await renderStudio(
         action === 'recover' ? 'failed' : 'running',
+        locale,
       );
+      const {jobTable, workbenchStudio} = messages;
       const bulk = entry === 'bulk';
       let controls = row;
       if (bulk) {
@@ -165,7 +173,10 @@ describe('studio job confirmation', () => {
       };
       const dialog = await openConfirmation();
       expect(dialog).toHaveAttribute('role', 'alertdialog');
-      expect(dialog).toHaveTextContent(bulk ? '2 个作业' : '#26');
+      const title = bulk
+        ? jobTable.confirm[`${action}Title`].replace('{count}', '2')
+        : workbenchStudio.jobConfirm[`${action}Title`].replace('{id}', '26');
+      expect(dialog).toHaveAccessibleName(title);
       const description =
         action === 'recover'
           ? entry === 'toolbar'
@@ -184,7 +195,9 @@ describe('studio job confirmation', () => {
       const reopened = await openConfirmation();
       fireEvent.click(
         within(reopened).getByRole('button', {
-          name: jobTable.confirm[`${action}Confirm`],
+          name: (bulk ? jobTable.confirm : workbenchStudio.jobConfirm)[
+            `${action}Confirm`
+          ],
         }),
       );
       const service = action === 'recover' ? recoverJob : cancelJob;

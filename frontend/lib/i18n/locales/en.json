@@ -6435,10 +6435,13 @@
     "run": "Run",
     "savepointRecover": "Recover run",
     "jobConfirm": {
+      "stopConfirm": "Stop job",
       "stopTitle": "Stop job #{id}?",
       "stopDesc": "A regular stop deletes the checkpoint. You cannot recover from that checkpoint afterward.",
+      "savepointStopConfirm": "Stop with savepoint",
       "savepointStopTitle": "Stop job #{id} with a savepoint?",
       "savepointStopDesc": "The system creates a savepoint before stopping the job.",
+      "recoverConfirm": "Recover job",
       "recoverTitle": "Recover from job #{id}?"
     },
     "savepointRecoverTooltip": "Recover using the current draft from the latest available Savepoint or Checkpoint",

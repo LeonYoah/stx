@@ -6435,10 +6435,13 @@
     "run": "运行",
     "savepointRecover": "恢复运行",
     "jobConfirm": {
+      "stopConfirm": "停止作业",
       "stopTitle": "停止作业 #{id}？",
       "stopDesc": "普通停止会清理 Checkpoint，之后无法从该 Checkpoint 恢复。",
+      "savepointStopConfirm": "Savepoint 停止",
       "savepointStopTitle": "通过 Savepoint 停止作业 #{id}？",
       "savepointStopDesc": "系统会先生成 Savepoint，再停止作业。",
+      "recoverConfirm": "恢复作业",
       "recoverTitle": "从作业 #{id} 恢复运行？"
     },
     "savepointRecoverTooltip": "基于当前草稿从最近可用的 Savepoint 或 Checkpoint 恢复运行",

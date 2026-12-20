@@ -33,8 +33,6 @@ const (
 	scheduleTimeCompactLayout = "20060102150405"
 )
 
-// SubmitOptions 描述一次正式提交的可选覆盖项，空值保持原有提交行为。
-// SubmitOptions holds optional per-submit overrides; empty values keep legacy submit behavior.
 type SubmitOptions struct {
 	Draft                *TaskDraftPayload
 	Variables            map[string]string
@@ -42,6 +40,9 @@ type SubmitOptions struct {
 	ScheduleTime         time.Time
 	CloseJob             *bool
 	RestoreJobID         string
+	RestoreMode          string
+	RestoreSourceJobID   string
+	RestoreSourceStatus  JobStatus
 	ApplicationOverrides *k8s.ApplicationJobOverrides
 }
 
@@ -153,6 +154,27 @@ func (opts *SubmitOptions) scheduleTimeOrNow() time.Time {
 	return time.Now()
 }
 
+func (opts *SubmitOptions) restoreMode() string {
+	if opts == nil {
+		return ""
+	}
+	return strings.TrimSpace(opts.RestoreMode)
+}
+
+func (opts *SubmitOptions) restoreSourceJobID() string {
+	if opts == nil {
+		return ""
+	}
+	return strings.TrimSpace(opts.RestoreSourceJobID)
+}
+
+func (opts *SubmitOptions) restoreSourceStatus() JobStatus {
+	if opts == nil {
+		return ""
+	}
+	return opts.RestoreSourceStatus
+}
+
 func applySubmitOptionsToInstance(instance *JobInstance, opts *SubmitOptions) {
 	if instance == nil || opts == nil {
 		return
@@ -171,5 +193,11 @@ func applySubmitOptionsToInstance(instance *JobInstance, opts *SubmitOptions) {
 	}
 	if !opts.ScheduleTime.IsZero() {
 		instance.SubmitSpec["schedule_time"] = opts.ScheduleTime.Format(time.RFC3339)
+	}
+	if mode := opts.restoreMode(); mode != "" {
+		instance.SubmitSpec[submitSpecRestoreModeKey] = mode
+	}
+	if src := opts.restoreSourceJobID(); src != "" {
+		instance.SubmitSpec[submitSpecRestoreSourceJobIDKey] = src
 	}
 }

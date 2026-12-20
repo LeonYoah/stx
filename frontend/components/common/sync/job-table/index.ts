@@ -21,6 +21,9 @@ export {JobTableToolbar} from './JobTableToolbar';
 export type {JobTableToolbarProps} from './JobTableToolbar';
 export {JobRowActions} from './JobRowActions';
 export {JobDeleteConfirmDialog} from './JobDeleteConfirmDialog';
+export {buildRecoverRequest} from './job-recovery';
+export {JobRecoverConfirmDialog} from './JobRecoverConfirmDialog';
+export {JobBulkPreviewSummary} from './JobBulkPreviewSummary';
 export {JOB_COLUMNS} from './job-table-columns';
 export {
   formatRatePair,
@@ -35,9 +38,19 @@ export {
 } from './job-table-format';
 export {
   canApplyJobBulkAction,
+  getJobBulkSkipReason,
+  isBatchWithoutCheckpoint,
+  RECOVERABLE_JOB_STATUSES,
+  summarizeJobBulkSelection,
   useJobBulkActions,
 } from './use-job-bulk-actions';
-export type {JobBulkAction, JobBulkResult} from './use-job-bulk-actions';
+export type {
+  JobBulkAction,
+  JobBulkResult,
+  JobBulkRunOptions,
+  JobBulkSelectionSummary,
+  JobBulkSkipReason,
+} from './use-job-bulk-actions';
 export {useJobList, buildJobListParams} from './use-job-list';
 export type {UseJobListOptions, UseJobListResult} from './use-job-list';
 export {mergeKnownJobs, retainedActiveJobIds} from './known-jobs';

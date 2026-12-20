@@ -186,7 +186,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.job-cleanup.get", []string{"sync", "job-cleanup", "get"}, "Get job instance cleanup settings", "GET", "/api/v1/sync/job-cleanup-settings", RiskR0, "", nil, "stx sync job-cleanup get", true, false),
 		syncOp("sync.job-cleanup.set", []string{"sync", "job-cleanup", "set"}, "Update job instance cleanup settings", "PUT", "/api/v1/sync/job-cleanup-settings", RiskR1, "修改作业实例清理设置会改变后续自动清理作业历史的保留策略；开启后已结束的作业实例会按保留规则被永久删除。", syncWriteInputs(true, nil), "stx sync job-cleanup set --request-file job-cleanup.json --confirm", true, false),
 		syncOp("sync.job-cleanup.run", []string{"sync", "job-cleanup", "run"}, "Run or dry-run job instance cleanup now", "POST", "/api/v1/sync/job-cleanup/run", RiskR1, "立即按当前清理规则永久删除已结束作业实例的数据库记录；dry_run=true 时只统计不删除。", syncWriteInputs(true, nil), "stx sync job-cleanup run --request-file dry-run.json --confirm", true, false),
-		syncOp("sync.job.recover", []string{"sync", "job", "recover"}, "Recover a stopped or failed job from checkpoint or savepoint", "POST", "/api/v1/sync/jobs/:id/recover", RiskR2, "从最后 Checkpoint 或 Savepoint 恢复作业，重新提交至集群运行。", syncWriteInputs(false, jobIDInput), "stx sync job recover 1 --confirm", false, true),
+		syncOp("sync.job.recover", []string{"sync", "job", "recover"}, "Recover a stopped or failed job from checkpoint or savepoint", "POST", "/api/v1/sync/jobs/:id/recover", RiskR2, "从最后 Checkpoint 或 Savepoint 恢复作业，重新提交至集群运行。", append(syncWriteInputs(false, jobIDInput), InputSpec{Name: "restore_mode", Type: "string", Location: InputBody, Required: false, Description: "Optional restore mode: auto (default), checkpoint, or savepoint"}), "stx sync job recover 1 --confirm", false, true),
 	)
 
 	specs = append(specs,

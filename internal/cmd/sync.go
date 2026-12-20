@@ -1026,19 +1026,25 @@ func newSyncJobForceStopCommand(storeProvider authStoreProvider) *cobra.Command 
 func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var wait, noFollowLogs, eventsJSON bool
-	var timeoutRaw string
+	var timeoutRaw, restoreMode string
 	var observationTimeout time.Duration
 
 	command := &cobra.Command{
 		Use:     "recover <id>",
 		Short:   "Recover a stopped or failed job from checkpoint or savepoint",
 		Long:    "Resume a SeaTunnel job from its last recorded checkpoint or savepoint state.",
-		Example: "stx sync job recover 1 --wait --confirm",
+		Example: "stx sync job recover 1 --restore-mode auto --wait --confirm",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
 			jobID, err := parseTaskID(args[0])
 			if err != nil {
 				return err
+			}
+			normalizedRestoreMode := strings.ToLower(strings.TrimSpace(restoreMode))
+			switch normalizedRestoreMode {
+			case "", "auto", "checkpoint", "savepoint":
+			default:
+				return clioutput.NewError(clioutput.CodeUsage, "--restore-mode must be one of auto, checkpoint, or savepoint", clioutput.ExitUsage, false)
 			}
 
 			operationID := "sync.job.recover"
@@ -1055,8 +1061,13 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 				timeout = 6 * time.Hour
 			}
 
+			body := map[string]any{}
+			if normalizedRestoreMode != "" && normalizedRestoreMode != "auto" {
+				body["restore_mode"] = normalizedRestoreMode
+			}
+
 			var data syncJobWaitResult
-			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/jobs/%d/recover", jobID), map[string]any{}, headers, &data)
+			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/jobs/%d/recover", jobID), body, headers, &data)
 			if err != nil {
 				return handleSecureWriteError(command, operationID, err)
 			}
@@ -1088,6 +1099,7 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 		},
 	}
 	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&restoreMode, "restore-mode", "auto", "Restore mode: auto (default: savepoint for savepoint_done, checkpoint for failed/canceled), checkpoint, or savepoint")
 	command.Flags().BoolVar(&wait, "wait", false, "Poll GET /api/v1/sync/jobs/{id} until the recovery job finishes")
 	command.Flags().StringVar(&timeoutRaw, "timeout", "", "Optional --wait ceiling such as 6h; omit to use recovery defaults")
 	command.Flags().DurationVar(&observationTimeout, "observation-timeout", defaultJobObservationTimeout, "Fail --wait when sync_state stays stale longer than this; 0 disables")

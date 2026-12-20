@@ -440,12 +440,15 @@ export interface SyncJobListSubmitSpec {
   trigger_source?: unknown;
   trigger_mode?: unknown;
   start_with_savepoint?: unknown;
+  restore_mode?: unknown;
+  restore_source_job_id?: unknown;
   stop_timeout_seconds?: unknown;
   submit_timeout_seconds?: unknown;
   submit_deadline?: unknown;
   submit_outcome?: unknown;
   target_host_id?: unknown;
   execution_mode?: unknown;
+  checkpoint_enabled?: unknown;
   mode?: unknown;
   install_dir?: unknown;
   observability?: unknown;
@@ -998,8 +1001,11 @@ export interface DolphinTaskStatus {
   builtin_schedule?: DolphinBuiltinSchedule | null;
 }
 
+export type SyncRestoreMode = 'auto' | 'checkpoint' | 'savepoint';
+
 export interface SyncRecoverJobRequest {
   draft?: UpdateSyncTaskRequest;
+  restore_mode?: SyncRestoreMode;
 }
 
 export type SyncPluginType = 'source' | 'transform' | 'sink' | 'catalog';

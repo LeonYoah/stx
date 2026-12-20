@@ -247,13 +247,23 @@ func markSubmitOutcome(job *JobInstance, outcome string, now time.Time) {
 	job.SubmitSpec[submitOutcomeAtKey] = now.UTC().Format(time.RFC3339)
 }
 
-// isRecoverRun 判断作业是否沿用旧 jobId 的 savepoint 恢复提交。
-// isRecoverRun reports whether the job is a savepoint recovery that reuses the previous jobId.
-func isRecoverRun(job *JobInstance) bool {
+func reusesPreviousEngineJobID(job *JobInstance) bool {
 	if job == nil {
 		return false
 	}
+	if strings.EqualFold(strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecRestoreModeKey)), string(RestoreModeCheckpoint)) {
+		return false
+	}
+	if restoreSrc := strings.TrimSpace(stringValue(job.SubmitSpec, submitSpecRestoreSourceJobIDKey, submitSpecRestoreJobIDKey)); restoreSrc != "" &&
+		strings.TrimSpace(job.PlatformJobID) != "" &&
+		restoreSrc != strings.TrimSpace(job.PlatformJobID) {
+		return false
+	}
 	return job.RunType == RunTypeRecover || jsonMapBool(job.SubmitSpec, "start_with_savepoint")
+}
+
+func isRecoverRun(job *JobInstance) bool {
+	return reusesPreviousEngineJobID(job)
 }
 
 // submitOutcomeExpiredMessage 是提交确认超时后写入 error_message 的固定英文文案，前端按 submit_outcome=expired 本地化展示。

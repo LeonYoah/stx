@@ -66,6 +66,8 @@ type EngineSubmitRequest struct {
 	JobID              string
 	JobName            string
 	StartWithSavepoint bool
+	RestoreMode        string
+	RestoreSourceJobID string
 	Body               []byte
 }
 
@@ -213,9 +215,7 @@ func (c *SeaTunnelEngineClient) Submit(ctx context.Context, req *EngineSubmitReq
 	if jobID := strings.TrimSpace(req.JobID); jobID != "" {
 		params["jobId"] = jobID
 	}
-	if req.StartWithSavepoint {
-		params["isStartWithSavePoint"] = "true"
-	}
+	applyEngineRestoreParams(params, req)
 	targetURL, err := buildEngineURL(req.Endpoint, "/submit-job", params)
 	if err != nil {
 		return nil, err
@@ -774,11 +774,31 @@ func shouldFallbackToLegacy(statusCode int, responseBody string) bool {
 	return false
 }
 
+func applyEngineRestoreParams(params map[string]string, req *EngineSubmitRequest) {
+	if params == nil || req == nil {
+		return
+	}
+	if mode := strings.ToUpper(strings.TrimSpace(req.RestoreMode)); mode != "" {
+		params["restoreMode"] = mode
+		if src := strings.TrimSpace(req.RestoreSourceJobID); src != "" {
+			params["restoreSourceJobId"] = src
+		}
+		return
+	}
+	if req.StartWithSavepoint {
+		params["isStartWithSavePoint"] = "true"
+	}
+}
+
 func (c *SeaTunnelEngineClient) submitV1(ctx context.Context, req *EngineSubmitRequest) (*EngineSubmitResponse, error) {
-	targetURL, err := buildLegacyEngineURL(req.Endpoint, "/hazelcast/rest/maps/submit-job", map[string]string{
-		"jobId":   strings.TrimSpace(req.JobID),
+	params := map[string]string{
 		"jobName": strings.TrimSpace(req.JobName),
-	})
+	}
+	if jobID := strings.TrimSpace(req.JobID); jobID != "" {
+		params["jobId"] = jobID
+	}
+	applyEngineRestoreParams(params, req)
+	targetURL, err := buildLegacyEngineURL(req.Endpoint, "/hazelcast/rest/maps/submit-job", params)
 	if err != nil {
 		return nil, err
 	}

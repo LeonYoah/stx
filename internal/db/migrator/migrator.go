@@ -96,12 +96,17 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 		return fmt.Errorf("ensure sync job run_type index failed: %w", err)
 	}
 
-	if err := database.AutoMigrate(managedModels()...); err != nil {
+	models := managedModels()
+	if err := database.AutoMigrate(models...); err != nil {
 		return fmt.Errorf("auto migrate failed: %w", err)
 	}
 
 	if err := database.AutoMigrate(&SchemaFlag{}); err != nil {
 		return fmt.Errorf("auto migrate schema flags failed: %w", err)
+	}
+
+	if err := migrateSQLiteUnixTimes(database.WithContext(ctx), models); err != nil {
+		return fmt.Errorf("migrate SQLite Unix timestamps failed: %w", err)
 	}
 
 	if err := ensureCLITokenExpiresAtNullable(database); err != nil {
@@ -115,7 +120,7 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 	}
 	seedContainerRegistries(ctx, database)
 
-	if err := MigrateTimeColumnsToUTC(database, dbType, managedModels(), config.GetDatabaseLegacyTimezone()); err != nil {
+	if err := MigrateTimeColumnsToUTC(database, dbType, models, config.GetDatabaseLegacyTimezone()); err != nil {
 		return fmt.Errorf("migrate time columns to utc failed: %w", err)
 	}
 

@@ -213,6 +213,7 @@
 - **吞吐页签（`ThroughputTabs`）**：读 / 写 × 行 / 字节 4 格驱动 `BrushChart`，**不再**使用分段控件；与 `ClusterScopeStrip` 共用 `use-roving-keys.ts`。
 - **集群范围条（`ClusterScopeStrip`）**：替代大圆角 `RadioCards`；底板 + 分隔线格子，`radiogroup` + roving tabindex，选中格顶部 accent 色条；保留健康徽标与节点 / 运行 / 堆 / 告警说明。
 - **作业列表**：**不要**恢复已删除的「全部 / 正式 / 预览」运行类型分段控件；状态筛选保留现状（`StatPillsBar`，计数来自 `with_counts`），后续迁移时按 §3 统一走 `chip-group` 多选。详情就地走 `JobDetailHost`，不复刻工作台整页。
+- **作业恢复**：作业大盘与调试工作台的单个和批量恢复属于同一流程，必须共用 `JobRecoverConfirmDialog`、`job-recovery.ts` 的版本与执行后端判断、默认模式 `AUTO` 和 `restore_mode` 参数映射。批量预览和执行必须按同一规则统计并跳过不兼容作业。
 - **需要处理**：无事项时只渲染无框单行文字，不留空边框。
 - **图表选型 / 配色 / 时间窗 / 轮询 / 空态 / 产品文案**：延续既有大盘约定（一个指标一种图；`colorForLabels` / `SERIES_PALETTE`；自定义窗口写 URL `start`/`end`，前端截取 366 天；`usePolledResource` 30s；`TrendEmptyState` 按 `reason` 区分；界面不出现底层实现名）。
 - **平台页签**：`tab=platform`，主体 `PlatformTab`；快照 `getPlatformSnapshotSafe()`；降级用 `TrendEmptyState`；Agent 表用 `StudioTable`。

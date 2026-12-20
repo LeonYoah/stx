@@ -21,6 +21,7 @@ export {JobTableToolbar} from './JobTableToolbar';
 export type {JobTableToolbarProps} from './JobTableToolbar';
 export {JobRowActions} from './JobRowActions';
 export {JobDeleteConfirmDialog} from './JobDeleteConfirmDialog';
+export {buildRecoverRequest} from './job-recovery';
 export {JobRecoverConfirmDialog} from './JobRecoverConfirmDialog';
 export {JobBulkPreviewSummary} from './JobBulkPreviewSummary';
 export {JOB_COLUMNS} from './job-table-columns';

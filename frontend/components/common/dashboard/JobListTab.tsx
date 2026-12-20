@@ -46,6 +46,7 @@ import {
   JobDetailHost,
   JobTable,
   JobTableToolbar,
+  buildRecoverRequest,
   canApplyJobBulkAction,
   mergeKnownJobs,
   summarizeJobBulkSelection,
@@ -274,9 +275,7 @@ export function JobListTab({
         } else if (action === 'recover') {
           await services.sync.recoverJob(
             job.id,
-            restoreMode && restoreMode !== 'auto'
-              ? {restore_mode: restoreMode}
-              : undefined,
+            buildRecoverRequest(restoreMode),
           );
           toast.success(t('action.recoverOk', {id: job.id}));
         } else {

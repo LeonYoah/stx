@@ -6233,7 +6233,7 @@
     "runModeManual": "Manual",
     "readOnlyCancelTooltip": "Only the job submitter or admin can stop this job",
     "readOnlyRecoverTooltip": "Cannot recover jobs in read-only mode",
-    "historyRecoverTooltip": "Recover from the instance's last Savepoint or Checkpoint",
+    "historyRecoverTooltip": "Recover from this job",
     "bulk": {
       "result": "{ok} done, {failed} failed, {skipped} skipped",
       "itemFailed": "Job #{id}: {message}",
@@ -6246,6 +6246,8 @@
         "preview": "Preview run",
         "no_job_id": "Missing job ID",
         "batch_no_checkpoint": "Checkpoint disabled",
+        "restore_version": "Version below 3.0.0 or unknown",
+        "application_savepoint": "Kubernetes Application does not support Savepoint",
         "status_filtered": "Status unselected",
         "ineligible_status": "Ineligible status"
       }
@@ -6347,6 +6349,7 @@
       "advancedTitle": "Advanced job instance cleanup"
     },
     "recoverDialog": {
+      "singleTitle": "Recover from job #{id}?",
       "title": "Recover {count} jobs?",
       "modeLabel": "Recovery mode",
       "modes": {
@@ -6354,17 +6357,19 @@
         "checkpoint": "Checkpoint",
         "savepoint": "Savepoint"
       },
-      "autoDescription": "Automatically chooses based on stop status: Savepoint for savepoint-stopped jobs, Checkpoint for failed or canceled jobs.",
-      "checkpointDescription": "Recover explicitly from a Checkpoint (uses a new job ID on SeaTunnel 3.0+; fails if no Checkpoint is available).",
-      "savepointDescription": "Recover explicitly from a Savepoint (reuses the job ID; requires an available Savepoint and is unsupported in Kubernetes Application mode).",
+      "autoDescription": "The system chooses how to recover based on the engine version, deployment mode and job status.",
+      "checkpointDescription": "Recover from a Checkpoint with a new job ID. Recovery fails if no Checkpoint is available.",
+      "savepointDescription": "Recover from a Savepoint with the original job ID. Recovery fails if no Savepoint is available.",
       "statusLabel": "Statuses to process",
       "statuses": {
         "savepoint_done": "Savepoint done",
         "failed": "Failed",
         "canceled": "Canceled"
       },
-      "confirm": "Recover jobs",
-      "cancel": "Cancel"
+      "confirm": "Recover",
+      "cancel": "Cancel",
+      "autoOnly": "Recovery is automatic. Manual selection requires a known SeaTunnel version of 3.0.0 or later.",
+      "useDraft": "Recovery will use the current draft."
     }
   },
   "workbenchStudio": {
@@ -6438,11 +6443,8 @@
       "stopDesc": "A regular stop deletes the checkpoint. You cannot recover from that checkpoint afterward.",
       "savepointStopConfirm": "Stop with savepoint",
       "savepointStopTitle": "Stop job #{id} with a savepoint?",
-      "savepointStopDesc": "The system creates a savepoint before stopping the job.",
-      "recoverConfirm": "Recover job",
-      "recoverTitle": "Recover from job #{id}?"
+      "savepointStopDesc": "The system creates a savepoint before stopping the job."
     },
-    "savepointRecoverTooltip": "Recover using the current draft from the latest available Savepoint or Checkpoint",
     "stop": "Stop",
     "normalStop": "Normal Stop",
     "savepointStop": "Savepoint Stop",
@@ -7047,7 +7049,7 @@
     "readOnlyTestConnTooltip": "Cannot test connections in read-only mode",
     "readOnlyCancelTooltip": "Only the job submitter or admin can stop this job",
     "readOnlyRecoverTooltip": "Cannot recover jobs in read-only mode",
-    "historyRecoverTooltip": "Recover from the instance's last Savepoint or Checkpoint",
+    "historyRecoverTooltip": "Recover from this job",
     "readOnlyVersionTooltip": "Cannot rollback or delete versions in read-only mode",
     "taskSharingAndPerms": "Task Sharing & Permissions",
     "taskVisibility": "Sharing Level",

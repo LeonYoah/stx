@@ -22,6 +22,7 @@ import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
+import type {ClusterInfo} from '@/lib/services/cluster';
 import type {
   SyncJobStatus,
   SyncJobSummary,
@@ -33,6 +34,7 @@ import {
   summarizeJobBulkSelection,
   type JobBulkRunOptions,
 } from './use-job-bulk-actions';
+import {restoreModeRestriction} from './job-recovery';
 import {JobBulkPreviewSummary} from './JobBulkPreviewSummary';
 
 const RECOVERY_MODES: SyncRestoreMode[] = ['auto', 'checkpoint', 'savepoint'];
@@ -41,6 +43,7 @@ export function JobRecoverConfirmDialog({
   open,
   jobs,
   bulk,
+  draft,
   onOpenChange,
   onConfirm,
   dialogTestId = 'job-recover-confirm',
@@ -48,6 +51,7 @@ export function JobRecoverConfirmDialog({
   open: boolean;
   jobs: SyncJobSummary[];
   bulk: boolean;
+  draft?: {cluster: ClusterInfo | null};
   onOpenChange: (open: boolean) => void;
   onConfirm: (options?: JobBulkRunOptions) => void;
   dialogTestId?: string;
@@ -67,41 +71,48 @@ export function JobRecoverConfirmDialog({
   }, [open]);
 
   const allowedRecoverStatuses = useMemo(
-    () => RECOVERABLE_JOB_STATUSES.filter((status) => selectedStatuses.has(status)),
+    () =>
+      RECOVERABLE_JOB_STATUSES.filter((status) => selectedStatuses.has(status)),
     [selectedStatuses],
   );
-  const options = bulk
-    ? {restoreMode, allowedRecoverStatuses}
-    : {restoreMode};
+  const options = bulk ? {restoreMode, allowedRecoverStatuses} : {restoreMode};
   const modeDescription = {
     auto: 'autoDescription',
     checkpoint: 'checkpointDescription',
     savepoint: 'savepointDescription',
   } as const;
-  const previewJobs = bulk ? jobs : jobs.slice(0, 1);
-  const previewSummary = bulk
-    ? summarizeJobBulkSelection('recover', previewJobs, options)
-    : null;
-  const preview = bulk ? (
-    <JobBulkPreviewSummary
-      action='recover'
-      jobs={previewJobs}
-      options={options}
-    />
-  ) : null;
-  const canConfirm = !bulk || (previewSummary?.eligible ?? 0) > 0;
-  const candidates = (status: SyncJobStatus) =>
-    jobs.filter(
-      (job) =>
-        job.status === status && getJobBulkSkipReason('recover', job) === null,
-    ).length;
+  const candidates = bulk
+    ? jobs.filter((job) => getJobBulkSkipReason('recover', job) === null)
+    : jobs.slice(0, 1);
+  const availableModes = RECOVERY_MODES.filter(
+    (mode) =>
+      mode === 'auto' ||
+      candidates.some(
+        (job) => !restoreModeRestriction(job, mode, draft?.cluster),
+      ),
+  );
+  const statusCount = (status: SyncJobStatus) =>
+    candidates.filter((job) => job.status === status).length;
+  const canConfirm =
+    availableModes.includes(restoreMode) &&
+    (bulk
+      ? summarizeJobBulkSelection('recover', jobs, options).eligible > 0
+      : jobs.length === 1);
 
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={t('title', {count: jobs.length})}
-      description={t(modeDescription[restoreMode])}
+      title={
+        bulk || !jobs[0]
+          ? t('title', {count: jobs.length})
+          : t('singleTitle', {id: jobs[0].id})
+      }
+      description={
+        availableModes.length === 1
+          ? t('autoOnly')
+          : t(modeDescription[restoreMode])
+      }
       cancelLabel={t('cancel')}
       confirmLabel={t('confirm')}
       confirmVariant='primary'
@@ -111,17 +122,20 @@ export function JobRecoverConfirmDialog({
       confirmTestId='job-recover-confirm-action'
     >
       <div className='space-y-4'>
-        <SegmentedControl
-          label={t('modeLabel')}
-          value={restoreMode}
-          onValueChange={(value) => setRestoreMode(value as SyncRestoreMode)}
-          options={RECOVERY_MODES.map((mode) => ({
-            value: mode,
-            label: t(`modes.${mode}`),
-            testId: `recover-mode-${mode}`,
-          }))}
-          className='w-full'
-        />
+        {draft && <p className='text-sm'>{t('useDraft')}</p>}
+        {availableModes.length > 1 && (
+          <SegmentedControl
+            label={t('modeLabel')}
+            value={restoreMode}
+            onValueChange={(value) => setRestoreMode(value as SyncRestoreMode)}
+            options={availableModes.map((mode) => ({
+              value: mode,
+              label: t(`modes.${mode}`),
+              testId: `recover-mode-${mode}`,
+            }))}
+            className='w-full'
+          />
+        )}
         {bulk ? (
           <div className='space-y-2 border-t-[0.5px] border-border/80 pt-3'>
             <div className='text-sm font-medium'>{t('statusLabel')}</div>
@@ -129,7 +143,7 @@ export function JobRecoverConfirmDialog({
               {RECOVERABLE_JOB_STATUSES.map((status) => (
                 <Checkbox
                   key={status}
-                  label={`${t(`statuses.${status}`)} (${candidates(status)})`}
+                  label={`${t(`statuses.${status}`)} (${statusCount(status)})`}
                   checked={selectedStatuses.has(status)}
                   onCheckedChange={(checked) => {
                     setSelectedStatuses((current) => {
@@ -148,7 +162,13 @@ export function JobRecoverConfirmDialog({
             </div>
           </div>
         ) : null}
-        {preview}
+        {bulk && (
+          <JobBulkPreviewSummary
+            action='recover'
+            jobs={jobs}
+            options={options}
+          />
+        )}
       </div>
     </ConfirmDialog>
   );

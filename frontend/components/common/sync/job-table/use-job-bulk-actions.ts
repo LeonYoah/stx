@@ -24,6 +24,7 @@ import type {
   SyncJobSummary,
   SyncRestoreMode,
 } from '@/lib/services/sync';
+import {buildRecoverRequest, restoreModeRestriction} from './job-recovery';
 import {submitSpecExecutionMode} from '../sync-studio-utils';
 
 export type JobBulkAction =
@@ -46,6 +47,8 @@ export type JobBulkSkipReason =
   | 'preview'
   | 'no_job_id'
   | 'batch_no_checkpoint'
+  | 'restore_version'
+  | 'application_savepoint'
   | 'status_filtered'
   | 'ineligible_status';
 
@@ -125,7 +128,7 @@ export function getJobBulkSkipReason(
     ) {
       return 'status_filtered';
     }
-    return null;
+    return restoreModeRestriction(job, options?.restoreMode);
   }
 
   if (!hasPermission(action, job)) {
@@ -248,11 +251,10 @@ export function useJobBulkActions(onDone?: () => void) {
             } else if (action === 'forceStop') {
               await services.sync.forceStopJob(job.id);
             } else {
-              const request =
-                options?.restoreMode && options.restoreMode !== 'auto'
-                  ? {restore_mode: options.restoreMode}
-                  : undefined;
-              await services.sync.recoverJob(job.id, request);
+              await services.sync.recoverJob(
+                job.id,
+                buildRecoverRequest(options?.restoreMode),
+              );
             }
             outcome.ok += 1;
           } catch (err) {

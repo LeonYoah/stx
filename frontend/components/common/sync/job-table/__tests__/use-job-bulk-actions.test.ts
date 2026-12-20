@@ -17,6 +17,7 @@
 
 import {describe, expect, it} from 'vitest';
 import type {SyncJobStatus, SyncJobSummary} from '@/lib/services/sync';
+import {buildRecoverRequest, restoreModeRestriction} from '../job-recovery';
 import {
   canApplyJobBulkAction,
   getJobBulkSkipReason,
@@ -181,5 +182,77 @@ describe('canApplyJobBulkAction permissions', () => {
     expect(
       canApplyJobBulkAction('recover', {...job('failed'), can_recover: false} as SyncJobSummary),
     ).toBe(false);
+  });
+});
+
+describe('recovery mode eligibility', () => {
+  it.each([
+    [undefined, false],
+    [null, false],
+    [3, false],
+    ['', false],
+    ['unknown', false],
+    ['3.x.y', false],
+    ['v2.3.13', false],
+    ['3.0.0-SNAPSHOT', false],
+    ['3.0.0', true],
+    [' v3.0.0 ', true],
+    ['V3.1.0', true],
+  ] as const)(
+    'checks engine version %s for both manual modes',
+    (engineVersion, supported) => {
+      const source = job('failed', {submit_spec: {engine_version: engineVersion}});
+      expect(restoreModeRestriction(source, 'auto')).toBeNull();
+      for (const restoreMode of ['checkpoint', 'savepoint'] as const) {
+        expect(getJobBulkSkipReason('recover', source, {restoreMode})).toBe(
+          supported ? null : 'restore_version',
+        );
+      }
+    },
+  );
+
+  it('also respects the cluster selected for the current draft', () => {
+    const source = job('failed', {submit_spec: {engine_version: '3.0.0'}});
+    expect(
+      restoreModeRestriction(source, 'checkpoint', {version: '2.3.13'}),
+    ).toBe('restore_version');
+    expect(
+      restoreModeRestriction(source, 'savepoint', {
+        version: '3.0.0',
+        infra_type: 'kubernetes_application_template',
+      }),
+    ).toBe('application_savepoint');
+  });
+
+  it('preserves drafts without setting a manual mode for Auto', () => {
+    const draft = {name: 'Stream', content: 'env {}'};
+    expect(buildRecoverRequest('auto', draft)).toEqual({draft});
+    expect(buildRecoverRequest('auto')).toBeUndefined();
+  });
+
+  it('counts incompatible jobs separately when selecting a manual mode', () => {
+    const jobs = [
+      job('failed'),
+      job('failed', {submit_spec: {engine_version: '3.0.0'}}),
+      job('canceled', {
+        submit_spec: {
+          engine_version: '3.0.1',
+          execution_backend: 'kubernetes_application',
+        },
+      }),
+    ];
+    expect(
+      summarizeJobBulkSelection('recover', jobs, {restoreMode: 'auto'}),
+    ).toEqual({eligible: 3, skipped: 0, reasons: {}});
+    expect(
+      summarizeJobBulkSelection('recover', jobs, {restoreMode: 'checkpoint'}),
+    ).toEqual({eligible: 2, skipped: 1, reasons: {restore_version: 1}});
+    expect(
+      summarizeJobBulkSelection('recover', jobs, {restoreMode: 'savepoint'}),
+    ).toEqual({
+      eligible: 1,
+      skipped: 2,
+      reasons: {restore_version: 1, application_savepoint: 1},
+    });
   });
 });

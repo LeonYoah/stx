@@ -74,7 +74,7 @@ async function renderStudio(status: 'running' | 'failed', locale: 'en' | 'zh') {
     run_type: 'run',
     platform_job_id: String(id),
     status,
-    submit_spec: {checkpoint_enabled: true},
+    submit_spec: {checkpoint_enabled: true, engine_version: '3.0.0'},
     created_by: 1,
     created_at: '2026-11-14T10:00:00Z',
   }));
@@ -173,17 +173,30 @@ describe('studio job confirmation', () => {
       };
       const dialog = await openConfirmation();
       expect(dialog).toHaveAttribute('role', 'alertdialog');
-      const title = bulk
-        ? jobTable.confirm[`${action}Title`].replace('{count}', '2')
-        : workbenchStudio.jobConfirm[`${action}Title`].replace('{id}', '26');
-      expect(dialog).toHaveAccessibleName(title);
-      const description =
+      const recovery = jobTable.recoverDialog;
+      const title =
         action === 'recover'
-          ? entry === 'toolbar'
-            ? workbenchStudio.savepointRecoverTooltip
-            : jobTable.recoverDialog.autoDescription
-          : workbenchStudio.jobConfirm[`${action}Desc`];
-      expect(dialog).toHaveTextContent(description);
+          ? bulk
+            ? recovery.title.replace('{count}', '2')
+            : recovery.singleTitle.replace('{id}', '26')
+          : bulk
+            ? jobTable.confirm[`${action}Title`].replace('{count}', '2')
+            : workbenchStudio.jobConfirm[`${action}Title`].replace(
+                '{id}',
+                '26',
+              );
+      expect(dialog).toHaveAccessibleName(title);
+      if (action === 'recover') {
+        expect(dialog).toHaveTextContent(recovery.autoDescription);
+        if (entry === 'toolbar') {
+          expect(dialog).toHaveTextContent(recovery.useDraft);
+        }
+        fireEvent.click(within(dialog).getByTestId('recover-mode-savepoint'));
+      } else {
+        expect(dialog).toHaveTextContent(
+          workbenchStudio.jobConfirm[`${action}Desc`],
+        );
+      }
       expect(cancelJob).not.toHaveBeenCalled();
       expect(recoverJob).not.toHaveBeenCalled();
       fireEvent.click(
@@ -193,11 +206,24 @@ describe('studio job confirmation', () => {
       expect(cancelJob).not.toHaveBeenCalled();
       expect(recoverJob).not.toHaveBeenCalled();
       const reopened = await openConfirmation();
+      const mode =
+        entry === 'drawer' || (bulk && locale === 'en')
+          ? 'savepoint'
+          : 'checkpoint';
+      if (action === 'recover') {
+        expect(
+          within(reopened).getByTestId('recover-mode-auto'),
+        ).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.click(within(reopened).getByTestId(`recover-mode-${mode}`));
+      }
       fireEvent.click(
         within(reopened).getByRole('button', {
-          name: (bulk ? jobTable.confirm : workbenchStudio.jobConfirm)[
-            `${action}Confirm`
-          ],
+          name:
+            action === 'recover'
+              ? recovery.confirm
+              : (bulk ? jobTable.confirm : workbenchStudio.jobConfirm)[
+                  `${action}Confirm`
+                ],
         }),
       );
       const service = action === 'recover' ? recoverJob : cancelJob;
@@ -212,14 +238,16 @@ describe('studio job confirmation', () => {
         expect(cancelJob).toHaveBeenCalledWith(26, {
           stop_with_savepoint: action === 'savepointStop',
         });
-      } else if (entry === 'toolbar') {
-        expect(recoverJob).toHaveBeenCalledWith(26, {
-          draft: expect.objectContaining({content: 'env {}'}),
-        });
-      } else if (bulk) {
-        expect(recoverJob).toHaveBeenCalledWith(26, undefined);
       } else {
-        expect(recoverJob).toHaveBeenCalledWith(26);
+        expect(recoverJob).toHaveBeenCalledWith(26, {
+          restore_mode: mode,
+          ...(entry === 'toolbar' && {
+            draft: expect.objectContaining({content: 'env {}'}),
+          }),
+        });
+        if (bulk) {
+          expect(recoverJob).toHaveBeenCalledWith(27, {restore_mode: mode});
+        }
       }
     },
   );

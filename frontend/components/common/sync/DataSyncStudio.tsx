@@ -99,6 +99,7 @@ import type {
   SyncDagResult,
   SyncGlobalVariable,
   SyncJobSummary,
+  SyncRestoreMode,
   SyncTaskJobCleanup,
   SyncPluginFactoryInfo,
   SyncPluginType,
@@ -142,8 +143,10 @@ import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
 import {
   JobBulkPreviewSummary,
   JobDeleteConfirmDialog,
+  JobRecoverConfirmDialog,
   JobTable,
   JobTableToolbar,
+  buildRecoverRequest,
   canApplyJobBulkAction,
   mergeKnownJobs,
   retainedActiveJobIds,
@@ -155,6 +158,7 @@ import {
   useJobSparklines,
   useJobTableQuery,
   type JobActorContext,
+  type JobBulkRunOptions,
   type JobRowAction,
 } from './job-table';
 import {
@@ -331,8 +335,13 @@ const STUDIO_JOB_ACTIVE_POLL_MS = 5_000;
 const STUDIO_JOB_ACTIONS = ['stop', 'savepointStop', 'recover'] as const;
 type StudioJobAction = (typeof STUDIO_JOB_ACTIONS)[number];
 type PendingJobAction =
-  | {scope: 'single'; action: StudioJobAction; jobId: number; row?: SyncJobSummary}
-  | {scope: 'draft'; action: 'recover'; jobId: number}
+  | {
+      scope: 'single';
+      action: 'stop' | 'savepointStop';
+      jobId: number;
+      row?: SyncJobSummary;
+    }
+  | {scope: 'single' | 'draft'; action: 'recover'; job: SyncJobSummary}
   | {scope: 'bulk'; action: StudioJobAction; jobs: SyncJobSummary[]};
 
 export function DataSyncStudio() {
@@ -584,7 +593,6 @@ export function DataSyncStudio() {
     useState<string | null>(null);
   const [checkpointInspectDialogResult, setCheckpointInspectDialogResult] =
     useState<RuntimeStorageCheckpointInspectResult | null>(null);
-  const [recoverSourceId, setRecoverSourceId] = useState<string>('');
   const [previewDatasetName, setPreviewDatasetName] = useState('');
   const [openTabs, setOpenTabs] = useState<OpenFileTab[]>([]);
   const [editorDrafts, setEditorDrafts] = useState<
@@ -994,27 +1002,19 @@ export function DataSyncStudio() {
     () => jobs.find((job) => job.run_type === 'preview') || null,
     [jobs],
   );
-  const runJobs = useMemo(
+  const preferredRecoverSource = useMemo(
     () =>
-      jobs.filter(
+      jobs.find(
         (job) =>
-          job.run_type === 'run' ||
-          job.run_type === 'recover' ||
-          job.run_type === 'schedule',
+          (job.run_type === 'run' ||
+            job.run_type === 'recover' ||
+            job.run_type === 'schedule') &&
+          job.source !== 'external' &&
+          job.can_recover !== false &&
+          canRecoverFromJob(job),
       ),
     [jobs],
   );
-  const recoverableRunJobs = useMemo(
-    () => runJobs.filter((job) => canRecoverFromJob(job)),
-    [runJobs],
-  );
-  const preferredRecoverSourceId = useMemo(() => {
-    const selected = Number(recoverSourceId);
-    if (Number.isInteger(selected) && selected > 0) {
-      return selected;
-    }
-    return recoverableRunJobs[0]?.id ?? null;
-  }, [recoverSourceId, recoverableRunJobs]);
   const {
     query: jobTableQuery,
     patchQuery: patchJobTableQuery,
@@ -1295,6 +1295,10 @@ export function DataSyncStudio() {
     }
     if (action === 'forceStop') {
       setPendingJobForceStop([job]);
+      return;
+    }
+    if (action === 'recover') {
+      setPendingJobAction({scope: 'single', action, job});
       return;
     }
     setPendingJobAction({scope: 'single', action, jobId: job.id, row: job});
@@ -4219,10 +4223,10 @@ export function DataSyncStudio() {
     }
   };
 
-  const handleRun = async (
-    mode: 'run' | 'recover',
-    sourceJobId?: number | null,
-  ) => {
+  const handleRun = async (recovery?: {
+    sourceJobId: number;
+    restoreMode?: SyncRestoreMode;
+  }) => {
     if (editor.id && !editor.canRun) {
       toast.error(t('readOnlyRunTooltip'));
       return;
@@ -4231,50 +4235,41 @@ export function DataSyncStudio() {
       toast.error(t('waitForActiveRun'));
       return;
     }
-    const actionLabel =
-      mode === 'recover' ? t('recoverActionLabel') : t('runActionLabel');
+    const actionLabel = recovery
+      ? t('recoverActionLabel')
+      : t('runActionLabel');
     const actionContext = ensureDraftActionContext(actionLabel);
     if (!actionContext) {
       return;
     }
-    const pendingKind: PendingActionKind =
-      mode === 'recover' ? 'recover' : 'run';
+    const pendingKind: PendingActionKind = recovery ? 'recover' : 'run';
     if (!beginPendingAction(pendingKind)) {
       return;
     }
     try {
-      const resolvedRecoverSourceId =
-        mode === 'recover'
-          ? (sourceJobId ?? preferredRecoverSourceId ?? null)
-          : null;
-      if (mode === 'recover' && !resolvedRecoverSourceId) {
+      if (recovery && !recovery.sourceJobId) {
         throw new Error(t('noRecoverSource'));
       }
-      const job =
-        mode === 'recover'
-          ? await services.sync.recoverJob(Number(resolvedRecoverSourceId), {
-              draft: actionContext.draft,
-            })
-          : await services.sync.submitTask(actionContext.taskId, {
-              draft: actionContext.draft,
-            });
+      const job = recovery
+        ? await services.sync.recoverJob(
+            recovery.sourceJobId,
+            buildRecoverRequest(recovery.restoreMode, actionContext.draft),
+          )
+        : await services.sync.submitTask(actionContext.taskId, {
+            draft: actionContext.draft,
+          });
       await loadJobs(actionContext.taskId);
       retainJob(job);
       setSelectedJobId(job.id);
-      if (mode === 'recover') {
-        setRecoverSourceId('');
-      }
       setBottomConsoleTab('jobs');
       if (isSubmitOutcomeUnknown(job)) {
         toast.warning(
-          mode === 'recover'
+          recovery
             ? t('recoverOutcomeUnknownToast')
             : t('submitOutcomeUnknownToast'),
         );
       } else {
-        toast.success(
-          mode === 'recover' ? t('recoverSubmitted') : t('runSubmitted'),
-        );
+        toast.success(recovery ? t('recoverSubmitted') : t('runSubmitted'));
       }
     } catch (error) {
       setActionError(formatSyncUserFacingError(error, t('runFailed'), t));
@@ -4321,13 +4316,19 @@ export function DataSyncStudio() {
     setPendingJobAction({scope: 'single', action, jobId: activeJob.id});
   };
 
-  const handleRecoverFromHistory = (jobId: number) => {
+  const handleRecoverFromHistory = (
+    jobId: number,
+    restoreMode?: SyncRestoreMode,
+  ) => {
     if (!beginPendingAction('recover')) {
       return;
     }
     void (async () => {
       try {
-        const job = await services.sync.recoverJob(jobId);
+        const job = await services.sync.recoverJob(
+          jobId,
+          buildRecoverRequest(restoreMode),
+        );
         if (editor.id) {
           await loadJobs(editor.id);
         }
@@ -4345,7 +4346,7 @@ export function DataSyncStudio() {
     })();
   };
 
-  const confirmJobAction = () => {
+  const confirmJobAction = (options?: JobBulkRunOptions) => {
     const pending = pendingJobAction;
     setPendingJobAction(null);
     if (!pending) {
@@ -4353,24 +4354,30 @@ export function DataSyncStudio() {
     }
     if (pending.scope === 'bulk') {
       pending.jobs.forEach(retainJob);
-      void jobBulk.run(pending.action, pending.jobs).then((outcome) => {
-        void loadJobs(editor.id || null);
-        setJobTableSelection(new Set(outcome.failures.map(({id}) => id)));
-      });
+      void jobBulk
+        .run(pending.action, pending.jobs, options)
+        .then((outcome) => {
+          void loadJobs(editor.id || null);
+          setJobTableSelection(new Set(outcome.failures.map(({id}) => id)));
+        });
       return;
     }
-    if (pending.scope === 'draft') {
-      void handleRun('recover', pending.jobId);
+    if (pending.action === 'recover') {
+      if (pending.scope === 'draft') {
+        void handleRun({
+          sourceJobId: pending.job.id,
+          restoreMode: options?.restoreMode,
+        });
+      } else {
+        retainJob(pending.job);
+        handleRecoverFromHistory(pending.job.id, options?.restoreMode);
+      }
       return;
     }
     if (pending.row) {
       retainJob(pending.row);
     }
-    if (pending.action === 'recover') {
-      handleRecoverFromHistory(pending.jobId);
-    } else {
-      void handleCancelJob(pending.jobId, pending.action === 'savepointStop');
-    }
+    void handleCancelJob(pending.jobId, pending.action === 'savepointStop');
   };
 
   const updateEditorDefinition = (
@@ -4920,12 +4927,12 @@ export function DataSyncStudio() {
   const handleTreeDrop = useStableCallback(handleDrop);
   const handleTreeDragEnd = useStableCallback(handleDragEnd);
 
-  const isSavepointRecoverDisabled =
+  const isRecoverDisabled =
     executionMode === 'local' ||
     hasActiveRun ||
     hasActivePreview ||
     actionPending !== null ||
-    preferredRecoverSourceId === null;
+    !preferredRecoverSource;
 
   return (
     <div
@@ -5226,7 +5233,7 @@ export function DataSyncStudio() {
                           actionPending !== null ||
                           !editor.canRun,
                         onSelect: () => {
-                          void handleRun('run');
+                          void handleRun();
                         },
                       },
                       {
@@ -5292,13 +5299,13 @@ export function DataSyncStudio() {
                         {
                           id: 'recover',
                           label: t('savepointRecover'),
-                          disabled: isSavepointRecoverDisabled,
+                          disabled: isRecoverDisabled,
                           onSelect: () => {
-                            if (preferredRecoverSourceId !== null) {
+                            if (preferredRecoverSource) {
                               setPendingJobAction({
                                 scope: 'draft',
                                 action: 'recover',
-                                jobId: preferredRecoverSourceId,
+                                job: preferredRecoverSource,
                               });
                             }
                           },
@@ -6761,9 +6768,11 @@ export function DataSyncStudio() {
           disableRecover:
             hasActiveRun || hasActivePreview || actionPending !== null,
         }}
-        onRecover={(jobId) =>
-          setPendingJobAction({scope: 'single', action: 'recover', jobId})
-        }
+        onRecover={() => {
+          if (detailJob) {
+            handleJobTableAction('recover', detailJob);
+          }
+        }}
         onCancel={(jobId) =>
           setPendingJobAction({scope: 'single', action: 'stop', jobId})
         }
@@ -7139,48 +7148,62 @@ export function DataSyncStudio() {
         }}
       />
 
-      <ConfirmDialog
-        open={pendingJobAction !== null}
-        onOpenChange={(open) => !open && setPendingJobAction(null)}
-        title={
-          pendingJobAction?.scope === 'bulk'
-            ? tJob(`confirm.${pendingJobAction.action}Title`, {
-                count: pendingJobAction.jobs.length,
-              })
-            : pendingJobAction
-              ? t(`jobConfirm.${pendingJobAction.action}Title`, {
-                  id: pendingJobAction.jobId,
+      {pendingJobAction?.action === 'recover' ? (
+        <JobRecoverConfirmDialog
+          open
+          jobs={
+            pendingJobAction.scope === 'bulk'
+              ? pendingJobAction.jobs
+              : [pendingJobAction.job]
+          }
+          bulk={pendingJobAction.scope === 'bulk'}
+          draft={
+            pendingJobAction.scope === 'draft'
+              ? {cluster: currentCluster}
+              : undefined
+          }
+          onOpenChange={(open) => !open && setPendingJobAction(null)}
+          onConfirm={confirmJobAction}
+          dialogTestId='studio-job-action-confirm'
+        />
+      ) : (
+        <ConfirmDialog
+          open={pendingJobAction !== null}
+          onOpenChange={(open) => !open && setPendingJobAction(null)}
+          title={
+            pendingJobAction?.scope === 'bulk'
+              ? tJob(`confirm.${pendingJobAction.action}Title`, {
+                  count: pendingJobAction.jobs.length,
                 })
-              : ''
-        }
-        description={
-          pendingJobAction?.scope === 'draft'
-            ? t('savepointRecoverTooltip')
-            : pendingJobAction?.action === 'recover'
-              ? tJob('recoverDialog.autoDescription')
-              : pendingJobAction && t(`jobConfirm.${pendingJobAction.action}Desc`)
-        }
-        cancelLabel={tJob('confirm.cancel')}
-        confirmLabel={
-          pendingJobAction?.scope === 'bulk'
-            ? tJob(`confirm.${pendingJobAction.action}Confirm`)
-            : pendingJobAction
-              ? t(`jobConfirm.${pendingJobAction.action}Confirm`)
-              : ''
-        }
-        confirmVariant={
-          pendingJobAction?.action === 'recover' ? 'primary' : 'danger'
-        }
-        onConfirm={confirmJobAction}
-        dialogTestId='studio-job-action-confirm'
-      >
-        {pendingJobAction?.scope === 'bulk' && (
-          <JobBulkPreviewSummary
-            action={pendingJobAction.action}
-            jobs={pendingJobAction.jobs}
-          />
-        )}
-      </ConfirmDialog>
+              : pendingJobAction
+                ? t(`jobConfirm.${pendingJobAction.action}Title`, {
+                    id: pendingJobAction.jobId,
+                  })
+                : ''
+          }
+          description={
+            pendingJobAction && t(`jobConfirm.${pendingJobAction.action}Desc`)
+          }
+          cancelLabel={tJob('confirm.cancel')}
+          confirmLabel={
+            pendingJobAction?.scope === 'bulk'
+              ? tJob(`confirm.${pendingJobAction.action}Confirm`)
+              : pendingJobAction
+                ? t(`jobConfirm.${pendingJobAction.action}Confirm`)
+                : ''
+          }
+          confirmVariant='danger'
+          onConfirm={confirmJobAction}
+          dialogTestId='studio-job-action-confirm'
+        >
+          {pendingJobAction?.scope === 'bulk' && (
+            <JobBulkPreviewSummary
+              action={pendingJobAction.action}
+              jobs={pendingJobAction.jobs}
+            />
+          )}
+        </ConfirmDialog>
+      )}
 
       <JobDeleteConfirmDialog
         open={pendingJobDelete !== null}

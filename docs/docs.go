@@ -6808,7 +6808,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate|cdc_delay，rate 等同 write_rate，仅 cdc_delay 需 status_group=running",
+                        "description": "attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate，rate 等同 write_rate",
                         "name": "sort",
                         "in": "query"
                     },

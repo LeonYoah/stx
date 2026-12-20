@@ -240,7 +240,7 @@ for clusterID, items := range grouped {
 
 ### 2. 签名
 
-- `GET /api/v1/sync/jobs`：旧参数不变；新增 `status_group`（`running|failed|pending|stopping|canceled|finished`，逗号分隔）、`status`（原始状态）、`mode`、`cluster_id`、`keyword`、`exclude_run_type`、`sort`（`attention|started_at|created_at|finished_at|duration|rate|cdc_delay`）、`order`、`with_counts=1`、`with_live=1`。页码同时认 `current/size`（网页）与 `page/page_size`（CLI）。
+- `GET /api/v1/sync/jobs` 支持 `status_group`（`running|failed|pending|stopping|canceled|finished`，逗号分隔）、`status`（原始状态）、`mode`、`cluster_id`、`keyword`、`exclude_run_type`、`sort`（`attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate|rate`）、`order`、`with_counts=1`、`with_live=1`。页码同时认 `current/size`（网页）与 `page/page_size`（CLI）。
 - `GET /api/v1/sync/jobs/sparklines?ids=1,2&range=1h&metric=write`：`ids` ≤ 100。
 - `GET /api/v1/dashboard/home/summary?cluster_id=`。
 
@@ -250,7 +250,7 @@ for clusterID, items := range grouped {
 - **维度列**：`sync_job_instances.cluster_id / job_mode` 由 `JobInstance.BeforeCreate` 从 `submit_spec` 派生（`job_mode` 优先看 `submitted_content` 里的 `job.mode`）；启动时后台回填历史行，快照缺失退回任务当前集群与模式，用 `UpdateColumns` 不改 `updated_at`。模式 / 集群筛选只查这两列，不在 SQL 里解析 JSON。
 - **状态组映射只在后端**（`jobStatusGroups`）。`attention` = 失败 > 运行中 > 等待 > 停止中 > 已取消 > 已完成，同组按 `COALESCE(started_at, created_at) DESC`。不传 `sort` 时保持 `created_at DESC`。
 - `finished_at` 排序把 NULL（运行中 / 等待中）永远排在最后，与方向无关；`duration` 用方言表达式算「结束-开始」（未结束按当前时间，`started_at` 缺失回退 `created_at`）：MySQL `TIMESTAMPDIFF`、PostgreSQL `EXTRACT(EPOCH)`、SQLite `julianday` 差。
-- `rate / cdc_delay` 值不在列里，只允许在 `status_group=running` 下内存排序（上限 2000 行），否则 400。
+- `rate` 等同于 `write_rate`，读写速率和累计条数可跨状态排序。CDC 延迟列仅展示数值和悬浮详情，首页 CDC 延迟卡片打开作业大盘，监控可用时可查看 CDC 延迟 Top 8 排行图。
 - `with_live=1` 只补 `task_name` 与 `live`（读写速率、累计、CDC 延迟），来源是 `result_preview.metrics` 与事件运行时；速率只在运行中出现。集群名由前端用集群列表映射，sync 不依赖 cluster 模块。
 - **可见范围**：`ListJobsForActor` / `ListJobsWithOptions` / sparklines 与 `GetJob` 一致：管理员全部；有 `task_id` 且可查看该任务则看该任务全部作业；否则 `created_by = self OR task_id IN 可查看任务`。
 - **首页汇总是全局口径**：计数、速率对所有登录用户相同；作业条目带 `viewable`，无权查看的作业前端只展示不可点开。单块（jobs / clusters / alerts）失败记 `partial_errors`，HTTP 仍 200，`attention` 永远是数组。
@@ -266,7 +266,7 @@ for clusterID, items := range grouped {
 | 情况 | 结果 |
 | --- | --- |
 | 未知 `status_group` / `sort`、`order` 非 asc/desc、`mode` 非 streaming/batch | 400 `ErrInvalidJobListQuery` |
-| `sort=rate` 但未限定运行中组 | 400 |
+| `sort=cdc_delay`（含 `status_group=running`） | 400 `ErrInvalidJobListQuery`，提示 `unsupported sort` |
 | `cluster_id` 非数字 | 400 |
 | sparklines `ids` 为空、非数字或超过 100 | 400 |
 | sparklines 含越权 / 不存在的 ID | 静默丢弃 |
@@ -281,8 +281,13 @@ for clusterID, items := range grouped {
 ### 6. 必须有的测试
 
 - 维度列派生与回填（含幂等、孤儿行保持不变）。
-- 各筛选、attention 顺序、内存排序分页、非运行组下的速率排序报错。
+- 各筛选、attention 顺序、读写指标排序分页。验证 `sort=cdc_delay` 被拒绝，正常查询在 `with_live=1` 且样本有效时返回 `cdc_delay` 和 `live.cdc_delay_seconds`。
 - 非管理员看不到私有任务的作业，`ListJobsForActor` 与新接口范围一致。
 - sparklines 只用可见 ID 拼查询；监控不可用分支。
 - 大盘缓存：同键并发只查一次、TTL / 错误 TTL、取消不缓存、调用方排序不影响共享结果（`-race`）。
 - 首页汇总计数为全局、私有作业条目 `viewable=false`、集群范围过滤、`partial_errors`。
+
+### 7. 旧书签处理
+
+- 错误做法是把旧书签中的 `sort=cdc_delay` 直接发给列表接口。
+- 作业列表应按无效排序键处理，回退到 `started_at`，保留状态筛选。未指定 `order` 时使用 `desc`。

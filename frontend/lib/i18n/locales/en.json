@@ -462,7 +462,6 @@
           "totals": "Rows read / written",
           "ended": "Ended"
         },
-        "sortNeedsRunning": "Select Running to sort by rate or delay",
         "taskRef": "Task #{id}",
         "ranFor": "Running for {duration}",
         "tookFor": "Took {duration}",
@@ -6194,7 +6193,6 @@
       "actions": "Actions"
     },
     "sortColumn": "Sort by {column}",
-    "sortNeedsRunning": "Select Running to sort by CDC delay",
     "sortMenu": {
       "label": "Sort"
     },

@@ -56,7 +56,7 @@ func syncOperationSpecs() []OperationSpec {
 		{Name: "sink_table", Flag: "sink-table", Aliases: []string{"sink_table"}, Location: InputQuery, Required: false, Description: "Filter by sink table name or path (fuzzy)"},
 		{Name: "source_table", Flag: "source-table", Aliases: []string{"source_table"}, Location: InputQuery, Required: false, Description: "Filter by source table name or path (fuzzy)"},
 		{Name: "exclude_run_type", Location: InputQuery, Required: false, Description: "Comma-separated run types to exclude, e.g. preview"},
-		{Name: "sort", Location: InputQuery, Required: false, Description: "Sort: attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate; cdc_delay needs status_group=running (rate aliases write_rate; default created_at desc)"},
+		{Name: "sort", Location: InputQuery, Required: false, Description: "Sort: attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate (rate aliases write_rate; default created_at desc)"},
 		{Name: "order", Location: InputQuery, Required: false, Description: "Sort order: asc|desc (default desc)"},
 		{Name: "with_counts", Location: InputQuery, Required: false, Description: "Set to 1 to include per-status-group counts"},
 		{Name: "with_live", Location: InputQuery, Required: false, Description: "Set to 1 to include task names and live read/write rates, totals, and logical table count"},

@@ -15,12 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * 统一作业表公共出口（大盘 global / 工作台 task 两预设共用）。
- * 文件尾部「子任务 C」段是 job-detail-host 子任务产出的导出，由该任务维护。
- * Public surface of the unified job table shared by the dashboard (global) and workbench (task) presets.
- * The trailing "Subtask C" section holds the job-detail-host exports and is maintained by that subtask.
- */
 export {JobTable} from './JobTable';
 export type {JobTableProps} from './JobTable';
 export {JobTableToolbar} from './JobTableToolbar';
@@ -56,7 +50,7 @@ export type {
   JobBulkSelectionSummary,
   JobBulkSkipReason,
 } from './use-job-bulk-actions';
-export {useJobList, buildJobListParams, resolveJobListSort} from './use-job-list';
+export {useJobList, buildJobListParams} from './use-job-list';
 export type {UseJobListOptions, UseJobListResult} from './use-job-list';
 export {mergeKnownJobs, retainedActiveJobIds} from './known-jobs';
 export {useJobSparklines} from './use-job-sparklines';
@@ -77,8 +71,6 @@ export type {
   JobTableScope,
   JobTableTranslator,
 } from './types';
-// —— 子任务 C（job-detail-host）产物：作业详情宿主与日志 / Checkpoint 数据 hooks ——
-// —— Subtask C (job-detail-host): the detail host plus the logs / checkpoint data hooks ——
 export {useJobDetail} from './use-job-detail';
 export type {UseJobDetailOptions} from './use-job-detail';
 export {useJobLogs} from './use-job-logs';

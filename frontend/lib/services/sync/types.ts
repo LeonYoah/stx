@@ -480,8 +480,7 @@ export type SyncJobListSort =
   | 'read_rate'
   | 'write_rate'
   | 'read_total'
-  | 'write_total'
-  | 'cdc_delay';
+  | 'write_total';
 
 export type SyncJobListParams = {
   current?: number;

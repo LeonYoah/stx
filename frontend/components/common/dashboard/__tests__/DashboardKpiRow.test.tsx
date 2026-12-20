@@ -106,7 +106,7 @@ const cellOf = (testId: string) =>
   screen.getByTestId(testId).closest('li') as HTMLElement;
 
 describe('DashboardKpiRow', () => {
-  it('renders the seven KPI cells as links with their hrefs unchanged', () => {
+  it('renders the seven KPI cells as links and points CDC delay to the jobs dashboard', () => {
     renderRow(summary, false, volume);
     expect(screen.getByTestId('home-kpi-row').tagName).toBe('NAV');
     for (const key of [
@@ -125,6 +125,10 @@ describe('DashboardKpiRow', () => {
     expect(screen.getByTestId('home-kpi-failed').getAttribute('href')).toBe(
       '/dashboard?tab=list&status=failed',
     );
+    expect(screen.getByTestId('home-kpi-cdc')).toHaveAttribute(
+      'href',
+      '/dashboard?tab=jobs',
+    );
     expect(screen.getByTestId('home-kpi-volume').getAttribute('href')).toBe(
       '/dashboard?tab=jobs',
     );
@@ -135,10 +139,6 @@ describe('DashboardKpiRow', () => {
 
   it('scales values, renders the magnitude next to digits and the unit as small text', () => {
     renderRow(summary, false, volume);
-    // 大数字经 scaledCompact 缩放：27,200 → 27.2K；1,523,000 → 1.5M。量级与数字同字号，
-    // 计量单位是独立的小号节点，不混进计数器。
-    // Large numbers go through scaledCompact: 27,200 → 27.2K, 1,523,000 → 1.5M.
-    // The magnitude shares the digits' size; the measure unit is a separate small node.
     const write = screen.getByTestId('home-kpi-write');
     expect(write).toHaveTextContent('27.2K');
     expect(write).toHaveTextContent('行/秒');
@@ -155,18 +155,15 @@ describe('DashboardKpiRow', () => {
   it('tints danger cells: failures > 0, CDC over threshold, critical alerts', () => {
     renderRow(summary, false, volume);
     expect(cellOf('home-kpi-failed').dataset.tone).toBe('danger');
-    // CDC 超阈值：数值染红，说明以「超阈值 ·」开头。/ CDC over threshold: danger tint, caption opens with "超阈值 ·".
     expect(cellOf('home-kpi-cdc').dataset.tone).toBe('danger');
     expect(screen.getByTestId('home-kpi-cdc').textContent).toContain(
       '超阈值 · pg-cdc-ledger',
     );
     expect(cellOf('home-kpi-alerts').dataset.tone).toBe('danger');
-    // 集群有降级 → 警告色，说明以「N 个降级 ·」开头。/ Degraded clusters → warning tint, caption opens with "N 个降级 ·".
     expect(cellOf('home-kpi-clusters').dataset.tone).toBe('warning');
     expect(screen.getByTestId('home-kpi-clusters').textContent).toContain(
       '1 个降级 · 节点 4/4 在线',
     );
-    // 其余格不染色。/ The rest carry no tone.
     expect(cellOf('home-kpi-running')).not.toHaveAttribute('data-tone');
     expect(cellOf('home-kpi-write')).not.toHaveAttribute('data-tone');
     expect(cellOf('home-kpi-volume')).not.toHaveAttribute('data-tone');
@@ -222,10 +219,8 @@ describe('DashboardKpiRow', () => {
   it('shows a signed up/down change only on the write rate', () => {
     renderRow(summary, false, volume);
     const write = screen.getByTestId('home-kpi-write');
-    // 写入速率上涨：↗ +6%（涨绿）。/ Rising write rate: up arrow +6%.
     expect(write.textContent).toContain('+6%');
     expect(write.textContent).toContain('较 1 小时前');
-    // 失败数与昨日数仍是中性文字，不带正负号。/ Failure and yesterday counts stay neutral, no sign.
     expect(screen.getByTestId('home-kpi-failed').textContent).toContain(
       '近 24 小时 · 昨日 1',
     );
@@ -287,8 +282,6 @@ describe('DashboardKpiRow', () => {
 
   it('keeps a same-grid skeleton while the first load is pending', () => {
     renderRow(null, true);
-    // 骨架与真实指标栏同一底板与网格：ul 下仍是 7 个格子。
-    // The skeleton shares the strip's board and grid: seven cells under the ul.
     const board = screen.getByTestId('home-kpi-loading');
     expect(board.querySelector('ul')?.children).toHaveLength(7);
   });

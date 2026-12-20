@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -235,6 +236,7 @@ func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 		t.Fatalf("bare list must not add live/task_name decorations")
 	}
 
+	service.recordCDCDelay(job.ID, 12500, time.Now().UnixMilli())
 	live, err := service.ListJobsWithOptions(ctx, admin, &JobFilter{Page: 1, Size: 50}, JobListOptions{WithLive: true})
 	if err != nil {
 		t.Fatalf("list with_live: %v", err)
@@ -243,12 +245,18 @@ func TestListJobsSlimsRowsWithoutWithLive(t *testing.T) {
 	if liveRow.Live == nil || liveRow.Live.WriteQPS == nil || *liveRow.Live.WriteQPS != 42 {
 		t.Fatalf("live decoration lost metrics: %+v", liveRow.Live)
 	}
+	if delay := liveRow.CDCDelay; delay == nil || !delay.Fresh || delay.LatestMs != 12500 || delay.MaxMs != 12500 {
+		t.Fatalf("unexpected CDC delay details: %+v", delay)
+	}
+	if seconds := liveRow.Live.CDCDelaySeconds; seconds == nil || *seconds != 12.5 {
+		t.Fatalf("expected live CDC delay of 12.5s, got %v", seconds)
+	}
 	if _, ok := liveRow.ResultPreview["metrics"]; ok {
 		t.Fatalf("metrics must stay pruned even with with_live")
 	}
 }
 
-func TestListJobsWithOptionsInMemoryRateSort(t *testing.T) {
+func TestListJobsWithOptionsRateAlias(t *testing.T) {
 	service := newTestSyncService(t)
 	seedJobListFixture(t, service)
 	ctx := context.Background()
@@ -262,10 +270,18 @@ func TestListJobsWithOptionsInMemoryRateSort(t *testing.T) {
 	if data.Total != 2 || len(data.Items) != 1 || data.Items[0].EngineJobID != "888" {
 		t.Fatalf("rate sort page 1 = total %d items %+v, want the 500 rows/s job first", data.Total, data.Items)
 	}
-	_, err = service.ListJobsWithOptions(ctx, admin, &JobFilter{Sort: jobListSortCDCDelay}, JobListOptions{})
-	if !errors.Is(err, ErrInvalidJobListQuery) {
-		t.Fatalf("CDC delay sort without running filter err = %v, want ErrInvalidJobListQuery", err)
+}
+
+func TestJobListRejectsCDCDelaySort(t *testing.T) {
+	for _, statuses := range [][]JobStatus{nil, {JobStatusRunning, JobStatusDoingSavepoint}} {
+		err := normalizeJobListFilter(&JobFilter{Sort: "cdc_delay", Statuses: statuses})
+		if !errors.Is(err, ErrInvalidJobListQuery) || !strings.Contains(err.Error(), `unsupported sort "cdc_delay"`) {
+			t.Fatalf("statuses %v: expected unsupported CDC delay sort, got %v", statuses, err)
+		}
 	}
+}
+
+func TestResolveJobStatusGroupsRejectsUnknownGroup(t *testing.T) {
 	if _, err := ResolveJobStatusGroups("running,bogus"); !errors.Is(err, ErrInvalidJobListQuery) {
 		t.Fatalf("unknown group err = %v", err)
 	}

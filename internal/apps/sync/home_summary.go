@@ -31,9 +31,10 @@ import (
 )
 
 const (
-	homeSummaryFailedLimit    = 5
-	homeBackpressureThreshold = 0.7
-	homeTrendStepSeconds      = 60
+	homeSummaryRunningJobLimit = 2000
+	homeSummaryFailedLimit     = 5
+	homeBackpressureThreshold  = 0.7
+	homeTrendStepSeconds       = 60
 )
 
 type HomeAttentionItem struct {
@@ -84,7 +85,7 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 
 	runningStatuses, _ := ResolveJobStatusGroups(JobStatusGroupRunning)
 	running := base
-	running.Statuses, running.Size, running.Sort = runningStatuses, jobListInMemorySortLimit, jobListSortStartedAt
+	running.Statuses, running.Size, running.Sort = runningStatuses, homeSummaryRunningJobLimit, jobListSortStartedAt
 	runningJobs, total, err := s.ListJobs(ctx, &running)
 	if err != nil {
 		return nil, err

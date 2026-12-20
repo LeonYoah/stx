@@ -166,3 +166,32 @@ test('clearing an external job search restores the list after reload', async ({
     .click();
   await expect(page).toHaveURL(/sort=write_rate/);
 });
+
+test('legacy CDC sort opens the job list and the CDC card opens the jobs dashboard', async ({
+  page,
+}) => {
+  await page.route('**/api/v1/dashboard/home/jobs?**', (route) =>
+    route.fulfill({
+      json: {
+        error_msg: '',
+        data: {
+          source: 'prometheus',
+          top_cdc: [{job_id: 1, name: 'orders-cdc', value: 12.5, viewable: true}],
+        },
+      },
+    }),
+  );
+  const listing = page.waitForRequest('**/api/v1/sync/jobs?**');
+  await page.goto('/dashboard?tab=list&status=running&sort=cdc_delay');
+  const params = new URL((await listing).url()).searchParams;
+  expect(params.get('sort')).toBe('started_at');
+  expect(params.get('status_group')).toBe('running');
+  await expect(page.getByTestId('home-job-list')).toBeVisible();
+  await page.getByTestId('home-kpi-cdc').click();
+  await expect(page).toHaveURL(/\/dashboard\?tab=jobs$/);
+  const ranking = page.getByTestId('home-top-cdc').getByRole('region', {
+    name: /CDC 延迟 Top 8|Top 8 CDC delay/i,
+  });
+  await expect(ranking).toBeVisible();
+  await expect(ranking).toContainText('orders-cdc');
+});

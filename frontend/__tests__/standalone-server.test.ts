@@ -276,17 +276,70 @@ describe('standalone HTTP gateway', () => {
     expect(requestCount).toBe(1);
 
     const otherPrefix = '/platform/data/stx';
+    const otherPrefixHead = await fetch(`${origin}${otherPrefix}${template}`, {
+      method: 'HEAD',
+    });
+    const otherPrefixETag = otherPrefixHead.headers.get('etag');
+    if (!otherPrefixETag) {
+      throw new Error('Missing prefixed template HEAD ETag');
+    }
+    expect(otherPrefixHead.status).toBe(200);
+    expect(otherPrefixETag).not.toBe(firstETag);
+    expect(await otherPrefixHead.text()).toBe('');
+
+    const otherPrefixCachedGet = await fetch(
+      `${origin}${otherPrefix}${template}`,
+      {headers: {'If-None-Match': otherPrefixETag}},
+    );
+    expect(otherPrefixCachedGet.status).toBe(304);
+    expect(otherPrefixCachedGet.headers.get('etag')).toBe(otherPrefixETag);
+    expect(requestCount).toBe(2);
+
     const changedPrefix = await fetch(`${origin}${otherPrefix}${template}`, {
       headers: {'If-None-Match': firstETag},
     });
     expect(changedPrefix.status).toBe(200);
-    expect(changedPrefix.headers.get('etag')).not.toBe(firstETag);
+    expect(changedPrefix.headers.get('etag')).toBe(otherPrefixETag);
     expect(changedPrefix.headers.get('cache-control')).toBe(
       'private, no-cache',
     );
     expect(await changedPrefix.text()).toBe(
       `template ${otherPrefix}${template}`,
     );
+    expect(requestCount).toBe(3);
+  });
+
+  it('keeps cold template HEAD ETags consistent with GET responses', async () => {
+    let requestCount = 0;
+    function requestHandler(req: IncomingMessage, res: ServerResponse) {
+      requestCount += 1;
+      res.statusCode = 200;
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.end(`template ${req.url}`);
+    }
+    const origin = await startGateway(requestHandler);
+
+    const head = await fetch(`${origin}/stx${template}`, {method: 'HEAD'});
+    const headETag = head.headers.get('etag');
+    if (!headETag) {
+      throw new Error('Missing template HEAD ETag');
+    }
+    expect(head.status).toBe(200);
+    expect(headETag).toMatch(/^"[a-f0-9]{64}"$/);
+    expect(await head.text()).toBe('');
+
+    const cachedGet = await fetch(`${origin}/stx${template}`, {
+      headers: {'If-None-Match': headETag},
+    });
+    expect(cachedGet.status).toBe(304);
+    expect(cachedGet.headers.get('etag')).toBe(headETag);
+    expect(await cachedGet.text()).toBe('');
+    expect(requestCount).toBe(1);
+
+    const get = await fetch(`${origin}/stx${template}`);
+    expect(get.status).toBe(200);
+    expect(get.headers.get('etag')).toBe(headETag);
+    expect(await get.text()).toBe(`template /stx${template}`);
     expect(requestCount).toBe(2);
   });
 

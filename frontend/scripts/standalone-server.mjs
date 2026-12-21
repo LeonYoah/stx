@@ -225,8 +225,14 @@ export function attachGateway(server, handlers, marker, templates) {
     const contentDigest = isTemplate
       ? templateDigests.get(assetPath)
       : undefined;
+    const requestMethod = req.method;
+    const shouldReadTemplateBody =
+      isTemplate && requestMethod === 'HEAD' && !contentDigest;
+    if (shouldReadTemplateBody) {
+      req.method = 'GET';
+    }
     const methodSupportsConditional =
-      req.method === 'GET' || req.method === 'HEAD';
+      requestMethod === 'GET' || requestMethod === 'HEAD';
     if (contentDigest && methodSupportsConditional) {
       const etag = createTemplateETag(contentDigest, prefix);
       if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
@@ -243,8 +249,12 @@ export function attachGateway(server, handlers, marker, templates) {
     delete req.headers['if-none-match'];
     delete req.headers['if-modified-since'];
     const page = new MockedResponse();
-    await handlers.requestHandler(req, page);
-    await page.hasStreamed;
+    try {
+      await handlers.requestHandler(req, page);
+      await page.hasStreamed;
+    } finally {
+      req.method = requestMethod;
+    }
     const rewrite = (value) =>
       typeof value === 'string'
         ? value
@@ -254,7 +264,9 @@ export function attachGateway(server, handlers, marker, templates) {
     const originalBody = Buffer.concat(page.buffers);
     const isSuccessfulTemplate = isTemplate && page.statusCode === 200;
     const originalContentDigest = isSuccessfulTemplate
-      ? createContentDigest(originalBody)
+      ? requestMethod === 'HEAD' && contentDigest
+        ? contentDigest
+        : createContentDigest(originalBody)
       : undefined;
     const templateETag = originalContentDigest
       ? createTemplateETag(originalContentDigest, prefix)

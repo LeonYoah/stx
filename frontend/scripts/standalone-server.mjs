@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {dirname} from 'node:path';
@@ -26,12 +27,46 @@ const pageRoot =
 const passThrough =
   /^\/(api|monaco|brand|favicon|icons|fonts|cursors|_next)(\/|$)|^\/(favicon\.ico|version\.json)$/;
 const mountPattern = /^(?:\/(?!\.{1,2}(?:\/|$))[a-zA-Z0-9._~-]+)*$/;
+const templateCacheControl = 'private, no-cache';
+const noStoreCacheControl = 'no-store, no-cache, must-revalidate';
+const versionRoutes = new Set(['/version.json', '/api/v1/version']);
 const obsoleteHeaders = new Set([
   'content-length',
   'etag',
   'last-modified',
   'accept-ranges',
 ]);
+
+function createContentDigest(content) {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+function createTemplateETag(contentDigest, prefix) {
+  return `"${createHash('sha256')
+    .update(contentDigest)
+    .update('\0')
+    .update(prefix)
+    .digest('hex')}"`;
+}
+
+function normalizeEntityTag(value) {
+  const tag = value.trim();
+  return tag.startsWith('W/') ? tag.slice(2) : tag;
+}
+
+function matchesIfNoneMatch(value, etag) {
+  if (!value) {
+    return false;
+  }
+  const expected = normalizeEntityTag(etag);
+  const values = Array.isArray(value) ? value : [value];
+  return values
+    .flatMap((entry) => entry.split(','))
+    .some((entry) => {
+      const candidate = normalizeEntityTag(entry);
+      return candidate === '*' || candidate === expected;
+    });
+}
 
 function inferMount(path) {
   if (passThrough.test(path) || pageRoot.test(path)) {
@@ -146,6 +181,7 @@ export function attachGateway(server, handlers, marker, templates) {
       !/^text\/event-stream/i.test(res.getHeader('content-type')) &&
       compression.filter(req, res),
   });
+  const templateDigests = new Map();
   function prepareRequest(req) {
     const mount = resolveMount(
       req.url,
@@ -169,7 +205,9 @@ export function attachGateway(server, handlers, marker, templates) {
       res.writeHead(400).end();
       return;
     }
-    const {prefix, route, redirect} = mount;
+    const {prefix, route, assetPath, redirect} = mount;
+    const isTemplate = passThrough.test(route) && templates.has(assetPath);
+    const isVersionRoute = versionRoutes.has(route);
     if (redirect) {
       res
         .writeHead(308, {
@@ -181,8 +219,25 @@ export function attachGateway(server, handlers, marker, templates) {
         .end(redirect);
       return;
     }
-    if (passThrough.test(route) && !templates.has(mount.assetPath)) {
+    if (passThrough.test(route) && !isTemplate && !isVersionRoute) {
       return handlers.requestHandler(req, res);
+    }
+    const contentDigest = isTemplate
+      ? templateDigests.get(assetPath)
+      : undefined;
+    const methodSupportsConditional =
+      req.method === 'GET' || req.method === 'HEAD';
+    if (contentDigest && methodSupportsConditional) {
+      const etag = createTemplateETag(contentDigest, prefix);
+      if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
+        res.writeHead(304, {
+          'Cache-Control': templateCacheControl,
+          ETag: etag,
+          Vary: 'X-Forwarded-Prefix',
+        });
+        res.end();
+        return;
+      }
     }
     delete req.headers.range;
     delete req.headers['if-none-match'];
@@ -196,17 +251,35 @@ export function attachGateway(server, handlers, marker, templates) {
             .replaceAll(marker, prefix)
             .replaceAll(encodeURIComponent(marker), encodeURIComponent(prefix))
         : value;
+    const originalBody = Buffer.concat(page.buffers);
+    const isSuccessfulTemplate = isTemplate && page.statusCode === 200;
+    const originalContentDigest = isSuccessfulTemplate
+      ? createContentDigest(originalBody)
+      : undefined;
+    const templateETag = originalContentDigest
+      ? createTemplateETag(originalContentDigest, prefix)
+      : undefined;
+    if (originalContentDigest) {
+      templateDigests.set(assetPath, originalContentDigest);
+    }
     res.statusCode = page.statusCode;
     for (const [key, value] of Object.entries(page.getHeaders())) {
-      if (!obsoleteHeaders.has(key)) {
-        res.setHeader(
-          key,
-          Array.isArray(value) ? value.map(rewrite) : rewrite(value),
-        );
+      if (obsoleteHeaders.has(key) || (isTemplate && key === 'cache-control')) {
+        continue;
       }
+      res.setHeader(
+        key,
+        Array.isArray(value) ? value.map(rewrite) : rewrite(value),
+      );
+    }
+    if (originalContentDigest) {
+      res.setHeader('Cache-Control', templateCacheControl);
+      res.setHeader('ETag', templateETag);
+    } else if (isVersionRoute || !passThrough.test(route)) {
+      res.setHeader('Cache-Control', noStoreCacheControl);
     }
     res.appendHeader('Vary', 'X-Forwarded-Prefix');
-    res.end(rewrite(Buffer.concat(page.buffers).toString('utf8')));
+    res.end(rewrite(originalBody.toString('utf8')));
   }
 
   server.on('request', (req, res) =>

@@ -234,6 +234,101 @@ describe('standalone HTTP gateway', () => {
     expect(response.headers.get('location')).toBe(external);
   });
 
+  it('uses prefix-scoped ETags for successful template resources', async () => {
+    let requestCount = 0;
+    function requestHandler(req: IncomingMessage, res: ServerResponse) {
+      requestCount += 1;
+      res.statusCode = 200;
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('ETag', '"next"');
+      res.end(`template ${req.url}`);
+    }
+    const origin = await startGateway(requestHandler);
+
+    const first = await fetch(`${origin}/stx${template}`);
+    const firstETag = first.headers.get('etag');
+    if (!firstETag) {
+      throw new Error('Missing template ETag');
+    }
+    expect(first.status).toBe(200);
+    expect(firstETag).toMatch(/^"[a-f0-9]{64}"$/);
+    expect(first.headers.get('cache-control')).toBe('private, no-cache');
+    expect(first.headers.get('cache-control')).not.toContain('immutable');
+    expect(first.headers.get('vary')).toContain('X-Forwarded-Prefix');
+    expect(await first.text()).toBe(`template /stx${template}`);
+
+    const cached = await fetch(`${origin}/stx${template}`, {
+      headers: {'If-None-Match': `"other", W/${firstETag}`},
+    });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get('etag')).toBe(firstETag);
+    expect(cached.headers.get('cache-control')).toBe('private, no-cache');
+    expect(cached.headers.get('vary')).toContain('X-Forwarded-Prefix');
+    expect(await cached.text()).toBe('');
+    expect(requestCount).toBe(1);
+
+    const cachedHead = await fetch(`${origin}/stx${template}`, {
+      method: 'HEAD',
+      headers: {'If-None-Match': firstETag},
+    });
+    expect(cachedHead.status).toBe(304);
+    expect(cachedHead.headers.get('etag')).toBe(firstETag);
+    expect(requestCount).toBe(1);
+
+    const otherPrefix = '/platform/data/stx';
+    const changedPrefix = await fetch(`${origin}${otherPrefix}${template}`, {
+      headers: {'If-None-Match': firstETag},
+    });
+    expect(changedPrefix.status).toBe(200);
+    expect(changedPrefix.headers.get('etag')).not.toBe(firstETag);
+    expect(changedPrefix.headers.get('cache-control')).toBe(
+      'private, no-cache',
+    );
+    expect(await changedPrefix.text()).toBe(
+      `template ${otherPrefix}${template}`,
+    );
+    expect(requestCount).toBe(2);
+  });
+
+  it('keeps HTML and version responses uncached without ETags', async () => {
+    function requestHandler(req: IncomingMessage, res: ServerResponse) {
+      res.statusCode = 200;
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('ETag', '"next"');
+      res.end(req.url);
+    }
+    const origin = await startGateway(requestHandler);
+
+    for (const path of [
+      '/stx/login',
+      '/stx/version.json',
+      '/stx/api/v1/version',
+    ]) {
+      const response = await fetch(origin + path);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('etag')).toBeNull();
+      expect(response.headers.get('cache-control')).toBe(
+        'no-store, no-cache, must-revalidate',
+      );
+    }
+  });
+
+  it('does not add template cache headers to non-200 responses', async () => {
+    function requestHandler(_req: IncomingMessage, res: ServerResponse) {
+      res.statusCode = 404;
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('ETag', '"next"');
+      res.end('missing');
+    }
+    const origin = await startGateway(requestHandler);
+    const response = await fetch(`${origin}/stx${template}`);
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get('etag')).toBeNull();
+    expect(response.headers.get('cache-control')).toBeNull();
+    expect(await response.text()).toBe('missing');
+  });
+
   it('isolates mounted responses, rewrites headers and streams events', async () => {
     function requestHandler(req: IncomingMessage, res: ServerResponse) {
       if (req.url === `${mount}/api/events`) {
@@ -269,7 +364,14 @@ describe('standalone HTTP gateway', () => {
         expect(response.status).toBe(200);
         expect(response.headers.get('vary')).toContain('RSC');
         expect(response.headers.get('vary')).toContain('X-Forwarded-Prefix');
-        expect(response.headers.get('etag')).toBeNull();
+        if (route === template.replace('[id]', '%5Bid%5D')) {
+          expect(response.headers.get('etag')).toMatch(/^"[a-f0-9]{64}"$/);
+          expect(response.headers.get('cache-control')).toBe(
+            'private, no-cache',
+          );
+        } else {
+          expect(response.headers.get('etag')).toBeNull();
+        }
         expect(response.headers.get('link')).toBe(
           `<${prefix}/one>; rel=preload, <${prefix}/two>; rel=preload`,
         );

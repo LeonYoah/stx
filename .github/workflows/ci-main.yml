@@ -64,6 +64,9 @@ jobs:
       - name: Check database dialect compatibility
         run: python3 scripts/check_db_compatibility.py
 
+      - name: Database compatibility linter unit tests
+        run: python3 -m unittest scripts/check_db_compatibility_test.py
+
       - name: Plain comment policy unit tests
         run: python3 -m unittest scripts/check_no_plain_comments_test.py
 

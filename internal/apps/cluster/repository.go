@@ -497,9 +497,7 @@ func (r *Repository) CountNodesByClusterID(ctx context.Context, clusterID uint) 
 func (r *Repository) GetClustersWithHostID(ctx context.Context, hostID uint) ([]*Cluster, error) {
 	var clusters []*Cluster
 	if err := r.db.WithContext(ctx).
-		Distinct("clusters.*").
-		Joins("JOIN cluster_nodes ON cluster_nodes.cluster_id = clusters.id").
-		Where("cluster_nodes.host_id = ?", hostID).
+		Where("EXISTS (SELECT 1 FROM cluster_nodes WHERE cluster_nodes.cluster_id = clusters.id AND cluster_nodes.host_id = ?)", hostID).
 		Find(&clusters).Error; err != nil {
 		return nil, err
 	}

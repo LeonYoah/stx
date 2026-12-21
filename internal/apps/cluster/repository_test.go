@@ -214,3 +214,47 @@ func TestProperty_EmptyClusterNameRejected(t *testing.T) {
 		t.Errorf("Expected ErrClusterNameEmpty, got: %v", err)
 	}
 }
+
+func TestGetClustersWithHostID_Deduplicates(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	target := &Cluster{
+		Name:           "cluster-target",
+		DeploymentMode: DeploymentModeSeparated,
+		Config:         ClusterConfig{"mode": "test"},
+	}
+	other := &Cluster{
+		Name:           "cluster-other",
+		DeploymentMode: DeploymentModeHybrid,
+		Config:         ClusterConfig{"mode": "other"},
+	}
+	if err := repo.Create(ctx, target); err != nil {
+		t.Fatalf("create target cluster failed: %v", err)
+	}
+	if err := repo.Create(ctx, other); err != nil {
+		t.Fatalf("create other cluster failed: %v", err)
+	}
+
+	nodes := []*ClusterNode{
+		{ClusterID: target.ID, HostID: 1, Role: NodeRoleMaster, InstallDir: "/opt/st-1"},
+		{ClusterID: target.ID, HostID: 1, Role: NodeRoleWorker, InstallDir: "/opt/st-1"},
+		{ClusterID: other.ID, HostID: 2, Role: NodeRoleMasterWorker, InstallDir: "/opt/st-2"},
+	}
+	for _, node := range nodes {
+		if err := db.Create(node).Error; err != nil {
+			t.Fatalf("create cluster node failed: %v", err)
+		}
+	}
+
+	got, err := repo.GetClustersWithHostID(ctx, 1)
+	if err != nil {
+		t.Fatalf("GetClustersWithHostID failed: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != target.ID {
+		t.Fatalf("expected only cluster %d, got %+v", target.ID, got)
+	}
+}

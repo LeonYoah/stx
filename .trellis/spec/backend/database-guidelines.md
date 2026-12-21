@@ -106,6 +106,7 @@ func (r *Repository) Transaction(ctx context.Context, fn func(tx *Repository) er
   - 禁止调用 `db.DB(ctx)`（统一使用 `db.GetDB(ctx)`）
   - 禁止业务层调用 `Migrator().HasTable(`
   - 禁止 `Order("... DESC").First(`（统一改用 `Take(`）
+  - 禁止对含原生 `gorm:"type:json"` 列的表执行整行 `DISTINCT`（`.Distinct("table.*")`、`.Distinct("*")`、`.Select("table.*").Distinct()`、`SELECT DISTINCT table.*`）或对 `json` 列执行 `DISTINCT`（PostgreSQL `json` 无相等操作符，报 `SQLSTATE 42883`；关联过滤去重统一改用 `WHERE EXISTS (...)`）
   - 本地或提交前必须运行 `./scripts/test_db_compat.sh` 确保三库迁移与一致性测试通过。
 
 ## 场景：创建记录时保留显式 `false`

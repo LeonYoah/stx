@@ -26,7 +26,7 @@ Checks Go source files for:
 import os
 import re
 import sys
-from typing import List, Tuple
+from typing import Dict, List, Set, Tuple
 
 # 根目录定位 / Locate root directory
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -215,6 +215,217 @@ def check_composite_indexes(target_dir: str) -> List[str]:
     return violations
 
 
+STRUCT_DECL_RE = re.compile(r'\btype\s+([A-Za-z_][A-Za-z0-9_]*)\s+struct\s*\{')
+TABLE_NAME_RE = re.compile(
+    r'func\s*\(\s*(?:[A-Za-z_][A-Za-z0-9_]*\s+)?\*?([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*TableName\(\)\s*string\s*\{\s*return\s+"([^"]+)"'
+)
+GORM_TAG_RE = re.compile(r'gorm:"([^"]+)"')
+GORM_JSON_TYPE_RE = re.compile(r'\btype:json\b', re.IGNORECASE)
+GORM_COLUMN_RE = re.compile(r'\bcolumn:([A-Za-z0-9_]+)')
+STRUCT_FIELD_RE = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\s+')
+STRING_LITERAL_RE = re.compile(r'"([^"]*)"|`([^`]*)`')
+DISTINCT_CALL_RE = re.compile(r'\.\s*Distinct\(([^)]*)\)')
+SELECT_DISTINCT_SQL_RE = re.compile(r'\bSELECT\s+DISTINCT\s+([^;]+?)\s+\bFROM\b', re.IGNORECASE | re.DOTALL)
+CHAIN_TERMINATOR_RE = re.compile(
+    r'\.\s*(?:Find|First|Take|Last|Scan|Pluck|Count|Delete|Update|Updates|Create|Save)\s*\('
+)
+SELECT_BEFORE_DISTINCT_RE = re.compile(r'\.\s*Select\(([^)]*)\)([^;{}]*?)\.\s*Distinct\(\s*\)', re.DOTALL)
+DISTINCT_BEFORE_SELECT_RE = re.compile(r'\.\s*Distinct\(\s*\)([^;{}]*?)\.\s*Select\(([^)]*)\)', re.DOTALL)
+
+
+def strip_comment_lines(lines: List[str]) -> str:
+    kept = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*"):
+            kept.append("\n")
+        else:
+            kept.append(line)
+    return "".join(kept)
+
+
+def camel_to_snake(name: str) -> str:
+    step = re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1_\2', name)
+    return re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', step).lower()
+
+
+def default_table_name(struct_name: str) -> str:
+    snake = camel_to_snake(struct_name)
+    if snake.endswith("s"):
+        return snake
+    if snake.endswith("y") and len(snake) > 1 and snake[-2] not in "aeiou":
+        return snake[:-1] + "ies"
+    return snake + "s"
+
+
+def extract_struct_bodies(text: str) -> List[Tuple[str, str]]:
+    bodies = []
+    for match in STRUCT_DECL_RE.finditer(text):
+        struct_name = match.group(1)
+        idx = match.end()
+        depth = 1
+        while idx < len(text) and depth > 0:
+            ch = text[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            idx += 1
+        if depth == 0:
+            bodies.append((struct_name, text[match.end():idx - 1]))
+    return bodies
+
+
+def collect_json_tables(target_dir: str) -> Dict[str, Set[str]]:
+    json_tables: Dict[str, Set[str]] = {}
+    for root, _, files in os.walk(target_dir):
+        for file in files:
+            if not file.endswith(".go") or file.endswith("_test.go"):
+                continue
+            filepath = os.path.join(root, file)
+            if is_excluded(filepath):
+                continue
+            with open(filepath, "r", encoding="utf-8") as f:
+                joined = strip_comment_lines(f.readlines())
+            table_names = dict(TABLE_NAME_RE.findall(joined))
+            for struct_name, body in extract_struct_bodies(joined):
+                json_cols: Set[str] = set()
+                for raw_line in body.splitlines():
+                    line = raw_line.strip()
+                    m_tag = GORM_TAG_RE.search(line)
+                    if not m_tag:
+                        continue
+                    tag = m_tag.group(1)
+                    if not GORM_JSON_TYPE_RE.search(tag):
+                        continue
+                    m_col = GORM_COLUMN_RE.search(tag)
+                    if m_col:
+                        json_cols.add(m_col.group(1).lower())
+                    else:
+                        m_field = STRUCT_FIELD_RE.match(line)
+                        if m_field:
+                            json_cols.add(camel_to_snake(m_field.group(1)))
+                if json_cols:
+                    table = table_names.get(struct_name, default_table_name(struct_name)).lower()
+                    json_tables.setdefault(table, set()).update(json_cols)
+    return json_tables
+
+
+def split_select_expressions(raw: str) -> List[str]:
+    items = []
+    for m_lit in STRING_LITERAL_RE.finditer(raw):
+        literal = m_lit.group(1) if m_lit.group(1) is not None else m_lit.group(2)
+        for part in literal.split(","):
+            token = part.strip()
+            if token:
+                items.append(token)
+    if not items:
+        for part in raw.split(","):
+            token = part.strip()
+            if token:
+                items.append(token)
+    return items
+
+
+def find_json_distinct_issue(expr: str, json_tables: Dict[str, Set[str]]) -> Tuple[str, str] | None:
+    cleaned = re.split(r'\s+(?:as\s+)?', expr.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
+    cleaned = cleaned.strip('`"').lower()
+    if cleaned == "*":
+        return (
+            "FORBIDDEN_DISTINCT_ON_JSON_TABLE",
+            "禁止对 '*' 执行 DISTINCT（可能包含原生 json 列导致 PostgreSQL 报 SQLSTATE 42883），请改用 EXISTS 子查询或显式标量列",
+        )
+    if "." not in cleaned:
+        return None
+    table, col = cleaned.split(".", 1)
+    if table not in json_tables:
+        return None
+    if col == "*":
+        return (
+            "FORBIDDEN_DISTINCT_ON_JSON_TABLE",
+            f"禁止对含原生 json 列的表 '{table}' 执行 DISTINCT {table}.*（PostgreSQL 无 json 相等操作符，报 SQLSTATE 42883），请改用 WHERE EXISTS (...) 或显式标量列",
+        )
+    if col in json_tables[table]:
+        return (
+            "FORBIDDEN_DISTINCT_ON_JSON_COLUMN",
+            f"禁止对原生 json 列 '{table}.{col}' 执行 DISTINCT（PostgreSQL 无 json 相等操作符，报 SQLSTATE 42883），请改用主键去重或 WHERE EXISTS (...)",
+        )
+    return None
+
+
+def format_distinct_json_violation(rule_name: str, rel_path: str, line_idx: int, snippet: str, msg_cn: str) -> str:
+    return (
+        f"[{rule_name}] {rel_path}:{line_idx}\n"
+        f"  Content: {snippet}\n"
+        f"  CN: {msg_cn}\n"
+        f"  EN: Forbidden DISTINCT over native json table/column (PostgreSQL raises SQLSTATE 42883); use WHERE EXISTS (...) or scalar columns instead"
+    )
+
+
+def check_distinct_on_json_columns(target_dir: str) -> List[str]:
+    json_tables = collect_json_tables(target_dir)
+    if not json_tables:
+        return []
+    violations = []
+    for root, _, files in os.walk(target_dir):
+        for file in files:
+            if not file.endswith(".go") or file.endswith("_test.go"):
+                continue
+            filepath = os.path.join(root, file)
+            if is_excluded(filepath):
+                continue
+            rel_path = os.path.relpath(filepath, ROOT_DIR)
+            with open(filepath, "r", encoding="utf-8") as f:
+                joined = strip_comment_lines(f.readlines())
+            reported = set()
+
+            for match in DISTINCT_CALL_RE.finditer(joined):
+                args = match.group(1)
+                if not args.strip():
+                    continue
+                line_idx = joined[:match.start()].count("\n") + 1
+                snippet = " ".join(match.group(0).split())
+                for expr in split_select_expressions(args):
+                    issue = find_json_distinct_issue(expr, json_tables)
+                    if issue and (line_idx, expr) not in reported:
+                        reported.add((line_idx, expr))
+                        violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
+
+            for match in SELECT_BEFORE_DISTINCT_RE.finditer(joined):
+                if CHAIN_TERMINATOR_RE.search(match.group(2)):
+                    continue
+                line_idx = joined[:match.start()].count("\n") + 1
+                snippet = " ".join(match.group(0).split())
+                for expr in split_select_expressions(match.group(1)):
+                    issue = find_json_distinct_issue(expr, json_tables)
+                    if issue and (line_idx, expr) not in reported:
+                        reported.add((line_idx, expr))
+                        violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
+
+            for match in DISTINCT_BEFORE_SELECT_RE.finditer(joined):
+                if CHAIN_TERMINATOR_RE.search(match.group(1)):
+                    continue
+                line_idx = joined[:match.start()].count("\n") + 1
+                snippet = " ".join(match.group(0).split())
+                for expr in split_select_expressions(match.group(2)):
+                    issue = find_json_distinct_issue(expr, json_tables)
+                    if issue and (line_idx, expr) not in reported:
+                        reported.add((line_idx, expr))
+                        violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
+
+            for match in SELECT_DISTINCT_SQL_RE.finditer(joined):
+                select_list = match.group(1).replace('"', "").replace("`", "")
+                line_idx = joined[:match.start()].count("\n") + 1
+                snippet = " ".join(match.group(0).split())
+                for expr in select_list.split(","):
+                    issue = find_json_distinct_issue(expr, json_tables)
+                    if issue and (line_idx, expr.strip()) not in reported:
+                        reported.add((line_idx, expr.strip()))
+                        violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
+
+    return violations
+
+
 def main():
     target_dir = sys.argv[1] if len(sys.argv) > 1 else INTERNAL_DIR
     if not os.path.exists(target_dir):
@@ -242,6 +453,10 @@ def main():
     index_violations = check_composite_indexes(target_dir)
     if index_violations:
         all_violations.extend(index_violations)
+
+    distinct_json_violations = check_distinct_on_json_columns(target_dir)
+    if distinct_json_violations:
+        all_violations.extend(distinct_json_violations)
 
     print(f"Scanned {total_files} Go source files.")
 

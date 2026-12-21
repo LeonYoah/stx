@@ -759,7 +759,12 @@ prepare_frontend_standalone() {
 
   if [[ "$should_build" == "true" ]]; then
     echo "      构建前端（next build）..."
-    BACKEND_BASE_URL="$BACKEND_BASE_URL" NEXT_PUBLIC_BACKEND_BASE_URL="$BACKEND_BASE_URL" pnpm run build
+    BACKEND_BASE_URL="$BACKEND_BASE_URL" \
+      NEXT_PUBLIC_BACKEND_BASE_URL="$BACKEND_BASE_URL" \
+      NEXT_PUBLIC_APP_VERSION="$frontend_app_version" \
+      NEXT_PUBLIC_APP_COMMIT="$frontend_app_commit" \
+      NEXT_PUBLIC_APP_BUILD_TIME="$frontend_build_time" \
+      pnpm run build
   fi
 
   if [[ -f "$next_standalone_dir/server.js" ]]; then
@@ -870,12 +875,19 @@ fi
 step=0
 FRONTEND_PREPARED=false
 
+if $DO_BUILD; then
+  git_version="$(git describe --tags --always 2>/dev/null | sed 's/^[vV]//' || true)"
+  git_version="${git_version:-dev}"
+  git_commit="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  frontend_app_version="${NEXT_PUBLIC_APP_VERSION:-$git_version}"
+  frontend_app_commit="${NEXT_PUBLIC_APP_COMMIT:-$git_commit}"
+  frontend_build_time="${NEXT_PUBLIC_APP_BUILD_TIME:-$build_time}"
+fi
+
 if $DO_BUILD && $RUN_BACKEND; then
   # 组装版本注入 ldflags，确保本地编译产物携带正确的版本号、提交哈希与构建时间。
   # Assemble ldflags for version injection so local binaries carry proper version, commit, and build timestamp.
-  git_version="$(git describe --tags --always 2>/dev/null | sed 's/^v//')"
-  git_commit="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   ldflags="-X github.com/LeonYoah/stx/internal/version.Version=${git_version} -X github.com/LeonYoah/stx/internal/version.GitCommit=${git_commit} -X github.com/LeonYoah/stx/internal/version.BuildTime=${build_time}"
 
   step=$((step + 1)); echo "[$step/$total] 构建 stx ..."

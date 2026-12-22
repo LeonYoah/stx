@@ -183,7 +183,7 @@ export function StudioSharePopover({
           </span>
 
           {collaboratorIds.length > 0 ? (
-            <span className='rounded-full bg-primary/15 px-1 py-0.2 font-mono text-[9px] font-medium text-primary leading-none'>
+            <span className='shrink-0 rounded-full bg-primary/15 px-1 font-sans text-xs leading-5 font-medium text-primary tabular-nums'>
               +{collaboratorIds.length}
             </span>
           ) : null}
@@ -304,7 +304,7 @@ export function StudioSharePopover({
             <Label className='text-xs font-medium text-foreground'>
               {t('manageCollaborators')}
             </Label>
-            <span className='font-mono text-[10px] text-muted-foreground'>
+            <span className='font-sans text-xs text-foreground/80 tabular-nums'>
               ({collaboratorIds.length})
             </span>
           </div>

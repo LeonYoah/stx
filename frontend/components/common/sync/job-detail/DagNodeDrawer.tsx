@@ -299,13 +299,13 @@ export function DagNodeDrawer({
               </>
             ) : null}
             <dt className='text-muted-foreground'>{t('tableCount')}</dt>
-            <dd className='font-mono'>{vertex.tablePaths.length}</dd>
+            <dd className='font-sans tabular-nums'>{vertex.tablePaths.length}</dd>
             {runtime ? (
               <>
                 <dt className='text-muted-foreground'>{t('col.busy')}</dt>
-                <dd className='font-mono'>{formatPercent(busy)}</dd>
+                <dd className='font-sans tabular-nums'>{formatPercent(busy)}</dd>
                 <dt className='text-muted-foreground'>{t('col.backpressured')}</dt>
-                <dd className={cn('font-mono', backpressureTone(backpressured ?? 0))}>{formatPercent(backpressured)}</dd>
+                <dd className={cn('font-sans tabular-nums', backpressureTone(backpressured ?? 0))}>{formatPercent(backpressured)}</dd>
               </>
             ) : null}
           </dl>
@@ -509,7 +509,7 @@ export function DagNodeDrawer({
               <p className='mt-3 text-xs text-muted-foreground'>{t('transformNoMetrics')}</p>
             ) : (
               <div className='mt-2 overflow-auto rounded-md border border-border/60'>
-                <Table className='text-xs'>
+                <Table className='font-sans text-xs tabular-nums'>
                   <TableHeader className='sticky top-0 bg-background'>
                     <TableRow className='hover:bg-transparent'>
                       <TableHead className='h-8 px-2 text-xs'>{t('column.table')}</TableHead>
@@ -530,14 +530,14 @@ export function DagNodeDrawer({
                             mono
                           />
                         </TableCell>
-                        <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.count)}</TableCell>
-                        <TableCell className='px-2 py-1.5 font-mono'>{formatBytes(row.bytes)}</TableCell>
-                        <TableCell className='px-2 py-1.5 font-mono'>
+                        <TableCell className='px-2 py-1.5'>{formatCount(row.count)}</TableCell>
+                        <TableCell className='px-2 py-1.5'>{formatBytes(row.bytes)}</TableCell>
+                        <TableCell className='px-2 py-1.5'>
                           {typeof row.qps === 'number' && Number.isFinite(row.qps)
                             ? `${formatCount(row.qps)} ${tStudio('metricFlowRowsPerSecondUnit')}`
                             : '-'}
                         </TableCell>
-                        {isSink ? <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.committed)}</TableCell> : null}
+                        {isSink ? <TableCell className='px-2 py-1.5'>{formatCount(row.committed)}</TableCell> : null}
                       </TableRow>
                     ))}
                   </TableBody>

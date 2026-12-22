@@ -7324,7 +7324,8 @@
         "disabled": "Event reporting is off. Showing operator metrics.",
         "empty": "No events yet. Showing operator metrics.",
         "error": "Unable to load engine events.",
-        "configure": "Configure event channel"
+        "configure": "Configure event channel",
+        "unsupported": "Engine events are unavailable for this job. Showing operator metrics."
       },
       "noTopology": "No execution graph data",
       "resizeSplit": "Drag to resize the graph and the operator list",

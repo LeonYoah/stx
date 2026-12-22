@@ -23,6 +23,7 @@ import {useEffect, useRef, useState, type ReactNode} from 'react';
 export const UP = '#10b981';
 export const WARN = '#f59e0b';
 export const FAIL = '#ef4444';
+export const NEUTRAL = 'var(--muted-foreground)';
 const DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const KEYWORDS =
   /\b(CREATE|TABLE|ALTER|ADD|COLUMN|DROP|INDEX|CONCURRENTLY|ON|UPDATE|SET|WHERE|INSERT|INTO|VALUES|NOT|NULL|IS|DEFAULT|PRIMARY|KEY|REFERENCES|UNIQUE|IF|EXISTS|RENAME|TO|DELETE|FROM)\b/gi;
@@ -32,7 +33,7 @@ const instant = {duration: 0} as const;
 
 export function Ledger({children}: {children: ReactNode}) {
   return (
-    <div className='mx-auto w-full max-w-[480px] rounded-[22px] border border-border/80 bg-muted/50 p-1.5 text-foreground shadow-[0_1px_1px_rgb(0_0_0/4%),0_8px_16px_-8px_rgb(0_0_0/12%),0_28px_56px_-24px_rgb(0_0_0/28%)]'>
+    <div className='mx-auto w-full max-w-[520px] rounded-[22px] border border-border/80 bg-muted/50 p-1.5 text-foreground shadow-[0_1px_1px_rgb(0_0_0/4%),0_8px_16px_-8px_rgb(0_0_0/12%),0_28px_56px_-24px_rgb(0_0_0/28%)]'>
       <div className='overflow-hidden rounded-[16px] border border-border/70 bg-background shadow-[0_1px_2px_rgb(0_0_0/6%),0_6px_16px_-8px_rgb(0_0_0/16%),inset_0_1px_0_rgb(255_255_255/4%)]'>
         {children}
       </div>
@@ -348,6 +349,15 @@ export function shouldAnimateFlow(input: {
   return input.enabled && input.visible && !input.reduced && input.qps > 0;
 }
 
+export function shouldRequestFlowFrame(input: {
+  moving: boolean;
+  failed: boolean;
+  canceled: boolean;
+  qps: number;
+}) {
+  return input.moving && !input.failed && !input.canceled && input.qps > 0;
+}
+
 export function useFlowMotion(enabled: boolean) {
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
@@ -386,6 +396,7 @@ export function FlowScene({
   transform,
   moving,
   failed,
+  canceled,
   qps,
   read,
   written,
@@ -395,6 +406,7 @@ export function FlowScene({
   transform?: Endpoint;
   moving: boolean;
   failed: boolean;
+  canceled: boolean;
   qps: number;
   read: number;
   written: number;
@@ -406,7 +418,7 @@ export function FlowScene({
   const maximum = Math.max(1, read, written);
   const leftFill = read / maximum;
   const rightFill = written / maximum;
-  const tone = failed ? FAIL : UP;
+  const tone = failed ? FAIL : canceled ? NEUTRAL : UP;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -424,6 +436,7 @@ export function FlowScene({
     scene.right.fill = rightFill;
     let w = 0;
     let dim = '';
+    let canvasTone = tone;
     let grid: Grid = {
       alpha: new Float32Array(0),
       cols: 0,
@@ -454,7 +467,11 @@ export function FlowScene({
         rows: rowCount,
         texture,
       };
-      dim = getComputedStyle(wrapper).color;
+      const styles = getComputedStyle(wrapper);
+      dim = styles.color;
+      canvasTone = tone.startsWith('var(')
+        ? styles.getPropertyValue('--muted-foreground').trim() || dim
+        : tone;
       setWidth(w);
       draw(0);
     };
@@ -641,7 +658,7 @@ export function FlowScene({
         const ends = smooth(0, 0.06, u) * smooth(0, 0.06, 1 - u);
         let a = 0.16;
         let lit = false;
-        if (qps > 0 && !failed) {
+        if (qps > 0 && !failed && !canceled) {
           const flow = Math.sin(u * 26 - clock * 7) * 0.5 + 0.5;
           a = 0.14 + flow * 0.5;
           lit = flow > 0.35;
@@ -656,7 +673,7 @@ export function FlowScene({
         splat(grid, point.x, point.y + PITCH * 0.9, a * 0.45 * ends, lit);
       }
 
-      if (!failed && qps > 0) {
+      if (!failed && !canceled && qps > 0) {
         const target = scene.right;
         const count = 7;
         for (let j = 0; j < count; j++) {
@@ -696,7 +713,7 @@ export function FlowScene({
         }
       }
       ctx.clearRect(0, 0, w, SCENE_H);
-      drawGrid(ctx, grid, tone, dim);
+      drawGrid(ctx, grid, canvasTone, dim);
     };
     const tick = (now: number) => {
       draw(now);
@@ -710,7 +727,7 @@ export function FlowScene({
       attributes: true,
       attributeFilter: ['class'],
     });
-    if (moving && !failed && qps > 0) {
+    if (shouldRequestFlowFrame({moving, failed, canceled, qps})) {
       frame = requestAnimationFrame(tick);
     }
     return () => {
@@ -720,7 +737,7 @@ export function FlowScene({
       observer.disconnect();
       theme.disconnect();
     };
-  }, [moving, failed, qps, leftFill, rightFill, tone]);
+  }, [moving, failed, canceled, qps, leftFill, rightFill, tone]);
 
   const g = sceneGeometry(width);
   return (
@@ -751,14 +768,14 @@ export function FlowScene({
           type='button'
           onClick={endpoint.onClick}
           title={endpoint.label}
-          className='absolute bottom-0 flex h-28 max-w-[46%] -translate-x-1/2 cursor-pointer items-end justify-center rounded-lg pb-1 font-mono text-xs hover:bg-muted/30 hover:underline'
+          className='absolute bottom-0 flex h-28 max-w-[46%] -translate-x-1/2 cursor-pointer items-end justify-center rounded-lg pb-1 font-mono text-xs leading-tight whitespace-normal text-center hover:bg-muted/30 hover:underline'
           style={{
             left: i ? g.right : g.left,
-            width: g.left * 2,
-            color: i && failed ? tone : undefined,
+            width: 'clamp(150px, 40%, 180px)',
+            color: i && (failed || canceled) ? tone : undefined,
           }}
         >
-          <span className='truncate px-1'>{endpoint.label}</span>
+          <span className='break-words px-1'>{endpoint.label}</span>
         </button>
       ))}
       {transform && (

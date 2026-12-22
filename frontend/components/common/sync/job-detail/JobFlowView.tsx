@@ -33,6 +33,7 @@ import {
   Ledger,
   RollingCount,
   StatusGlyph,
+  NEUTRAL,
   UP,
   useFlowMotion,
 } from './migration-ledger';
@@ -76,6 +77,20 @@ function sum(values: (number | undefined)[]) {
     total += value;
   }
   return values.length ? total : null;
+}
+
+export function flowStatusTone(status: string) {
+  const key = jobStatusLabelKey(status);
+  if (key === 'failed') {
+    return FAIL;
+  }
+  if (key === 'canceled') {
+    return NEUTRAL;
+  }
+  if (key === 'finished') {
+    return UP;
+  }
+  return undefined;
 }
 
 export interface FlowMetricSummary {
@@ -151,6 +166,7 @@ export function JobFlowView({
   const locale = useLocale();
   const status = jobStatusLabelKey(context.status);
   const failed = status === 'failed';
+  const canceled = status === 'canceled';
   const live =
     running && !failed && status !== 'finished' && status !== 'canceled';
   const summary = summarizeFlowMetrics(
@@ -211,7 +227,13 @@ export function JobFlowView({
             label={t(`jobEvents.status.${live ? 'running' : status}`)}
             name={glyph}
             tone={
-              failed ? FAIL : live || status === 'finished' ? UP : undefined
+              failed
+                ? FAIL
+                : canceled
+                  ? NEUTRAL
+                  : live || status === 'finished'
+                    ? UP
+                    : undefined
             }
             reduceMotion={!moving}
           />
@@ -244,6 +266,7 @@ export function JobFlowView({
         transform={transform}
         moving={moving}
         failed={failed}
+        canceled={canceled}
         qps={qps ?? 0}
         read={read ?? 0}
         written={written ?? 0}
@@ -254,6 +277,7 @@ export function JobFlowView({
         running={live}
         moving={moving}
         failed={failed}
+        canceled={canceled}
         stages={transform ? [source, transform, sink] : [source, sink]}
       />
     </Ledger>

@@ -42,6 +42,17 @@ export type TopologyView = 'topology' | 'flow';
 export function readTopologyViewPreference(value: string | null): TopologyView {
   return value === 'flow' ? 'flow' : 'topology';
 }
+
+export function persistTopologyViewPreference(
+  view: TopologyView,
+  storage?: Pick<Storage, 'setItem'>,
+) {
+  try {
+    storage?.setItem(VIEW_KEY, view);
+  } catch {
+    return;
+  }
+}
 const GRAPH_RATIO = 0.62;
 const GRAPH_MIN = 200;
 const LIST_MIN = 120;
@@ -127,7 +138,7 @@ export default function JobTopology({
     }
   }, [graph.vertices, selectedVertexId]);
 
-  const [view, setView] = useState('topology');
+  const [view, setView] = useState<TopologyView>('topology');
   const canSwitch =
     runtime &&
     flow &&
@@ -235,9 +246,12 @@ export default function JobTopology({
             ]}
             onValueChange={(next) => {
               selectVertex(null);
-              setView(next);
+              setView(readTopologyViewPreference(next));
               try {
-                window.localStorage.setItem(VIEW_KEY, next);
+                persistTopologyViewPreference(
+                  next as TopologyView,
+                  window.localStorage,
+                );
               } catch {
                 return;
               }

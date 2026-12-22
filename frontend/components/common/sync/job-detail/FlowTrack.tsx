@@ -45,6 +45,7 @@ import {
   DotNode,
   FAIL,
   HeadRing,
+  NEUTRAL,
   PLUS,
   RING,
   Sql,
@@ -125,10 +126,7 @@ function EventRow({
   const group = row.kind === 'lifecycle';
   const event = group ? row.events[row.events.length - 1] : row.event;
   const family = engineEventFamily(event.event_type);
-  const failed =
-    jobStatusLabelKey(event.job_status ?? '') === 'failed' ||
-    event.event_type === 'FAILED' ||
-    event.event_type === 'JOB_FAILED';
+  const failed = isFailedFlowEvent(event);
   const tone = failed
     ? FAIL
     : family === 'delay'
@@ -137,9 +135,7 @@ function EventRow({
         ? 'var(--primary)'
         : UP;
   const payload = event.payload ?? {};
-  const ddl = [payload.ddl, payload.sql, payload.ddlSql].find(
-    (v) => typeof v === 'string' && v.trim(),
-  );
+  const ddl = extractSchemaDdl(payload);
   const error = [
     payload.errorMessage,
     payload.error_message,
@@ -196,6 +192,46 @@ function EventRow({
       }
     />
   );
+}
+
+export type FlowFallbackReason = 'unsupported' | 'disabled' | 'error' | 'empty';
+
+export function resolveFlowFallback(input: {
+  eventsSupported: boolean;
+  channelSupported?: boolean;
+  disabled: boolean;
+  error: string | null;
+  clusterId?: number;
+}) {
+  const reason: FlowFallbackReason =
+    !input.eventsSupported || input.channelSupported === false
+      ? 'unsupported'
+      : input.disabled
+        ? 'disabled'
+        : input.error
+          ? 'error'
+          : 'empty';
+  return {
+    reason,
+    canConfigure:
+      Boolean(input.clusterId) &&
+      input.channelSupported !== false &&
+      !input.error,
+  };
+}
+
+export function isFailedFlowEvent(event: SyncEngineEvent) {
+  return (
+    jobStatusLabelKey(event.job_status ?? '') === 'failed' ||
+    event.event_type === 'FAILED' ||
+    event.event_type === 'JOB_FAILED'
+  );
+}
+
+export function extractSchemaDdl(payload: Record<string, unknown>) {
+  return [payload.ddl, payload.sql, payload.ddlSql].find(
+    (value) => typeof value === 'string' && value.trim(),
+  ) as string | undefined;
 }
 
 export type FlowTrackMode = 'events' | 'operators';
@@ -274,10 +310,12 @@ function OperatorTrack({
   stages,
   moving,
   failed,
+  canceled,
 }: {
   stages: Stage[];
   moving: boolean;
   failed: boolean;
+  canceled: boolean;
 }) {
   const locale = useLocale();
   const t = useTranslations('workbenchStudio.jobDetail.flow');
@@ -286,12 +324,18 @@ function OperatorTrack({
     <ol className={listClass}>
       {stages.map((stage) => {
         const broken = failed && stage.type === 'sink';
-        const tone = broken ? FAIL : UP;
+        const tone = broken
+          ? FAIL
+          : canceled && stage.type === 'sink'
+            ? NEUTRAL
+            : UP;
         return (
           <TrackRow
             key={stage.type}
             tone={tone}
-            lit={broken ? CROSS : RING}
+            lit={
+              broken ? CROSS : canceled && stage.type === 'sink' ? PLUS : RING
+            }
             head={stage.type === 'sink'}
             moving={moving}
             label={stage.label}
@@ -325,6 +369,7 @@ export function FlowTrack({
   running,
   moving,
   failed,
+  canceled,
   stages,
 }: {
   jobId: number;
@@ -332,6 +377,7 @@ export function FlowTrack({
   running: boolean;
   moving: boolean;
   failed: boolean;
+  canceled: boolean;
   stages: Stage[];
 }) {
   const t = useTranslations('workbenchStudio.jobDetail.flow');
@@ -363,11 +409,24 @@ export function FlowTrack({
     };
   }, [checkChannel, clusterId]);
   const checking = checkChannel && channel === undefined;
-  const unavailable = !eventsSupported || channel?.supported === false;
+  const unavailable = channel?.supported === false;
   const disabled = channel?.enabled === false || channel?.state === 'disabled';
   const enabled =
-    active && !checking && !unavailable && !disabled && Boolean(jobId);
+    active &&
+    eventsSupported &&
+    !checking &&
+    !unavailable &&
+    !disabled &&
+    Boolean(jobId);
   const {events, loading, error} = useJobEvents(jobId, enabled, running);
+  const fallback = resolveFlowFallback({
+    eventsSupported,
+    channelSupported: channel?.supported,
+    disabled,
+    error,
+    clusterId,
+  });
+
   if (checking || (enabled && loading)) {
     return <Skeleton className='m-4' label={t('loading')} lines={3} />;
   }
@@ -387,20 +446,17 @@ export function FlowTrack({
           errorMessage={errorMessage}
         />
       ) : (
-        <OperatorTrack stages={stages} moving={moving} failed={failed} />
+        <OperatorTrack
+          stages={stages}
+          moving={moving}
+          failed={failed}
+          canceled={canceled}
+        />
       )}
       {(!showEvents || error) && (
         <div className='flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/70 px-4 py-2.5 text-xs text-muted-foreground'>
-          <span>
-            {unavailable
-              ? t('operators')
-              : disabled
-                ? t('disabled')
-                : error
-                  ? t('error')
-                  : t('empty')}
-          </span>
-          {!unavailable && !error && Boolean(clusterId) && (
+          <span>{t(fallback.reason)}</span>
+          {fallback.canConfigure && (
             <Link
               className='inline-flex items-center gap-1 whitespace-nowrap text-foreground hover:underline'
               href={`/clusters/${clusterId}?tab=configs`}

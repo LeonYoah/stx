@@ -50,32 +50,122 @@ describe('config checks', () => {
     expect(screen.getAllByText(zh.configCheck.unchecked)).toHaveLength(2);
     expect(screen.getAllByText(zh.configCheck.passed)).toHaveLength(1);
   });
-  it('summarizes only the selected problems before opening details', () => {
+  it('distinguishes a missing setting from a disabled switch and an absent report', () => {
     const renderHint = (checks?: ConfigCheck[]) => (
       <NextIntlClientProvider locale='zh' messages={zh}>
-        <RegistrationHint rows={[{label: 'worker', checks}]} />
+        <RegistrationHint rows={[{label: 'worker', role: 'worker', checks}]} />
       </NextIntlClientProvider>
     );
     const other = {...ok, config_file: 'hazelcast-worker.yaml'};
     const {rerender} = render(renderHint([ok, other]));
     expect(screen.queryByRole('status')).toBeNull();
+    const key = 'seatunnel.engine.telemetry.metric.enabled';
+    const metrics = {...ok, status: 'missing' as const, impact: ['metrics']};
+    rerender(renderHint([{...metrics, missing_keys: [key]}, other]));
+    expect(screen.getByRole('status')).toHaveTextContent('指标采集可能未开启');
+    expect(screen.getByRole('status')).toHaveTextContent('可继续注册');
+    expect(screen.getByRole('status')).toHaveTextContent('集群详情的「配置」');
+    expect(screen.getByRole('status')).toHaveTextContent(zh.configCheck.manual);
+    rerender(renderHint([{...metrics, disabled_keys: [key]}, other]));
+    expect(screen.getByRole('status')).toHaveTextContent('指标采集未开启');
+    rerender(renderHint([ok, {...other, status: 'unreadable'}]));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      zh.configCheck.cannotRead,
+    );
+    expect(screen.queryByText(zh.configCheck.manual)).toBeNull();
     rerender(
-      renderHint([{...ok, status: 'missing', impact: ['metrics']}, other]),
+      renderHint([{...ok, status: 'warning', impact: ['fixed_port']}, other]),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      zh.configCheck.portWarning,
+    );
+    rerender(
+      renderHint([
+        {...ok, status: 'warning', impact: ['unknown_version']},
+        other,
+      ]),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      zh.configCheck.unknownVersion,
+    );
+    rerender(renderHint());
+    expect(screen.getByRole('status')).toHaveTextContent(
+      zh.configCheck.unchecked,
     );
     expect(screen.getByRole('status')).toHaveTextContent(
       zh.configCheck.continue,
     );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      zh.configCheck.metricsRisk,
+  });
+  it.each(['master', 'hybrid', 'master/worker', 'worker'])(
+    'names the affected features for %s',
+    (role) => {
+      const checks: ConfigCheck[] = [
+        {...ok, config_file: 'hazelcast.yaml'},
+        {
+          ...ok,
+          status: 'missing',
+          disabled_keys: [
+            'seatunnel.engine.http.enable-http',
+            'seatunnel.engine.telemetry.metric.enabled',
+          ],
+          impact: ['metrics', 'http'],
+        },
+      ];
+      render(
+        <NextIntlClientProvider locale='zh' messages={zh}>
+          <RegistrationHint rows={[{label: 'compute-01', role, checks}]} />
+        </NextIntlClientProvider>,
+      );
+      const summary = screen.getByRole('status');
+      expect(summary).toHaveTextContent('指标采集');
+      expect(summary).toHaveTextContent('未开启');
+      if (role === 'worker') {
+        expect(summary).toHaveTextContent(zh.configCheck.featureHttp);
+        expect(summary).not.toHaveTextContent(zh.configCheck.featureWebUI);
+      } else {
+        expect(summary).toHaveTextContent(zh.configCheck.featureWebUI);
+      }
+      fireEvent.click(screen.getByText(zh.configCheck.showDetails));
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        role === 'worker' ? zh.configCheck.http : zh.configCheck.webUIImpact,
+      );
+    },
+  );
+  it('groups selected findings by node and keeps every affected feature visible', async () => {
+    const other = {...ok, config_file: 'hazelcast-worker.yaml'};
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <RegistrationHint
+          rows={[
+            {label: 'passed', checks: [ok, other]},
+            {
+              label: 'worker-1',
+              checks: [
+                {...ok, status: 'missing', impact: ['metrics']},
+                {...other, status: 'warning', impact: ['cluster_write']},
+              ],
+            },
+            {label: 'worker-2'},
+          ]}
+        />
+      </NextIntlClientProvider>,
     );
-    rerender(renderHint([ok, {...other, status: 'missing', impact: ['data']}]));
     expect(screen.getByRole('status')).toHaveTextContent(
-      zh.configCheck.accessRisk,
+      /指标采集.*集群管理接口.*可能受影响/,
     );
-    rerender(renderHint());
-    expect(screen.getByRole('status')).toHaveTextContent(
-      zh.configCheck.unknownRisk,
-    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByText(zh.configCheck.showDetails));
+    const details = await screen.findByRole('dialog', {
+      name: zh.configCheck.details,
+    });
+    expect(details).not.toHaveTextContent('passed');
+    expect(screen.getAllByText('worker-1')).toHaveLength(1);
+    expect(details).toHaveTextContent(zh.configCheck.metrics);
+    expect(details).toHaveTextContent(zh.configCheck.cluster_write);
+    expect(details).toHaveTextContent('worker-2');
+    expect(details).toHaveTextContent(zh.configCheck.legacy);
+    fireEvent.keyDown(details, {key: 'Escape'});
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('opens details without toggling the process selection', () => {
     const select = vi.fn();
@@ -109,7 +199,9 @@ describe('config checks', () => {
         </div>
       </NextIntlClientProvider>,
     );
-    fireEvent.click(screen.getByText(en.configCheck.review));
+    fireEvent.click(
+      screen.getByRole('button', {name: /Hazelcast REST disabled/}),
+    );
     expect(select).not.toHaveBeenCalled();
     expect(screen.getByText(en.configCheck.rest)).toBeVisible();
     expect(screen.getByText('enabled: true')).not.toBeVisible();

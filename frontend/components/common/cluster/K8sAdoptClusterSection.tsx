@@ -129,10 +129,13 @@ function isHybridDiscovered(item: DiscoveredK8sCluster): boolean {
 }
 
 function workloadChecks(item: DiscoveredK8sCluster): CheckRow[] {
-  return (['master', 'worker', 'hybrid'] as const).flatMap(role => {
+  const rows = (['master', 'worker', 'hybrid'] as const).flatMap(role => {
     const workload = item[role];
-    return workload ? [{label: workload.name || role, checks: workload.config_checks}] : [];
+    return workload ? [{label: workload.name || role, role, checks: workload.config_checks}] : [];
   });
+  return rows.length
+    ? rows
+    : [{label: item.hybrid_workload_name || item.base_name || item.namespace || 'Kubernetes'}];
 }
 
 function candidateKey(item: DiscoveredK8sCluster, idx: number): string {
@@ -526,11 +529,11 @@ export function K8sAdoptClusterSection({
           <Skeleton lines={2} label={t('common.loading')} />
         ) : discovered.length > 0 ? (
           <div className='space-y-2'>
-            <div className='flex items-center justify-between gap-2'>
-              <span className='text-xs font-medium text-foreground'>
+            <div className='flex flex-wrap items-center justify-between gap-x-2 gap-y-1'>
+              <span className='text-sm font-medium text-foreground'>
                 {t('cluster.k8s.discovered')}
               </span>
-              <span className='text-xs text-muted-foreground'>
+              <span className='text-sm text-muted-foreground'>
                 {t('cluster.k8s.discoveredHint')}
               </span>
             </div>
@@ -555,30 +558,33 @@ export function K8sAdoptClusterSection({
                 const hybridReady =
                   item.hybrid?.ready_replicas ?? hybridDesired;
                 return (
-                  <div key={key} className='min-w-0 only:col-span-full has-[details:open]:col-span-full'>
+                  <div
+                    key={key}
+                    className={cn(
+                      'relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-3 py-2.5 transition-colors only:col-span-full',
+                      adopted
+                        ? 'border-border/60'
+                        : selected
+                          ? 'border-primary bg-primary/8'
+                          : 'border-border/80 hover:border-foreground/30 hover:bg-muted/40',
+                    )}
+                  >
                     <button
                       type='button'
                       data-testid={`k8s-discovered-card-${idx}`}
                       disabled={adopted}
-                      aria-disabled={adopted || undefined}
+                      aria-pressed={selected}
                       onClick={() => pickDiscovered(item, key)}
-                      className={cn(
-                        'flex w-full min-w-0 flex-col gap-1.5 rounded-md border px-3 py-2.5 text-left transition-colors',
-                        adopted
-                          ? 'border-border/60 opacity-60'
-                          : selected
-                            ? 'border-primary bg-primary/8'
-                            : 'border-border/80 hover:border-foreground/30 hover:bg-muted/40',
-                      )}
+                      className='flex min-w-0 flex-[1_1_16rem] cursor-pointer flex-col gap-1.5 text-left after:absolute after:inset-0 disabled:cursor-default disabled:opacity-60'
                     >
-                      <div className='flex items-center justify-between gap-2'>
-                        <span className='truncate text-xs font-semibold text-foreground'>
+                      <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                        <span className='truncate text-sm font-medium text-foreground'>
                           {item.base_name ||
                             item.hybrid_workload_name ||
                             item.master?.name ||
                             `cluster-${idx + 1}`}
                         </span>
-                        <div className='flex shrink-0 items-center gap-1'>
+                        <div className='flex min-w-0 flex-wrap items-center gap-1'>
                           {hybridMode ? (
                             <NeutralChip className='text-[10px]'>
                               {t('cluster.k8s.modeHybrid')}
@@ -639,7 +645,9 @@ export function K8sAdoptClusterSection({
                         </span>
                       ) : null}
                     </button>
-                    <ConfigChecks kubernetes rows={workloadChecks(item)} />
+                    <div className='relative min-w-0'>
+                      <ConfigChecks kubernetes rows={workloadChecks(item)} />
+                    </div>
                   </div>
                 );
               })}

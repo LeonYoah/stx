@@ -234,16 +234,19 @@ describe('standalone HTTP gateway', () => {
     expect(response.headers.get('location')).toBe(external);
   });
 
-  it('uses prefix-scoped ETags for successful template resources', async () => {
-    let requestCount = 0;
-    function requestHandler(req: IncomingMessage, res: ServerResponse) {
-      requestCount += 1;
-      res.statusCode = 200;
+  async function startTemplateGateway() {
+    const methods: string[] = [];
+    const origin = await startGateway((req, res) => {
+      methods.push(req.method ?? '');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.setHeader('ETag', '"next"');
-      res.end(`template ${req.url}`);
-    }
-    const origin = await startGateway(requestHandler);
+      res.end(req.method === 'HEAD' ? undefined : `template ${req.url}`);
+    });
+    return {origin, methods};
+  }
+
+  it('uses prefix-scoped ETags for successful template resources', async () => {
+    const {origin, methods} = await startTemplateGateway();
 
     const first = await fetch(`${origin}/stx${template}`);
     const firstETag = first.headers.get('etag');
@@ -265,7 +268,7 @@ describe('standalone HTTP gateway', () => {
     expect(cached.headers.get('cache-control')).toBe('private, no-cache');
     expect(cached.headers.get('vary')).toContain('X-Forwarded-Prefix');
     expect(await cached.text()).toBe('');
-    expect(requestCount).toBe(1);
+    expect(methods).toEqual(['GET']);
 
     const cachedHead = await fetch(`${origin}/stx${template}`, {
       method: 'HEAD',
@@ -273,7 +276,7 @@ describe('standalone HTTP gateway', () => {
     });
     expect(cachedHead.status).toBe(304);
     expect(cachedHead.headers.get('etag')).toBe(firstETag);
-    expect(requestCount).toBe(1);
+    expect(methods).toEqual(['GET']);
 
     const otherPrefix = '/platform/data/stx';
     const otherPrefixHead = await fetch(`${origin}${otherPrefix}${template}`, {
@@ -293,7 +296,7 @@ describe('standalone HTTP gateway', () => {
     );
     expect(otherPrefixCachedGet.status).toBe(304);
     expect(otherPrefixCachedGet.headers.get('etag')).toBe(otherPrefixETag);
-    expect(requestCount).toBe(2);
+    expect(methods).toEqual(['GET', 'HEAD']);
 
     const changedPrefix = await fetch(`${origin}${otherPrefix}${template}`, {
       headers: {'If-None-Match': firstETag},
@@ -306,18 +309,11 @@ describe('standalone HTTP gateway', () => {
     expect(await changedPrefix.text()).toBe(
       `template ${otherPrefix}${template}`,
     );
-    expect(requestCount).toBe(3);
+    expect(methods).toEqual(['GET', 'HEAD', 'GET']);
   });
 
   it('keeps cold template HEAD ETags consistent with GET responses', async () => {
-    let requestCount = 0;
-    function requestHandler(req: IncomingMessage, res: ServerResponse) {
-      requestCount += 1;
-      res.statusCode = 200;
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      res.end(`template ${req.url}`);
-    }
-    const origin = await startGateway(requestHandler);
+    const {origin, methods} = await startTemplateGateway();
 
     const head = await fetch(`${origin}/stx${template}`, {method: 'HEAD'});
     const headETag = head.headers.get('etag');
@@ -334,13 +330,13 @@ describe('standalone HTTP gateway', () => {
     expect(cachedGet.status).toBe(304);
     expect(cachedGet.headers.get('etag')).toBe(headETag);
     expect(await cachedGet.text()).toBe('');
-    expect(requestCount).toBe(1);
+    expect(methods).toEqual(['GET']);
 
     const get = await fetch(`${origin}/stx${template}`);
     expect(get.status).toBe(200);
     expect(get.headers.get('etag')).toBe(headETag);
     expect(await get.text()).toBe(`template /stx${template}`);
-    expect(requestCount).toBe(2);
+    expect(methods).toEqual(['GET', 'GET']);
   });
 
   it('keeps HTML and version responses uncached without ETags', async () => {

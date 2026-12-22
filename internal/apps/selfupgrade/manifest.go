@@ -591,12 +591,20 @@ func stagedStateMatches(dir string, state stagedState, verified verifiedStage) b
 		if relative == asset.Path || relative == "" || strings.HasPrefix(relative, "../") {
 			return false
 		}
+		if _, exists := expected[relative]; exists {
+			return false
+		}
 		expected[relative] = stagedStateAsset{Path: relative, Size: asset.Size, Sha256: asset.Message, Required: asset.Required}
 	}
 	if len(state.Assets) != len(expected) {
 		return false
 	}
+	matched := make(map[string]struct{}, len(state.Assets))
 	for _, actual := range state.Assets {
+		if _, exists := matched[actual.Path]; exists {
+			return false
+		}
+		matched[actual.Path] = struct{}{}
 		want, ok := expected[actual.Path]
 		if !ok || actual.Required != want.Required || !strings.EqualFold(actual.Sha256, want.Sha256) {
 			return false

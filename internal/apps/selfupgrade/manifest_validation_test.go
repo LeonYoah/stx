@@ -250,7 +250,12 @@ func importManifestFixture(t *testing.T, service *Service, fixture *manifestVali
 
 func expectManifestError(t *testing.T, fixture *manifestValidationFixture) error {
 	t.Helper()
-	_, err := verifyStagedUpgradeDir(fixture.root, stxversion.Current().Version, true)
+	return expectManifestErrorWithMockMode(t, fixture, true)
+}
+
+func expectManifestErrorWithMockMode(t *testing.T, fixture *manifestValidationFixture, mockMode bool) error {
+	t.Helper()
+	_, err := verifyStagedUpgradeDir(fixture.root, stxversion.Current().Version, mockMode)
 	if err == nil {
 		t.Fatal("verifyStagedUpgradeDir unexpectedly succeeded")
 	}
@@ -361,36 +366,118 @@ func TestManifestRejectsELFMagicAndMachineOnLinux(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("ELF validation is Linux-only")
 	}
-	t.Run("magic", func(t *testing.T) {
-		fixture := newManifestValidationFixture(t, "9.9.16")
-		if err := os.WriteFile(filepath.Join(fixture.root, "stx"), []byte("not an ELF"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		fixture.refreshPathMetadata(t, "stx")
-		fixture.writeManifest(t)
-		if err := expectManifestError(t, fixture); !strings.Contains(err.Error(), "not an ELF") {
-			t.Fatalf("error = %v", err)
-		}
-	})
-	t.Run("machine", func(t *testing.T) {
-		fixture := newManifestValidationFixture(t, "9.9.17")
-		wrong := uint16(62)
-		if runtimeGOARCH() == "amd64" {
-			wrong = 183
-		}
-		content := make([]byte, 20)
-		copy(content, []byte{0x7f, 'E', 'L', 'F'})
-		content[18] = byte(wrong)
-		content[19] = byte(wrong >> 8)
-		if err := os.WriteFile(filepath.Join(fixture.root, "stx"), content, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		fixture.refreshPathMetadata(t, "stx")
-		fixture.writeManifest(t)
-		if err := expectManifestError(t, fixture); !strings.Contains(err.Error(), "ELF machine") {
-			t.Fatalf("error = %v", err)
-		}
-	})
+	t.Setenv("STX_SELF_UPGRADE_GOOS", runtime.GOOS)
+	t.Setenv("STX_SELF_UPGRADE_GOARCH", runtime.GOARCH)
+	assets := []struct {
+		name string
+		path string
+	}{
+		{name: "control_plane", path: "stx"},
+		{name: "agent", path: filepath.Join("lib", "agent", "stx-agent-linux-"+runtime.GOARCH)},
+	}
+	for _, asset := range assets {
+		t.Run(asset.name+"/magic", func(t *testing.T) {
+			fixture := newManifestValidationFixture(t, "9.9.16")
+			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), []byte("not an ELF"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			fixture.refreshPathMetadata(t, filepath.ToSlash(asset.path))
+			fixture.writeManifest(t)
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "not an ELF") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+		t.Run(asset.name+"/machine", func(t *testing.T) {
+			fixture := newManifestValidationFixture(t, "9.9.17")
+			wrong := uint16(62)
+			if runtime.GOARCH == "amd64" {
+				wrong = 183
+			}
+			content := make([]byte, 20)
+			copy(content, []byte{0x7f, 'E', 'L', 'F'})
+			content[18] = byte(wrong)
+			content[19] = byte(wrong >> 8)
+			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), content, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			fixture.refreshPathMetadata(t, filepath.ToSlash(asset.path))
+			fixture.writeManifest(t)
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "ELF machine") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestManifestAcceptsSameArchitectureELFOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("ELF validation is Linux-only")
+	}
+	t.Setenv("STX_SELF_UPGRADE_GOOS", runtime.GOOS)
+	t.Setenv("STX_SELF_UPGRADE_GOARCH", runtime.GOARCH)
+	fixture := newManifestValidationFixture(t, "9.9.18")
+	verified, err := verifyStagedUpgradeDir(fixture.root, stxversion.Current().Version, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.TargetVersion != "9.9.18" {
+		t.Fatalf("target = %q", verified.TargetVersion)
+	}
+}
+
+func TestLegacyRejectsELFMagicAndMachineOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("ELF validation is Linux-only")
+	}
+	t.Setenv("STX_SELF_UPGRADE_GOOS", runtime.GOOS)
+	t.Setenv("STX_SELF_UPGRADE_GOARCH", runtime.GOARCH)
+	assets := []struct {
+		name string
+		path string
+	}{
+		{name: "control_plane", path: "stx"},
+		{name: "agent", path: filepath.Join("lib", "agent", "stx-agent-linux-"+runtime.GOARCH)},
+	}
+	for _, asset := range assets {
+		t.Run(asset.name+"/magic", func(t *testing.T) {
+			fixture := newManifestValidationFixture(t, "9.9.19")
+			if err := os.Remove(filepath.Join(fixture.root, upgradeManifestName)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(fixture.root, "BUILD_INFO"), []byte("version=9.9.19\narch="+runtime.GOARCH+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), []byte("not an ELF"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "not an ELF") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+		t.Run(asset.name+"/machine", func(t *testing.T) {
+			fixture := newManifestValidationFixture(t, "9.9.20")
+			if err := os.Remove(filepath.Join(fixture.root, upgradeManifestName)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(fixture.root, "BUILD_INFO"), []byte("version=9.9.20\narch="+runtime.GOARCH+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			wrong := uint16(62)
+			if runtime.GOARCH == "amd64" {
+				wrong = 183
+			}
+			content := make([]byte, 20)
+			copy(content, []byte{0x7f, 'E', 'L', 'F'})
+			content[18] = byte(wrong)
+			content[19] = byte(wrong >> 8)
+			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), content, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "ELF machine") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
 }
 
 func TestLegacyRenamedPackageReadsBuildInfoAndRejectsManifestFallback(t *testing.T) {
@@ -543,6 +630,104 @@ func TestResumeRejectsCorruptStagedStateAndAssets(t *testing.T) {
 		resumed := NewService(dataDir)
 		if resumed.StageSnapshot().Status == StatusStaged {
 			t.Fatal("corrupt staged asset was restored")
+		}
+	})
+	t.Run("duplicate file state asset", func(t *testing.T) {
+		dataDir := t.TempDir()
+		service := NewService(dataDir)
+		fixture := newManifestValidationFixture(t, "9.9.25")
+		importManifestFixture(t, service, fixture)
+		statePath := filepath.Join(dataDir, "self-upgrade", "v9.9.25", stagedStateName)
+		var state stagedState
+		content, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(content, &state); err != nil {
+			t.Fatal(err)
+		}
+		state.Assets[0] = state.Assets[1]
+		content, err = json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(statePath, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resumed := NewService(dataDir)
+		if resumed.StageSnapshot().Status == StatusStaged {
+			t.Fatal("staged state with a duplicate file path was restored")
+		}
+	})
+	t.Run("duplicate directory state asset", func(t *testing.T) {
+		dataDir := t.TempDir()
+		service := NewService(dataDir)
+		fixture := newManifestValidationFixture(t, "9.9.26")
+		importManifestFixture(t, service, fixture)
+		statePath := filepath.Join(dataDir, "self-upgrade", "v9.9.26", stagedStateName)
+		var state stagedState
+		content, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(content, &state); err != nil {
+			t.Fatal(err)
+		}
+		directoryIndex := -1
+		otherIndex := -1
+		for i, asset := range state.Assets {
+			if asset.Path == "frontend" {
+				directoryIndex = i
+				continue
+			}
+			if otherIndex == -1 {
+				otherIndex = i
+			}
+		}
+		if directoryIndex == -1 || otherIndex == -1 {
+			t.Fatalf("state assets do not contain a directory and another asset: %+v", state.Assets)
+		}
+		state.Assets[otherIndex] = state.Assets[directoryIndex]
+		content, err = json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(statePath, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resumed := NewService(dataDir)
+		if resumed.StageSnapshot().Status == StatusStaged {
+			t.Fatal("staged state with a duplicate directory path was restored")
+		}
+	})
+	t.Run("falls back to complete older stage", func(t *testing.T) {
+		dataDir := t.TempDir()
+		service := NewService(dataDir)
+		oldFixture := newManifestValidationFixture(t, "9.9.27")
+		importManifestFixture(t, service, oldFixture)
+		newFixture := newManifestValidationFixture(t, "9.9.28")
+		importManifestFixture(t, service, newFixture)
+		statePath := filepath.Join(dataDir, "self-upgrade", "v9.9.28", stagedStateName)
+		var state stagedState
+		content, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(content, &state); err != nil {
+			t.Fatal(err)
+		}
+		state.Assets[0] = state.Assets[1]
+		content, err = json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(statePath, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resumed := NewService(dataDir)
+		stage := resumed.StageSnapshot()
+		if stage.Status != StatusStaged || stage.TargetVersion != "9.9.27" {
+			t.Fatalf("stage after corrupt newer state = %+v", stage)
 		}
 	})
 }

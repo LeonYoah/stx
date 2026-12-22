@@ -1600,6 +1600,16 @@ export function buildTaskPayloadFromEditor(
     is_public: editor.isPublic,
     definition: editor.definition,
   });
+  const definition = {...editor.definition};
+  const sink = toObject(definition.preview_http_sink);
+  if (typeof sink.url === 'string') {
+    const path = sink.url.trim().split(/[?#]/, 1)[0].replace(/\/+$/, '');
+    if (!path || path.endsWith('/api/v1/sync/preview/collect')) {
+      const options = {...sink};
+      delete options.url;
+      definition.preview_http_sink = options;
+    }
+  }
   return {
     parent_id: editor.parentId,
     node_type: 'file',
@@ -1610,7 +1620,7 @@ export function buildTaskPayloadFromEditor(
     content: editor.content,
     job_name: editor.name.trim(),
     definition: {
-      ...editor.definition,
+      ...definition,
       access_level: accessLevel,
       is_public: accessLevel !== 'private',
       collaborators: Array.isArray(editor.definition?.collaborators)
@@ -1643,16 +1653,6 @@ export function buildTaskPayloadFromEditor(
               24 * 60,
             )
           : 10,
-      preview_http_sink: {
-        url:
-          typeof toObject(toObject(editor.definition).preview_http_sink).url ===
-          'string'
-            ? String(
-                toObject(toObject(editor.definition).preview_http_sink).url,
-              )
-            : resolveDefaultPreviewHTTPSinkURL(),
-        array_mode: false,
-      },
     },
   };
 }
@@ -4136,13 +4136,6 @@ export function resolveFolderParent(
     return null;
   }
   return node.node_type === 'folder' ? node.id : node.parent_id || null;
-}
-
-export function resolveDefaultPreviewHTTPSinkURL(): string {
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}${withAppBasePath('/api/v1/sync/preview/collect')}`;
-  }
-  return 'http://127.0.0.1:17800/api/v1/sync/preview/collect';
 }
 
 export function buildDefaultContent(_format: SyncFormat): string {

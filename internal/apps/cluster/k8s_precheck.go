@@ -22,12 +22,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	urlpkg "net/url"
 	"strings"
 
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -40,27 +40,27 @@ import (
 )
 
 type K8sPrecheckRequest struct {
-	HostID             uint   `json:"host_id" binding:"required,min=1"`
-	Namespace          string `json:"namespace"`
-	AccessMode         string `json:"access_mode"`
-	ClusterName        string `json:"cluster_name"`
-	ClusterCode        string `json:"cluster_code"`
-	DeploymentMode     string `json:"deployment_mode"`
-	Image              string `json:"image"`
-	Version            string `json:"version"`
-	ImagePullStrategy  string `json:"image_pull_strategy"`
-	ImagePullSecrets   string `json:"image_pull_secrets"`
-	ServiceAccount     string `json:"service_account"`
-	CheckpointPVC      string `json:"checkpoint_pvc"`
-	MasterReplicas     int    `json:"master_replicas"`
-	HybridReplicas     int    `json:"hybrid_replicas"`
-	MasterMemory       string `json:"master_memory"`
-	WorkerMemory       string `json:"worker_memory"`
-	HybridMemory       string `json:"hybrid_memory"`
-	JvmXmx             string `json:"jvm_xmx"`
-	MasterHeapMB       int    `json:"master_heap_mb"`
-	WorkerHeapMB       int    `json:"worker_heap_mb"`
-	HybridHeapMB       int    `json:"hybrid_heap_mb"`
+	HostID             uint              `json:"host_id" binding:"required,min=1"`
+	Namespace          string            `json:"namespace"`
+	AccessMode         string            `json:"access_mode"`
+	ClusterName        string            `json:"cluster_name"`
+	ClusterCode        string            `json:"cluster_code"`
+	DeploymentMode     string            `json:"deployment_mode"`
+	Image              string            `json:"image"`
+	Version            string            `json:"version"`
+	ImagePullStrategy  string            `json:"image_pull_strategy"`
+	ImagePullSecrets   string            `json:"image_pull_secrets"`
+	ServiceAccount     string            `json:"service_account"`
+	CheckpointPVC      string            `json:"checkpoint_pvc"`
+	MasterReplicas     int               `json:"master_replicas"`
+	HybridReplicas     int               `json:"hybrid_replicas"`
+	MasterMemory       string            `json:"master_memory"`
+	WorkerMemory       string            `json:"worker_memory"`
+	HybridMemory       string            `json:"hybrid_memory"`
+	JvmXmx             string            `json:"jvm_xmx"`
+	MasterHeapMB       int               `json:"master_heap_mb"`
+	WorkerHeapMB       int               `json:"worker_heap_mb"`
+	HybridHeapMB       int               `json:"hybrid_heap_mb"`
 	EnableEventChannel bool              `json:"enable_event_channel"`
 	STXCallbackURL     string            `json:"stx_callback_url"`
 	NodeSelector       map[string]string `json:"node_selector,omitempty"`
@@ -468,7 +468,7 @@ func (s *Service) K8sPrecheck(ctx context.Context, req *K8sPrecheckRequest) (*K8
 		}
 		if effective == "" {
 			eventChannelWarning = locale.Pick(ctx, "事件通道已开启但控制面 app.external_url 未配置，引擎事件将无法回传；部署后可在集群详情的事件通道卡片覆写回调地址", "event channel is on but control-plane app.external_url is unset, so engine events cannot report back; override the callback in the cluster detail event channel card after deploy")
-		} else if parsed, parseErr := urlpkg.Parse(effective); parseErr != nil || parsed == nil || IsLoopbackCallbackHost(parsed.Hostname()) {
+		} else if controlplaneurl.IsLoopbackURL(effective) {
 			if strings.TrimSpace(req.STXCallbackURL) != "" {
 				sizingProblems = append(sizingProblems, locale.Pick(ctx, "事件通道回调地址为回环地址，引擎 Pod 内无法到达控制面", "event channel callback address is loopback; engine pods cannot reach the control plane"))
 			} else {

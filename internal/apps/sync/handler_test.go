@@ -328,3 +328,54 @@ func TestUpdateTaskPermissionsRejectsInvalidAccessLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewTaskUsesGatewayWhenDefinitionOmitsSink(t *testing.T) {
+	withEventConfig(t, "preview-secret", "")
+	t.Setenv("STX_EXTERNAL_URL", "")
+	service := newTestSyncService(t)
+	tool := &capturePreviewConfigToolClient{stubConfigToolClient: &stubConfigToolClient{}}
+	service.SetConfigToolClient(tool)
+	service.SetConfigToolResolver(&stubConfigToolResolver{endpoint: "http://127.0.0.1:18080"})
+	service.SetRuntimeResolver(&staticRuntimeResolver{endpoint: &EngineEndpoint{BaseURL: "http://127.0.0.1:31398"}})
+	service.SetEngineClient(&capturePreviewEngineClient{})
+	folder, err := service.CreateTask(t.Context(), &CreateTaskRequest{NodeType: "folder", Name: "preview"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(service)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 1, Username: "admin", IsAdmin: true, IsActive: true})
+		c.Next()
+	})
+	router.POST("/api/v1/sync/tasks", handler.CreateTask)
+	router.POST("/api/v1/sync/tasks/:id/preview", handler.PreviewTask)
+	body := fmt.Sprintf(`{"parent_id":%d,"node_type":"file","name":"sample","cluster_id":4,"content":"env {} source { FakeSource {} } sink { Console {} }"}`, folder.ID)
+	created := httptest.NewRecorder()
+	router.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "/api/v1/sync/tasks", strings.NewReader(body)))
+	var result TaskResponse
+	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil || created.Code != http.StatusOK || result.Data == nil {
+		t.Fatalf("create task: %d %s", created.Code, created.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/preview", result.Data.ID), strings.NewReader(`{"requestBaseURL":"https://ignored.example","row_limit":12}`))
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "gateway.example:8443")
+	req.Header.Set("X-Forwarded-Prefix", "/platform/stx/")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || tool.lastPreviewReq == nil {
+		t.Fatalf("preview: %d %s", res.Code, res.Body.String())
+	}
+	sink := tool.lastPreviewReq.HttpSink
+	url, _ := sink["url"].(string)
+	if !strings.HasPrefix(url, "https://gateway.example:8443/platform/stx/api/v1/sync/preview/collect?") || !strings.Contains(url, "row_limit=12") || sink["array_mode"] != false {
+		t.Fatalf("unexpected sink URL or array_mode: %q %v", url, sink["array_mode"])
+	}
+	saved, err := service.GetTask(t.Context(), result.Data.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := saved.Definition["preview_http_sink"]; ok {
+		t.Fatal("runtime sink persisted to task")
+	}
+}

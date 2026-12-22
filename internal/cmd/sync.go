@@ -302,10 +302,7 @@ func newSyncTaskCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 			}
 
 			definition := map[string]any{
-				"execution_mode": "cluster",
-				"preview_http_sink": map[string]any{
-					"array_mode": false,
-				},
+				"execution_mode":          "cluster",
 				"preview_mode":            "unified",
 				"preview_output_format":   "hocon",
 				"preview_row_limit":       100,
@@ -340,7 +337,6 @@ func newSyncTaskCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			applyPreviewCollectURL(definition, client.Server())
 
 			var data any
 			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, "/api/v1/sync/tasks", body, headers, &data)
@@ -361,33 +357,6 @@ func newSyncTaskCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().StringVar(&mode, "mode", "batch", "Job execution mode: batch or streaming")
 	command.Flags().StringVar(&definitionFile, "definition-file", "", "Path to JSON file containing task definition options")
 	return command
-}
-
-func applyPreviewCollectURL(definition map[string]any, server string) {
-	if definition == nil {
-		return
-	}
-	sink, _ := definition["preview_http_sink"].(map[string]any)
-	if sink == nil {
-		sink = map[string]any{"array_mode": false}
-		definition["preview_http_sink"] = sink
-	}
-	if url, _ := sink["url"].(string); strings.TrimSpace(url) != "" {
-		return
-	}
-	collectURL := previewCollectURL(server)
-	if collectURL == "" {
-		return
-	}
-	sink["url"] = collectURL
-}
-
-func previewCollectURL(server string) string {
-	base := strings.TrimSpace(server)
-	if base == "" {
-		return ""
-	}
-	return strings.TrimRight(base, "/") + "/api/v1/sync/preview/collect"
 }
 
 func newSyncTaskUpdateCommand(storeProvider authStoreProvider) *cobra.Command {

@@ -22,6 +22,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +47,8 @@ func TestSyncTaskCreateRequiresConfirmBeforeNetworkRequest(t *testing.T) {
 }
 
 func TestSyncTaskCreateSendsBodyAndSafetyHeaders(t *testing.T) {
-	var gotPreviewURL string
+	var gotSink any
+	wantKey := "sync-create-key"
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/api/v1/capabilities" {
 			writeSyncCapabilities(t, writer, "sync.task.create", "R1")
@@ -54,7 +57,7 @@ func TestSyncTaskCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 		if request.Method != http.MethodPost || request.URL.Path != "/api/v1/sync/tasks" {
 			t.Fatalf("创建同步任务请求错误: %s %s", request.Method, request.URL.Path)
 		}
-		if request.Header.Get("X-STX-Confirm") != "true" || request.Header.Get("Idempotency-Key") != "sync-create-key" {
+		if request.Header.Get("X-STX-Confirm") != "true" || request.Header.Get("Idempotency-Key") != wantKey {
 			t.Fatalf("安全请求头错误: %#v", request.Header)
 		}
 		var body map[string]any
@@ -65,8 +68,7 @@ func TestSyncTaskCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 			t.Fatalf("创建任务请求体错误: %#v", body)
 		}
 		definition, _ := body["definition"].(map[string]any)
-		sink, _ := definition["preview_http_sink"].(map[string]any)
-		gotPreviewURL, _ = sink["url"].(string)
+		gotSink = definition["preview_http_sink"]
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 42, "name": "cdc-task"}})
 	}))
@@ -84,41 +86,21 @@ func TestSyncTaskCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 	if exitCode != int(clioutput.ExitSuccess) {
 		t.Fatalf("创建任务命令失败: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
-	wantPreviewURL := strings.TrimRight(server.URL, "/") + "/api/v1/sync/preview/collect"
-	if gotPreviewURL != wantPreviewURL {
-		t.Fatalf("预览采集 URL 应来自当前 CLI namespace 的 server，而不是 STX_SERVER 或 loopback: got=%q want=%q", gotPreviewURL, wantPreviewURL)
+	if gotSink != nil {
+		t.Fatalf("unexpected default preview sink: %v", gotSink)
 	}
-}
-
-func TestPreviewCollectURLUsesResolvedServerOnly(t *testing.T) {
-	t.Setenv("STX_SERVER", "http://127.0.0.1:65535")
-	if got := previewCollectURL(" https://stx.example:8443/ "); got != "https://stx.example:8443/api/v1/sync/preview/collect" {
-		t.Fatalf("应按已解析 server 拼接采集地址: %q", got)
+	wantKey = "sync-custom-key"
+	path := filepath.Join(t.TempDir(), "definition.json")
+	if err := os.WriteFile(path, []byte(`{"preview_http_sink":{"url":"https://custom.example/collect","array_mode":true}}`), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if got := previewCollectURL(""); got != "" {
-		t.Fatalf("空 server 不得回落到 STX_SERVER 或 127.0.0.1: %q", got)
-	}
-}
-
-func TestApplyPreviewCollectURLKeepsCustomURLAndSkipsEmptyServer(t *testing.T) {
-	definition := map[string]any{
-		"preview_http_sink": map[string]any{
-			"url":        "https://custom.example/collect",
-			"array_mode": false,
-		},
-	}
-	applyPreviewCollectURL(definition, "https://stx.example")
-	sink := definition["preview_http_sink"].(map[string]any)
-	if sink["url"] != "https://custom.example/collect" {
-		t.Fatalf("已有自定义采集地址不应被覆盖: %#v", sink)
-	}
-
-	empty := map[string]any{"preview_http_sink": map[string]any{"array_mode": false}}
-	t.Setenv("STX_SERVER", "http://127.0.0.1:17800")
-	applyPreviewCollectURL(empty, "")
-	emptySink := empty["preview_http_sink"].(map[string]any)
-	if _, ok := emptySink["url"]; ok {
-		t.Fatalf("空 server 不得写入 loopback 采集地址: %#v", emptySink)
+	_, stderr, exitCode = runSyncCommand(t, store,
+		"sync", "task", "create", "--name", "cdc-task", "--cluster-id", "1", "--mode", "STREAMING",
+		"--definition-file", path, "--confirm", "--idempotency-key", "sync-custom-key",
+	)
+	sink, _ := gotSink.(map[string]any)
+	if exitCode != 0 || sink["url"] != "https://custom.example/collect" || sink["array_mode"] != true {
+		t.Fatalf("custom preview sink: code=%d sink=%v stderr=%s", exitCode, sink, stderr)
 	}
 }
 
@@ -775,6 +757,9 @@ func TestSyncTaskPreviewPassesModeFlag(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("preview failed: code=%d stderr=%s", exitCode, stderr)
 	}
+	if _, ok := capturedBody["preview_http_sink"]; ok {
+		t.Fatalf("unexpected preview sink: %v", capturedBody)
+	}
 	if capturedBody["mode"] != "source" {
 		t.Fatalf("expected mode=source, got %v", capturedBody["mode"])
 	}
@@ -815,4 +800,3 @@ func TestSyncJobListPassesTableFilters(t *testing.T) {
 		t.Fatalf("expected table filter query params, got %q", gotQuery)
 	}
 }
-

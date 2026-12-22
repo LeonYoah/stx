@@ -40,6 +40,7 @@ import {AttentionStrip} from './AttentionStrip';
 import {ClusterTab} from './ClusterTab';
 import {DashboardKpiRow} from './DashboardKpiRow';
 import {HostsTab} from './HostsTab';
+import {isProduction} from '../sync/environment';
 import {JobListTab} from './JobListTab';
 import {JobsTab} from './JobsTab';
 import {PlatformTab} from './PlatformTab';
@@ -57,6 +58,7 @@ const SUMMARY_POLL_MS = 30_000;
 
 export function HomeDashboard() {
   const t = useTranslations('dashboard.home');
+  const tStudio = useTranslations('workbenchStudio');
   const {query, update} = useDashboardQuery();
   const [clusters, setClusters] = useState<{id: number; name: string}[]>([]);
   const [rangeTrimmed, setRangeTrimmed] = useState(false);
@@ -71,14 +73,19 @@ export function HomeDashboard() {
               (item) =>
                 !getClusterCapabilitiesFromCluster(item).isEphemeralApp,
             )
-            .map((item) => ({id: item.id, name: item.name})),
+            .map((item) => ({
+              id: item.id,
+              name: isProduction(item)
+                ? `${item.name} · ${tStudio('production')}`
+                : item.name,
+            })),
         );
       }
     });
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [tStudio]);
 
   const clusterNames = useMemo(
     () => new Map(clusters.map((item) => [item.id, item.name])),

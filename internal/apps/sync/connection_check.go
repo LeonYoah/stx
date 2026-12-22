@@ -316,8 +316,12 @@ func (s *Service) StartTaskConnectionTestForActor(ctx context.Context, actor exe
 		if prepared.earlyResult != nil {
 			return applyConnectionTestResult(prepared.earlyResult), nil
 		}
-		validateResp, err := s.configToolClient.ValidateConfigStream(runCtx, prepared.endpoint, prepared.request, onEvent)
+		validateResp, err := s.configToolClient.ValidateConfigStream(runCtx, prepared.endpoint, prepared.request, prepared.task.maskConfigEvents(onEvent))
 		if err != nil || validateResp == nil {
+			return nil, prepared.task.maskRuntimeError(err)
+		}
+		validateResp, err = maskConfigResponse(prepared.task, validateResp)
+		if err != nil {
 			return nil, err
 		}
 		return applyConnectionTestResult(prepared.result(validateResp)), nil

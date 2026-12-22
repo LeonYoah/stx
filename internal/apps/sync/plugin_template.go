@@ -844,7 +844,13 @@ func (s *Service) previewSinkSaveMode(
 	if task.NodeType != TaskNodeTypeFile {
 		return nil, ErrTaskNotFile
 	}
-	endpoint, err := s.configToolResolver.ResolveConfigToolEndpoint(ctx, req.ClusterID, task.Definition)
+	if req.ClusterID != 0 {
+		task.ClusterID = req.ClusterID
+	}
+	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
+		return nil, err
+	}
+	endpoint, err := s.configToolResolver.ResolveConfigToolEndpoint(ctx, task.ClusterID, task.Definition)
 	if err != nil {
 		return nil, err
 	}
@@ -860,10 +866,14 @@ func (s *Service) previewSinkSaveMode(
 	}
 	var result *ConfigToolSinkSaveModePreviewResponse
 	if onEvent != nil {
-		result, err = s.configToolClient.PreviewSinkSaveModeStream(ctx, endpoint, proxyReq, onEvent)
+		result, err = s.configToolClient.PreviewSinkSaveModeStream(ctx, endpoint, proxyReq, task.maskConfigEvents(onEvent))
 	} else {
 		result, err = s.configToolClient.PreviewSinkSaveMode(ctx, endpoint, proxyReq)
 	}
+	if err != nil {
+		return nil, task.maskRuntimeError(err)
+	}
+	result, err = maskConfigResponse(task, result)
 	if err != nil {
 		return nil, err
 	}

@@ -36,6 +36,7 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 		panic("generated sync command is missing")
 	}
 
+	syncCommand.AddCommand(newSyncBundleCommand(storeProvider))
 	taskCommand := childCommand(syncCommand, "task")
 	if taskCommand == nil {
 		panic("generated sync task command is missing")
@@ -1079,7 +1080,7 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 
 func newSyncVariableCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var key, value, valueType, description string
+	var key, value, valueType, description, env string
 
 	command := &cobra.Command{
 		Use:     "create",
@@ -1098,6 +1099,7 @@ func newSyncVariableCreateCommand(storeProvider authStoreProvider) *cobra.Comman
 				"description": description,
 			}
 
+			body["env"] = env
 			operationID := "sync.variable.create"
 			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "创建全局变量，供所有同步任务引用。")
 			if err != nil {
@@ -1113,16 +1115,17 @@ func newSyncVariableCreateCommand(storeProvider authStoreProvider) *cobra.Comman
 		},
 	}
 	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&env, "env", "", "Cluster environment (empty for global)")
 	command.Flags().StringVar(&key, "key", "", "Variable key name")
 	command.Flags().StringVar(&value, "value", "", "Variable value string")
-	command.Flags().StringVar(&valueType, "type", "string", "Variable type (string/int/password)")
+	command.Flags().StringVar(&valueType, "type", "string", "Variable type (string/secret)")
 	command.Flags().StringVar(&description, "description", "", "Variable description")
 	return command
 }
 
 func newSyncVariableUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var key, value, valueType, description string
+	var key, value, valueType, description, env string
 
 	command := &cobra.Command{
 		Use:     "update <id>",
@@ -1150,6 +1153,9 @@ func newSyncVariableUpdateCommand(storeProvider authStoreProvider) *cobra.Comman
 				body["description"] = description
 			}
 
+			if command.Flags().Changed("env") {
+				body["env"] = env
+			}
 			operationID := "sync.variable.update"
 			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "更新全局变量值，会影响后续引用该变量的任务运行。")
 			if err != nil {
@@ -1165,6 +1171,7 @@ func newSyncVariableUpdateCommand(storeProvider authStoreProvider) *cobra.Comman
 		},
 	}
 	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&env, "env", "", "Cluster environment (empty for global)")
 	command.Flags().StringVar(&key, "key", "", "Variable key name")
 	command.Flags().StringVar(&value, "value", "", "Variable value string")
 	command.Flags().StringVar(&valueType, "type", "string", "Variable type")

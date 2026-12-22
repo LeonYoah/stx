@@ -23,6 +23,8 @@ import {createWebExecutionHeaders} from '../core/execution-headers';
 import {normalizeSyncJobK8sEvent} from '@/lib/sync-snapshots';
 import type {ApiResponse} from '../core/types';
 import type {
+  TaskBundleRequest,
+  TaskBundleSummary,
   CreateSyncGlobalVariableRequest,
   CreateSyncTaskRequest,
   PreviewSyncTaskRequest,
@@ -180,7 +182,24 @@ export class SyncService extends BaseService {
     return this.delete<{deleted: boolean}>(`/tasks/${taskId}`);
   }
 
+  static exportBundle(ids: number[]) {
+    return this.post<Record<string, unknown>>(
+      '/bundles/export',
+      ids.length ? {ids} : {all: true},
+    );
+  }
+  static preflightBundle(request: TaskBundleRequest) {
+    return this.post<TaskBundleSummary>('/bundles/preflight', request);
+  }
+  static importBundle(request: TaskBundleRequest, preflight: string) {
+    return this.post<TaskBundleSummary>('/bundles/import', {
+      ...request,
+      preflight,
+      confirm: true,
+    });
+  }
   static async listGlobalVariables(params?: {
+    env?: string;
     current?: number;
     size?: number;
   }): Promise<SyncGlobalVariableListData> {

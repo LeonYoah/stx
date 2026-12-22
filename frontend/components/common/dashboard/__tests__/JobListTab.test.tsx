@@ -50,6 +50,7 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 }
 
 const sync = vi.hoisted(() => ({
+  getTask: vi.fn(),
   listJobs: vi.fn(),
   getJobSparklines: vi.fn(),
   cancelJob: vi.fn(),
@@ -59,7 +60,8 @@ const sync = vi.hoisted(() => ({
 const auth = vi.hoisted(() => ({getUserInfo: vi.fn()}));
 const monitoring = vi.hoisted(() => ({listNotifiableUsers: vi.fn()}));
 
-vi.mock('@/lib/services', () => ({default: {sync, auth, monitoring}}));
+const cluster = vi.hoisted(() => ({getCluster: vi.fn()}));
+vi.mock('@/lib/services', () => ({default: {sync, auth, monitoring, cluster}}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({push: vi.fn(), replace: vi.fn(), prefetch: vi.fn()}),
   useSearchParams: () => new URLSearchParams(),
@@ -141,6 +143,16 @@ describe('JobListTab', () => {
     vi.clearAllMocks();
     auth.getUserInfo.mockRejectedValue(new Error('unauthorized'));
     monitoring.listNotifiableUsers.mockResolvedValue({users: []});
+    cluster.getCluster.mockResolvedValue({
+      id: 1,
+      name: 'qa',
+      config: {env: 'test'},
+    });
+    sync.getTask.mockResolvedValue({
+      cluster_id: 1,
+      status: 'published',
+      current_version: 3,
+    });
     sync.listJobs.mockResolvedValue(listData);
     sync.getJobSparklines.mockResolvedValue({
       source: 'none',
@@ -309,6 +321,35 @@ describe('JobListTab', () => {
       );
     },
   );
+
+  it('checks the actual production destination and published version before recovery', async () => {
+    cluster.getCluster.mockResolvedValueOnce({
+      id: 8,
+      name: 'live-west',
+      config: {environment: 'Production'},
+    });
+    sync.getTask.mockResolvedValueOnce({
+      cluster_id: 8,
+      status: 'published',
+      current_version: 7,
+    });
+    renderTab();
+    const row = await screen.findByTestId('home-job-row-2');
+    fireEvent.click(within(row).getByRole('button', {name: '恢复'}));
+    fireEvent.click(await screen.findByTestId('job-recover-confirm-action'));
+    const target = await screen.findByText(/live-west.*生产.*v7/);
+    expect(cluster.getCluster).toHaveBeenCalledWith(8);
+    expect(sync.recoverJob).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(target.closest('[role=alertdialog]') as HTMLElement).getByRole(
+        'button',
+        {name: '重跑作业'},
+      ),
+    );
+    await waitFor(() =>
+      expect(sync.recoverJob).toHaveBeenCalledWith(2, undefined),
+    );
+  });
 
   it('only offers Auto and Checkpoint for Kubernetes Application', async () => {
     sync.listJobs.mockResolvedValue({

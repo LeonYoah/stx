@@ -216,6 +216,9 @@ func (s *Service) taskFromCurrentPublishedVersion(ctx context.Context, task *Tas
 	if err != nil {
 		return nil, err
 	}
+	if version.Draft {
+		return nil, ErrTaskNotPublished
+	}
 	snapshot := taskFromVersionSnapshot(task, version)
 	if snapshot == nil {
 		return nil, ErrTaskNotPublished
@@ -343,8 +346,15 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 }
 
 func (s *Service) submitScheduledTask(ctx context.Context, task *Task) error {
+	task, err := s.repo.GetTaskByID(ctx, task.ID)
+	if err != nil {
+		return err
+	}
 	scheduledTask, err := s.taskFromCurrentPublishedVersion(ctx, task)
 	if err != nil {
+		return err
+	}
+	if err := s.requirePublishedProduction(ctx, task, scheduledTask, false); err != nil {
 		return err
 	}
 	if err := validateTaskDefinition(scheduledTask.Definition); err != nil {

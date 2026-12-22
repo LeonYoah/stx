@@ -1,0 +1,90 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package sync
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/gin-gonic/gin"
+)
+
+func readBundle(c *gin.Context, v any) bool {
+	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, bundleMaxBytes+4096))
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": "Invalid task bundle JSON or request exceeds 8 MiB"})
+		return false
+	}
+	return true
+}
+
+func bundleResult(c *gin.Context, data any, err error) {
+	if err == nil {
+		c.JSON(http.StatusOK, gin.H{"data": data, "error_msg": ""})
+		return
+	}
+	status := http.StatusBadRequest
+	switch {
+	case errors.Is(err, ErrTaskPermissionDenied):
+		status = http.StatusForbidden
+	case errors.Is(err, errBundleChanged):
+		status = http.StatusConflict
+	case errors.Is(err, errBundleLimit):
+		status = http.StatusRequestEntityTooLarge
+	case errors.Is(err, errInvalidBundle), errors.Is(err, ErrRootFileNotAllowed):
+	default:
+		status = http.StatusInternalServerError
+		err = errors.New("task bundle operation failed")
+	}
+	c.JSON(status, gin.H{"error_msg": err.Error()})
+}
+
+func (h *Handler) ExportBundle(c *gin.Context) {
+	var req BundleSelection
+	if !readBundle(c, &req) {
+		return
+	}
+	data, err := h.service.ExportBundle(c.Request.Context(), currentExecutionActor(c), req)
+	c.Header("Cache-Control", "no-store")
+	bundleResult(c, data, err)
+}
+
+func (h *Handler) PreflightBundle(c *gin.Context) { h.importBundle(c, false) }
+func (h *Handler) ImportBundle(c *gin.Context)    { h.importBundle(c, true) }
+func (h *Handler) importBundle(c *gin.Context, execute bool) {
+	var req BundleImport
+	if !readBundle(c, &req) {
+		return
+	}
+	summary, err := h.service.ImportBundle(c.Request.Context(), currentExecutionActor(c), req, execute)
+	if execute {
+		details := audit.AuditDetails{"operation_id": "sync.bundle.import", "success": err == nil}
+		if summary != nil {
+			details["created"] = summary.Created
+			details["overwritten"] = summary.Overwritten
+		}
+		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "import", "sync_task_bundle", strconv.FormatUint(uint64(req.ClusterID), 10), "", details)
+	}
+	bundleResult(c, summary, err)
+}

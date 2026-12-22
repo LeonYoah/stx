@@ -1,0 +1,404 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package sync
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"path"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
+	"github.com/LeonYoah/stx/internal/utils/secretbox"
+	"github.com/LeonYoah/stx/internal/version"
+)
+
+const (
+	bundleMaxBytes = 8 << 20
+	bundleMaxItems = 1000
+)
+
+var (
+	errInvalidBundle = errors.New("invalid task bundle, path or target")
+	errBundleLimit   = errors.New("task bundle exceeds 8 MiB, 1000 entries or 1000 variables")
+	errBundleChanged = errors.New("preflight expired or target changed; run preflight again")
+)
+
+type TaskBundle struct {
+	SchemaVersion int              `json:"schema_version"`
+	ExportedAt    time.Time        `json:"exported_at"`
+	SourceVersion string           `json:"source_version"`
+	ValuesOmitted bool             `json:"variable_values_omitted"`
+	Entries       []BundleEntry    `json:"entries"`
+	Variables     []BundleVariable `json:"variables"`
+}
+
+type BundleEntry struct {
+	Path          string        `json:"path"`
+	Name          string        `json:"name"`
+	Description   string        `json:"description,omitempty"`
+	NodeType      TaskNodeType  `json:"node_type"`
+	Mode          TaskMode      `json:"mode,omitempty"`
+	ContentFormat ContentFormat `json:"content_format,omitempty"`
+	Content       string        `json:"content,omitempty"`
+	JobName       string        `json:"job_name,omitempty"`
+	Definition    JSONMap       `json:"definition,omitempty"`
+	References    []string      `json:"references,omitempty"`
+}
+
+type BundleVariable struct {
+	Key         string `json:"key"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+}
+
+type BundleSelection struct {
+	IDs []uint `json:"ids"`
+	All bool   `json:"all"`
+}
+
+func staticReferences(e BundleEntry) []string {
+	raw, _ := json.Marshal(e.Definition)
+	_, refs := replaceTemplateVariablesWithTrack(e.Content+"\n"+e.JobName+"\n"+string(raw), extractDefinitionVariables(e.Definition, "custom_variables"), &taskVariableRuntime{ReferenceTime: time.Now()})
+	return refs
+}
+
+func portableValue(value any, inSink bool, scrub *strings.Replacer) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, x := range v {
+			key := strings.ToLower(k)
+			switch strings.ReplaceAll(key, "_", "") {
+			case "id", "parentid", "taskid", "userid", "clusterid", "createdby",
+				"updatedby", "ownerid", "owner", "accesslevel", "collaborators", "collaboratorids",
+				"ispublic", "status", "history", "versions", "currentversion", "schedule",
+				"scheduleenabled", "scheduler", "submitspec", "submittedcontent", "snapshot", "executiontarget",
+				"targetnodeid", "targethostid", "targetagentid", "filepath", "configfilepath", "installdir",
+				"engineversion", "createdat", "updatedat", "hostid", "nodeid", "agentid",
+				"connectionid", "creatorid", "projectid", "operatorid", "versionid", "jobid",
+				"platformjobid", "enginejobid", "runtime", "runs", "jobs", "previewcontent",
+				"resolvedcontent", "lasteditorid", "lastmodifiedby", "publishedby", "creator", "lastjob",
+				"runtimerequest", "enabledschedule", "collaboratorusers", "useridlist", "taskversion", "runnerid",
+				"publisherid", "lastjobid", "executedby", "executorid", "operatedby", "modifiedby",
+				"schedulers", "schedulerbinding", "schedulerbindingid", "scheduleid", "scheduled", "permissions",
+				"roles":
+				continue
+			}
+			if strings.HasSuffix(key, "snapshot") || scrub.Replace(k) != k {
+				continue
+			}
+			sink := inSink || key == "preview_http_sink" || key == "http_sink"
+			if sink && (key == "headers" || key == "header") {
+				continue
+			}
+			if audit.IsSensitiveKey(k) {
+				if str, ok := x.(string); !ok || !audit.IsVariablePlaceholder(str) {
+					out[k] = "******"
+					continue
+				}
+			}
+			if cleaned := portableValue(x, sink, scrub); cleaned != nil {
+				out[k] = cleaned
+			}
+		}
+		return out
+	case []any:
+		result := make([]any, 0, len(v))
+		for _, x := range v {
+			if clean := portableValue(x, inSink, scrub); clean != nil {
+				result = append(result, clean)
+			}
+		}
+		return result
+	case string:
+		if inSink {
+			if controlplaneurl.IsPlatformCallbackPath(v, controlplaneurl.PreviewCollectPath) {
+				return nil
+			}
+			if strings.Contains(v, "://") || strings.HasPrefix(v, "/") || strings.ContainsAny(v, "?#") {
+				u, err := url.Parse(v)
+				if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+					return nil
+				}
+			}
+		}
+		return scrub.Replace(audit.RedactText(v))
+	default:
+		return value
+	}
+}
+
+func bundleVariables(items []*GlobalVariable) (map[string]BundleVariable, *strings.Replacer, error) {
+	vars := map[string]BundleVariable{}
+	var values []string
+	for _, v := range items {
+		if _, ok := vars[v.Key]; !ok || v.ValueType == GlobalVariableTypeSecret {
+			vars[v.Key] = BundleVariable{Key: v.Key, Type: v.ValueType, Description: v.Description}
+		}
+		if v.ValueType == GlobalVariableTypeSecret {
+			plain, err := secretbox.Decrypt(v.Value)
+			if err != nil {
+				return nil, nil, errInvalidBundle
+			}
+			for _, s := range []string{v.Value, plain} {
+				if s != "" {
+					values = append(values, s)
+				}
+			}
+		}
+	}
+	return vars, maskValues(values), nil
+}
+
+func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, sel BundleSelection) (*TaskBundle, error) {
+	if actor.UserID == 0 && !actor.IsAdmin {
+		return nil, ErrTaskPermissionDenied
+	}
+	if sel.All == (len(sel.IDs) > 0) || len(sel.IDs) > bundleMaxItems {
+		return nil, errInvalidBundle
+	}
+	tasks, err := s.repo.ListAllTaskMetadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[uint]*Task{}
+	folders := map[uint]*Task{}
+	for _, t := range tasks {
+		if t.NodeType == TaskNodeTypeFolder {
+			folders[t.ID] = t
+		}
+		if t.CanUserView(uint(actor.UserID), actor.IsAdmin) {
+			byID[t.ID] = t
+		}
+	}
+	for _, t := range byID {
+		for parent := t.ParentID; parent != nil && byID[*parent] == nil; {
+			folder := folders[*parent]
+			if folder == nil {
+				return nil, errInvalidBundle
+			}
+			byID[*parent] = &Task{ID: folder.ID, ParentID: folder.ParentID, NodeType: TaskNodeTypeFolder, Name: folder.Name}
+			parent = folder.ParentID
+		}
+	}
+	children := map[uint][]uint{}
+	for _, t := range byID {
+		if t.ParentID != nil {
+			children[*t.ParentID] = append(children[*t.ParentID], t.ID)
+		}
+	}
+	selected := map[uint]bool{}
+	queue := sel.IDs
+	if sel.All {
+		for id := range byID {
+			queue = append(queue, id)
+		}
+	}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if selected[id] {
+			continue
+		}
+		if byID[id] == nil {
+			return nil, ErrTaskPermissionDenied
+		}
+		selected[id] = true
+		queue = append(queue, children[id]...)
+	}
+	if len(selected) > bundleMaxItems {
+		return nil, errBundleLimit
+	}
+	ids := make([]uint, 0, len(selected))
+	for id := range selected {
+		if byID[id].NodeType == TaskNodeTypeFile {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > 0 {
+		var files []*Task
+		if err := s.repo.db.WithContext(ctx).Where("id IN ?", ids).Find(&files).Error; err != nil {
+			return nil, err
+		}
+		if len(files) != len(ids) {
+			return nil, errInvalidBundle
+		}
+		for _, f := range files {
+			if !f.CanUserView(uint(actor.UserID), actor.IsAdmin) {
+				return nil, ErrTaskPermissionDenied
+			}
+			byID[f.ID] = f
+		}
+	}
+	items, err := s.repo.ListGlobalVariables(ctx)
+	if err != nil {
+		return nil, err
+	}
+	vars, scrub, err := bundleVariables(items)
+	if err != nil {
+		return nil, err
+	}
+	b := &TaskBundle{SchemaVersion: 1, SourceVersion: version.Version, ExportedAt: time.Now().UTC(), ValuesOmitted: true, Entries: []BundleEntry{}, Variables: []BundleVariable{}}
+	paths := map[uint]string{}
+	var add func(uint, int) error
+	add = func(id uint, depth int) error {
+		if depth > 64 {
+			return errInvalidBundle
+		}
+		if _, ok := paths[id]; ok {
+			return nil
+		}
+		t := byID[id]
+		if t == nil {
+			return ErrTaskPermissionDenied
+		}
+		p := t.Name
+		if t.ParentID != nil {
+			if err := add(*t.ParentID, depth+1); err != nil {
+				return err
+			}
+			p = paths[*t.ParentID] + "/" + p
+		}
+		if scrub.Replace(p) != p {
+			return errInvalidBundle
+		}
+		paths[id] = p
+		e := BundleEntry{Path: p, Name: t.Name, NodeType: t.NodeType, Description: scrub.Replace(audit.RedactText(t.Description))}
+		if t.NodeType == TaskNodeTypeFile {
+			e.Mode = t.Mode
+			e.ContentFormat = t.ContentFormat
+			e.JobName = scrub.Replace(audit.RedactText(t.JobName))
+			e.Content = scrub.Replace(audit.RedactText(t.Content.String()))
+			e.Definition = portableValue(map[string]any(t.Definition), false, scrub).(map[string]any)
+			e.References = staticReferences(e)
+		}
+		b.Entries = append(b.Entries, e)
+		if len(b.Entries) > bundleMaxItems {
+			return errBundleLimit
+		}
+		return nil
+	}
+	for id := range selected {
+		if err := add(id, 1); err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(b.Entries, func(i, j int) bool { return b.Entries[i].Path < b.Entries[j].Path })
+	seen := map[string]bool{}
+	for _, e := range b.Entries {
+		for _, k := range e.References {
+			if !seen[k] {
+				v, ok := vars[k]
+				if !ok {
+					v = BundleVariable{Key: k, Type: GlobalVariableTypeString}
+				}
+				v.Description = scrub.Replace(audit.RedactText(v.Description))
+				b.Variables = append(b.Variables, v)
+				seen[k] = true
+			}
+		}
+	}
+	if err := b.validate(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (b *TaskBundle) validate() error {
+	if b == nil || b.SchemaVersion != 1 || b.ExportedAt.IsZero() || b.SourceVersion == "" || !b.ValuesOmitted || len(b.Entries) == 0 || b.Variables == nil {
+		return errInvalidBundle
+	}
+	if len(b.Entries) > bundleMaxItems || len(b.Variables) > bundleMaxItems {
+		return errBundleLimit
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return errInvalidBundle
+	}
+	if len(raw) > bundleMaxBytes {
+		return errBundleLimit
+	}
+	if strings.Contains(string(raw), secretbox.EncryptedPrefix) {
+		return errInvalidBundle
+	}
+	keys := map[string]bool{}
+	for _, v := range b.Variables {
+		if _, err := normalizeGlobalVariableKey(v.Key); err != nil || utf8.RuneCountInString(v.Key) > 120 || strings.TrimSpace(v.Key) != v.Key || keys[v.Key] || v.Type != GlobalVariableTypeString && v.Type != GlobalVariableTypeSecret {
+			return errInvalidBundle
+		}
+		keys[v.Key] = true
+	}
+	paths := map[string]TaskNodeType{}
+	folded := map[string]bool{}
+	used := map[string]bool{}
+	for _, e := range b.Entries {
+		if path.Base(e.Path) != e.Name || path.Clean(e.Path) != e.Path || strings.HasPrefix(e.Path, "/") || strings.Count(e.Path, "/") >= 64 || folded[strings.ToLower(e.Path)] {
+			return errInvalidBundle
+		}
+		for _, seg := range strings.Split(e.Path, "/") {
+			if _, err := normalizeTaskName(seg); err != nil || strings.TrimSpace(seg) != seg || seg == "." || seg == ".." || utf8.RuneCountInString(seg) > 120 {
+				return errInvalidBundle
+			}
+		}
+		folded[strings.ToLower(e.Path)] = true
+		paths[e.Path] = e.NodeType
+		switch e.NodeType {
+		case TaskNodeTypeFolder:
+			if e.Content != "" || len(e.Definition) > 0 || e.Mode != "" || e.ContentFormat != "" || e.JobName != "" || len(e.References) > 0 {
+				return errInvalidBundle
+			}
+		case TaskNodeTypeFile:
+			if e.Mode != TaskModeBatch && e.Mode != TaskModeStreaming || e.ContentFormat != ContentFormatJSON && e.ContentFormat != ContentFormatHOCON || e.ContentFormat == ContentFormatJSON && e.Content != "" && !json.Valid([]byte(e.Content)) || utf8.RuneCountInString(e.JobName) > 255 {
+				return errInvalidBundle
+			}
+			refs := staticReferences(e)
+			if len(e.References) != len(refs) {
+				return errInvalidBundle
+			}
+			sort.Strings(e.References)
+			for i, k := range refs {
+				if !keys[k] || k != e.References[i] {
+					return errInvalidBundle
+				}
+				used[k] = true
+			}
+			if validateTaskDefinition(e.Definition) != nil {
+				return errInvalidBundle
+			}
+		default:
+			return errInvalidBundle
+		}
+	}
+	if len(used) != len(keys) {
+		return errInvalidBundle
+	}
+	for _, e := range b.Entries {
+		if parent := path.Dir(e.Path); parent != "." && paths[parent] != TaskNodeTypeFolder {
+			return errInvalidBundle
+		}
+	}
+	return nil
+}

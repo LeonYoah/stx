@@ -29,9 +29,11 @@ import {
   SyncGlobalVariable,
   CreateSyncGlobalVariableRequest,
 } from '@/lib/services/sync/types';
+import {Select} from '@/components/arc/select/select';
 import {VariableDialogForm} from './VariableDialogForm';
 
 export interface GlobalVariableDialogProps {
+  environments?: string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   variable: SyncGlobalVariable | null;
@@ -42,6 +44,7 @@ export interface GlobalVariableDialogProps {
 }
 
 export function GlobalVariableDialog({
+  environments = [],
   open,
   onOpenChange,
   variable,
@@ -50,6 +53,7 @@ export function GlobalVariableDialog({
   const t = useTranslations('workbenchStudio');
   const isEditing = variable !== null;
 
+  const [env, setEnv] = useState('');
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');
   const [valueType, setValueType] = useState<'string' | 'secret'>('string');
@@ -61,6 +65,7 @@ export function GlobalVariableDialog({
     if (!open) {
       return;
     }
+    setEnv(variable?.env ?? '');
     if (variable) {
       setKey(variable.key);
       const isSecret =
@@ -93,15 +98,17 @@ export function GlobalVariableDialog({
 
     setSubmitting(true);
     try {
-      await onSave(variable, {
+      const saved = await onSave(variable, {
+        ...(env || variable?.env ? {env} : {}),
         key: trimmedKey,
         value,
         value_type: valueType,
         description: description.trim(),
       });
-      onOpenChange(false);
+      if (saved !== false) {
+        onOpenChange(false);
+      }
     } catch {
-
     } finally {
       setSubmitting(false);
     }
@@ -125,6 +132,19 @@ export function GlobalVariableDialog({
           </span>
         }
       >
+        <div className='mb-4'>
+          <Select
+            label={t('variableEnv')}
+            options={[
+              {value: '*', label: t('globalDefault')},
+              ...Array.from(
+                new Set([...environments, ...(env ? [env] : [])]),
+              ).map((value) => ({value, label: value})),
+            ]}
+            value={env || '*'}
+            onValueChange={(v) => setEnv(v === '*' ? '' : v)}
+          />
+        </div>
         <VariableDialogForm
           idPrefix='variable'
           secretHintTestId='variable-value-secret-hint'

@@ -162,6 +162,9 @@ func normalizeTaskAccessLevel(raw string) (TaskAccessLevel, error) {
 }
 
 type Task struct {
+	runtimeMask             *strings.Replacer
+	runtimeVariables        bool
+	UnpublishedChanges      bool                 `json:"unpublished_changes" gorm:"-"`
 	ID                      uint                 `json:"id" gorm:"primaryKey;autoIncrement"`
 	ParentID                *uint                `json:"parent_id,omitempty" gorm:"index;index:idx_sync_tasks_parent_name,priority:1"`
 	NodeType                TaskNodeType         `json:"node_type" gorm:"size:20;not null;default:file;index"`
@@ -358,6 +361,7 @@ type TaskPermissions struct {
 }
 
 type TaskVersion struct {
+	Draft                 bool          `json:"draft,omitempty" gorm:"not null;default:false"`
 	ID                    uint          `json:"id" gorm:"primaryKey;autoIncrement"`
 	TaskID                uint          `json:"task_id" gorm:"not null;index:idx_sync_task_versions_task_ver,priority:1"`
 	Version               int           `json:"version" gorm:"not null;index:idx_sync_task_versions_task_ver,priority:2"`
@@ -436,14 +440,16 @@ const (
 )
 
 type GlobalVariable struct {
-	ID          uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	Key         string    `json:"key" gorm:"size:120;not null;uniqueIndex"`
-	Value       string    `json:"value" gorm:"type:text"`
-	ValueType   string    `json:"value_type" gorm:"size:32;not null;default:'string'"`
-	Description string    `json:"description" gorm:"type:text"`
-	CreatedBy   uint      `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt   time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+	ID              uint      `json:"id" gorm:"primaryKey;autoIncrement"`
+	Key             string    `json:"key" gorm:"size:120;not null;uniqueIndex:uidx_sync_variable_key_env,priority:1"`
+	Env             string    `json:"env" gorm:"size:64;not null;default:'';uniqueIndex:uidx_sync_variable_key_env,priority:2"`
+	OverridesGlobal bool      `json:"overrides_global" gorm:"-"`
+	Value           string    `json:"value" gorm:"type:text"`
+	ValueType       string    `json:"value_type" gorm:"size:32;not null;default:'string'"`
+	Description     string    `json:"description" gorm:"type:text"`
+	CreatedBy       uint      `json:"created_by"`
+	CreatedAt       time.Time `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt       time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 func (GlobalVariable) TableName() string {

@@ -1018,6 +1018,9 @@ func Serve() {
 			syncRouter.Use(auth.LoginRequired())
 			{
 				syncRouter.GET("/tree", syncHandler.GetTaskTree)
+				syncRouter.POST("/bundles/export", syncHandler.ExportBundle)
+				syncRouter.POST("/bundles/preflight", syncHandler.PreflightBundle)
+				syncRouter.POST("/bundles/import", syncHandler.ImportBundle)
 
 				syncTaskRouter := syncRouter.Group("/tasks")
 				{

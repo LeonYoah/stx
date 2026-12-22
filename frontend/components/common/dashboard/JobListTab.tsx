@@ -62,6 +62,7 @@ import {
   type JobRowAction,
 } from '@/components/common/sync/job-table';
 import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
+import {useProductionConfirmation} from '../sync/use-production-confirmation';
 import type {DashboardQuery} from './use-dashboard-query';
 
 const PAGE_SIZE = 50;
@@ -95,6 +96,7 @@ export function JobListTab({
   ) => void;
   clusterNames: Map<number, string>;
 }) {
+  const production = useProductionConfirmation();
   const t = useTranslations('jobTable');
   const tAlert = useTranslations('syncAlert');
   const {resolvedTheme} = useTheme();
@@ -333,10 +335,22 @@ export function JobListTab({
       ? summarizeJobBulkSelection('savepointStop', confirm.jobs)
       : null;
 
-  const handleConfirm = (options?: JobBulkRunOptions) => {
+  const handleConfirm = async (options?: JobBulkRunOptions) => {
     const pending = confirm;
     setConfirm(null);
     if (!pending || pending.jobs.length === 0) {
+      return;
+    }
+    if (
+      !(await production.confirmJobs(
+        pending.action,
+        pending.bulk
+          ? pending.jobs.filter((job) =>
+              canApplyJobBulkAction(pending.action, job, options),
+            )
+          : pending.jobs,
+      ))
+    ) {
       return;
     }
     if (pending.bulk) {
@@ -535,6 +549,7 @@ export function JobListTab({
         testIdPrefix='home-job'
       />
 
+      {production.dialog}
       <JobDeleteConfirmDialog
         open={confirm?.action === 'delete'}
         count={confirm?.jobs.length ?? 0}

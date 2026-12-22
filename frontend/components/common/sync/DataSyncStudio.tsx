@@ -87,6 +87,9 @@ import {useStableCallback} from '@/hooks/use-stable-callback';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
+import {useProductionConfirmation} from './use-production-confirmation';
+import {TaskBundleDialog} from './TaskBundleDialog';
+import {clusterEnvironment, isProduction} from './environment';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
 import type {
@@ -412,8 +415,14 @@ export function DataSyncStudio() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 动态 schema JSON / dynamic schema JSON
     ) => Promise<Record<string, any>>
   >(async () => ({}));
+  const production = useProductionConfirmation();
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
-  const [taskTimeoutDefaults, setTaskTimeoutDefaults] = useState<SyncTaskTimeoutDefaults | null>(null);
+  const [taskTimeoutDefaults, setTaskTimeoutDefaults] =
+    useState<SyncTaskTimeoutDefaults | null>(null);
+  const [bundleDialog, setBundleDialog] = useState<{
+    mode: 'export' | 'import';
+    initialId?: number;
+  }>();
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
   const [treeFilterScope, setTreeFilterScope] =
@@ -476,6 +485,25 @@ export function DataSyncStudio() {
   const [versionTotal, setVersionTotal] = useState(0);
   const [globalVariableTotal, setGlobalVariableTotal] = useState(0);
   const [versionPage, setVersionPage] = useState(1);
+  const [envFilter, setEnvFilter] = useState('*');
+  const [variableEnvs, setVariableEnvs] = useState<string[]>([]);
+  const environments = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            'dev',
+            'test',
+            'staging',
+            'prod',
+            ...clusters.map(clusterEnvironment),
+            ...variableEnvs,
+          ].filter(Boolean),
+        ),
+      ),
+    [clusters, variableEnvs],
+  );
+  const variableLoadId = useRef(0);
   const [globalVariablePage, setGlobalVariablePage] = useState(1);
   const [rightSidebarTab, setRightSidebarTab] =
     useState<RightSidebarTab>('settings');
@@ -1265,10 +1293,13 @@ export function DataSyncStudio() {
       }
     });
   };
-  const confirmJobForceStop = () => {
+  const confirmJobForceStop = async () => {
     const targets = pendingJobForceStop;
     setPendingJobForceStop(null);
     if (!targets || targets.length === 0) {
+      return;
+    }
+    if (!(await production.confirmJobs('forceStop', targets))) {
       return;
     }
     targets.forEach(retainJob);
@@ -1325,6 +1356,16 @@ export function DataSyncStudio() {
     () => clusters.find((c) => c.id === Number(editor.clusterId)) || null,
     [clusters, editor.clusterId],
   );
+  const suggestionEnv = useRef('');
+  useEffect(() => {
+    suggestionEnv.current = clusterEnvironment(currentCluster);
+  }, [currentCluster]);
+  const productionBlocked =
+    isProduction(currentCluster) &&
+    (isCurrentDirty ||
+      !!editor.unpublishedChanges ||
+      editor.status !== 'published' ||
+      !editor.currentVersion);
   const currentClusterCaps = useMemo(
     () => getClusterCapabilitiesFromCluster(currentCluster),
     [currentCluster],
@@ -1842,10 +1883,14 @@ export function DataSyncStudio() {
   );
 
   const loadGlobalVariables = useCallback(async () => {
+    const request = ++variableLoadId.current;
     try {
       const [data, allData] = await Promise.all([
         services.sync.listGlobalVariables({
           current: globalVariablePage,
+          ...(envFilter === '*'
+            ? {}
+            : {env: envFilter === '@' ? '' : envFilter}),
           size: 8,
         }),
         services.sync.listGlobalVariables({
@@ -1853,6 +1898,10 @@ export function DataSyncStudio() {
           size: 1000,
         }),
       ]);
+      if (request !== variableLoadId.current) {
+        return;
+      }
+      setVariableEnvs((allData.items ?? []).map((v) => v.env ?? ''));
       setGlobalVariables(data.items || []);
       setGlobalVariableTotal(data.total || 0);
       allGlobalVariablesRef.current = allData.items || [];
@@ -1861,7 +1910,7 @@ export function DataSyncStudio() {
         error instanceof Error ? error.message : t('loadGlobalVariablesFailed'),
       );
     }
-  }, [globalVariablePage, t]);
+  }, [globalVariablePage, envFilter, t]);
 
   const workspaceBootedRef = useRef(false);
   useEffect(() => {
@@ -2464,7 +2513,9 @@ export function DataSyncStudio() {
             monaco,
             varCtx,
             customVariableRowsRef.current,
-            allGlobalVariablesRef.current,
+            allGlobalVariablesRef.current.filter(
+              (variable) => !variable.env || variable.env === suggestionEnv.current,
+            ),
             position,
           );
           return {suggestions};
@@ -4250,13 +4301,39 @@ export function DataSyncStudio() {
       if (recovery && !recovery.sourceJobId) {
         throw new Error(t('noRecoverSource'));
       }
+      let draft: typeof actionContext.draft | undefined = actionContext.draft;
+      if (isProduction(currentCluster) && currentCluster) {
+        const task = await services.sync.getTask(actionContext.taskId);
+        if (
+          productionBlocked ||
+          task.cluster_id !== currentCluster.id ||
+          task.status !== 'published' ||
+          task.unpublished_changes ||
+          task.current_version !== editor.currentVersion
+        ) {
+          toast.error(t('publishBeforeRun'));
+          return;
+        }
+        if (
+          !(await production.confirm(recovery ? 'recover' : 'run', [
+            {
+              cluster: currentCluster.name,
+              id: task.id,
+              version: task.current_version,
+            },
+          ]))
+        ) {
+          return;
+        }
+        draft = undefined;
+      }
       const job = recovery
         ? await services.sync.recoverJob(
             recovery.sourceJobId,
-            buildRecoverRequest(recovery.restoreMode, actionContext.draft),
+            buildRecoverRequest(recovery.restoreMode, draft),
           )
         : await services.sync.submitTask(actionContext.taskId, {
-            draft: actionContext.draft,
+            draft,
           });
       await loadJobs(actionContext.taskId);
       retainJob(job);
@@ -4346,11 +4423,29 @@ export function DataSyncStudio() {
     })();
   };
 
-  const confirmJobAction = (options?: JobBulkRunOptions) => {
+  const confirmJobAction = async (options?: JobBulkRunOptions) => {
     const pending = pendingJobAction;
     setPendingJobAction(null);
     if (!pending) {
       return;
+    }
+    if (pending.scope !== 'draft') {
+      const targets =
+        pending.scope === 'bulk'
+          ? pending.jobs.filter((job) =>
+              canApplyJobBulkAction(pending.action, job, options),
+            )
+          : pending.action === 'recover'
+            ? [pending.job]
+            : [pending.row ?? knownJobs.get(pending.jobId)].filter(
+                (row): row is SyncJobSummary => !!row,
+              );
+      if (
+        !targets.length ||
+        !(await production.confirmJobs(pending.action, targets))
+      ) {
+        return;
+      }
     }
     if (pending.scope === 'bulk') {
       pending.jobs.forEach(retainJob);
@@ -4981,6 +5076,11 @@ export function DataSyncStudio() {
                   alwaysTooltip={activeTaskBreadcrumbs.length > 1}
                   className='min-w-0 font-semibold text-foreground'
                 />
+                {isProduction(currentCluster) && (
+                  <span className='shrink-0 whitespace-nowrap text-xs font-medium text-destructive'>
+                    {productionBlocked ? t('productionDraft') : t('production')}
+                  </span>
+                )}
                 {isCurrentDirty ? (
                   <span
                     className='size-2 shrink-0 rounded-full bg-amber-500'
@@ -5227,6 +5327,7 @@ export function DataSyncStudio() {
                         icon: <Play />,
                         iconOnly: studioTopbarTier !== 'wide',
                         disabled:
+                          productionBlocked ||
                           saving ||
                           hasActiveRun ||
                           hasActivePreview ||
@@ -5473,6 +5574,14 @@ export function DataSyncStudio() {
                   {fileCount}
                 </span>
               </div>
+              <ArcButton
+                size='sm'
+                variant='ghost'
+                className='ml-auto shrink-0'
+                onClick={() => setBundleDialog({mode: 'import'})}
+              >
+                {t('bundleImport')}
+              </ArcButton>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -5528,6 +5637,11 @@ export function DataSyncStudio() {
                     {expandedFolderIds.length > 0
                       ? t('collapseAll')
                       : t('expandAll')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => setBundleDialog({mode: 'export'})}
+                  >
+                    {t('bundleExport')}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
@@ -5967,6 +6081,12 @@ export function DataSyncStudio() {
             />
           ) : (
             <GlobalVariablesSidebarPanel
+              envFilter={envFilter}
+              environments={environments}
+              onEnvChange={(env) => {
+                setEnvFilter(env);
+                setGlobalVariablePage(1);
+              }}
               variables={globalVariables}
               total={globalVariableTotal}
               page={globalVariablePage}
@@ -6279,6 +6399,7 @@ export function DataSyncStudio() {
       </div>
 
       <GlobalVariableDialog
+        environments={environments}
         open={globalVariableDialogOpen}
         onOpenChange={(open) => {
           setGlobalVariableDialogOpen(open);
@@ -7085,7 +7206,19 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
+      {production.dialog}
+      {bundleDialog && (
+        <TaskBundleDialog
+          {...bundleDialog}
+          clusters={clusters}
+          tree={tree}
+          clusterId={editor.clusterId}
+          onImported={() => void loadWorkspace(selectedNodeId)}
+          onClose={() => setBundleDialog(undefined)}
+        />
+      )}
       <StudioTreeContextMenu
+        onExport={(initialId) => setBundleDialog({mode: 'export', initialId})}
         menuState={treeMenu}
         onClose={() => setTreeMenu((prev) => ({ ...prev, open: false }))}
         onCreateFile={(parent) => {

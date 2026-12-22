@@ -43,7 +43,26 @@ export type SyncFormat = 'hocon' | 'json';
 
 export type SyncTaskAccessLevel = 'private' | 'public_readonly' | 'public_editable';
 
+export interface TaskBundleRequest {
+  bundle: Record<string, unknown>;
+  cluster_id: number;
+  parent_id: number;
+  conflict: 'skip' | 'rename' | 'overwrite';
+}
+export interface TaskBundleSummary {
+  preflight?: string;
+  directories: string[];
+  new_tasks: string[];
+  conflicts: string[];
+  missing: string[];
+  missing_secrets: string[];
+  directory_count: number;
+  created: number;
+  overwritten: number;
+  skipped: number;
+}
 export interface SyncTask {
+  unpublished_changes?: boolean;
   id: number;
   parent_id?: number;
   node_type: SyncNodeType;
@@ -164,6 +183,8 @@ export interface SyncTaskVersion {
 }
 
 export interface SyncGlobalVariable {
+  env?: string;
+  overrides_global?: boolean;
   id: number;
   key: string;
   value: string;
@@ -839,6 +860,7 @@ export interface PublishSyncTaskRequest {
 }
 
 export interface CreateSyncGlobalVariableRequest {
+  env?: string;
   key: string;
   value?: string;
   value_type?: 'string' | 'secret';

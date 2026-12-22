@@ -1351,8 +1351,11 @@ func (r *Repository) ListGlobalVariables(ctx context.Context) ([]*GlobalVariable
 	return items, err
 }
 
-func (r *Repository) ListGlobalVariablesPaginated(ctx context.Context, page, size int) ([]*GlobalVariable, int64, error) {
+func (r *Repository) ListGlobalVariablesPaginated(ctx context.Context, page, size int, env ...string) ([]*GlobalVariable, int64, error) {
 	query := r.db.WithContext(ctx).Model(&GlobalVariable{})
+	if len(env) > 0 {
+		query = query.Where("env = ?", normalizeEnvironment(env[0]))
+	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -1365,7 +1368,7 @@ func (r *Repository) ListGlobalVariablesPaginated(ctx context.Context, page, siz
 		}
 		query = query.Offset(offset).Limit(size)
 	}
-	if err := query.Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Find(&items).Error; err != nil {
+	if err := query.Order("env").Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
 	return items, total, nil
@@ -1382,9 +1385,9 @@ func (r *Repository) GetGlobalVariableByID(ctx context.Context, id uint) (*Globa
 	return &item, nil
 }
 
-func (r *Repository) GetGlobalVariableByKey(ctx context.Context, key string) (*GlobalVariable, error) {
+func (r *Repository) GetGlobalVariableByKey(ctx context.Context, key, env string) (*GlobalVariable, error) {
 	var item GlobalVariable
-	if err := r.db.WithContext(ctx).Where(clause.Eq{Column: clause.Column{Name: "key"}, Value: strings.TrimSpace(key)}).First(&item).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("env = ?", env).Where(clause.Eq{Column: clause.Column{Name: "key"}, Value: strings.TrimSpace(key)}).First(&item).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrGlobalVariableNotFound
 		}

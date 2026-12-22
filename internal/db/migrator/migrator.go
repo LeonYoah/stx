@@ -101,6 +101,9 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 		return fmt.Errorf("auto migrate failed: %w", err)
 	}
 
+	if err := migrateVariableEnvironment(database.WithContext(ctx)); err != nil {
+		return fmt.Errorf("migrate variable environment: %w", err)
+	}
 	if err := database.AutoMigrate(&SchemaFlag{}); err != nil {
 		return fmt.Errorf("auto migrate schema flags failed: %w", err)
 	}

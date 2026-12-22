@@ -322,6 +322,7 @@ func (s *Service) submitApplicationTaskInstance(
 		EventReport:   eventReport,
 	})
 	if err != nil {
+		err = task.maskRuntimeError(err)
 		logger.Error(ctx, "sync application job submit failed", zap.String("backend", backend.Name()), zap.Int64("elapsed_ms", time.Since(submitStartedAt).Milliseconds()), zap.Error(err))
 		failedInst := &JobInstance{
 			TaskID:        task.ID,
@@ -357,7 +358,8 @@ func (s *Service) submitApplicationTaskInstance(
 		"engine_api_mode":              engineAPIMode,
 		"cluster_id":                   task.ClusterID,
 		"format":                       submitFormat,
-		"submitted_content":            string(submitBody),
+		"submitted_content":            task.maskRuntime(string(submitBody)),
+		"uses_variables":               task.runtimeVariables,
 		"submitted_format":             submitFormat,
 		"job_name":                     jobName,
 		"trigger_source":               triggerSourceForSubmit(runType, opts),

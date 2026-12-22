@@ -122,12 +122,16 @@ func syncOperationSpecs() []OperationSpec {
 	}
 
 	variablePaginationInputs := []InputSpec{
+		{Name: "env", Location: InputQuery, Description: "Filter by cluster environment"},
 		{Name: "page", Location: InputQuery, Required: false, Description: "Page number starting from 1"},
 		{Name: "page_size", Location: InputQuery, Required: false, Description: "Number of items per page"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Search keyword for variable key or remark"},
 	}
 
 	specs = append(specs,
+		syncOp("sync.bundle.export", []string{"sync", "bundle", "export"}, "Export task bundle", "POST", "/api/v1/sync/bundles/export", RiskR0, "", nil, "stx sync bundle export --ids 42 -o tasks.json", false, false),
+		syncOp("sync.bundle.preflight", []string{"sync", "bundle", "preflight"}, "Preview task bundle import", "POST", "/api/v1/sync/bundles/preflight", RiskR0, "", nil, "stx sync bundle preflight -f tasks.json --cluster 2", false, false),
+		syncOp("sync.bundle.import", []string{"sync", "bundle", "import"}, "Import task bundle as drafts", "POST", "/api/v1/sync/bundles/import", RiskR1, "导入任务草稿，覆盖会追加版本。", syncWriteInputs(false, nil), "stx sync bundle import -f tasks.json --cluster 2 --conflict rename --confirm", false, false),
 		syncOp("sync.tree", []string{"sync", "tree"}, "Get sync workspace task tree", "GET", "/api/v1/sync/tree", RiskR0, "", nil, "stx sync tree", true, false),
 		syncOp("sync.task.list", []string{"sync", "task", "list"}, "List sync tasks", "GET", "/api/v1/sync/tasks", RiskR0, "", taskPaginationInputs, "stx sync task list --cluster_id 1", true, false),
 		syncOp("sync.task.get", []string{"sync", "task", "get"}, "Get one sync task", "GET", "/api/v1/sync/tasks/:id", RiskR0, "", taskIDInput, "stx sync task get 1", true, false),

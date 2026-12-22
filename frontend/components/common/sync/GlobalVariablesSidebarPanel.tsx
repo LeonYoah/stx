@@ -23,6 +23,7 @@ import ChipGroup from '@/components/arc/chip-group/chip-group';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/ui/button';
+import {Select} from '@/components/arc/select/select';
 import {Badge} from '@/components/ui/badge';
 import {
   Tooltip,
@@ -57,6 +58,9 @@ import {
 export type GlobalVariableTabType = 'all' | 'string' | 'time' | 'secret';
 
 export interface GlobalVariablesSidebarPanelProps {
+  environments?: string[];
+  envFilter?: string;
+  onEnvChange?: (env: string) => void;
   variables: SyncGlobalVariable[];
   total: number;
   page: number;
@@ -120,6 +124,9 @@ function SimplePagination({
 }
 
 export function GlobalVariablesSidebarPanel({
+  environments = [],
+  envFilter = '*',
+  onEnvChange,
   variables,
   total,
   page,
@@ -248,6 +255,18 @@ export function GlobalVariablesSidebarPanel({
           )}
         </div>
 
+        {!isTimeMode && onEnvChange ? (
+          <Select
+            aria-label={t('variableEnv')}
+            value={envFilter}
+            onValueChange={onEnvChange}
+            options={[
+              {value: '*', label: t('allEnvs')},
+              {value: '@', label: t('globalDefault')},
+              ...environments.map((value) => ({value, label: value})),
+            ]}
+          />
+        ) : null}
         <div className='studio-search-field'>
           <SearchField
             label={
@@ -452,7 +471,7 @@ export function GlobalVariablesSidebarPanel({
                 )}
               </div>
             ) : (
-              filteredVariables.map((item) => {
+              filteredVariables.map((item, index) => {
                 const isSecret =
                   item.value_type === 'secret' || item.value === '******';
                 const canEdit =
@@ -463,7 +482,15 @@ export function GlobalVariablesSidebarPanel({
                     key={item.id}
                     className='group relative rounded-lg border border-border/60 bg-card/70 hover:bg-card/95 hover:border-primary/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
                   >
-
+                    {(index === 0 ||
+                      filteredVariables[index - 1].env !== item.env) && (
+                      <div className='truncate text-xs font-medium text-muted-foreground'>
+                        {item.env || t('globalDefault')}
+                      </div>
+                    )}
+                    {item.overrides_global && (
+                      <Badge variant='secondary'>{t('overridesGlobal')}</Badge>
+                    )}
                     <div className='flex items-center justify-between gap-1.5'>
                       <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
                         <Tooltip>

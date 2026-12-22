@@ -60,6 +60,7 @@ export interface EditorState {
   content: string;
   definition: SyncJSON;
   currentVersion: number;
+  unpublishedChanges?: boolean;
   status: string;
   createdBy?: number;
   canEdit?: boolean;
@@ -4076,6 +4077,7 @@ export function extractEditorState(task?: SyncTask | null): EditorState {
     content: task.content || '',
     definition: task.definition || {},
     currentVersion: task.current_version || 0,
+    unpublishedChanges: task.unpublished_changes,
     status: task.status || 'draft',
     createdBy: task.created_by,
     canEdit: task.can_edit ?? true,

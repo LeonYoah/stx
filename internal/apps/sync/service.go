@@ -303,17 +303,35 @@ func (s *Service) previewDataTTL() time.Duration {
 }
 
 func (s *Service) ListGlobalVariables(ctx context.Context) ([]*GlobalVariable, error) {
-	return s.repo.ListGlobalVariables(ctx)
+	items, _, err := s.ListGlobalVariablesPaginated(ctx, 0, 0)
+	return items, err
 }
 
-func (s *Service) ListGlobalVariablesPaginated(ctx context.Context, page, size int) ([]*GlobalVariable, int64, error) {
-	items, total, err := s.repo.ListGlobalVariablesPaginated(ctx, page, size)
+func (s *Service) ListGlobalVariablesPaginated(ctx context.Context, page, size int, env ...string) ([]*GlobalVariable, int64, error) {
+	items, total, err := s.repo.ListGlobalVariablesPaginated(ctx, page, size, env...)
 	if err != nil {
 		return nil, 0, err
+	}
+	var keys []string
+	for _, v := range items {
+		if v.Env != "" {
+			keys = append(keys, v.Key)
+		}
+	}
+	globals := map[string]bool{}
+	if len(keys) > 0 {
+		var matches []GlobalVariable
+		if err := s.repo.db.WithContext(ctx).Select("key").Where(map[string]any{"env": "", "key": keys}).Find(&matches).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, v := range matches {
+			globals[v.Key] = true
+		}
 	}
 	masked := make([]*GlobalVariable, len(items))
 	for i, item := range items {
 		masked[i] = item.MaskSecret()
+		masked[i].OverridesGlobal = item.Env != "" && globals[item.Key]
 	}
 	return masked, total, nil
 }
@@ -338,7 +356,11 @@ func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVar
 	if isReservedBuiltinVariableKey(key) {
 		return nil, fmt.Errorf("%w: {{%s}}", ErrReservedBuiltinVariableKey, key)
 	}
-	if _, err := s.repo.GetGlobalVariableByKey(ctx, key); err == nil {
+	env := normalizeEnvironment(req.Env)
+	if !validEnvironment(env) {
+		return nil, ErrGlobalVariableValueInvalid
+	}
+	if _, err := s.repo.GetGlobalVariableByKey(ctx, key, env); err == nil {
 		return nil, ErrGlobalVariableKeyDuplicate
 	} else if err != nil && !errors.Is(err, ErrGlobalVariableNotFound) {
 		return nil, err
@@ -355,6 +377,7 @@ func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVar
 		}
 	}
 	item := &GlobalVariable{
+		Env:         env,
 		Key:         key,
 		Value:       value,
 		ValueType:   valueType,
@@ -375,19 +398,31 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 	if err != nil {
 		return nil, err
 	}
-	key, err := normalizeGlobalVariableKey(req.Key)
-	if err != nil {
-		return nil, err
+	key := item.Key
+	if req.Key != "" {
+		key, err = normalizeGlobalVariableKey(req.Key)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if isReservedBuiltinVariableKey(key) {
-		return nil, fmt.Errorf("%w: {{%s}}", ErrReservedBuiltinVariableKey, key)
+		return nil, ErrReservedBuiltinVariableKey
 	}
-	if other, err := s.repo.GetGlobalVariableByKey(ctx, key); err == nil && other.ID != id {
+	if req.Env != nil {
+		item.Env = normalizeEnvironment(*req.Env)
+		if !validEnvironment(item.Env) {
+			return nil, ErrGlobalVariableValueInvalid
+		}
+	}
+	if other, err := s.repo.GetGlobalVariableByKey(ctx, key, item.Env); err == nil && other.ID != id {
 		return nil, ErrGlobalVariableKeyDuplicate
 	} else if err != nil && !errors.Is(err, ErrGlobalVariableNotFound) {
 		return nil, err
 	}
 
+	if item.ValueType == GlobalVariableTypeSecret && req.ValueType != "" && normalizeGlobalVariableType(req.ValueType) != GlobalVariableTypeSecret && (strings.TrimSpace(req.Value) == "" || strings.TrimSpace(req.Value) == "******") {
+		return nil, ErrGlobalVariableValueInvalid
+	}
 	if req.ValueType != "" {
 		item.ValueType = normalizeGlobalVariableType(req.ValueType)
 	}
@@ -408,14 +443,16 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 		if err != nil {
 			return nil, err
 		}
-	} else if trimmed == "******" {
+	} else if req.keepValue || trimmed == "******" {
 		item.Value = previousPlain
 	} else {
 		item.Value = req.Value
 	}
 
 	item.Key = key
-	item.Description = strings.TrimSpace(req.Description)
+	if !req.keepDescription {
+		item.Description = strings.TrimSpace(req.Description)
+	}
 	if err := s.repo.UpdateGlobalVariable(ctx, item); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return nil, ErrGlobalVariableKeyDuplicate
@@ -559,10 +596,18 @@ func (s *Service) GetTaskForActor(ctx context.Context, actor executionapp.Actor,
 	if !task.CanUserView(uint(actor.UserID), actor.IsAdmin) {
 		return nil, ErrTaskPermissionDenied
 	}
+	s.markUnpublished(ctx, task)
 	if err := s.decorateTaskScheduleMetadata(ctx, []*Task{task}); err != nil {
 		return nil, err
 	}
 	return task, nil
+}
+
+func (s *Service) markUnpublished(ctx context.Context, task *Task) {
+	if task.CurrentVersion > 0 {
+		snapshot, err := s.taskFromCurrentPublishedVersion(ctx, task)
+		task.UnpublishedChanges = err != nil || !publishedContentMatches(task, snapshot)
+	}
 }
 
 func (s *Service) GetTaskPermissionsForActor(ctx context.Context, actor executionapp.Actor, id uint) (*TaskPermissions, error) {
@@ -839,6 +884,7 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 		return nil, err
 	}
 	task.DecoratePermissions(uint(actor.UserID), actor.IsAdmin)
+	s.markUnpublished(ctx, task)
 	return task, nil
 }
 
@@ -962,6 +1008,24 @@ func (s *Service) getTaskForExecution(ctx context.Context, id uint, draft *TaskD
 	return task, nil
 }
 
+func taskSnapshot(task *Task, comment string, createdBy uint) *TaskVersion {
+	return &TaskVersion{
+		TaskID:                task.ID,
+		Version:               task.CurrentVersion + 1,
+		NameSnapshot:          task.Name,
+		DescriptionSnapshot:   task.Description,
+		ClusterIDSnapshot:     task.ClusterID,
+		EngineVersionSnapshot: task.EngineVersion,
+		ModeSnapshot:          task.Mode,
+		ContentFormatSnapshot: task.ContentFormat,
+		ContentSnapshot:       task.Content,
+		JobNameSnapshot:       task.JobName,
+		DefinitionSnapshot:    cloneJSONMap(task.Definition),
+		Comment:               strings.TrimSpace(comment),
+		CreatedBy:             createdBy,
+	}
+}
+
 func (s *Service) PublishTask(ctx context.Context, id uint, comment string, createdBy uint) (*Task, *TaskVersion, error) {
 	return s.PublishTaskForActor(ctx, executionapp.Actor{UserID: uint64(createdBy), IsAdmin: true}, id, comment, createdBy)
 }
@@ -984,21 +1048,7 @@ func (s *Service) PublishTaskForActor(ctx context.Context, actor executionapp.Ac
 		if !task.CanUserEdit(uint(actor.UserID), actor.IsAdmin) {
 			return ErrTaskReadOnly
 		}
-		version = &TaskVersion{
-			TaskID:                task.ID,
-			Version:               task.CurrentVersion + 1,
-			NameSnapshot:          task.Name,
-			DescriptionSnapshot:   task.Description,
-			ClusterIDSnapshot:     task.ClusterID,
-			EngineVersionSnapshot: task.EngineVersion,
-			ModeSnapshot:          task.Mode,
-			ContentFormatSnapshot: task.ContentFormat,
-			ContentSnapshot:       task.Content,
-			JobNameSnapshot:       task.JobName,
-			DefinitionSnapshot:    cloneJSONMap(task.Definition),
-			Comment:               strings.TrimSpace(comment),
-			CreatedBy:             createdBy,
-		}
+		version = taskSnapshot(task, comment, createdBy)
 		if err := tx.CreateTaskVersion(ctx, version); err != nil {
 			return err
 		}
@@ -1175,6 +1225,10 @@ func (s *Service) ValidateTask(ctx context.Context, id uint, draft *TaskDraftPay
 					TestConnection:           false,
 				})
 				if validateErr != nil {
+					return nil, task.maskRuntimeError(validateErr)
+				}
+				validateResp, validateErr = maskConfigResponse(task, validateResp)
+				if validateErr != nil {
 					return nil, validateErr
 				}
 				errorsList = append(errorsList, validateResp.Errors...)
@@ -1210,6 +1264,10 @@ func (s *Service) TestTaskConnections(ctx context.Context, id uint, draft *TaskD
 		return prepared.earlyResult, nil
 	}
 	validateResp, err := s.configToolClient.ValidateConfig(ctx, prepared.endpoint, prepared.request)
+	if err != nil {
+		return nil, prepared.task.maskRuntimeError(err)
+	}
+	validateResp, err = maskConfigResponse(prepared.task, validateResp)
 	if err != nil {
 		return nil, err
 	}
@@ -1309,10 +1367,14 @@ func (s *Service) buildTaskDAG(ctx context.Context, id uint, draft *TaskDraftPay
 		var webuiResp *ConfigToolWebUIDAGResponse
 		var dagErr error
 		if onEvent != nil {
-			webuiResp, dagErr = s.configToolClient.InspectWebUIDAGStream(ctx, endpoint, req, onEvent)
+			webuiResp, dagErr = s.configToolClient.InspectWebUIDAGStream(ctx, endpoint, req, task.maskConfigEvents(onEvent))
 		} else {
 			webuiResp, dagErr = s.configToolClient.InspectWebUIDAG(ctx, endpoint, req)
 		}
+		if dagErr != nil {
+			return nil, task.maskRuntimeError(dagErr)
+		}
+		webuiResp, dagErr = maskConfigResponse(task, webuiResp)
 		if dagErr != nil {
 			return nil, dagErr
 		}
@@ -1478,7 +1540,7 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 			defer s.trackInflightSubmit(instance.PlatformJobID)()
 			resp, err := s.engineClient.Submit(ctx, &EngineSubmitRequest{Endpoint: endpoint, Format: previewFormat, JobID: instance.PlatformJobID, JobName: s.previewJobName(task), Body: previewPayload})
 			if err != nil {
-				return nil, s.classifySubmitError(ctx, task.ClusterID, err)
+				return nil, task.maskRuntimeError(s.classifySubmitError(ctx, task.ClusterID, err))
 			}
 			instance.EngineJobID = strings.TrimSpace(resp.JobID)
 			instance.SubmitSpec["engine_api_mode"] = defaultString(resp.APIMode, "v2")
@@ -2035,9 +2097,20 @@ func (s *Service) submitNewTask(ctx context.Context, id uint, createdBy uint, op
 		dolphinTriggered = true
 	}
 
+	if task.Status != TaskStatusPublished || task.CurrentVersion == 0 || opts.Draft != nil {
+		if err := s.requirePublishedProduction(ctx, task, task, true); err != nil {
+			return nil, err
+		}
+	}
 	if dolphinTriggered || opts.Draft == nil {
 		published, err := s.taskFromCurrentPublishedVersion(ctx, task)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.requirePublishedProduction(ctx, task, published, opts.Draft != nil); err != nil {
+			return nil, err
+		}
+		if err := s.validateTargetClusterAllowed(ctx, published.ClusterID); err != nil {
 			return nil, err
 		}
 		task = published
@@ -2095,6 +2168,18 @@ func (s *Service) RecoverJobWithOptions(ctx context.Context, sourceJobID uint, c
 	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
 		return nil, err
 	}
+	env, err := s.targetEnvironment(ctx, task.ClusterID)
+	if err != nil {
+		return nil, err
+	}
+	production := productionEnvironment(env)
+	if production {
+		published, err := s.taskFromCurrentPublishedVersion(ctx, task)
+		if err != nil || draft != nil || !publishedContentMatches(task, published) {
+			return nil, ErrProductionPublishRequired
+		}
+		task = published
+	}
 	if draft != nil && task.CurrentVersion == 0 {
 		return nil, ErrTaskNotPublished
 	}
@@ -2121,7 +2206,7 @@ func (s *Service) RecoverJobWithOptions(ctx context.Context, sourceJobID uint, c
 		RestoreSourceJobID:  plan.RestoreSourceJobID,
 		RestoreSourceStatus: source.Status,
 	}
-	if draft == nil {
+	if draft == nil && !production && source.ClusterID == task.ClusterID && source.SubmitSpec["uses_variables"] != true {
 		submittedContent := strings.TrimSpace(stringValue(source.SubmitSpec, "submitted_content"))
 		if submittedContent != "" {
 			return s.submitTaskInstanceWithPayload(
@@ -2209,7 +2294,8 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 			"engine_version":       task.EngineVersion,
 			"cluster_id":           task.ClusterID,
 			"format":               submitFormat,
-			"submitted_content":    string(submitBody),
+			"submitted_content":    task.maskRuntime(string(submitBody)),
+			"uses_variables":       task.runtimeVariables,
 			"submitted_format":     submitFormat,
 			"job_name":             jobName,
 			"trigger_source":       triggerSourceForSubmit(runType, opts),
@@ -2264,8 +2350,11 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 
 			var unknownErr *EngineCallUnknownError
 			if errors.As(err, &unknownErr) && strings.TrimSpace(platformJobID) != "" {
-				return s.recordUnknownSubmitOutcome(ctx, task, instance, endpoint, unknownErr)
+				masked := *unknownErr
+				masked.Cause = task.maskRuntimeError(unknownErr.Cause)
+				return s.recordUnknownSubmitOutcome(ctx, task, instance, endpoint, &masked)
 			}
+			err = task.maskRuntimeError(err)
 			logger.Error(ctx, "sync job submit failed", zap.Int64("elapsed_ms", time.Since(submitStartedAt).Milliseconds()), zap.Error(err))
 			s.recordFailedDolphinSubmit(ctx, instance, err)
 			s.reportSubmitFailed(ctx, task, instance, err)
@@ -2921,7 +3010,11 @@ func (s *Service) buildSubmitPayload(ctx context.Context, task *Task, runtime *t
 	}
 	if payload := mapValue(task.Definition, "pipeline_json", "config_json"); payload != nil {
 		body, err := jsonMarshal(payload)
-		return body, "json", jobName, err
+		if err != nil {
+			return nil, "", "", err
+		}
+		resolved, err := s.resolveTemplate(ctx, task, string(body), runtime)
+		return []byte(resolved), "json", jobName, err
 	}
 	return nil, "", "", ErrTaskDefinitionEmpty
 }
@@ -2970,7 +3063,8 @@ func (s *Service) buildConfigToolContentRequest(ctx context.Context, task *Task,
 
 func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platformJobID string, opts *PreviewTaskRequest) ([]byte, string, *ConfigToolPreviewResponse, error) {
 	if payload, format := buildPreviewPayload(task.Definition); len(payload) > 0 {
-		return payload, format, nil, nil
+		resolved, err := s.resolveTemplate(ctx, task, string(payload), buildTaskVariableRuntime(task, platformJobID))
+		return []byte(resolved), format, nil, err
 	}
 	if s.configToolClient == nil || s.configToolResolver == nil {
 		return nil, "", nil, nil
@@ -3033,7 +3127,7 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 		return nil, "", nil, ErrInvalidPreviewMode
 	}
 	if err != nil {
-		return nil, "", nil, err
+		return nil, "", nil, task.maskRuntimeError(err)
 	}
 	if resp == nil || !resp.OK || strings.TrimSpace(resp.Content) == "" {
 		return nil, "", nil, fmt.Errorf("sync: preview derive returned empty content")
@@ -3047,7 +3141,12 @@ func (s *Service) derivePreviewPayload(ctx context.Context, task *Task, platform
 		}
 	}
 	resp.Content = rewritePluginIOKeysForLegacy(resp.Content, s.usesLegacyPluginIOKeys(ctx, task.ClusterID))
-	return []byte(resp.Content), normalizeSubmitFormat(resp.ContentFormat), resp, nil
+	body := []byte(resp.Content)
+	masked, err := maskConfigResponse(task, resp)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return body, normalizeSubmitFormat(resp.ContentFormat), masked, nil
 }
 
 func (s *Service) lockPreviewSession(sessionID uint) func() {
@@ -3674,11 +3773,19 @@ func (s *Service) resolveTaskContent(ctx context.Context, task *Task, runtime *t
 	if task == nil {
 		return "", ErrTaskDefinitionEmpty
 	}
-	content := task.Content.String()
+	return s.resolveTemplate(ctx, task, task.Content.String(), runtime)
+}
+func (s *Service) resolveTemplate(ctx context.Context, task *Task, content string, runtime *taskVariableRuntime) (string, error) {
 	if strings.TrimSpace(content) == "" {
 		return "", nil
 	}
-	variables, err := s.resolveTaskVariables(ctx, task, runtime)
+	refs := detectTemplateVariables(content)
+	task.runtimeVariables = false
+	task.runtimeMask = nil
+	if len(refs) == 0 {
+		return content, nil
+	}
+	variables, err := s.resolveTaskVariables(ctx, task, runtime, refs...)
 	if err != nil {
 		return "", err
 	}
@@ -3724,16 +3831,28 @@ func buildTaskVariableRuntimeWithOptions(task *Task, platformJobID string, opts 
 	return runtime
 }
 
-func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime *taskVariableRuntime) (map[string]string, error) {
+func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime *taskVariableRuntime, refs ...string) (map[string]string, error) {
 	result := map[string]string{}
-	items, err := s.repo.ListGlobalVariables(ctx)
+	env, err := s.targetEnvironment(ctx, task.ClusterID)
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range items {
+	items, err := s.repo.effectiveVariables(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	var private []string
+	if len(refs) == 0 {
+		for key := range items {
+			refs = append(refs, key)
+		}
+	}
+	for _, ref := range refs {
+		item := items[ref]
 		if item == nil || strings.TrimSpace(item.Key) == "" {
 			continue
 		}
+		task.runtimeVariables = true
 		value := item.Value
 		if item.ValueType == GlobalVariableTypeSecret {
 			decrypted, err := secretbox.Decrypt(value)
@@ -3741,8 +3860,14 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 				continue
 			}
 			value = decrypted
+			if value != "" {
+				private = append(private, value)
+			}
 		}
 		result[strings.TrimSpace(item.Key)] = value
+	}
+	if len(private) > 0 {
+		task.runtimeMask = maskValues(private)
 	}
 	for key, value := range extractDefinitionVariables(task.Definition, "custom_variables") {
 		result[key] = value

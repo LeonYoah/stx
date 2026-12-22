@@ -38,6 +38,7 @@ export interface StudioTreeContextMenuProps {
   onMove: (node: SyncTaskTreeNode) => void;
   onCopyFile: (node: SyncTaskTreeNode) => void;
   onDelete: (node: SyncTaskTreeNode) => void;
+  onExport?: (id?: number) => void;
   onRefresh: () => void;
   onToggleCollapseAll?: () => void;
   foldersExpanded?: boolean;
@@ -52,6 +53,7 @@ export function StudioTreeContextMenu({
   onMove,
   onCopyFile,
   onDelete,
+  onExport,
   onRefresh,
   onToggleCollapseAll,
   foldersExpanded = false,
@@ -155,6 +157,18 @@ export function StudioTreeContextMenu({
         </>
       ) : null}
 
+      {onExport && (
+        <button
+          type='button'
+          className='flex w-full items-center rounded-sm px-2.5 py-1.5 text-xs hover:bg-accent'
+          onClick={() => {
+            onClose();
+            onExport(menuState.node?.id);
+          }}
+        >
+          {t('bundleExport')}
+        </button>
+      )}
       {!isRoot && canEdit && menuState.node ? (
         <>
           <button

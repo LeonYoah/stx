@@ -1360,12 +1360,15 @@ export function DataSyncStudio() {
   useEffect(() => {
     suggestionEnv.current = clusterEnvironment(currentCluster);
   }, [currentCluster]);
-  const productionBlocked =
-    isProduction(currentCluster) &&
-    (isCurrentDirty ||
-      !!editor.unpublishedChanges ||
-      editor.status !== 'published' ||
-      !editor.currentVersion);
+  const needsPublish =
+    isCurrentDirty ||
+    !!editor.unpublishedChanges ||
+    editor.status !== 'published' ||
+    !editor.currentVersion;
+  const productionBlocked = isProduction(currentCluster) && needsPublish;
+  const isRunEditorCurrent = useStableCallback(
+    (snapshot: EditorState) => !loading && editor === snapshot,
+  );
   const currentClusterCaps = useMemo(
     () => getClusterCapabilitiesFromCluster(currentCluster),
     [currentCluster],
@@ -4302,11 +4305,26 @@ export function DataSyncStudio() {
         throw new Error(t('noRecoverSource'));
       }
       let draft: typeof actionContext.draft | undefined = actionContext.draft;
-      if (isProduction(currentCluster) && currentCluster) {
-        const task = await services.sync.getTask(actionContext.taskId);
+      const saved = draft.cluster_id
+        ? null
+        : await services.sync.getTask(actionContext.taskId);
+      const targetId = draft.cluster_id || saved?.cluster_id;
+      const target = targetId
+        ? await services.cluster.getCluster(targetId).catch(() => null)
+        : null;
+      if (
+        !isRunEditorCurrent(editor) ||
+        (targetId && (target?.id !== targetId || target.config_error))
+      ) {
+        toast.error(t('targetCheckFailed'));
+        return;
+      }
+      if (target && isProduction(target)) {
+        const task = saved ?? (await services.sync.getTask(actionContext.taskId));
         if (
-          productionBlocked ||
-          task.cluster_id !== currentCluster.id ||
+          !isRunEditorCurrent(editor) ||
+          needsPublish ||
+          task.cluster_id !== target.id ||
           task.status !== 'published' ||
           task.unpublished_changes ||
           task.current_version !== editor.currentVersion
@@ -4317,12 +4335,16 @@ export function DataSyncStudio() {
         if (
           !(await production.confirm(recovery ? 'recover' : 'run', [
             {
-              cluster: currentCluster.name,
+              cluster: target.name,
               id: task.id,
               version: task.current_version,
             },
           ]))
         ) {
+          return;
+        }
+        if (!isRunEditorCurrent(editor)) {
+          toast.error(t('targetCheckFailed'));
           return;
         }
         draft = undefined;
@@ -5327,6 +5349,7 @@ export function DataSyncStudio() {
                         icon: <Play />,
                         iconOnly: studioTopbarTier !== 'wide',
                         disabled:
+                          loading ||
                           productionBlocked ||
                           saving ||
                           hasActiveRun ||

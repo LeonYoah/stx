@@ -147,39 +147,6 @@ func TestMaybeEmitJobMetricsLogIgnoresChangingTimeLine(t *testing.T) {
 	}
 }
 
-func TestPreviewCollectURL(t *testing.T) {
-	t.Setenv("STX_SERVER", "https://from-env.example/")
-	got := previewCollectURL("https://stx.example:8443/")
-	if got != "https://stx.example:8443/api/v1/sync/preview/collect" {
-		t.Fatalf("got %q", got)
-	}
-	got = previewCollectURL("")
-	if got != "" {
-		t.Fatalf("empty server must not fall back to STX_SERVER or loopback, got %q", got)
-	}
-}
-
-func TestApplyPreviewCollectURLUsesClientServerAndKeepsCustom(t *testing.T) {
-	t.Setenv("STX_SERVER", "https://should-not-win.example")
-	definition := map[string]any{
-		"preview_http_sink": map[string]any{"array_mode": false},
-	}
-	applyPreviewCollectURL(definition, "https://saved-ns.example:8443")
-	sink := definition["preview_http_sink"].(map[string]any)
-	if sink["url"] != "https://saved-ns.example:8443/api/v1/sync/preview/collect" {
-		t.Fatalf("namespace server got %v", sink["url"])
-	}
-
-	custom := map[string]any{
-		"preview_http_sink": map[string]any{"url": "https://custom.example/collect", "array_mode": true},
-	}
-	applyPreviewCollectURL(custom, "https://saved-ns.example:8443")
-	customSink := custom["preview_http_sink"].(map[string]any)
-	if customSink["url"] != "https://custom.example/collect" {
-		t.Fatalf("custom url overwritten: %v", customSink["url"])
-	}
-}
-
 func TestWaitSyncJobAdvancesLogOffsetAndAvoidsDuplicates(t *testing.T) {
 	var mu sync.Mutex
 	var requestedOffsets []string

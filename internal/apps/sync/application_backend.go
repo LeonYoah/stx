@@ -256,13 +256,11 @@ func (s *Service) resolveApplicationEventReportConfig(ctx context.Context, templ
 	if err != nil || channel == nil || !channel.Enabled || strings.TrimSpace(channel.TokenNonce) == "" {
 		return nil
 	}
-	callbackURL := s.resolveEngineEventsURL(ctx, template.ID)
-	if callbackURL == "" {
-		if tplCfg := template.K8sApplicationConfig(); tplCfg != nil {
-			if override := strings.TrimSpace(tplCfg.STXCallbackURL); override != "" {
-				callbackURL = normalizeCallbackBase(override) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(template.ID), 10)
-			}
-		}
+	var callbackURL string
+	if spec := template.K8sCompanionProxyConfig(); spec != nil && strings.TrimSpace(spec.STXCallbackURL) != "" {
+		callbackURL = engineEventsURL(spec.STXCallbackURL, template.ID)
+	} else {
+		callbackURL = s.resolveEngineEventsURL(ctx, template.ID)
 	}
 	if callbackURL == "" {
 		return nil

@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	urlpkg "net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -37,6 +36,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
@@ -180,15 +180,7 @@ func (c *Cluster) K8sApplicationInstanceInfo() *K8sAppInstanceMeta {
 }
 
 func validateAppEventCallbackURL(enableEventChannel bool, rawCallbackURL string) error {
-	if !enableEventChannel {
-		return nil
-	}
-	override := strings.TrimSpace(rawCallbackURL)
-	if override == "" {
-		return nil
-	}
-	parsed, parseErr := urlpkg.Parse(override)
-	if parseErr != nil || parsed == nil || IsLoopbackCallbackHost(parsed.Hostname()) {
+	if enableEventChannel && strings.TrimSpace(rawCallbackURL) != "" && controlplaneurl.IsLoopbackURL(rawCallbackURL) {
 		return ErrEventCallbackLoopback
 	}
 	return nil

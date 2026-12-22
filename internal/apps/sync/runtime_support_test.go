@@ -19,6 +19,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -461,7 +462,7 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 	explicitURLTask, err := service.CreateTask(ctx, &CreateTaskRequest{
 		ParentID:      &folder.ID,
 		NodeType:      string(TaskNodeTypeFile),
-		Name:          "k8s-preview-explicit-url",
+		Name:          "k8s-preview-old-platform-url",
 		ClusterID:     14,
 		Mode:          string(TaskModeBatch),
 		ContentFormat: string(ContentFormatHOCON),
@@ -469,7 +470,7 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 		Definition: JSONMap{
 			"execution_mode": "cluster",
 			"preview_http_sink": map[string]interface{}{
-				"url": "http://10.20.0.8:17800/api/v1/sync/preview/collect",
+				"url": "http://10.20.0.8:17800/stx/api/v1/sync/preview/collect",
 			},
 		},
 	}, 1)
@@ -480,8 +481,8 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 		t.Fatalf("PreviewTask explicit url: %v", err)
 	}
 	gotExplicitURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
-	if !strings.HasPrefix(gotExplicitURL, "http://10.20.0.8:17800/api/v1/sync/preview/collect?") {
-		t.Fatalf("expected explicit non-loopback url preserved, got %q", gotExplicitURL)
+	if !strings.HasPrefix(gotExplicitURL, "http://192.168.0.105:17800/api/v1/sync/preview/collect?") {
+		t.Fatalf("expected old platform URL replaced by cluster callback, got %q", gotExplicitURL)
 	}
 
 	bareCluster := &clusterapp.Cluster{
@@ -545,7 +546,7 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 		Definition: JSONMap{
 			"execution_mode": "cluster",
 			"preview_http_sink": map[string]interface{}{
-				"url": "http://10.20.0.9:17800/api/v1/sync/preview/collect",
+				"url": "http://10.20.0.9:17800/custom/collect",
 			},
 		},
 	}, 1)
@@ -556,7 +557,40 @@ func TestPreviewTaskAssignsClusterIDAndRewritesK8sCallbackURL(t *testing.T) {
 		t.Fatalf("PreviewTask bare explicit: %v", err)
 	}
 	gotBareExplicitURL, _ := toolClient.lastPreviewReq.HttpSink["url"].(string)
-	if !strings.HasPrefix(gotBareExplicitURL, "http://10.20.0.9:17800/api/v1/sync/preview/collect?") {
+	if !strings.HasPrefix(gotBareExplicitURL, "http://10.20.0.9:17800/custom/collect?") {
 		t.Fatalf("expected bare-metal explicit non-loopback url preserved, got %q", gotBareExplicitURL)
+	}
+}
+
+func TestPreviewWithoutConfigToolDoesNotReportMissingSink(t *testing.T) {
+	service := newTestSyncService(t)
+	service.SetControlPlaneCallbackBaseURLProvider(func(context.Context, bool) string { return "https://gateway.example/stx" })
+	ctx := t.Context()
+	folder, err := service.CreateTask(ctx, &CreateTaskRequest{NodeType: "folder", Name: "preview"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"local", "cluster"} {
+		task, err := service.CreateTask(ctx, &CreateTaskRequest{
+			ParentID: &folder.ID, NodeType: "file", Name: mode, ClusterID: 3, Content: "env {}",
+			Definition: JSONMap{"execution_mode": mode},
+		}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		job, err := service.PreviewTask(ctx, task.ID, 1, nil)
+		if mode == "local" {
+			if !errors.Is(err, ErrLocalExecutionUnavailable) || NewHandler(service).getStatusCodeForError(err) != http.StatusServiceUnavailable {
+				t.Fatalf("expected local execution unavailable, got %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		note := stringValue(job.ResultPreview, "note")
+		if job.Status != JobStatusSuccess || note == "" || strings.Contains(note, "preview_http_sink") {
+			t.Fatalf("unexpected preview placeholder: status=%s note=%q", job.Status, note)
+		}
 	}
 }

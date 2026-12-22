@@ -743,3 +743,67 @@ func TestControlPlaneCallbackBaseURLProviderRouting(t *testing.T) {
 	})
 	assert.Equal(t, "http://10.0.2.2:17800/api/v1/sync/engine-events/2", service.resolveEngineEventsURL(ctx, 2))
 }
+
+func TestPreviewAndEngineEventsShareClusterBase(t *testing.T) {
+	withEventConfig(t, "secret", "https://app.example/root")
+	service := newTestSyncService(t)
+	service.SetClusterK8sCallbackProvider(&fakeK8sCallbackProvider{k8s: true, override: "gateway:8080/platform/stx/api/v1/sync/engine-events/99/"})
+	service.SetControlPlaneCallbackBaseURLProvider(func(context.Context, bool) string {
+		t.Fatal("cluster override should not read other endpoints")
+		return ""
+	})
+	const base = "http://gateway:8080/platform/stx"
+	assert.Equal(t, base+"/api/v1/sync/engine-events/4", service.resolveEngineEventsURL(t.Context(), 4))
+	const path = "/api/v1/sync/preview/collect"
+	for _, raw := range []string{"", "https://old.example" + path, "https://old.example/stx" + path + "?obsolete=1", "http://localhost:17800/old", "http://[::1]/old"} {
+		assert.Equal(t, base+path, service.resolvePreviewCollectURL(t.Context(), 4, raw, &PreviewTaskRequest{requestBaseURL: "https://request.example"}), raw)
+	}
+	const custom = "https://custom.example/collect?foo=bar"
+	assert.Equal(t, custom, service.resolvePreviewCollectURL(t.Context(), 4, custom, nil))
+}
+
+func TestPreviewCallbackFallbacks(t *testing.T) {
+	withEventConfig(t, "secret", "")
+	originalPublic := config.Config.App.PublicURL
+	t.Cleanup(func() { config.Config.App.PublicURL = originalPublic })
+	config.Config.App.PublicURL = ""
+	t.Setenv("STX_EXTERNAL_URL", "")
+	service := newTestSyncService(t)
+	ctx := t.Context()
+	task := &Task{ID: 1, ClusterID: 3, ContentFormat: ContentFormatHOCON, Content: "env {}"}
+	for _, def := range []JSONMap{nil, {}, {"preview_http_sink": map[string]any{"array_mode": false, "url": " "}}} {
+		task.Definition = def
+		_, err := service.buildConfigToolPreviewRequest(ctx, task, "job", nil)
+		assert.ErrorIs(t, err, ErrPreviewHTTPSinkEmpty)
+	}
+	const collect = "/api/v1/sync/preview/collect"
+	const old = "http://127.0.0.1:17800/stx" + collect
+	sink := map[string]any{"url": old, "array_mode": true}
+	task.Definition = JSONMap{"http_sink": sink}
+	opts := &PreviewTaskRequest{requestBaseURL: "https://request.example/edge"}
+	req, err := service.buildConfigToolPreviewRequest(ctx, task, "", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, old, req.HttpSink["url"])
+	assert.Equal(t, true, req.HttpSink["array_mode"])
+	assert.Empty(t, service.resolveEngineEventsURL(ctx, 3))
+	assert.Equal(t, "https://request.example/edge"+collect, service.resolvePreviewCollectURL(ctx, 3, "", opts))
+	t.Setenv("STX_EXTERNAL_URL", "https://env.example/api/v1/sync/preview/collect/")
+	req, err = service.buildConfigToolPreviewRequest(ctx, task, "", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "https://env.example"+collect, req.HttpSink["url"])
+	assert.Equal(t, true, req.HttpSink["array_mode"])
+	assert.Equal(t, old, sink["url"])
+	assert.Equal(t, "https://env.example/api/v1/sync/engine-events/3", service.resolveEngineEventsURL(ctx, 3))
+	task.Definition = nil
+	req, err = service.buildConfigToolPreviewRequest(ctx, task, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "https://env.example"+collect, req.HttpSink["url"])
+	assert.Equal(t, false, req.HttpSink["array_mode"])
+	assert.Nil(t, task.Definition)
+}

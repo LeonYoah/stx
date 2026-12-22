@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 )
@@ -108,23 +108,25 @@ func (s *Service) probeGRPCService(ctx context.Context, rt k8s.LocalRuntime) k8s
 	return k8s.ProbeLocalGRPCService(ctx, rt)
 }
 
-func (s *Service) resolveHTTPOrigin(ctx context.Context, requestOrigin string) resolvedHTTPOrigin {
+func (s *Service) agentEndpointOverrides(ctx context.Context) (string, string) {
 	var setting *AgentEndpointSetting
 	if s != nil && s.repo != nil {
 		setting, _ = s.repo.GetAgentEndpointSetting(ctx)
 	}
-	var overrideHTTP, overrideGRPC string
-	if setting != nil {
-		overrideHTTP = normalizeHTTPOrigin(setting.ExternalURL)
-		overrideGRPC = strings.TrimSpace(setting.GRPCAddr)
+	if setting == nil {
+		return "", ""
 	}
+	return controlplaneurl.NormalizeBaseURL(setting.ExternalURL), strings.TrimSpace(setting.GRPCAddr)
+}
 
-	reqOrigin := normalizeHTTPOrigin(requestOrigin)
+func (s *Service) resolveHTTPOrigin(ctx context.Context, requestOrigin string) resolvedHTTPOrigin {
+	overrideHTTP, overrideGRPC := s.agentEndpointOverrides(ctx)
+	reqOrigin := controlplaneurl.NormalizeBaseURL(requestOrigin)
 	envHTTP := ""
 	publicHTTP := ""
 	if s != nil {
-		envHTTP = normalizeHTTPOrigin(s.controlPlaneAddr)
-		publicHTTP = normalizeHTTPOrigin(s.publicURL)
+		envHTTP = controlplaneurl.NormalizeBaseURL(s.controlPlaneAddr)
+		publicHTTP = controlplaneurl.NormalizeBaseURL(s.publicURL)
 	}
 
 	result := resolvedHTTPOrigin{
@@ -133,10 +135,10 @@ func (s *Service) resolveHTTPOrigin(ctx context.Context, requestOrigin string) r
 	}
 
 	suggestedSource := ""
-	if reqOrigin != "" && !isLoopbackOrClusterInternalURL(reqOrigin) {
+	if reqOrigin != "" && !controlplaneurl.IsLoopbackOrClusterInternalURL(reqOrigin) {
 		result.suggestedHTTPURL = reqOrigin
 		suggestedSource = "request"
-	} else if publicHTTP != "" && !isLoopbackOrClusterInternalURL(publicHTTP) {
+	} else if publicHTTP != "" && !controlplaneurl.IsLoopbackOrClusterInternalURL(publicHTTP) {
 		result.suggestedHTTPURL = publicHTTP
 		suggestedSource = "public_env"
 	}
@@ -145,7 +147,7 @@ func (s *Service) resolveHTTPOrigin(ctx context.Context, requestOrigin string) r
 	case overrideHTTP != "":
 		result.httpURL = overrideHTTP
 		result.httpSource = "override"
-	case envHTTP != "" && !isLoopbackOrClusterInternalURL(envHTTP):
+	case envHTTP != "" && !controlplaneurl.IsLoopbackOrClusterInternalURL(envHTTP):
 		result.httpURL = envHTTP
 		result.httpSource = "env"
 	case result.suggestedHTTPURL != "":
@@ -176,7 +178,7 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 		HTTPURL:             origin.httpURL,
 		HTTPSource:          origin.httpSource,
 		HTTPLoopback:        IsLoopbackURL(origin.httpURL),
-		HTTPClusterInternal: rt.InPod && isLoopbackOrClusterInternalURL(origin.httpURL),
+		HTTPClusterInternal: rt.InPod && controlplaneurl.IsLoopbackOrClusterInternalURL(origin.httpURL),
 		InKubernetes:        rt.InPod,
 		HelmRelease:         rt.HelmRelease,
 		Namespace:           rt.Namespace,
@@ -215,7 +217,7 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 		status.GRPCSource = "k8s_loadbalancer"
 		status.GRPCExposed = true
 	case rt.InPod && svcStatus.ServiceType == "NodePort" && svcStatus.NodePort > 0:
-		host := extractHostFromHTTPURL(status.HTTPURL)
+		host := controlplaneurl.Hostname(status.HTTPURL)
 		if host == "" {
 			host = "<k8s-node-ip>"
 		}
@@ -223,7 +225,7 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 		status.GRPCSource = "k8s_nodeport"
 		status.GRPCExposed = true
 	default:
-		host := extractHostFromHTTPURL(status.HTTPURL)
+		host := controlplaneurl.Hostname(status.HTTPURL)
 		if host == "" {
 			host = "localhost"
 		}
@@ -264,6 +266,14 @@ func (s *Service) ResolveAgentEndpoint(ctx context.Context, requestOrigin string
 		))
 	}
 
+	if status.HTTPSource == "request" && strings.TrimSpace(s.controlPlaneAddr) == "" && origin.overrideGRPCAddr == "" && envGRPC == "" {
+		if base, err := url.Parse(status.HTTPURL); err == nil && base.Path != "" {
+			status.Warnings = append(status.Warnings, locale.Pick(ctx,
+				"检测到 HTTP 网关路径前缀。gRPC 不使用此前缀，请确认 Agent 能直连 "+status.GRPCAddr+"，否则请单独配置 grpc_addr。",
+				"An HTTP gateway prefix was detected. gRPC does not use this prefix. Verify that the Agent can reach "+status.GRPCAddr+" directly or set grpc_addr separately.",
+			))
+		}
+	}
 	return status
 }
 
@@ -282,11 +292,12 @@ func (s *Service) ResolveVMCallbackBaseURL(ctx context.Context) string {
 	if s == nil {
 		return ""
 	}
-	origin := s.resolveHTTPOrigin(ctx, "")
-	if origin.httpSource == "default" {
-		return ""
-	}
-	return origin.httpURL
+	override, _ := s.agentEndpointOverrides(ctx)
+	return controlplaneurl.ResolveCallbackBase(controlplaneurl.CallbackBaseInput{
+		PersistedOverride: override,
+		ExternalURL:       s.controlPlaneAddr,
+		PublicURL:         s.publicURL,
+	})
 }
 
 func (s *Service) UpdateAgentEndpoint(
@@ -366,24 +377,13 @@ func buildGRPCExposeCommands(rt k8s.LocalRuntime) *AgentEndpointExposeCommands {
 	}
 }
 
-func normalizeHTTPOrigin(raw string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if trimmed == "" {
-		return ""
-	}
-	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
-		trimmed = "http://" + trimmed
-	}
-	return trimmed
-}
-
 func validateOptionalHTTPURL(raw string) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if trimmed == "" {
 		return "", nil
 	}
 	parsed, err := url.Parse(trimmed)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || controlplaneurl.NormalizeBaseURL(trimmed) == "" {
 		return "", fmt.Errorf("%w: external_url must be a valid http:// or https:// URL", ErrAgentEndpointInvalid)
 	}
 	return trimmed, nil
@@ -408,97 +408,18 @@ func validateOptionalGRPCAddr(raw string) (string, error) {
 	return trimmed, nil
 }
 
-func extractHostFromHTTPURL(raw string) string {
-	normalized := normalizeHTTPOrigin(raw)
-	if normalized == "" {
-		return ""
-	}
-	parsed, err := url.Parse(normalized)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(parsed.Hostname())
-}
-
 func IsLoopbackURL(raw string) bool {
-	return cluster.IsLoopbackCallbackHost(extractHostFromHTTPURL(raw))
-}
-
-func isClusterInternalURL(raw string) bool {
-	host := strings.ToLower(extractHostFromHTTPURL(raw))
-	if host == "" {
-		return true
-	}
-	return strings.HasSuffix(host, ".svc.cluster.local") || strings.HasSuffix(host, ".svc")
-}
-
-func isLoopbackOrClusterInternalURL(raw string) bool {
-	return IsLoopbackURL(raw) || isClusterInternalURL(raw)
+	return controlplaneurl.IsLoopbackURL(raw)
 }
 
 func SanitizeForwardedHost(raw string) string {
-	host := strings.TrimSpace(raw)
-	if host == "" {
-		return ""
-	}
-	if strings.ContainsAny(host, " \t\r\n'\"`$;|&\\<>()/") {
-		return ""
-	}
-	parsed, err := url.Parse("http://" + host)
-	if err != nil || parsed.Host != host || parsed.Hostname() == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return ""
-	}
-	return host
+	return controlplaneurl.SanitizeForwardedHost(raw)
 }
 
 func ExtractRequestOriginFromHeaders(req *http.Request) string {
-	if req == nil {
-		return ""
-	}
-	var host string
-	if rawFwd := strings.TrimSpace(req.Header.Get("X-Forwarded-Host")); rawFwd != "" {
-		if idx := strings.Index(rawFwd, ","); idx >= 0 {
-			rawFwd = rawFwd[:idx]
-		}
-		host = SanitizeForwardedHost(rawFwd)
-		if host == "" {
-			return ""
-		}
-	} else if rawOrig := strings.TrimSpace(req.Header.Get("X-Original-Host")); rawOrig != "" {
-		host = SanitizeForwardedHost(rawOrig)
-		if host == "" {
-			return ""
-		}
-	} else {
-		host = SanitizeForwardedHost(req.Host)
-	}
-	if host == "" {
-		return ""
-	}
-	proto := strings.TrimSpace(req.Header.Get("X-Forwarded-Proto"))
-	if idx := strings.Index(proto, ","); idx >= 0 {
-		proto = strings.TrimSpace(proto[:idx])
-	}
-	if proto != "http" && proto != "https" {
-		if req.TLS != nil {
-			proto = "https"
-		} else {
-			proto = "http"
-		}
-	}
-	return proto + "://" + host
+	return controlplaneurl.ExtractRequestOrigin(req)
 }
 
 func extractRequestOriginFromHTTP(req *http.Request) string {
-	if req == nil {
-		return ""
-	}
-	if origin := strings.TrimSpace(req.Header.Get("Origin")); origin != "" {
-		if parsed, err := url.Parse(origin); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil && parsed.Path == "" && parsed.RawQuery == "" && parsed.Fragment == "" {
-			if safeHost := SanitizeForwardedHost(parsed.Host); safeHost != "" {
-				return parsed.Scheme + "://" + safeHost
-			}
-		}
-	}
-	return ExtractRequestOriginFromHeaders(req)
+	return controlplaneurl.ExtractBrowserBaseURL(req)
 }

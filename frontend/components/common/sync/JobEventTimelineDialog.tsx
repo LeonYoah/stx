@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {FileCode2, Waypoints} from 'lucide-react';
 import {
@@ -30,12 +30,10 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Timeline, type TimelineEvent} from '@/components/arc/timeline/timeline';
 import {ExpandableTextPanel, TableLoadingBar} from '@/components/common/layout';
 import {formatDateTimeTz, resolveDisplayTimezone} from '@/lib/timezone';
-import services from '@/lib/services';
+import {useJobEvents} from './use-job-events';
 import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
 import {getRealtimeEntry} from './sync-studio-utils';
 import {engineEventLabelKey, jobStatusLabelKey} from './event-copy';
-
-const TIMELINE_POLL_MS = 10000;
 
 export type EngineEventFamily = 'status' | 'schema' | 'delay' | 'lifecycle' | 'other';
 
@@ -115,7 +113,7 @@ export function schemaChangeSummary(payload: Record<string, unknown>): string {
   return [tableName, columns].filter(Boolean).join(' · ');
 }
 
-function EventRawData({event}: {event: SyncEngineEvent}) {
+export function EventRawData({event}: {event: SyncEngineEvent}) {
   const content = JSON.stringify(
     {
       id: event.id,
@@ -153,7 +151,7 @@ function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
   );
 }
 
-function LifecycleGroupDetail({events}: {events: SyncEngineEvent[]}) {
+export function LifecycleGroupDetail({events}: {events: SyncEngineEvent[]}) {
   return (
     <ul className='space-y-0.5'>
       {events.map((event) => (
@@ -185,68 +183,9 @@ const FAMILY_ICON: Record<EngineEventFamily, React.ReactNode> = {
   other: <Waypoints className='size-3.5' aria-hidden />,
 };
 
-export function JobEventTimelineContent({
-  job,
-  active,
-}: {
-  job: SyncJobInstance | null;
-  active: boolean;
-}) {
+export function useEventTitle() {
   const t = useTranslations('workbenchStudio.jobEvents');
-  const locale = useLocale();
-  const [events, setEvents] = useState<SyncEngineEvent[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const loadedRef = useRef(false);
-  const jobId = job?.id ?? 0;
-  const running = getRealtimeEntry(job).running;
-
-  useEffect(() => {
-    if (!active || !jobId) {
-      return;
-    }
-    let disposed = false;
-    loadedRef.current = false;
-    setLoading(true);
-    const load = async () => {
-      if (loadedRef.current) {
-        setRefreshing(true);
-      }
-      try {
-        const result = await services.sync.listJobEvents(jobId, {page_size: 200});
-        if (!disposed) {
-          setEvents(result.events);
-          setTotal(result.total);
-          setError(null);
-        }
-      } catch (err) {
-        if (!disposed) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        if (!disposed) {
-          loadedRef.current = true;
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    };
-    void load();
-    const timer = running ? window.setInterval(() => void load(), TIMELINE_POLL_MS) : null;
-    return () => {
-      disposed = true;
-      if (timer !== null) {
-        window.clearInterval(timer);
-      }
-    };
-  }, [active, jobId, running]);
-
-  const rows = useMemo(() => buildTimelineRows(events), [events]);
-
-  const timelineEvents = useMemo<TimelineEvent[]>(() => {
-    const eventTitle = (event: SyncEngineEvent): string => {
+  return useCallback( (event: SyncEngineEvent): string => {
       const payload = (event.payload ?? {}) as Record<string, unknown>;
       switch (engineEventFamily(event.event_type)) {
         case 'status':
@@ -259,7 +198,23 @@ export function JobEventTimelineContent({
         default:
           return t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
       }
-    };
+  }, [t]);
+}
+
+export function JobEventTimelineContent({
+  job,
+  active,
+}: {
+  job: SyncJobInstance | null;
+  active: boolean;
+}) {
+  const t = useTranslations('workbenchStudio.jobEvents');
+  const locale = useLocale();
+  const {events, total, loading, refreshing, error} = useJobEvents(job?.id ?? 0, active, getRealtimeEntry(job).running);
+  const eventTitle = useEventTitle();
+  const rows = useMemo(() => buildTimelineRows(events), [events]);
+
+  const timelineEvents = useMemo<TimelineEvent[]>(() => {
     return rows.map((row): TimelineEvent => {
       if (row.kind === 'lifecycle') {
         const last = row.events[row.events.length - 1];
@@ -283,7 +238,7 @@ export function JobEventTimelineContent({
         icon: FAMILY_ICON[family],
       };
     });
-  }, [rows, t]);
+  }, [rows, t, eventTitle]);
 
   return (
     <div className='flex h-full min-h-0 flex-col'>

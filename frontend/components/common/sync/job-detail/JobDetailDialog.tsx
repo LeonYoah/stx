@@ -516,6 +516,14 @@ export function JobDetailDialog({
                   mode='runtime'
                   jobDag={runtimeJobDag}
                   metrics={job.result_preview?.metrics}
+                  flow={{
+                    active: open && tab === 'topology',
+                    eventsSupported,
+                    clusterId: clusterId ?? job.cluster_id,
+                    status: job.status,
+                    delay: job.cdc_delay,
+                    errorMessage,
+                  }}
                   jobId={job.id}
                   planDagEnabled={!external || hasSubmittedContent}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}

@@ -103,6 +103,7 @@ describe('GlobalVariableDialog', () => {
       value_type: 'secret',
       description: 'Production DB password',
       created_by: 1,
+      created_by_name: 'Alice Name',
       created_at: '2026-09-13T12:00:00Z',
       updated_at: '2026-09-13T12:00:00Z',
     };
@@ -167,6 +168,7 @@ describe('GlobalVariablesSidebarPanel', () => {
       value_type: 'string',
       description: 'MySQL database address',
       created_by: 1,
+      created_by_name: 'Alice Name',
       created_at: '2026-09-13T12:00:00Z',
       updated_at: '2026-09-13T12:00:00Z',
     },
@@ -207,6 +209,8 @@ describe('GlobalVariablesSidebarPanel', () => {
     expect(screen.getByText('{{DB_PASS}}')).toBeDefined();
     expect(screen.getByText('••••••••')).toBeDefined();
     expect(screen.getByText('secretMaskedBadge')).toBeDefined();
+    expect(screen.getByText('Alice Name')).toBeDefined();
+    expect(screen.getAllByText('creatorNotRecorded').length).toBeGreaterThan(0);
   });
 
   it('filters variables by type (secret)', () => {

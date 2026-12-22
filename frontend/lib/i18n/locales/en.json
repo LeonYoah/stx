@@ -152,6 +152,9 @@
       "sourceEmpty": "Empty source upload response",
       "sourceFetchEmpty": "Empty source fetch response",
       "depEmpty": "Empty upload dependency response"
+    },
+    "sync": {
+      "globalVariablePermissionDenied": "You do not have permission to manage this global variable"
     }
   },
   "dashboard": {
@@ -7701,7 +7704,9 @@
     "jobCleanupSettingsHint": "Controls automatic cleanup of this task's finished job instances. Inherit uses the cleanup policy from the job list; Custom applies even when global cleanup is off; Never skips this task. Only database records are deleted; takes effect after saving the task.",
     "jobCleanupInherit": "Inherit",
     "jobCleanupCustom": "Custom",
-    "jobCleanupNever": "Never"
+    "jobCleanupNever": "Never",
+    "createdBy": "Created by",
+    "creatorNotRecorded": "Not recorded"
   },
   "troubleshooting": {
     "title": "Playbooks",

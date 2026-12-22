@@ -448,6 +448,7 @@ type GlobalVariable struct {
 	ValueType       string    `json:"value_type" gorm:"size:32;not null;default:'string'"`
 	Description     string    `json:"description" gorm:"type:text"`
 	CreatedBy       uint      `json:"created_by"`
+	CreatedByName   string    `json:"created_by_name,omitempty" gorm:"-"`
 	CreatedAt       time.Time `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt       time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }

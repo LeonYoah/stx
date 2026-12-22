@@ -191,6 +191,7 @@ export interface SyncGlobalVariable {
   value_type?: 'string' | 'secret';
   description: string;
   created_by: number;
+  created_by_name?: string;
   created_at: string;
   updated_at: string;
 }

@@ -76,8 +76,9 @@ type TaskVersionListResponse struct {
 	Data     *TaskVersionListData `json:"data"`
 }
 type GlobalVariableResponse struct {
-	ErrorMsg string          `json:"error_msg"`
-	Data     *GlobalVariable `json:"data"`
+	ErrorCode string          `json:"error_code,omitempty"`
+	ErrorMsg  string          `json:"error_msg"`
+	Data      *GlobalVariable `json:"data"`
 }
 type GlobalVariableListResponse struct {
 	ErrorMsg string                  `json:"error_msg"`
@@ -133,8 +134,9 @@ type CheckpointSnapshotResponse struct {
 	Data     *CheckpointSnapshot `json:"data"`
 }
 type BasicResponse struct {
-	ErrorMsg string      `json:"error_msg"`
-	Data     interface{} `json:"data"`
+	ErrorCode string      `json:"error_code,omitempty"`
+	ErrorMsg  string      `json:"error_msg"`
+	Data      interface{} `json:"data"`
 }
 
 func (h *Handler) CreateTask(c *gin.Context) {
@@ -286,9 +288,9 @@ func (h *Handler) CreateGlobalVariable(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, GlobalVariableResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	item, err := h.service.CreateGlobalVariable(c.Request.Context(), &req, getCurrentUserID(c))
+	item, err := h.service.CreateGlobalVariableForActor(c.Request.Context(), currentExecutionActor(c), &req)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
@@ -323,7 +325,7 @@ func (h *Handler) UpdateGlobalVariable(c *gin.Context) {
 	}
 	item, err := h.service.UpdateGlobalVariableForActor(c.Request.Context(), actor, id, &update)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
@@ -337,7 +339,7 @@ func (h *Handler) DeleteGlobalVariable(c *gin.Context) {
 		return
 	}
 	if err := h.service.DeleteGlobalVariableForActor(c.Request.Context(), actor, id); err != nil {
-		c.JSON(h.getStatusCodeForError(err), BasicResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), BasicResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"deleted": true}})

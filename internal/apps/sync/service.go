@@ -333,6 +333,9 @@ func (s *Service) ListGlobalVariablesPaginated(ctx context.Context, page, size i
 		masked[i] = item.MaskSecret()
 		masked[i].OverridesGlobal = item.Env != "" && globals[item.Key]
 	}
+	if err := s.decorateGlobalVariableCreatorNames(ctx, masked); err != nil {
+		return nil, 0, err
+	}
 	return masked, total, nil
 }
 
@@ -348,7 +351,7 @@ func validateGlobalSecretVariableInput(ctx context.Context, value string) error 
 	return nil
 }
 
-func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVariableRequest, createdBy uint) (*GlobalVariable, error) {
+func (s *Service) createGlobalVariable(ctx context.Context, req *CreateGlobalVariableRequest, createdBy uint) (*GlobalVariable, error) {
 	key, err := normalizeGlobalVariableKey(req.Key)
 	if err != nil {
 		return nil, err
@@ -390,7 +393,33 @@ func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVar
 		}
 		return nil, err
 	}
-	return item.MaskSecret(), nil
+	masked := item.MaskSecret()
+	if err := s.decorateGlobalVariableCreatorNames(ctx, []*GlobalVariable{masked}); err != nil {
+		return nil, err
+	}
+	return masked, nil
+}
+
+func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVariableRequest, createdBy uint) (*GlobalVariable, error) {
+	return s.CreateGlobalVariableForActor(ctx, executionapp.Actor{UserID: uint64(createdBy)}, req)
+}
+
+func (s *Service) CreateGlobalVariableForActor(ctx context.Context, actor executionapp.Actor, req *CreateGlobalVariableRequest) (*GlobalVariable, error) {
+	key, err := normalizeGlobalVariableKey(req.Key)
+	if err != nil {
+		return nil, err
+	}
+	env := normalizeEnvironment(req.Env)
+	if !validEnvironment(env) {
+		return nil, ErrGlobalVariableValueInvalid
+	}
+	if err := s.authorizeGlobalVariableTarget(ctx, actor, key, env); err != nil {
+		return nil, err
+	}
+	copyReq := *req
+	copyReq.Key = key
+	copyReq.Env = env
+	return s.createGlobalVariable(ctx, &copyReq, uint(actor.UserID))
 }
 
 func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *UpdateGlobalVariableRequest) (*GlobalVariable, error) {
@@ -459,7 +488,11 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 		}
 		return nil, err
 	}
-	return item.MaskSecret(), nil
+	masked := item.MaskSecret()
+	if err := s.decorateGlobalVariableCreatorNames(ctx, []*GlobalVariable{masked}); err != nil {
+		return nil, err
+	}
+	return masked, nil
 }
 
 func (s *Service) DeleteGlobalVariable(ctx context.Context, id uint) error {
@@ -471,8 +504,25 @@ func (s *Service) UpdateGlobalVariableForActor(ctx context.Context, actor execut
 	if err != nil {
 		return nil, err
 	}
-	if !actor.IsAdmin && (item.CreatedBy != 0 && item.CreatedBy != uint(actor.UserID)) {
+	if !canManageGlobalVariable(actor, item) {
 		return nil, ErrGlobalVariablePermissionDenied
+	}
+	key := item.Key
+	if req.Key != "" {
+		key, err = normalizeGlobalVariableKey(req.Key)
+		if err != nil {
+			return nil, err
+		}
+	}
+	env := item.Env
+	if req.Env != nil {
+		env = normalizeEnvironment(*req.Env)
+		if !validEnvironment(env) {
+			return nil, ErrGlobalVariableValueInvalid
+		}
+	}
+	if err := s.authorizeGlobalVariableTarget(ctx, actor, key, env); err != nil {
+		return nil, err
 	}
 	return s.UpdateGlobalVariable(ctx, id, req)
 }
@@ -482,10 +532,61 @@ func (s *Service) DeleteGlobalVariableForActor(ctx context.Context, actor execut
 	if err != nil {
 		return err
 	}
-	if !actor.IsAdmin && (item.CreatedBy != 0 && item.CreatedBy != uint(actor.UserID)) {
+	if !canManageGlobalVariable(actor, item) {
 		return ErrGlobalVariablePermissionDenied
 	}
 	return s.repo.DeleteGlobalVariable(ctx, id)
+}
+
+func (s *Service) authorizeGlobalVariableTarget(ctx context.Context, actor executionapp.Actor, key, env string) error {
+	if !productionEnvironment(env) {
+		return nil
+	}
+	if _, err := s.repo.GetGlobalVariableByKey(ctx, key, env); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrGlobalVariableNotFound) {
+		return err
+	}
+	global, err := s.repo.GetGlobalVariableByKey(ctx, key, "")
+	if errors.Is(err, ErrGlobalVariableNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !canManageGlobalVariable(actor, global) {
+		return ErrGlobalVariablePermissionDenied
+	}
+	return nil
+}
+
+func canManageGlobalVariable(actor executionapp.Actor, item *GlobalVariable) bool {
+	return actor.IsAdmin || item != nil && item.CreatedBy != 0 && item.CreatedBy == uint(actor.UserID)
+}
+
+func (s *Service) decorateGlobalVariableCreatorNames(ctx context.Context, items []*GlobalVariable) error {
+	ids := make([]uint, 0, len(items))
+	seen := make(map[uint]struct{}, len(items))
+	for _, item := range items {
+		if item == nil || item.CreatedBy == 0 {
+			continue
+		}
+		if _, ok := seen[item.CreatedBy]; ok {
+			continue
+		}
+		seen[item.CreatedBy] = struct{}{}
+		ids = append(ids, item.CreatedBy)
+	}
+	names, err := s.repo.ListGlobalVariableCreatorNames(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item != nil {
+			item.CreatedByName = names[item.CreatedBy]
+		}
+	}
+	return nil
 }
 
 func (s *Service) CreateTask(ctx context.Context, req *CreateTaskRequest, createdBy uint) (*Task, error) {

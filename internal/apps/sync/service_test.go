@@ -30,6 +30,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -196,7 +197,7 @@ func newTestSyncService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("failed to open sqlite: %v", err)
 	}
-	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
+	if err := database.AutoMigrate(&auth.User{}, &Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
 		t.Fatalf("failed to migrate sync models: %v", err)
 	}
 	if sqlDB, err := database.DB(); err == nil {
@@ -1199,6 +1200,225 @@ func TestGlobalVariablePermissions(t *testing.T) {
 		t.Fatalf("admin delete variable failed: %v", err)
 	}
 }
+
+func TestGlobalVariableProductionTargetPermissions(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	owner := executionapp.Actor{UserID: 101}
+	other := executionapp.Actor{UserID: 102}
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+	_, err := service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{
+		Key:   "PROD_DEFAULT",
+		Value: "default-value",
+	})
+	if err != nil {
+		t.Fatalf("create default variable failed: %v", err)
+	}
+
+	created, err := service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{
+		Key:   "MISSING_PROD",
+		Value: "created-value",
+		Env:   "production",
+	})
+	if err != nil {
+		t.Fatalf("create missing production variable failed: %v", err)
+	}
+	if created.Env != "production" {
+		t.Fatalf("expected production environment, got %q", created.Env)
+	}
+
+	_, err = service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{
+		Key:   "PROD_DEFAULT",
+		Value: "shadowed-value",
+		Env:   "PrOd",
+	})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected production default replacement to be denied, got %v", err)
+	}
+	if _, err := service.repo.GetGlobalVariableByKey(ctx, "PROD_DEFAULT", "prod"); !errors.Is(err, ErrGlobalVariableNotFound) {
+		t.Fatalf("denied create wrote a production variable: %v", err)
+	}
+
+	prod, err := service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{
+		Key:   "PROD_DEFAULT",
+		Value: "production-value",
+		Env:   "production",
+	})
+	if err != nil {
+		t.Fatalf("default owner create production variable failed: %v", err)
+	}
+	ownedProd, err := service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{Key: "OWNED_PROD", Value: "owned-production", Env: "prod"})
+	if err != nil {
+		t.Fatalf("create production variable without default failed: %v", err)
+	}
+	if _, err := service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{Key: "OWNED_PROD", Value: "later-default"}); err != nil {
+		t.Fatalf("create later global default failed: %v", err)
+	}
+	ownedUpdated, err := service.UpdateGlobalVariableForActor(ctx, other, ownedProd.ID, &UpdateGlobalVariableRequest{Value: "owned-production-updated"})
+	if err != nil {
+		t.Fatalf("production creator update with global default failed: %v", err)
+	}
+	if ownedUpdated.Value != "owned-production-updated" {
+		t.Fatalf("unexpected production creator update value %q", ownedUpdated.Value)
+	}
+
+	updated, err := service.UpdateGlobalVariableForActor(ctx, owner, prod.ID, &UpdateGlobalVariableRequest{Value: "updated-value"})
+	if err != nil {
+		t.Fatalf("production owner update failed: %v", err)
+	}
+	if updated.Value != "updated-value" {
+		t.Fatalf("expected updated production value, got %q", updated.Value)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, other, prod.ID, &UpdateGlobalVariableRequest{Value: "other-value"})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected other user update to be denied, got %v", err)
+	}
+	stored, err := service.repo.GetGlobalVariableByID(ctx, prod.ID)
+	if err != nil {
+		t.Fatalf("reload production variable failed: %v", err)
+	}
+	if stored.Value != "updated-value" {
+		t.Fatalf("denied update changed production value to %q", stored.Value)
+	}
+
+	_, err = service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{
+		Key:       "SECRET_DEFAULT",
+		Value:     "secret-value",
+		ValueType: GlobalVariableTypeSecret,
+	})
+	if err != nil {
+		t.Fatalf("create secret default variable failed: %v", err)
+	}
+	_, err = service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{
+		Key:       "SECRET_DEFAULT",
+		Value:     "replacement-secret",
+		ValueType: GlobalVariableTypeSecret,
+		Env:       "PRD",
+	})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected secret production replacement to be denied, got %v", err)
+	}
+	secretDefault, err := service.repo.GetGlobalVariableByKey(ctx, "SECRET_DEFAULT", "")
+	if err != nil {
+		t.Fatalf("reload secret default variable failed: %v", err)
+	}
+	if secretDefault.Value == "replacement-secret" || !strings.HasPrefix(secretDefault.Value, secretbox.EncryptedPrefix) {
+		t.Fatalf("secret value was exposed or changed")
+	}
+
+	move, err := service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{
+		Key:   "MOVE_SOURCE",
+		Value: "source-value",
+		Env:   "test",
+	})
+	if err != nil {
+		t.Fatalf("create source variable failed: %v", err)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, owner, move.ID, &UpdateGlobalVariableRequest{Key: "PROD_DEFAULT", Env: stringPtr("production")})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected source owner check to deny another user, got %v", err)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, other, move.ID, &UpdateGlobalVariableRequest{Key: "PROD_DEFAULT", Env: stringPtr("production")})
+	if !errors.Is(err, ErrGlobalVariableKeyDuplicate) {
+		t.Fatalf("expected same-environment duplicate to remain a conflict, got %v", err)
+	}
+	_, err = service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{Key: "MOVE_DEFAULT", Value: "move-default"})
+	if err != nil {
+		t.Fatalf("create move default variable failed: %v", err)
+	}
+	moveTarget, err := service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{Key: "MOVE_SOURCE_2", Value: "source-value", Env: "test"})
+	if err != nil {
+		t.Fatalf("create second source variable failed: %v", err)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, other, moveTarget.ID, &UpdateGlobalVariableRequest{Key: "MOVE_DEFAULT", Env: stringPtr("production")})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected move into production to be denied, got %v", err)
+	}
+	storedMove, err := service.repo.GetGlobalVariableByID(ctx, moveTarget.ID)
+	if err != nil {
+		t.Fatalf("reload second source variable failed: %v", err)
+	}
+	if storedMove.Key != "MOVE_SOURCE_2" || storedMove.Env != "test" || storedMove.Value != "source-value" {
+		t.Fatalf("denied move changed source variable: %#v", storedMove)
+	}
+
+	_, err = service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{
+		Key:   "RENAME_TARGET",
+		Value: "default-value",
+	})
+	if err != nil {
+		t.Fatalf("create rename default variable failed: %v", err)
+	}
+	rename, err := service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{
+		Key:   "RENAME_SOURCE",
+		Value: "source-value",
+		Env:   "test",
+	})
+	if err != nil {
+		t.Fatalf("create rename source variable failed: %v", err)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, other, rename.ID, &UpdateGlobalVariableRequest{Key: "RENAME_TARGET", Env: stringPtr("production")})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected rename into production to be denied, got %v", err)
+	}
+	storedRename, err := service.repo.GetGlobalVariableByID(ctx, rename.ID)
+	if err != nil {
+		t.Fatalf("reload rename source variable failed: %v", err)
+	}
+	if storedRename.Key != "RENAME_SOURCE" || storedRename.Env != "test" {
+		t.Fatalf("denied rename changed source variable: %#v", storedRename)
+	}
+
+	unowned, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "UNOWNED", Value: "value"}, 0)
+	if err != nil {
+		t.Fatalf("create unowned variable failed: %v", err)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, other, unowned.ID, &UpdateGlobalVariableRequest{Value: "changed"})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected unowned update to be denied, got %v", err)
+	}
+	if err := service.DeleteGlobalVariableForActor(ctx, other, unowned.ID); !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected unowned delete to be denied, got %v", err)
+	}
+	if err := service.DeleteGlobalVariableForActor(ctx, admin, unowned.ID); err != nil {
+		t.Fatalf("admin unowned delete failed: %v", err)
+	}
+}
+
+func TestGlobalVariableCreatorNamesAreBatchEnriched(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	users := []*auth.User{
+		{ID: 101, Username: "alice", Nickname: "Alice Name", IsActive: true},
+		{ID: 102, Username: "bob", IsActive: true},
+	}
+	if err := service.repo.db.Create(&users).Error; err != nil {
+		t.Fatalf("create users failed: %v", err)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "CREATOR_NICK", Value: "one"}, 101); err != nil {
+		t.Fatalf("create nickname variable failed: %v", err)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "CREATOR_USER", Value: "two"}, 102); err != nil {
+		t.Fatalf("create username variable failed: %v", err)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "CREATOR_MISSING", Value: "three"}, 999); err != nil {
+		t.Fatalf("create missing creator variable failed: %v", err)
+	}
+	items, _, err := service.ListGlobalVariablesPaginated(ctx, 1, 20)
+	if err != nil {
+		t.Fatalf("list variables failed: %v", err)
+	}
+	names := make(map[string]string, len(items))
+	for _, item := range items {
+		names[item.Key] = item.CreatedByName
+	}
+	if names["CREATOR_NICK"] != "Alice Name" || names["CREATOR_USER"] != "bob" || names["CREATOR_MISSING"] != "" {
+		t.Fatalf("unexpected creator names: %#v", names)
+	}
+}
+
+func stringPtr(value string) *string { return &value }
 
 func TestCreateTaskRejectsReservedCustomVariableKey(t *testing.T) {
 	service := newTestSyncService(t)

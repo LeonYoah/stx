@@ -97,13 +97,20 @@ func TestSyncVariableEnvironmentCLI(t *testing.T) {
 					t.Error("incorrect target environment")
 				}
 				called = true
-				_, _ = w.Write([]byte(`{"data":{"items":[]}}`))
+				if tc.op == "list" {
+					_, _ = w.Write([]byte(`{"data":{"items":[{"key":"HOST","created_by":101,"created_by_name":"alice","value":"******"}]}}`))
+				} else {
+					_, _ = w.Write([]byte(`{"data":{"items":[]}}`))
+				}
 			}))
 			defer server.Close()
 			store := newExecutionTestStore(t, server.URL, "token")
-			_, stderr, code := runSyncCommand(t, store, append([]string{"sync", "variable", tc.op}, tc.args...)...)
+			stdout, stderr, code := runSyncCommand(t, store, append([]string{"sync", "variable", tc.op}, tc.args...)...)
 			require.Zero(t, code, stderr)
 			require.True(t, called)
+			if tc.op == "list" {
+				require.Contains(t, stdout, "alice")
+			}
 		})
 	}
 }

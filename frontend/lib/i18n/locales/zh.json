@@ -152,6 +152,9 @@
       "sourceEmpty": "源码包上传返回为空",
       "sourceFetchEmpty": "源码包下载返回为空",
       "depEmpty": "上传依赖返回为空"
+    },
+    "sync": {
+      "globalVariablePermissionDenied": "全局变量权限不足"
     }
   },
   "dashboard": {
@@ -7701,7 +7704,9 @@
     "jobCleanupSettingsHint": "控制本任务已结束作业实例的自动清理。跟随全局使用作业列表里的清理策略；自定义不受全局开关影响；永不清理会跳过本任务。只删除数据库记录，保存任务后生效。",
     "jobCleanupInherit": "跟随全局",
     "jobCleanupCustom": "自定义",
-    "jobCleanupNever": "永不清理"
+    "jobCleanupNever": "永不清理",
+    "createdBy": "创建人",
+    "creatorNotRecorded": "未记录"
   },
   "troubleshooting": {
     "title": "经验库",

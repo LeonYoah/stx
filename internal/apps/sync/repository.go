@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -1372,6 +1373,27 @@ func (r *Repository) ListGlobalVariablesPaginated(ctx context.Context, page, siz
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+func (r *Repository) ListGlobalVariableCreatorNames(ctx context.Context, userIDs []uint) (map[uint]string, error) {
+	result := make(map[uint]string, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+	var users []auth.User
+	if err := r.db.WithContext(ctx).Select("id", "username", "nickname").Where("id IN ?", userIDs).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		name := strings.TrimSpace(user.Nickname)
+		if name == "" {
+			name = strings.TrimSpace(user.Username)
+		}
+		if name != "" {
+			result[uint(user.ID)] = name
+		}
+	}
+	return result, nil
 }
 
 func (r *Repository) GetGlobalVariableByID(ctx context.Context, id uint) (*GlobalVariable, error) {

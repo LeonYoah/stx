@@ -228,6 +228,8 @@ func syncErrorCode(err error) string {
 	switch {
 	case errors.Is(err, ErrProductionPublishRequired):
 		return "PRODUCTION_PUBLISH_REQUIRED"
+	case errors.Is(err, ErrGlobalVariablePermissionDenied):
+		return "SYNC_GLOBAL_VARIABLE_PERMISSION_DENIED"
 	case errors.Is(err, ErrPreviewSinkIncompatible):
 		return ErrorCodePreviewSinkIncompatible
 	case errors.Is(err, ErrConnectorMissing):

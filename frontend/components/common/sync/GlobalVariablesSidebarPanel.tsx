@@ -36,6 +36,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {TruncatedText} from '@/components/common/layout';
 import {SyncGlobalVariable} from '@/lib/services/sync/types';
 import {
   BUILTIN_TIME_VARIABLE_ITEMS,
@@ -491,6 +492,16 @@ export function GlobalVariablesSidebarPanel({
                     {item.overrides_global && (
                       <Badge variant='secondary'>{t('overridesGlobal')}</Badge>
                     )}
+                    <div className='flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground'>
+                      <span className='shrink-0'>{t('createdBy')}</span>
+                      <span className='min-w-0 flex-1'>
+                        <TruncatedText
+                          text={item.created_by_name}
+                          fallback={t('creatorNotRecorded')}
+                          className='max-w-full'
+                        />
+                      </span>
+                    </div>
                     <div className='flex items-center justify-between gap-1.5'>
                       <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
                         <Tooltip>

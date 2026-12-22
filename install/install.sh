@@ -214,13 +214,13 @@ stx_info "CPU: $arch   glibc: ${host_glibc:-unknown}"
 
 SOURCE_DIR=""
 PACKAGES_DIR=""
-if [[ -x "$SCRIPT_DIR/stx" ]]; then
+if [[ -f "$SCRIPT_DIR/stx" && -x "$SCRIPT_DIR/stx" ]]; then
   SOURCE_DIR="$SCRIPT_DIR"
-elif [[ -x "$SCRIPT_DIR/../stx" ]]; then
-  SOURCE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 elif [[ -d "$SCRIPT_DIR/packages" ]]; then
   SOURCE_DIR="$SCRIPT_DIR"
   PACKAGES_DIR="$SCRIPT_DIR/packages"
+elif [[ -f "$SCRIPT_DIR/../stx" && -x "$SCRIPT_DIR/../stx" ]]; then
+  SOURCE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 elif [[ -d "$SCRIPT_DIR/../packages" ]]; then
   SOURCE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
   PACKAGES_DIR="$SOURCE_DIR/packages"

@@ -19,14 +19,14 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/discovery"
+	"github.com/stretchr/testify/require"
 )
 
-// TestCreateClusterFromDiscoveryPersistsJavaHome 覆盖 AC1e：发现集群确认时把 java_home 写入 cluster_nodes。
-// TestCreateClusterFromDiscoveryPersistsJavaHome covers AC1e: discover-confirm persists java_home on cluster_nodes.
 func TestCreateClusterFromDiscoveryPersistsJavaHome(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -66,8 +66,6 @@ func TestCreateClusterFromDiscoveryPersistsJavaHome(t *testing.T) {
 	}
 }
 
-// TestCreateClusterFromDiscoveryEmptyJavaHomeKeepsAuto 覆盖 AC1e：空路径保持自动探测，不落库非空 java_home。
-// TestCreateClusterFromDiscoveryEmptyJavaHomeKeepsAuto covers AC1e: empty path keeps auto-detect semantics (empty java_home).
 func TestCreateClusterFromDiscoveryEmptyJavaHomeKeepsAuto(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -84,7 +82,6 @@ func TestCreateClusterFromDiscoveryEmptyJavaHomeKeepsAuto(t *testing.T) {
 		Nodes: []*discovery.DiscoveredNode{
 			{PID: 100, Role: "hybrid", HazelcastPort: 5801},
 		},
-		// JavaHome empty → auto
 	}
 	clusterID, err := svc.CreateClusterFromDiscovery(context.Background(), 2, dc)
 	if err != nil {
@@ -102,8 +99,6 @@ func TestCreateClusterFromDiscoveryEmptyJavaHomeKeepsAuto(t *testing.T) {
 	}
 }
 
-// TestCreateClusterFromDiscoveryUsesProcessJavaHomeWhenConfirmEmpty 覆盖 AC1e/AC1f：确认未指定时用进程 JDK。
-// TestCreateClusterFromDiscoveryUsesProcessJavaHomeWhenConfirmEmpty covers AC1e/AC1f: process JDK when confirm omits path.
 func TestCreateClusterFromDiscoveryUsesProcessJavaHomeWhenConfirmEmpty(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -134,8 +129,6 @@ func TestCreateClusterFromDiscoveryUsesProcessJavaHomeWhenConfirmEmpty(t *testin
 	}
 }
 
-// TestFindClusterByInstallDirMatchesExisting 覆盖发现匹配已有安装目录。
-// TestFindClusterByInstallDirMatchesExisting covers matching an already-managed install dir.
 func TestFindClusterByInstallDirMatchesExisting(t *testing.T) {
 	db, cleanup := setupServiceTestDB(t)
 	defer cleanup()
@@ -165,5 +158,63 @@ func TestFindClusterByInstallDirMatchesExisting(t *testing.T) {
 	_, _, found, err = svc.FindClusterByInstallDir(context.Background(), 4, "/opt/other")
 	if err != nil || found {
 		t.Fatalf("expected not found, found=%v err=%v", found, err)
+	}
+}
+
+func TestDiscoveredBatchPreservesProcessIdentityAndSkipsInvalidPort(t *testing.T) {
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	hosts := NewMockHostProvider()
+	now := time.Now()
+	hosts.AddHost(&HostInfo{ID: 1, Name: "host", IPAddress: "10.0.0.1", AgentID: "agent", AgentStatus: "installed", LastHeartbeat: &now})
+	svc := NewService(repo, hosts, &ServiceConfig{})
+	ctx := context.Background()
+	processes := []*discovery.DiscoveredProcess{
+		{InstallDir: "/opt/master1", PID: 69332, Role: "master", Version: "2.3.9", HazelcastPort: 5801},
+		{InstallDir: "/opt/worker1", PID: 69334, Role: "worker", Version: "2.3.9", HazelcastPort: 5802},
+		{InstallDir: "/opt/badport1", PID: 59783, Role: "hybrid", Version: "not-a-version", HazelcastPort: 5801, APIPort: 99999},
+		{InstallDir: "/opt/pair", PID: 90914, Role: "master", Version: "2.3.10", HazelcastPort: 5810, APIPort: 19090},
+		{InstallDir: "/opt/pair", PID: 90915, Role: "worker", Version: "2.3.10", HazelcastPort: 5811},
+	}
+	for _, dc := range discovery.BuildClustersFromProcesses(processes) {
+		t.Run(dc.Name, func(t *testing.T) {
+			id, err := svc.CreateClusterFromDiscovery(ctx, 1, dc)
+			require.NoError(t, err)
+			c, err := repo.GetByID(ctx, id, true)
+			require.NoError(t, err)
+			require.Len(t, c.Nodes, len(dc.Nodes))
+			probe := NewService(repo, hosts, &ServiceConfig{})
+			probe.SetAgentCommandSender(&scriptedAgentSender{send: func(_ context.Context, _, command string, params map[string]string) (bool, string, error) {
+				for _, src := range dc.Nodes {
+					if command == "check_process" && params["role"] == src.Role && params["install_dir"] == dc.InstallDir {
+						return true, fmt.Sprintf(`{"details":{"pid":"%d"}}`, src.PID), nil
+					}
+				}
+				return false, "", nil
+			}})
+			require.True(t, probe.refreshNodeProcessesForStatus(ctx, c))
+			c, err = repo.GetByID(ctx, id, true)
+			require.NoError(t, err)
+			byPID := make(map[int]ClusterNode)
+			for _, node := range c.Nodes {
+				byPID[node.ProcessPID] = node
+			}
+			for _, src := range dc.Nodes {
+				expected := NodeRole(src.Role)
+				if src.Role == "hybrid" {
+					expected = NodeRoleMasterWorker
+				}
+				node, ok := byPID[src.PID]
+				require.True(t, ok, "lost %s process %d", src.Role, src.PID)
+				require.Equal(t, expected, node.Role)
+				require.Equal(t, dc.InstallDir, node.InstallDir)
+				require.Equal(t, src.HazelcastPort, node.HazelcastPort)
+				require.NoError(t, validateOptionalPort(node.APIPort, ErrInvalidAPIPort))
+				if src.APIPort > 0 && src.APIPort <= 65535 {
+					require.Equal(t, src.APIPort, node.APIPort)
+				}
+			}
+		})
 	}
 }

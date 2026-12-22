@@ -342,8 +342,15 @@ export function ClusterOverviewTab({
           <ul className='mt-1.5 list-disc space-y-1 pl-4 text-xs'>
             {healthItems.map((item, idx) => {
               const reason = healthReasonDetails[idx];
-              const matches = nodes.filter(n => reason?.node && [n.host_name, n.host_ip, `#${n.id}`].includes(reason.node));
-              const node = matches.length === 1 ? matches[0] : nodes.length === 1 ? nodes[0] : undefined;
+              const matches = nodes.filter((n) =>
+                reason?.node_id
+                  ? n.id === reason.node_id
+                  : reason?.node &&
+                    [n.host_name, n.host_ip, `#${n.id}`].includes(reason.node),
+              );
+              const node = matches.length === 1
+                ? matches[0]
+                : !reason?.node_id && nodes.length === 1 ? nodes[0] : undefined;
               return (
                 <li key={idx} className='break-words'>
                   {item}
@@ -352,7 +359,8 @@ export function ClusterOverviewTab({
                       reason={reason.code}
                       host={node?.host_ip}
                       role={node?.role}
-                      port={node?.hazelcast_port || node?.worker_port}
+                      port={reason.metrics_port || node?.hazelcast_port || node?.worker_port}
+                      path={reason.metrics_path}
                       onConfigs={onGoConfigs}
                     />
                   )}

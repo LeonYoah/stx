@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 
 	"github.com/LeonYoah/stx/internal/pkg/infra"
+	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/LeonYoah/stx/internal/seatunnel/precheck"
 )
 
@@ -37,6 +38,9 @@ func (s *Service) RepairNodeConfig(ctx context.Context, clusterID, nodeID uint, 
 	cluster, err := s.repo.GetByID(ctx, clusterID, true)
 	if err != nil || !infra.IsBareMetal(cluster.InfraType) || cluster.K8sHostID != nil {
 		return false, precheck.ErrUnsafe
+	}
+	if !seatunnelmeta.IsParseableVersion(cluster.Version) {
+		return false, precheck.ErrInvalidVersion
 	}
 	for _, node := range cluster.Nodes {
 		if node.ID != nodeID || node.ClusterID != clusterID || node.HostID == 0 {

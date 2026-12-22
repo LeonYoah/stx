@@ -20,6 +20,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -84,6 +85,10 @@ func (h *Handler) RepairNodeConfig(c *gin.Context) {
 		ref = "updated"
 	}
 	h.finishConfigWrite(c, item, ref, err)
+	if errors.Is(err, precheck.ErrInvalidVersion) {
+		c.JSON(http.StatusConflict, Response{ErrorMsg: locale.Pick(ctx, "无法识别 SeaTunnel 集群版本。请核对版本后重试，未修改配置或创建备份。", "Cannot determine the SeaTunnel cluster version. Verify the version and retry. No configuration was changed or backed up.")})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusConflict, Response{ErrorMsg: locale.Pick(ctx, "无法安全补齐。请检查 Agent 版本、运行节点、文件和备份权限，重新发现后再试。", "Cannot safely apply changes. Verify the Agent version, running node, file and backup permissions, then rediscover.")})
 		return

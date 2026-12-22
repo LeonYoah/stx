@@ -41,3 +41,13 @@ func TestConfigRepairRejectsUnverifiedUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, pb.CommandStatus_SUCCESS, response.Status)
 }
+
+func TestConfigRepairVerifiesBothVersionSources(t *testing.T) {
+	for _, v := range []string{"not-a-version", "", "unknown", "2.x.0"} {
+		require.False(t, verifiedRepairVersions(v, "3.0.0"))
+		require.False(t, verifiedRepairVersions("3.0.0", v))
+	}
+	require.False(t, verifiedRepairVersions("2.3.8", "2.3.13"))
+	require.True(t, verifiedRepairVersions(" V3.0.0 ", "v3.0.0"))
+	require.True(t, verifiedRepairVersions("V2.3.13-SNAPSHOT", "2.3.13-SNAPSHOT"))
+}

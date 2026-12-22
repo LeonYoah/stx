@@ -107,6 +107,9 @@ type ClusterHealthReason struct {
 	ObservedMembers int                     `json:"observed_members,omitempty"`
 	ExpectedMembers int                     `json:"expected_members,omitempty"`
 	Detail          string                  `json:"detail,omitempty"`
+	NodeID          uint                    `json:"node_id,omitempty"`
+	MetricsPort     int                     `json:"metrics_port,omitempty"`
+	MetricsPath     string                  `json:"metrics_path,omitempty"`
 }
 
 type ClusterStatusInfo struct {
@@ -317,6 +320,10 @@ func (s *Service) notifyClusterTopologyChanged(ctx context.Context, clusterID ui
 }
 
 func (s *Service) Create(ctx context.Context, req *CreateClusterRequest) (*Cluster, error) {
+	return s.create(ctx, req, false)
+}
+
+func (s *Service) create(ctx context.Context, req *CreateClusterRequest, fromHostDiscovery bool) (*Cluster, error) {
 	if req.Name == "" {
 		return nil, ErrClusterNameEmpty
 	}
@@ -325,7 +332,7 @@ func (s *Service) Create(ctx context.Context, req *CreateClusterRequest) (*Clust
 		return nil, ErrInvalidDeploymentMode
 	}
 
-	if req.DeploymentMode == DeploymentModeSeparated && len(req.Nodes) > 0 {
+	if !fromHostDiscovery && req.DeploymentMode == DeploymentModeSeparated && len(req.Nodes) > 0 {
 		hasMaster := false
 		hasWorker := false
 		for _, nodeReq := range req.Nodes {
@@ -358,7 +365,7 @@ func (s *Service) Create(ctx context.Context, req *CreateClusterRequest) (*Clust
 				if n.HazelcastPort > 0 && portCfg.MasterHazelcastPort == 0 {
 					portCfg.MasterHazelcastPort = n.HazelcastPort
 				}
-				if n.APIPort > 0 && portCfg.MasterAPIPort == 0 {
+				if portCfg.MasterAPIPort == 0 && validateRequiredPort(n.APIPort, ErrInvalidAPIPort) == nil {
 					portCfg.MasterAPIPort = n.APIPort
 				}
 			}
@@ -448,7 +455,7 @@ func (s *Service) Create(ctx context.Context, req *CreateClusterRequest) (*Clust
 			if nodeReq.HazelcastPort > 0 {
 				hazelcastPort = nodeReq.HazelcastPort
 			}
-			if nodeReq.APIPort > 0 {
+			if validateRequiredPort(nodeReq.APIPort, ErrInvalidAPIPort) == nil {
 				apiPort = nodeReq.APIPort
 			}
 

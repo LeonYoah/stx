@@ -89,6 +89,24 @@ describe('config checks', () => {
     expect(screen.getByText(/kubectl auth/)).toBeVisible();
     expect(screen.getByText(en.configCheck.readOnly)).toBeVisible();
   });
+  it('shows HTTP settings for a reachable V2 port instead of a Hazelcast patch', () => {
+    render(
+      <NextIntlClientProvider locale='en' messages={en}>
+        <MetricGuidance
+          reason='metrics_endpoint_down'
+          role='master/worker'
+          host='192.0.2.9'
+          port={28080}
+          path='/metrics'
+        />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.getByText(en.configCheck.httpEndpoint)).toBeVisible();
+    expect(screen.getByText(/192.0.2.9:28080\/metrics/)).toBeVisible();
+    fireEvent.click(screen.getByText('seatunnel.yaml'));
+    expect(screen.getByText(/enable-http: true/)).toBeVisible();
+    expect(screen.queryByText(/CLUSTER_WRITE/)).toBeNull();
+  });
   it('uses actual ports and safe command arguments', () => {
     const view = vi.fn();
     render(

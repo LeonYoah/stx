@@ -77,29 +77,24 @@ func BuildClustersFromProcesses(processes []*DiscoveredProcess) []*DiscoveredClu
 	out := make([]*DiscoveredCluster, 0, len(order))
 	for _, dir := range order {
 		c := byDir[dir]
-		c.DeploymentMode = inferDeploymentModeFromNodes(c.Nodes)
+		c.DeploymentMode = DeploymentModeFromNodes(c.Nodes)
 		out = append(out, c)
 	}
 	return out
 }
 
-func inferDeploymentModeFromNodes(nodes []*DiscoveredNode) string {
-	hasMaster, hasWorker, hasHybrid := false, false, false
+func DeploymentModeFromNodes(nodes []*DiscoveredNode) string {
+	mode := "hybrid"
 	for _, n := range nodes {
 		if n == nil {
 			continue
 		}
 		switch strings.ToLower(strings.TrimSpace(n.Role)) {
-		case "master":
-			hasMaster = true
-		case "worker":
-			hasWorker = true
+		case "master", "worker":
+			mode = "separated"
 		case "hybrid", "master/worker", "master_worker":
-			hasHybrid = true
+			return "hybrid"
 		}
 	}
-	if hasMaster && hasWorker && !hasHybrid {
-		return "separated"
-	}
-	return "hybrid"
+	return mode
 }

@@ -28,8 +28,6 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 )
 
-// FindClusterByInstallDir 按主机安装目录匹配已纳管集群（discovery.ClusterMatcher）。
-// FindClusterByInstallDir matches an already-managed cluster by host install directory (discovery.ClusterMatcher).
 func (s *Service) FindClusterByInstallDir(ctx context.Context, hostID uint, installDir string) (clusterID uint, nodeID uint, found bool, err error) {
 	if s == nil || s.repo == nil {
 		return 0, 0, false, fmt.Errorf("cluster service not configured")
@@ -41,8 +39,6 @@ func (s *Service) FindClusterByInstallDir(ctx context.Context, hostID uint, inst
 	return s.repo.GetNodeByHostAndInstallDir(ctx, hostID, installDir)
 }
 
-// CreateClusterFromDiscovery 从「发现集群」结果创建集群并写入节点 java_home（AC1e）。
-// CreateClusterFromDiscovery creates a cluster from a discovery result and persists node java_home (AC1e).
 func (s *Service) CreateClusterFromDiscovery(ctx context.Context, hostID uint, dc *discovery.DiscoveredCluster) (uint, error) {
 	if s == nil {
 		return 0, fmt.Errorf("cluster service not configured")
@@ -73,8 +69,6 @@ func (s *Service) CreateClusterFromDiscovery(ctx context.Context, hostID uint, d
 		if role == "" {
 			role = "hybrid"
 		}
-		// 确认请求的集群级 java_home 优先；否则用进程实际 JDK（AC1e / AC1f）。
-		// Cluster-level java_home from confirm wins; otherwise use the process JDK (AC1e / AC1f).
 		nodeJava := clusterJavaHome
 		if nodeJava == "" {
 			nodeJava, err = javaruntime.Validate(n.JavaHome)
@@ -114,14 +108,14 @@ func (s *Service) CreateClusterFromDiscovery(ctx context.Context, hostID uint, d
 		cfg = ClusterConfig(dc.Config)
 	}
 
-	created, err := s.Create(ctx, &CreateClusterRequest{
+	created, err := s.create(ctx, &CreateClusterRequest{
 		Name:           name,
 		DeploymentMode: mode,
 		Version:        strings.TrimSpace(dc.Version),
 		InstallDir:     installDir,
 		Config:         cfg,
 		Nodes:          nodes,
-	})
+	}, true)
 	if err != nil {
 		return 0, err
 	}
@@ -129,8 +123,6 @@ func (s *Service) CreateClusterFromDiscovery(ctx context.Context, hostID uint, d
 	return created.ID, nil
 }
 
-// UpdateNodeFromDiscovery 用发现到的进程信息更新已有节点状态（PID / 运行中）。
-// UpdateNodeFromDiscovery updates an existing node from a discovered process (PID / running).
 func (s *Service) UpdateNodeFromDiscovery(ctx context.Context, nodeID uint, node *discovery.DiscoveredNode) error {
 	if s == nil || s.repo == nil {
 		return fmt.Errorf("cluster service not configured")
@@ -144,8 +136,6 @@ func (s *Service) UpdateNodeFromDiscovery(ctx context.Context, nodeID uint, node
 		}
 		_ = s.repo.UpdateNodeStatus(ctx, nodeID, NodeStatusRunning)
 	}
-	// 若节点尚未配置 JDK 且发现到了进程 JDK，补写生效路径（AC1f / AC4c）。
-	// If the node has no configured JDK yet and discovery resolved the process JDK, persist it (AC1f / AC4c).
 	if strings.TrimSpace(node.JavaHome) != "" {
 		existing, err := s.repo.GetNodeByID(ctx, nodeID)
 		if err != nil || existing == nil {
@@ -175,24 +165,7 @@ func inferDeploymentModeFromDiscovery(dc *discovery.DiscoveredCluster) Deploymen
 	case "hybrid":
 		return DeploymentModeHybrid
 	}
-	hasMaster, hasWorker := false, false
-	for _, n := range dc.Nodes {
-		if n == nil {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(n.Role)) {
-		case "master":
-			hasMaster = true
-		case "worker":
-			hasWorker = true
-		}
-	}
-	// 仅当同时看到 master 与 worker 才按分离模式；否则 hybrid，避免 Create 因不完整分离集群失败。
-	// Use separated only when both master and worker are present; otherwise hybrid so Create does not reject an incomplete set.
-	if hasMaster && hasWorker {
-		return DeploymentModeSeparated
-	}
-	return DeploymentModeHybrid
+	return DeploymentMode(discovery.DeploymentModeFromNodes(dc.Nodes))
 }
 
 func discoveryRoleForMode(mode DeploymentMode) string {

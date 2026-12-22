@@ -143,6 +143,10 @@ const restYaml = `hazelcast:
           enabled: true
         DATA:
           enabled: true`;
+const httpYaml = `seatunnel:
+  engine:
+    http:
+      enable-http: true`;
 const engineYaml = `seatunnel:
   engine:
     telemetry:
@@ -188,18 +192,19 @@ export function MetricGuidance({
     path && /^\/[\w./-]*$/.test(path)
       ? path
       : '/hazelcast/rest/instance/metrics';
+  const http = endpoint === '/metrics';
   const command = `curl -fsS --max-time 5 'http://${address}:${actualPort}${endpoint}' | grep node_state`;
   return (
     <section className='mt-2 min-w-0 space-y-1.5 text-xs leading-5 text-foreground [overflow-wrap:anywhere]'>
-      <p>{t(engine ? 'engine' : 'endpoint')}</p>
-      {!engine && <p>{t('active', {file})}</p>}
+      <p>{t(engine ? 'engine' : http ? 'httpEndpoint' : 'endpoint')}</p>
+      {!engine && !http && <p>{t('active', {file})}</p>}
       {!knownHost && <p>{t('replace')}</p>}
       <Snippet command value={command} />
       <details>
         <summary className='cursor-pointer font-mono'>
-          {engine ? 'seatunnel.yaml' : file}
+          {engine || http ? 'seatunnel.yaml' : file}
         </summary>
-        <Snippet value={engine ? engineYaml : restYaml} />
+        <Snippet value={engine ? engineYaml : http ? httpYaml : restYaml} />
       </details>
       {onConfigs && (
         <Button variant='secondary' size='sm' onClick={onConfigs}>

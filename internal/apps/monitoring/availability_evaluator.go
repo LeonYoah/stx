@@ -351,10 +351,14 @@ func availabilityNodeInstance(node *cluster.NodeInfo) string {
 		return ""
 	}
 	host := strings.TrimSpace(node.HostIP)
-	if host == "" || node.HazelcastPort <= 0 {
+	port := node.HazelcastPort
+	if port <= 0 && node.Role == cluster.NodeRoleWorker {
+		port = node.WorkerPort
+	}
+	if host == "" || port <= 0 || port > 65535 {
 		return ""
 	}
-	return net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 func availabilityNodeHealthy(node *cluster.NodeInfo, reasons []string) bool {
@@ -1046,11 +1050,6 @@ func (s *Service) evaluateClusterAvailability(
 		evalNodes = append(evalNodes, node)
 	}
 
-	reasonsByNode := make(map[uint][]string, len(evalNodes))
-	for _, node := range evalNodes {
-		reasonsByNode[node.ID] = availabilityNodeOfflineReasons(node, signals)
-	}
-
 	latestEvents, err := s.loadAvailabilityLatestEvents(ctx, item.ID)
 	if err != nil {
 		return err
@@ -1067,8 +1066,11 @@ func (s *Service) evaluateClusterAvailability(
 		rules[key] = rule
 	}
 
+	reasonsByNode := make(map[uint][]string, len(evalNodes))
 	for _, node := range evalNodes {
-		reasons := reasonsByNode[node.ID]
+		endpoint := item.StandaloneMetricsEndpoint(node)
+		reasons := availabilityNodeOfflineReasons(node, signals)
+		reasonsByNode[node.ID] = reasons
 		subject := availabilityPendingKey{RuleKey: AlertRuleKeyNodeOffline, ClusterID: item.ID, NodeID: node.ID, HostID: node.HostID}
 		seen[subject] = struct{}{}
 		event := &monitor.ProcessEvent{
@@ -1089,7 +1091,8 @@ func (s *Service) evaluateClusterAvailability(
 			"node_status":     string(node.Status),
 			"is_online":       strconv.FormatBool(node.IsOnline),
 			"role":            string(node.Role),
-			"metrics_port":    strconv.Itoa(node.HazelcastPort),
+			"metrics_port":    strconv.Itoa(endpoint.Port),
+			"metrics_path":    endpoint.DiagnosticPath(),
 			"process_pid":     strconv.Itoa(node.ProcessPID),
 			"evaluation_mode": availabilityEvaluationMode,
 		}

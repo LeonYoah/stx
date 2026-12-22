@@ -1548,9 +1548,10 @@
     "http": "HTTP REST V2 请求可能失败。",
     "fixed_port": "请选择可用的固定端口，示例端口可按需替换。",
     "dynamic_port": "动态端口可能导致重启后无法连接。",
-    "unknown_version": "版本未知，尚未检查 HTTP REST V2。",
+    "unknown_version": "无法识别版本，尚未检查 HTTP REST V2。请核对版本后再补齐配置。",
     "engine": "指标端点可达但缺少 node_state 时，请确认引擎是否仍在初始化，并检查 seatunnel.yaml 的 telemetry.metric.enabled。",
     "endpoint": "若进程仍在运行，请检查各节点的 Hazelcast REST、CLUSTER_WRITE 和 DATA。确认采集端能连到实际端口，Master 和 Hybrid 默认 5801，Worker 默认 5802。",
+    "httpEndpoint": "若进程仍在运行，请核对 seatunnel.yaml 中的 http.enable-http 和 http.port，并确认采集端能连接该端口。",
     "active": "优先检查 -Dhazelcast.config 指定的文件，否则检查 {file}。",
     "replace": "请在目标节点上执行，并核实服务端口。"
   },

@@ -28,6 +28,7 @@ import (
 
 func TestConfigRepairAndDiscoveryCommands(t *testing.T) {
 	calls := 0
+	versionConflict := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -43,6 +44,11 @@ func TestConfigRepairAndDiscoveryCommands(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if r.Method != "POST" || r.Header.Get("X-STX-Confirm") != "true" || r.Header.Get("Idempotency-Key") == "" || body["node_id"] != float64(10) || body["file"] != "hazelcast" || len(body) != 2 {
 				t.Error("invalid repair request")
+			}
+			if versionConflict {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error_msg":"Cannot determine the SeaTunnel cluster version. Verify the version and retry. No configuration was changed or backed up."}`))
+				return
 			}
 			_, _ = w.Write([]byte(`{"data":{"rolling_restart_required":true}}`))
 		default:
@@ -71,4 +77,10 @@ func TestConfigRepairAndDiscoveryCommands(t *testing.T) {
 	require.Zero(t, code, stderr)
 	require.Contains(t, out, "rolling_restart_required")
 	require.Equal(t, 1, calls)
+	versionConflict = true
+	out, stderr, code = runConfigCommand(t, store, append(args, "--confirm", "--idempotency-key", "version-recheck", "--confirmation-id", "confirmed-version-recheck")...)
+	require.NotZero(t, code)
+	require.Empty(t, out)
+	require.Contains(t, stderr, "SeaTunnel cluster version")
+	require.Equal(t, 2, calls)
 }

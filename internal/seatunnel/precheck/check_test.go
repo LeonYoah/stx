@@ -26,11 +26,11 @@ import (
 func TestVersionAndPortRules(t *testing.T) {
 	data := []byte("seatunnel: {engine: {telemetry: {metric: {enabled: true}}, http: {enable-http: true, port: 19090, enable-dynamic-port: false}}}")
 	require.Equal(t, "ok", Inspect(EngineFile, Engine, "2.3.9", data).Status)
-	for _, version := range []string{"2.3.8", "2.3.9", "3.0.0", "unknown"} {
+	for _, version := range []string{"2.3.8", "2.3.9", "3.0.0", " v2.3.13-SNAPSHOT ", "V3.0.0+build.7", "2.3"} {
 		raw, err := Repair(Engine, version, []byte("seatunnel: {}"))
 		require.NoError(t, err)
 		c := Inspect(EngineFile, Engine, version, raw)
-		if version == "2.3.8" || version == "unknown" {
+		if version == "2.3.8" || version == "2.3" {
 			require.NotContains(t, string(raw), "enable-http")
 			require.Empty(t, c.WarningKeys)
 		} else {
@@ -46,4 +46,20 @@ func TestVersionAndPortRules(t *testing.T) {
 	c := Inspect(EngineFile, Engine, "3.0.0", []byte("seatunnel: {engine: {telemetry: {metric: {enabled: true}}, http: {enable-http: true, port: 65536, enable-dynamic-port: true}}}"))
 	require.Equal(t, "warning", c.Status)
 	require.Len(t, c.WarningKeys, 2)
+}
+
+func TestRepairRejectsUnparseableVersionWithoutBlockingInspection(t *testing.T) {
+	for _, version := range []string{"", "  ", "unknown", "not-a-version", "3.bad.0", "v3", "2.3.9.bad"} {
+		t.Run(version, func(t *testing.T) {
+			for _, kind := range []string{Engine, Hazelcast} {
+				raw, err := Repair(kind, version, []byte(kind+": {}"))
+				require.Error(t, err)
+				require.Nil(t, raw)
+			}
+			c := Inspect(EngineFile, Engine, version, []byte("seatunnel: {engine: {telemetry: {metric: {enabled: true}}}}"))
+			require.Equal(t, "warning", c.Status)
+			require.Contains(t, c.Impact, "unknown_version")
+			require.Empty(t, c.MissingKeys)
+		})
+	}
 }

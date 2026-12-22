@@ -178,6 +178,9 @@ func TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy(t *testing.T) {
 	}}
 	cluster, info := healthTestCluster(ClusterStatusRunning, 1)
 	cluster.Nodes[0].Role = NodeRoleMasterWorker
+	cluster.Version = "3.0.0"
+	cluster.Nodes[0].APIPort = 28080
+	cluster.Nodes[0].HazelcastPort = 15801
 	newHealthTestService(sender).evaluateClusterHealth(context.Background(), cluster, info)
 	if info.HealthStatus != HealthStatusUnhealthy {
 		t.Fatalf("expected unhealthy, got %s %v", info.HealthStatus, info.HealthReasons)
@@ -187,7 +190,9 @@ func TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy(t *testing.T) {
 	}
 	if len(info.HealthReasonDetails) != 1 ||
 		info.HealthReasonDetails[0].Code != ClusterHealthReasonEngineNotReady ||
-		info.HealthReasonDetails[0].Detail != "coordinatorService is null" {
+		info.HealthReasonDetails[0].Detail != "coordinatorService is null" ||
+		info.HealthReasonDetails[0].NodeID != cluster.Nodes[0].ID ||
+		info.HealthReasonDetails[0].MetricsPort != 28080 || info.HealthReasonDetails[0].MetricsPath != "/metrics" {
 		t.Fatalf("expected engine_not_ready detail, got %+v", info.HealthReasonDetails)
 	}
 }
@@ -779,5 +784,30 @@ func TestEvaluateK8sClusterHealth_PopulatesStatusNodes(t *testing.T) {
 	hybridSvc.evaluateK8sClusterHealth(ctx, hybridCluster, hybridInfo)
 	if len(hybridInfo.Nodes) != 1 || hybridInfo.Nodes[0].Role != NodeRoleMasterWorker || !hybridInfo.Nodes[0].IsOnline || hybridInfo.Nodes[0].Status != NodeStatusRunning {
 		t.Fatalf("unexpected hybrid node projection: %#v", hybridInfo.Nodes)
+	}
+}
+
+func TestStandaloneMetricsEndpointRespectsClusterOverrides(t *testing.T) {
+	c := &Cluster{Version: "3.0.0", Config: ClusterConfig{"ports": map[string]interface{}{"master_api_port": 28722}}}
+	node := &NodeInfo{Role: NodeRoleMaster, HazelcastPort: 15801}
+	if endpoint := c.StandaloneMetricsEndpoint(node); endpoint.Port != 28722 {
+		t.Fatalf("expected configured master API port, got %d", endpoint.Port)
+	}
+	node.APIPort = 19123
+	if endpoint := c.StandaloneMetricsEndpoint(node); endpoint.Port != 19123 {
+		t.Fatalf("expected node port, got %d", endpoint.Port)
+	}
+	c.Config["runtime"] = map[string]interface{}{"enable_http": false}
+	if endpoint := c.StandaloneMetricsEndpoint(node); endpoint.Port != 15801 {
+		t.Fatalf("HTTP disabled, got %d", endpoint.Port)
+	}
+	node = &NodeInfo{Role: NodeRoleWorker, WorkerPort: 19902}
+	if endpoint := c.StandaloneMetricsEndpoint(node); endpoint.Port != 19902 {
+		t.Fatalf("expected worker port, got %d", endpoint.Port)
+	}
+	for _, path := range []string{"/metrics?key=private", "/metrics#private"} {
+		if (MetricsEndpoint{Path: path}).DiagnosticPath() != "/metrics" {
+			t.Fatal("diagnostic path exposed query or fragment")
+		}
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/LeonYoah/stx/agent/internal/config"
 	"github.com/LeonYoah/stx/agent/internal/discovery"
 	"github.com/LeonYoah/stx/agent/internal/process"
+	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/LeonYoah/stx/internal/seatunnel/precheck"
 )
 
@@ -189,10 +190,7 @@ func (h *ConfigHandlers) repair(ctx context.Context, cmd *pb.CommandRequest, app
 		path = filepath.Join(dir, "config", precheck.EngineFile)
 	}
 	version := discovery.NewVersionDetector().DetectVersion(dir)
-	if version == "unknown" {
-		version = p["version"]
-	}
-	if ctx.Err() != nil {
+	if !verifiedRepairVersions(p["version"], version) || ctx.Err() != nil {
 		return reject()
 	}
 	output, err := h.configManager.RepairConfig(config.RepairTarget{Dir: dir, Path: path, Kind: kind, PID: pid, Version: version}, p["revision"])
@@ -200,4 +198,8 @@ func (h *ConfigHandlers) repair(ctx context.Context, cmd *pb.CommandRequest, app
 		return reject()
 	}
 	return CreateSuccessResponse(cmd.CommandId, output)
+}
+
+func verifiedRepairVersions(registered, detected string) bool {
+	return seatunnelmeta.IsParseableVersion(registered) && seatunnelmeta.IsParseableVersion(detected) && seatunnelmeta.CompareVersions(registered, detected) == 0
 }

@@ -87,3 +87,43 @@ func TestRepairConfigBackupAndConflict(t *testing.T) {
 		})
 	}
 }
+
+func TestRepairVersionAndRevisionAreIndependent(t *testing.T) {
+	for _, kind := range []string{"seatunnel", "hazelcast"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(root, "config"), 0700))
+			target := RepairTarget{Dir: root, Path: filepath.Join(root, "config", kind+".yaml"), Kind: kind, PID: 12, Version: "v2.3.13-SNAPSHOT"}
+			original := []byte(kind + ": {}\n")
+			require.NoError(t, os.WriteFile(target.Path, original, 0600))
+			m := NewManager()
+			revision, err := m.RepairConfig(target, "")
+			require.NoError(t, err)
+			reject := func(candidate RepairTarget, expected string) {
+				t.Helper()
+				_, err := m.RepairConfig(candidate, expected)
+				require.Error(t, err)
+				require.NoDirExists(t, filepath.Join(root, "config_backups"))
+				data, err := os.ReadFile(candidate.Path)
+				require.NoError(t, err)
+				require.Equal(t, original, data)
+			}
+			for _, version := range []string{"not-a-version", "", "unknown", "2.invalid.9"} {
+				invalid := target
+				invalid.Version = version
+				reject(invalid, "")
+				reject(invalid, revision)
+			}
+			changed := target
+			changed.Version = "3.0.0"
+			reject(changed, revision)
+			reject(target, "stale")
+			result, err := m.RepairConfig(target, revision)
+			require.NoError(t, err)
+			require.Equal(t, "updated", result)
+			backups, err := os.ReadDir(filepath.Join(root, "config_backups"))
+			require.NoError(t, err)
+			require.Len(t, backups, 1)
+		})
+	}
+}

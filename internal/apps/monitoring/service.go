@@ -693,29 +693,29 @@ func (s *Service) collectManagedMetricsTargets(ctx context.Context) ([]*managedM
 			continue
 		}
 		for _, node := range nodes {
-			if node == nil || node.HazelcastPort <= 0 {
+			if node == nil || !node.IsOnline {
 				continue
 			}
-			if !node.IsOnline {
+			endpoint := c.StandaloneMetricsEndpoint(node)
+			if endpoint.Port <= 0 || endpoint.Port > 65535 {
 				continue
 			}
-			host := strings.TrimSpace(node.HostIP)
-			if host == "" {
+			instance := availabilityNodeInstance(node)
+			if instance == "" {
 				continue
 			}
-
-			target := net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
-			if _, ok := seen[target]; ok {
+			if _, ok := seen[instance]; ok {
 				continue
 			}
-			seen[target] = struct{}{}
+			seen[instance] = struct{}{}
+			address := net.JoinHostPort(strings.TrimSpace(node.HostIP), strconv.Itoa(endpoint.Port))
 
 			results = append(results, &managedMetricsTarget{
 				ClusterID:   c.ID,
 				ClusterName: strings.TrimSpace(c.Name),
 				Env:         resolveClusterEnvLabel(c),
-				Target:      target,
-				ProbeURL:    "http://" + target + metricsPath,
+				Target:      instance,
+				ProbeURL:    "http://" + address + endpoint.Path,
 				Scope:       metricsTargetScopeNode,
 			})
 		}

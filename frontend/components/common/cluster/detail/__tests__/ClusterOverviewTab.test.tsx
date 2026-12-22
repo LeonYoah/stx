@@ -289,6 +289,9 @@ describe('ClusterOverviewTab', () => {
               {
                 code: 'engine_not_ready',
                 node: 'ada',
+                node_id: 13,
+                metrics_port: 28080,
+                metrics_path: '/metrics',
                 detail: 'coordinatorService is null',
               },
               {code: 'node_offline', node: 'worker-b'},
@@ -304,6 +307,8 @@ describe('ClusterOverviewTab', () => {
       '节点 ada 的 SeaTunnel 引擎未就绪：coordinatorService is null',
     );
     expect(alert).toHaveTextContent('节点 worker-b 离线');
+    expect(alert).toHaveTextContent('192.168.0.105:28080/metrics');
+    expect(alert).not.toHaveTextContent(':35801/hazelcast');
     expect(alert.textContent).not.toContain('engine on node');
     expect(alert.textContent).not.toContain('is offline');
   });

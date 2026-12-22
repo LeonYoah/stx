@@ -159,6 +159,9 @@ export type ClusterHealthReasonCode =
 export interface ClusterHealthReason {
   code: ClusterHealthReasonCode | string;
   node?: string;
+  node_id?: number;
+  metrics_port?: number;
+  metrics_path?: string;
   status?: string;
   observed_members?: number;
   expected_members?: number;

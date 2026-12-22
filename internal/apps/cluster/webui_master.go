@@ -245,12 +245,10 @@ func (h *Handler) GetWebUIEndpoints(c *gin.Context) {
 		c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: result})
 		return
 	}
-	if runtime, ok := clusterInfo.Config["runtime"].(map[string]interface{}); ok {
-		if enabled, isBool := runtime["enable_http"].(bool); isBool && !enabled {
-			result.Reason = "http_disabled"
-			c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: result})
-			return
-		}
+	if clusterInfo.Config.httpDisabled() {
+		result.Reason = "http_disabled"
+		c.JSON(http.StatusOK, WebUIEndpointsResponse{Data: result})
+		return
 	}
 	target := h.webUIMaster.pick(c.Request.Context(), uint(clusterID), nodes)
 	switch {

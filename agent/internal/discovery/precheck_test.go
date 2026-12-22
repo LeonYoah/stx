@@ -75,3 +75,22 @@ func TestPrecheckActiveFileAndProcessIdentity(t *testing.T) {
 	require.Equal(t, "unreadable", p.ConfigChecks[0].Status)
 	require.NotContains(t, p.ConfigChecks[0].ConfigFile, "secret")
 }
+
+func TestPrecheckOutOfRangePortRemainsAdvisory(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "config"), 0700))
+	raw := []byte("seatunnel: {engine: {telemetry: {metric: {enabled: true}}, http: {enable-http: true, port: 99999, enable-dynamic-port: false}}}")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config", "seatunnel.yaml"), raw, 0600))
+	r := NewConfigReader()
+	require.Zero(t, r.ReadAPIPort(dir))
+	p := &DiscoveredProcess{InstallDir: dir, Role: "hybrid", Version: "2.3.10"}
+	r.CheckProcess(p, "")
+	for _, c := range p.ConfigChecks {
+		if c.ConfigFile == "seatunnel.yaml" {
+			require.Equal(t, "warning", c.Status)
+			require.Contains(t, c.WarningKeys, "seatunnel.engine.http.port")
+			return
+		}
+	}
+	t.Fatal("missing engine check")
+}

@@ -226,7 +226,7 @@ func findYAMLMappingChild(parent *yaml.Node, key string) *yaml.Node {
 
 func positivePortValue(raw string) int {
 	port, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || port <= 0 {
+	if err != nil || port <= 0 || port > 65535 {
 		return 0
 	}
 	return port

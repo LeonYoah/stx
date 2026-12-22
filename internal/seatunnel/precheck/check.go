@@ -42,6 +42,7 @@ const (
 	DynamicPort         = "seatunnel.engine.http.enable-dynamic-port"
 )
 
+var ErrInvalidVersion = errors.New("cannot determine SeaTunnel version")
 var ErrUnsafe = errors.New("configuration cannot be safely updated")
 
 type Check struct {
@@ -94,7 +95,7 @@ func rules(kind, version string) []rule {
 		}
 	}
 	result := []rule{{MetricEnabled, "metrics", true, false}}
-	if seatunnelmeta.CapabilitiesForVersion(version).SupportsHTTPService {
+	if seatunnelmeta.IsParseableVersion(version) && seatunnelmeta.CapabilitiesForVersion(version).SupportsHTTPService {
 		result = append(result,
 			rule{HTTPEnabled, "http", true, false},
 			rule{HTTPPort, "fixed_port", 8080, true},
@@ -201,7 +202,7 @@ func Inspect(name, kind, version string, data []byte) Check {
 		value, _ := field(patch, r.key, true)
 		_ = value.Encode(r.expected)
 	}
-	if kind == Engine && (version == "" || version == "unknown") {
+	if kind == Engine && !seatunnelmeta.IsParseableVersion(version) {
 		issues = append(issues, "unknown_version")
 	}
 	c.Status = "ok"
@@ -230,6 +231,9 @@ func marshal(n *yaml.Node) ([]byte, error) {
 }
 
 func Repair(kind, version string, data []byte) ([]byte, error) {
+	if !seatunnelmeta.IsParseableVersion(version) {
+		return nil, ErrInvalidVersion
+	}
 	if kind != Hazelcast && kind != Engine {
 		return nil, ErrUnsafe
 	}

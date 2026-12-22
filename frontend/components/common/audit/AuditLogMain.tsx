@@ -57,6 +57,7 @@ const AUDIT_RESOURCE_TYPES = [
   'host',
   'cluster',
   'cluster_node',
+  'sync_task_bundle',
   'user',
   'plugin',
   'cli_token',

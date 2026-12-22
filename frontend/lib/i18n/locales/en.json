@@ -3012,6 +3012,7 @@
     "endDatePlaceholder": "Select end date",
     "actions": {
       "create": "Create",
+      "import": "Import",
       "update": "Update",
       "delete": "Delete",
       "revoke": "Revoke",
@@ -3126,6 +3127,7 @@
       "sync_event_channel": "Engine Event Channel",
       "sync_task": "Sync Task",
       "sync_task_alert": "Task Alert",
+      "sync_task_bundle": "Sync Task Bundle",
       "sync_task_permissions": "Task Permissions",
       "troubleshooting_memory": "Troubleshooting Memory",
       "cluster_k8s_pod_logs": "Kubernetes pod logs",

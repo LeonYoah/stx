@@ -3012,6 +3012,7 @@
     "endDatePlaceholder": "选择结束日期",
     "actions": {
       "create": "创建",
+      "import": "导入",
       "update": "更新",
       "delete": "删除",
       "revoke": "吊销",
@@ -3126,6 +3127,7 @@
       "sync_event_channel": "引擎事件通道",
       "sync_task": "同步任务",
       "sync_task_alert": "任务告警",
+      "sync_task_bundle": "同步任务包",
       "sync_task_permissions": "任务权限",
       "troubleshooting_memory": "排障经验",
       "cluster_k8s_pod_logs": "K8s Pod 日志",

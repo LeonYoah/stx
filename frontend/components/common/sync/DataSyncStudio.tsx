@@ -4940,8 +4940,8 @@ export function DataSyncStudio() {
       className='arc-compact flex h-full min-h-0 w-full flex-1 flex-col gap-2 overflow-hidden bg-background/10'
     >
       <Card className='relative z-20 shrink-0 gap-0 border-border/60 bg-background/85 py-0 shadow-xs'>
-        <CardContent className='studio-topbar relative flex min-h-12 min-w-0 items-center justify-between gap-2 overflow-visible px-2.5 sm:px-3'>
-          <div className='flex min-w-0 flex-1 items-center gap-1.5 text-xs sm:gap-2'>
+        <CardContent className='studio-topbar relative flex min-h-12 min-w-0 flex-wrap items-center gap-2 overflow-visible px-2.5 py-1.5 sm:px-3'>
+          <div className='flex min-w-44 flex-1 items-center gap-1.5 text-xs sm:gap-2'>
             <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
               <TooltipTrigger asChild>
                 <Button
@@ -5057,7 +5057,7 @@ export function DataSyncStudio() {
             )}
           </div>
 
-          <div className='flex shrink-0 items-center gap-1.5 sm:gap-2'>
+          <div className='ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2'>
             {studioTopbarTier === 'wide' ? (
               <div
                 className='flex h-9 min-w-0 max-w-[10rem] items-center gap-1.5 px-1 text-xs text-muted-foreground'
@@ -5469,7 +5469,7 @@ export function DataSyncStudio() {
             <div className='flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/15 px-2.5'>
               <div className='flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-foreground/80'>
                 <span className='truncate'>{t('resources')}</span>
-                <span className='rounded-full bg-muted/60 px-1.5 py-0.2 font-mono text-[10px] font-normal text-muted-foreground'>
+                <span className='min-w-5 shrink-0 rounded-full bg-muted/60 px-1.5 text-center font-sans text-xs leading-5 font-normal text-foreground/80 tabular-nums'>
                   {fileCount}
                 </span>
               </div>

@@ -348,13 +348,13 @@ export function PreviewWorkspacePanel({
                             />
                           ) : null}
                           {datasetDdlCount > 0 ? (
-                            <span className='rounded bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] leading-none text-amber-700 tabular-nums dark:text-amber-300'>
+                            <span className='rounded bg-amber-500/15 px-1 py-0.5 font-sans text-xs leading-4 text-amber-700 tabular-nums dark:text-amber-300'>
                               {t('previewDdlBadgeCount', {
                                 count: datasetDdlCount,
                               })}
                             </span>
                           ) : null}
-                          <span className='font-mono text-[10px] text-muted-foreground tabular-nums'>
+                          <span className='min-w-5 text-right font-sans text-xs text-foreground/80 tabular-nums'>
                             {dataset.total ?? (dataset.rows || []).length}
                           </span>
                         </span>
@@ -408,7 +408,7 @@ export function PreviewWorkspacePanel({
                     label: t('previewTabData'),
                     testId: 'preview-view-data',
                     accessory: (
-                      <span className='ml-1 font-mono text-[10px] opacity-75 tabular-nums'>
+                      <span className='ml-1 min-w-4 font-sans text-xs text-foreground/80 tabular-nums'>
                         {activeRowCount}
                       </span>
                     ),
@@ -418,7 +418,7 @@ export function PreviewWorkspacePanel({
                     label: t('previewTabDdl'),
                     testId: 'preview-view-ddl',
                     accessory: (
-                      <span className='ml-1 font-mono text-[10px] opacity-75 tabular-nums'>
+                      <span className='ml-1 min-w-4 font-sans text-xs text-foreground/80 tabular-nums'>
                         {schemaChangeCount}
                       </span>
                     ),
@@ -586,7 +586,7 @@ export function PreviewWorkspacePanel({
           <StudioTableEmpty>{previewEmptyMessage}</StudioTableEmpty>
         )}
         <StudioTableFooter>
-          <div className='flex flex-wrap items-center gap-3 font-mono tabular-nums'>
+          <div className='flex flex-wrap items-center gap-3 font-sans tabular-nums'>
             <span>{t('previewRowCount', {count: activeRowCount})}</span>
             {schemaChangeCount > 0 ? (
               <span className='text-muted-foreground'>
@@ -826,7 +826,7 @@ export function CheckpointWorkspacePanel({
       ) : (
         <div className='flex min-h-0 flex-1 flex-col gap-2 overflow-hidden'>
           <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/80 px-3 py-1.5 shrink-0 shadow-xs'>
-            <div className='flex flex-wrap items-center gap-2'>
+            <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
               {pipelines.length > 1 ? (
                 <div className='flex items-center gap-1 pr-1 border-r border-border/40'>
                   {pipelines.map((p) => (
@@ -851,14 +851,14 @@ export function CheckpointWorkspacePanel({
                 </div>
               )}
 
-              <div className='flex items-center gap-2 text-xs font-mono'>
+              <div className='flex flex-wrap items-center gap-x-2 gap-y-1 font-sans text-xs whitespace-nowrap tabular-nums'>
                 <span className='text-muted-foreground'>
                   {t('triggered')}:{' '}
                   <strong className='font-medium text-foreground'>
                     {activePipeline?.counts?.triggered ?? '-'}
                   </strong>
                 </span>
-                <span className='text-muted-foreground/40'>·</span>
+                <span className='hidden text-muted-foreground/40 sm:inline'>·</span>
                 <span className='flex items-center gap-1 text-emerald-600 dark:text-emerald-400'>
                   <span className='size-1.5 rounded-full bg-emerald-500 animate-pulse' />
                   {t('completed')}:{' '}
@@ -866,7 +866,7 @@ export function CheckpointWorkspacePanel({
                     {activePipeline?.counts?.completed ?? 0}
                   </strong>
                 </span>
-                <span className='text-muted-foreground/40'>·</span>
+                <span className='hidden text-muted-foreground/40 sm:inline'>·</span>
                 <span
                   className={cn(
                     'flex items-center gap-1',
@@ -880,7 +880,7 @@ export function CheckpointWorkspacePanel({
                     {activePipeline?.counts?.failed ?? 0}
                   </strong>
                 </span>
-                <span className='text-muted-foreground/40'>·</span>
+                <span className='hidden text-muted-foreground/40 sm:inline'>·</span>
                 <span
                   className={cn(
                     'flex items-center gap-1',
@@ -896,12 +896,12 @@ export function CheckpointWorkspacePanel({
                 </span>
                 {activePipeline?.latestCompleted?.checkpointId ? (
                   <>
-                    <span className='text-muted-foreground/40'>·</span>
+                    <span className='hidden text-muted-foreground/40 sm:inline'>·</span>
                     <span className='text-muted-foreground flex items-center gap-1'>
                       {t('latestCompleted')}:
                       <Badge
                         variant='outline'
-                        className='rounded-sm text-[10px] px-1.5 py-0 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-medium'
+                        className='rounded-sm text-xs px-1.5 py-0 border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-medium'
                       >
                         #{activePipeline.latestCompleted.checkpointId}
                       </Badge>
@@ -928,7 +928,7 @@ export function CheckpointWorkspacePanel({
           </div>
 
           {recentHistory.list.length > 0 ? (
-            <div className='flex items-center justify-between gap-3 rounded-lg border border-border/40 bg-muted/15 px-3 py-1.5 shrink-0'>
+            <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-border/40 bg-muted/15 px-3 py-1.5 shrink-0'>
               <div className='flex items-center gap-2'>
                 <span className='text-[11px] font-medium text-muted-foreground'>
                   {t('checkpointPulseTitle')}
@@ -991,7 +991,7 @@ export function CheckpointWorkspacePanel({
                   })}
                 </div>
               </div>
-              <div className='flex items-center gap-2.5 text-[11px] font-mono text-muted-foreground'>
+              <div className='flex items-center gap-2.5 font-sans text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
                 <span>
                   avg:{' '}
                   <strong className='font-medium text-foreground'>
@@ -1013,7 +1013,7 @@ export function CheckpointWorkspacePanel({
             <div className='border-b border-border/50 px-3 py-1.5 text-xs font-semibold text-foreground/80 flex flex-wrap items-center justify-between gap-2'>
               <div className='flex items-center gap-2'>
                 <span>{t('checkpointHistory')}</span>
-                <span className='font-mono text-[11px] text-muted-foreground font-normal'>
+                <span className='font-sans text-xs font-normal text-foreground/80 tabular-nums'>
                   {filteredHistory.length !== history.length
                     ? `${filteredHistory.length} / ${history.length} ${t('records') || '条快照'}`
                     : `${history.length} ${t('records') || '条快照'}`}
@@ -1148,10 +1148,10 @@ export function CheckpointWorkspacePanel({
                                 )
                               : '-'}
                           </TableCell>
-                          <TableCell className='py-1 px-2.5 font-mono text-xs text-muted-foreground'>
+                          <TableCell className='py-1 px-2.5 font-sans text-xs text-muted-foreground tabular-nums'>
                             {durationStr}
                           </TableCell>
-                          <TableCell className='py-1 px-2.5 font-mono text-xs text-foreground/90 font-medium'>
+                          <TableCell className='py-1 px-2.5 font-sans text-xs font-medium text-foreground/90 tabular-nums'>
                             {sizeStr}
                           </TableCell>
                           <TableCell className='py-1 px-2.5 text-right'>
@@ -1722,7 +1722,7 @@ export function CheckpointInspectSourceHighlightsSection({
                           <div className='overflow-hidden rounded-md border border-border/50 bg-background/70 shadow-xs'>
                             <div className='border-b border-border/50 bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground flex items-center justify-between'>
                               <span>{t('checkpointSubtaskProgress')}</span>
-                              <span className='font-mono text-[11px]'>
+                              <span className='font-sans text-xs tabular-nums'>
                                 {t('checkpointSubtaskCount', {
                                   count: subtaskItems.length,
                                 })}

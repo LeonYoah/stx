@@ -224,6 +224,7 @@ describe('Unified Kubernetes Cluster Flows', () => {
     const candidate = await screen.findByTestId('k8s-discovered-card-0');
     fireEvent.click(candidate);
 
+    expect(await screen.findByText(zh.configCheck.readOnly)).toBeVisible();
     expect(document.getElementById('k8s-adopt-name')).toHaveValue('st-deploy');
     expect(document.getElementById('k8s-adopt-master-svc')).toHaveValue(
       'st-deploy-master',

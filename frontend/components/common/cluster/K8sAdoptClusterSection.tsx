@@ -17,7 +17,7 @@
 
 'use client';
 
-import {ConfigChecks} from './ConfigChecks';
+import {ConfigChecks, type CheckRow} from './ConfigChecks';
 
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
@@ -118,6 +118,7 @@ interface K8sAdoptClusterSectionProps {
   onChange: (updater: (prev: K8sAdoptFormState) => K8sAdoptFormState) => void;
   onClearError: (field: keyof K8sAdoptFormErrors) => void;
   onNavigateToHosts: () => void;
+  onCheckRowsChange: (rows: CheckRow[]) => void;
 }
 
 function isHybridDiscovered(item: DiscoveredK8sCluster): boolean {
@@ -125,6 +126,13 @@ function isHybridDiscovered(item: DiscoveredK8sCluster): boolean {
     item.deployment_mode === 'hybrid' ||
     Boolean(item.hybrid_workload_name || item.hybrid?.name)
   );
+}
+
+function workloadChecks(item: DiscoveredK8sCluster): CheckRow[] {
+  return (['master', 'worker', 'hybrid'] as const).flatMap(role => {
+    const workload = item[role];
+    return workload ? [{label: workload.name || role, checks: workload.config_checks}] : [];
+  });
 }
 
 function candidateKey(item: DiscoveredK8sCluster, idx: number): string {
@@ -147,6 +155,7 @@ export function K8sAdoptClusterSection({
   onChange,
   onClearError,
   onNavigateToHosts,
+  onCheckRowsChange,
 }: K8sAdoptClusterSectionProps) {
   const t = useTranslations();
   const [loadingHosts, setLoadingHosts] = useState(false);
@@ -161,6 +170,11 @@ export function K8sAdoptClusterSection({
     null,
   );
   const [showAdvanced, setShowAdvanced] = useState(false);
+
+  useEffect(() => {
+    const candidate = discovered.find((item, idx) => candidateKey(item, idx) === selectedCandidate);
+    onCheckRowsChange(candidate ? workloadChecks(candidate) : []);
+  }, [discovered, selectedCandidate, onCheckRowsChange]);
 
   const nsSeqRef = useRef(0);
   const scanSeqRef = useRef(0);
@@ -625,10 +639,7 @@ export function K8sAdoptClusterSection({
                         </span>
                       ) : null}
                     </button>
-                    <ConfigChecks kubernetes rows={(['master', 'worker', 'hybrid'] as const).flatMap(role => {
-                      const workload = item[role];
-                      return workload ? [{label: workload.name || role, checks: workload.config_checks}] : [];
-                    })} />
+                    <ConfigChecks kubernetes rows={workloadChecks(item)} />
                   </div>
                 );
               })}

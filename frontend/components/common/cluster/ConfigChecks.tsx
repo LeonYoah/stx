@@ -17,55 +17,123 @@
 
 'use client';
 
+import {Fragment} from 'react';
 import {ChevronRight} from 'lucide-react';
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
+import type {ConfigFocus} from '@/lib/observability-links';
 import type {ConfigCheck} from '@/lib/services/discovery/discovery.service';
 
-function Snippet({value, command = false}: {value: string; command?: boolean}) {
+function Snippet({
+  value,
+  command = false,
+  title,
+}: {
+  value: string;
+  command?: boolean;
+  title?: string;
+}) {
   const tRoot = useTranslations();
-  return (
-    <div className='min-w-0 py-1'>
-      <div className='flex flex-wrap items-center justify-between gap-1'>
-        <span className='text-xs font-medium'>
-          {tRoot(command ? 'configCheck.command' : 'configCheck.snippet')}
-        </span>
-        <CopyButton iconOnly value={value} label={tRoot('common.copy')} />
+  const label =
+    title ?? tRoot(command ? 'configCheck.command' : 'configCheck.snippet');
+  const copy = (
+    <CopyButton
+      iconOnly
+      value={value}
+      label={`${tRoot('common.copy')} · ${label}`}
+    />
+  );
+  const snippet = (
+    <pre
+      dir='ltr'
+      className='mt-1 max-h-56 max-w-full overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 text-foreground'
+    >
+      {value.trimEnd()}
+    </pre>
+  );
+  if (command) {
+    return (
+      <div className='min-w-0'>
+        <div className='flex items-center justify-between gap-1 font-medium'>
+          {label}
+          {copy}
+        </div>
+        {snippet}
       </div>
-      <pre
-        dir='ltr'
-        className='mt-1 max-h-56 max-w-full overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 text-foreground'
-      >
-        {value.trimEnd()}
-      </pre>
-    </div>
+    );
+  }
+  return (
+    <details className='relative min-w-0'>
+      <summary className='w-fit cursor-pointer py-1.5 pr-9 font-medium'>
+        {label}
+      </summary>
+      <div className='absolute right-0 top-0'>{copy}</div>
+      {snippet}
+    </details>
   );
 }
 
-type CheckRow = {label: string; checks?: ConfigCheck[]};
+export type CheckRow = {label: string; checks?: ConfigCheck[]};
 
-export function ConfigChecks({
-  rows,
-  kubernetes = false,
-}: {
-  rows: CheckRow[];
-  kubernetes?: boolean;
-}) {
-  const t = useTranslations('configCheck');
+type CheckProps = {rows: CheckRow[]; kubernetes?: boolean};
+
+function summarizeChecks(rows: CheckRow[]) {
   const incomplete =
     !rows.length ||
     rows.some(
       (row) =>
         row.checks?.length !== 2 ||
-        !row.checks.some((c) => c.config_file === 'seatunnel.yaml'),
+        !row.checks.some((c) => c.config_file === 'seatunnel.yaml') ||
+        !row.checks.some(
+          (c) => c.config_file && c.config_file !== 'seatunnel.yaml',
+        ),
     );
   const problems = rows.flatMap((row) =>
     (row.checks ?? [])
       .filter((check) => check.status !== 'ok')
       .map((check) => ({...check, label: row.label})),
   );
+  return {incomplete, problems};
+}
+
+export function RegistrationHint({rows, kubernetes}: CheckProps) {
+  const t = useTranslations('configCheck');
+  const {incomplete, problems} = summarizeChecks(rows);
+  if (!rows.length || (!incomplete && !problems.length)) {
+    return null;
+  }
+  const impacts = problems.flatMap((check) => check.impact ?? []);
+  const risk = impacts.some((code) => code === 'metrics' || code === 'rest')
+    ? 'metricsRisk'
+    : impacts.some((code) =>
+          [
+            'http',
+            'cluster_write',
+            'data',
+            'fixed_port',
+            'dynamic_port',
+          ].includes(code),
+        )
+      ? 'accessRisk'
+      : 'unknownRisk';
+  return (
+    <p
+      role='status'
+      className='mr-auto min-w-0 flex-[1_1_18rem] text-pretty text-xs leading-5 text-muted-foreground'
+    >
+      <span className='font-medium text-foreground'>
+        {t(kubernetes ? 'readOnly' : 'continue')}
+      </span>{' '}
+      {t(risk)}
+    </p>
+  );
+}
+
+export function ConfigChecks({rows, kubernetes = false}: CheckProps) {
+  const t = useTranslations('configCheck');
+  const {incomplete, problems} = summarizeChecks(rows);
   if (!incomplete && problems.length === 0) {
     return (
       <Badge tone='success' size='sm' dot>
@@ -88,9 +156,6 @@ export function ConfigChecks({
         />
       </summary>
       <div className='mt-2 space-y-2 leading-5 [overflow-wrap:anywhere]'>
-        <p className='text-muted-foreground'>
-          {t(kubernetes ? 'readOnly' : 'continue')}
-        </p>
         {incomplete && <p>{t(kubernetes ? 'k8sUnknown' : 'legacy')}</p>}
         {problems.map((check, index) => (
           <section
@@ -105,19 +170,6 @@ export function ConfigChecks({
                 ConfigMap {check.config_map} / {check.config_key}
               </p>
             )}
-            {(['missing', 'disabled', 'warning'] as const).map((key) => {
-              const keys = check[`${key}_keys`];
-              return keys?.length ? (
-                <div key={key} className='my-1'>
-                  <span className='font-medium'>{t(key)}</span>
-                  {keys.map((value) => (
-                    <code key={value} className='block'>
-                      {value}
-                    </code>
-                  ))}
-                </div>
-              ) : null;
-            })}
             <p className='text-muted-foreground'>
               {check.status === 'unreadable'
                 ? t(kubernetes ? 'k8sUnreadable' : 'unreadable')
@@ -125,6 +177,28 @@ export function ConfigChecks({
                     .map((code) => (t.has(code) ? t(code) : ''))
                     .join(' ')}
             </p>
+            {(['missing', 'disabled', 'warning'] as const).map((key) => {
+              const keys = check[`${key}_keys`];
+              return keys?.length ? (
+                <div key={key} className='my-1'>
+                  <span className='font-medium'>{t(key)}</span>
+                  {keys.map((value) => (
+                    <code key={value} className='block'>
+                      {value.split('.').map((part, index) => (
+                        <Fragment key={index}>
+                          {index > 0 && (
+                            <>
+                              .<wbr />
+                            </>
+                          )}
+                          {part}
+                        </Fragment>
+                      ))}
+                    </code>
+                  ))}
+                </div>
+              ) : null;
+            })}
             {check.suggested_yaml && <Snippet value={check.suggested_yaml} />}
             {check.command && <Snippet value={check.command} command />}
           </section>
@@ -159,7 +233,9 @@ interface GuidanceProps {
   role?: string;
   port?: number;
   path?: string;
-  onConfigs?: () => void;
+  nodeId?: number;
+  pod?: string;
+  onConfigs?: (focus: ConfigFocus) => void;
 }
 
 export function MetricGuidance({
@@ -168,6 +244,8 @@ export function MetricGuidance({
   role,
   port,
   path,
+  nodeId,
+  pod,
   onConfigs,
 }: GuidanceProps) {
   const t = useTranslations('configCheck');
@@ -193,21 +271,37 @@ export function MetricGuidance({
       ? path
       : '/hazelcast/rest/instance/metrics';
   const http = endpoint === '/metrics';
-  const command = `curl -fsS --max-time 5 'http://${address}:${actualPort}${endpoint}' | grep node_state`;
+  const configFile = engine || http ? 'seatunnel.yaml' : file;
+  const url = `http://${address}:${actualPort}${endpoint}`;
+  const command = engine
+    ? `curl -fsS --max-time 5 '${url}' | grep -E '^node_state[ {]'`
+    : `curl -sS --max-time 5 -o /dev/null -w 'HTTP %{http_code}\\n' '${url}'`;
   return (
     <section className='mt-2 min-w-0 space-y-1.5 text-xs leading-5 text-foreground [overflow-wrap:anywhere]'>
+      <p>{t(knownHost ? 'runFromCollector' : 'replace')}</p>
+      <Snippet command value={command} />
+      <p>{t(engine ? 'expectState' : 'expectHttp')}</p>
       <p>{t(engine ? 'engine' : http ? 'httpEndpoint' : 'endpoint')}</p>
       {!engine && !http && <p>{t('active', {file})}</p>}
-      {!knownHost && <p>{t('replace')}</p>}
-      <Snippet command value={command} />
-      <details>
-        <summary className='cursor-pointer font-mono'>
-          {engine || http ? 'seatunnel.yaml' : file}
-        </summary>
-        <Snippet value={engine ? engineYaml : http ? httpYaml : restYaml} />
-      </details>
+      <Snippet
+        title={configFile}
+        value={engine ? engineYaml : http ? httpYaml : restYaml}
+      />
       {onConfigs && (
-        <Button variant='secondary' size='sm' onClick={onConfigs}>
+        <Button
+          type='button'
+          variant='secondary'
+          size='sm'
+          onClick={() =>
+            onConfigs({
+              file: configFile,
+              nodeId,
+              role,
+              host: !nodeId && !pod ? knownHost : undefined,
+              pod,
+            })
+          }
+        >
           {t('view')}
         </Button>
       )}

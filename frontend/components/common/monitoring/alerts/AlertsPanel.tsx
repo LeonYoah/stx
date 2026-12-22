@@ -1846,11 +1846,15 @@ export function AlertPayload({text, textClass, clusterId}: {text: string; textCl
       {diagnostic && (
         <MetricGuidance
           reason={diagnostic}
-          host={fields.host_ip || fields.pod_ip}
+          host={fields.pod_ip || fields.host_ip}
+          nodeId={parsePositiveIntId(fields.node_id)}
+          pod={fields.pod_name || fields.pod_ip}
           role={fields.role}
           port={Number(fields.metrics_port)}
           path={fields.metrics_path}
-          onConfigs={clusterId ? () => router.push(buildClusterDetailHref(clusterId, 'configs')) : undefined}
+          onConfigs={clusterId
+            ? (focus) => router.push(buildClusterDetailHref(clusterId, 'configs', focus))
+            : undefined}
         />
       )}
       <details className={styles.rawPayload}>

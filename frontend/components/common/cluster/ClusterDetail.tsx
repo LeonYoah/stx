@@ -17,6 +17,7 @@
 
 'use client';
 
+import {buildClusterDetailHref, clearConfigFocus, readConfigFocus} from '@/lib/observability-links';
 import {withAppBasePath} from '@/lib/app-path';
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
@@ -342,6 +343,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
   const updateRouteQuery = useCallback(
     (tab: ClusterDetailTab, view?: string | null) => {
       const next = new URLSearchParams(searchParams?.toString() ?? '');
+      clearConfigFocus(next);
       if (tab === 'overview') {
         next.delete('tab');
       } else {
@@ -2007,7 +2009,9 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               isReadOnly={isTerminalAppInstance}
               onSwitchJobLogMode={handleSwitchJobLogMode}
               onGoNodes={() => requestRouteChange('nodes')}
-              onGoConfigs={() => requestRouteChange('configs')}
+              onGoConfigs={(focus) => focus
+                ? router.push(buildClusterDetailHref(clusterId, 'configs', focus), {scroll: false})
+                : requestRouteChange('configs')}
               onGoRuntime={(view) => requestRouteChange('runtime', view)}
               onGoOps={() => requestRouteChange('ops')}
               onOpenMonitoring={() =>
@@ -2075,6 +2079,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             <>
               <ClusterConfigs
                 clusterId={clusterId}
+                focus={readConfigFocus(searchParams)}
+                onClearFocus={() => updateRouteQuery('configs')}
                 deploymentMode={cluster.deployment_mode}
                 onConfigChanged={handleConfigChanged}
                 isKubernetes={clusterCaps.isKubernetes}

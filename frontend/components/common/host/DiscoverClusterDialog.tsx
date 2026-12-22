@@ -17,7 +17,7 @@
 
 'use client';
 
-import {ConfigChecks} from '../cluster/ConfigChecks';
+import {ConfigChecks, RegistrationHint} from '../cluster/ConfigChecks';
 import Link from 'next/link';
 import { useState, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
@@ -268,7 +268,7 @@ export function DiscoverClusterDialog({
 
           {state === 'discovered' && result && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <p className="text-sm text-muted-foreground">
                   {t('discovery.foundClusters', {
                     total: result.clusters?.length || 0,
@@ -277,14 +277,14 @@ export function DiscoverClusterDialog({
                   })}
                 </p>
                 {result.new_count > 0 && (
-                  <p className="text-sm">
+                  <p className="whitespace-nowrap text-sm">
                     {t('discovery.selectedCount', { count: selectedDirs.size })}
                   </p>
                 )}
               </div>
 
               {result.clusters && result.clusters.length > 0 ? (
-                <ScrollArea className="h-[min(56vh,580px)] pr-4">
+                <ScrollArea className="h-[min(52vh,580px)] pr-4">
                   <div className="space-y-3">
                     {result.clusters.map(renderClusterCard)}
                   </div>
@@ -328,15 +328,22 @@ export function DiscoverClusterDialog({
           )}
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2 border-t border-border/70 pt-4">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-4">
           {state === 'discovered' && result && result.new_count > 0 && (
             <>
-              <Button variant="outline" onClick={() => handleOpenChange(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button onClick={handleConfirm} disabled={selectedDirs.size === 0}>
-                {t('discovery.importSelected', { count: selectedDirs.size })}
-              </Button>
+              <RegistrationHint rows={(result.clusters ?? [])
+                .filter(cluster => selectedDirs.has(cluster.install_dir))
+                .flatMap(cluster => cluster.nodes?.length
+                  ? cluster.nodes.map(node => ({label: node.role, checks: node.config_checks}))
+                  : [{label: cluster.install_dir, checks: undefined}])} />
+              <div className="flex shrink-0 items-center gap-2">
+                <Button variant="outline" onClick={() => handleOpenChange(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button onClick={handleConfirm} disabled={selectedDirs.size === 0}>
+                  {t('discovery.importSelected', { count: selectedDirs.size })}
+                </Button>
+              </div>
             </>
           )}
           {(state === 'idle' || state === 'confirmed' ||

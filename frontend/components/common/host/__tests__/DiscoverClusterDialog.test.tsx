@@ -116,6 +116,10 @@ describe('DiscoverClusterDialog error handling', () => {
     const importBtn = await screen.findByRole('button', {
       name: zh.discovery.importSelected.replace('{count}', '1'),
     });
+    await waitFor(() => expect(screen.getByText(zh.configCheck.continue)).toBeVisible());
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.queryByText(zh.configCheck.continue)).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(importBtn);
 
     await waitFor(() => {

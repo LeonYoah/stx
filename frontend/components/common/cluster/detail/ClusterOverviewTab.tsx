@@ -17,6 +17,7 @@
 
 'use client';
 
+import type {ConfigFocus} from '@/lib/observability-links';
 import {MetricGuidance} from '../ConfigChecks';
 import {useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
@@ -92,7 +93,7 @@ export interface ClusterOverviewTabProps {
   isReadOnly?: boolean;
   onSwitchJobLogMode: (mode: 'per_job' | 'mixed') => Promise<void> | void;
   onGoNodes: () => void;
-  onGoConfigs?: () => void;
+  onGoConfigs?: (focus?: ConfigFocus) => void;
   onGoRuntime: (view: RuntimeSubView) => void;
   onGoOps?: () => void;
   onOpenMonitoring?: () => void;
@@ -358,6 +359,7 @@ export function ClusterOverviewTab({
                     <MetricGuidance
                       reason={reason.code}
                       host={node?.host_ip}
+                      nodeId={reason.node_id || node?.id}
                       role={node?.role}
                       port={reason.metrics_port || node?.hazelcast_port || node?.worker_port}
                       path={reason.metrics_path}

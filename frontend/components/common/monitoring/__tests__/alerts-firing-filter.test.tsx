@@ -131,7 +131,9 @@ describe('AlertPayload', () => {
     const {rerender} = render(payload('metrics_endpoint_down'));
     expect(screen.getByText(/curl .*192\.0\.2\.23:5902\/metrics/)).toBeVisible();
     fireEvent.click(screen.getByText(zh.configCheck.view));
-    expect(mockPush).toHaveBeenCalledWith('/clusters/8?tab=configs');
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters/8?tab=configs&configFile=seatunnel.yaml&configRole=worker&configPod=192.0.2.23',
+    );
     rerender(payload('engine_not_ready'));
     expect(screen.getByText(zh.monitoringCenter.alerts.payloadReasons.engine_not_ready)).toBeVisible();
     expect(screen.getByText(zh.configCheck.engine)).toBeVisible();

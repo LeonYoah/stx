@@ -17,7 +17,7 @@
 
 'use client';
 
-import {ConfigChecks} from './ConfigChecks';
+import {ConfigChecks, RegistrationHint, type CheckRow} from './ConfigChecks';
 import {useState, useEffect, useRef} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -77,6 +77,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const [k8sForm, setK8sForm] = useState<K8sAdoptFormState>(() => ({
     ...INITIAL_K8S_ADOPT_FORM,
   }));
+  const [k8sChecks, setK8sChecks] = useState<CheckRow[]>([]);
   const [k8sErrors, setK8sErrors] = useState<K8sAdoptFormErrors>({});
 
   const [name, setName] = useState('');
@@ -161,6 +162,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const resetForm = () => {
     setInfraTarget('bare_metal');
     setK8sForm({...INITIAL_K8S_ADOPT_FORM});
+    setK8sChecks([]);
     setK8sErrors({});
     setName('');
     setDescription('');
@@ -698,8 +700,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
       <DialogContent
         className='arc-compact w-[min(94vw,860px)]!'
         title={t('cluster.registerCluster')}
+        bodyClassName='flex flex-col'
       >
-        <div className='space-y-4'>
+        <div className='flex min-h-0 flex-col gap-4'>
           <div className='flex flex-wrap items-center justify-between gap-2 border-b-[0.5px] border-border/80 pb-3'>
             <span className='text-xs font-medium text-foreground'>
               {t('cluster.k8s.targetEnvironment')}
@@ -719,7 +722,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
             />
           </div>
 
-          <div className='max-h-[64vh] space-y-5 overflow-y-auto pr-1'>
+          <div className='min-h-28 max-h-[64dvh] space-y-5 overflow-y-auto pr-1 sm:scroll-pt-14'>
             {infraTarget === 'kubernetes' ? (
               <K8sAdoptClusterSection
                 active={open && infraTarget === 'kubernetes'}
@@ -728,6 +731,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                 initialHostId={initialK8sHostId}
                 initialNamespace={initialK8sNamespace}
                 onChange={setK8sForm}
+                onCheckRowsChange={setK8sChecks}
                 onClearError={(field) =>
                   setK8sErrors((prev) => ({...prev, [field]: undefined}))
                 }
@@ -740,7 +744,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
             ) : (
               <>
             <section ref={nodesSectionRef} className='space-y-3'>
-              <div className='flex items-center justify-between'>
+              <div className='flex flex-wrap items-center justify-between gap-1'>
                 <span className='text-xs font-medium text-foreground'>
                   {t('discovery.selectHostsToDiscover')}
                 </span>
@@ -863,7 +867,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
 
               {totalDiscoveredProcesses > 0 && (
                 <div className='space-y-2'>
-                  <div className='flex items-center justify-between'>
+                  <div className='flex flex-wrap items-center justify-between gap-1'>
                     <span className='text-xs font-medium text-foreground'>
                       {t('discovery.discoveredProcesses')}
                     </span>
@@ -886,11 +890,11 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                       </Button>
                     </div>
                   </div>
-                  <div className='max-h-[52vh] overflow-y-auto rounded-md border border-border/80'>
+                  <div className='rounded-md border border-border/80'>
                     {Array.from(discoveredProcessesByHost.entries()).map(
                       ([hostId, processes]) => (
                         <div key={hostId} className='border-b last:border-b-0'>
-                          <div className='sticky top-0 z-10 flex flex-wrap items-center justify-between gap-1 bg-muted px-3 py-2'>
+                          <div className='sm:sticky sm:top-0 sm:z-10 flex flex-wrap items-center justify-between gap-1 bg-muted px-3 py-2'>
                             <div className='flex items-center gap-2'>
                               <Server className='h-4 w-4 text-muted-foreground' />
                               <span className='text-sm font-medium'>
@@ -1210,24 +1214,34 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
             )}
           </div>
 
-          <div className='flex items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              onClick={() => handleClose(false)}
-              disabled={loading}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type='button'
-              size='sm'
-              onClick={handleSubmit}
-              loading={loading}
-            >
-              {t('cluster.registerCluster')}
-            </Button>
+          <div className='flex flex-wrap items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
+            <RegistrationHint
+              kubernetes={infraTarget === 'kubernetes'}
+              rows={infraTarget === 'kubernetes' ? k8sChecks :
+                Array.from(discoveredProcessesByHost).flatMap(([hostId, processes]) =>
+                  processes.filter(proc => selectedProcesses.has(getProcessKey(hostId, proc)))
+                    .map(proc => ({label: proc.role, checks: proc.config_checks})),
+                )}
+            />
+            <div className='flex shrink-0 items-center gap-2'>
+              <Button
+                type='button'
+                variant='secondary'
+                size='sm'
+                onClick={() => handleClose(false)}
+                disabled={loading}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type='button'
+                size='sm'
+                onClick={handleSubmit}
+                loading={loading}
+              >
+                {t('cluster.registerCluster')}
+              </Button>
+            </div>
           </div>
         </div>
       </DialogContent>

@@ -33,8 +33,8 @@ const instant = {duration: 0} as const;
 
 export function Ledger({children}: {children: ReactNode}) {
   return (
-    <div className='mx-auto w-full max-w-[520px] rounded-[22px] border border-border/80 bg-muted/50 p-1.5 text-foreground shadow-[0_1px_1px_rgb(0_0_0/4%),0_8px_16px_-8px_rgb(0_0_0/12%),0_28px_56px_-24px_rgb(0_0_0/28%)]'>
-      <div className='overflow-hidden rounded-[16px] border border-border/70 bg-background shadow-[0_1px_2px_rgb(0_0_0/6%),0_6px_16px_-8px_rgb(0_0_0/16%),inset_0_1px_0_rgb(255_255_255/4%)]'>
+    <div className='mx-auto w-full max-w-[520px] rounded-[22px] border border-border/50 bg-muted/50 p-1.5 text-foreground shadow-[0_1px_1px_rgb(0_0_0/4%),0_8px_16px_-8px_rgb(0_0_0/12%),0_28px_56px_-24px_rgb(0_0_0/28%)]'>
+      <div className='overflow-hidden rounded-[16px] border border-border/50 bg-background shadow-[0_1px_2px_rgb(0_0_0/6%),0_6px_16px_-8px_rgb(0_0_0/16%),inset_0_1px_0_rgb(255_255_255/4%)]'>
         {children}
       </div>
     </div>
@@ -207,7 +207,7 @@ export function Sql({text, dim}: {text: string; dim?: boolean}) {
 const PITCH = 3;
 const CELL = 2;
 const LEVELS = 12;
-const SCENE_H = 156;
+const SCENE_H = 180;
 const BAR_CELLS = Array.from({length: 34}, (_, index) => index);
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
   (v) => (v + 0.5) / 16,
@@ -768,14 +768,19 @@ export function FlowScene({
           type='button'
           onClick={endpoint.onClick}
           title={endpoint.label}
-          className='absolute bottom-0 flex h-28 max-w-[46%] -translate-x-1/2 cursor-pointer items-end justify-center rounded-lg pb-1 font-mono text-xs leading-tight whitespace-normal text-center hover:bg-muted/30 hover:underline'
+          className='absolute top-[146px] flex max-w-[180px] cursor-pointer items-start rounded-lg px-3 text-left font-mono text-xs leading-tight whitespace-normal hover:bg-muted/30 hover:underline'
           style={{
-            left: i ? g.right : g.left,
-            width: 'clamp(150px, 40%, 180px)',
+            left: i ? undefined : 8,
+            right: i ? 8 : undefined,
+            width: 'calc(50% - 8px)',
             color: i && (failed || canceled) ? tone : undefined,
           }}
         >
-          <span className='break-words px-1'>{endpoint.label}</span>
+          <span
+            className={i ? 'ml-auto break-words text-right' : 'break-words'}
+          >
+            {endpoint.label}
+          </span>
         </button>
       ))}
       {transform && (

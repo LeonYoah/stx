@@ -17,6 +17,7 @@
 
 'use client';
 
+import {MetricGuidance} from '../ConfigChecks';
 import {useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {ArrowRight} from 'lucide-react';
@@ -249,6 +250,8 @@ export function ClusterOverviewTab({
           observed: detail.observed_members ?? 0,
           expected: detail.expected_members ?? 0,
         });
+      case 'metrics_endpoint_down':
+        return t('monitoringCenter.alerts.payloadReasons.metrics_endpoint_down');
       case 'engine_not_ready':
         return node
           ? t('cluster.overview.healthReasons.engineNotReady', {
@@ -337,11 +340,25 @@ export function ClusterOverviewTab({
           data-testid='cluster-overview-health-alert'
         >
           <ul className='mt-1.5 list-disc space-y-1 pl-4 text-xs'>
-            {healthItems.map((item, idx) => (
-              <li key={idx} className='break-words'>
-                {item}
-              </li>
-            ))}
+            {healthItems.map((item, idx) => {
+              const reason = healthReasonDetails[idx];
+              const matches = nodes.filter(n => reason?.node && [n.host_name, n.host_ip, `#${n.id}`].includes(reason.node));
+              const node = matches.length === 1 ? matches[0] : nodes.length === 1 ? nodes[0] : undefined;
+              return (
+                <li key={idx} className='break-words'>
+                  {item}
+                  {reason && ['engine_not_ready', 'metrics_endpoint_down'].includes(reason.code) && (
+                    <MetricGuidance
+                      reason={reason.code}
+                      host={node?.host_ip}
+                      role={node?.role}
+                      port={node?.hazelcast_port || node?.worker_port}
+                      onConfigs={onGoConfigs}
+                    />
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </ArcAlert>
       ) : null}

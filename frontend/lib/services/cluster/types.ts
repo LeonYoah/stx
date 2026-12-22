@@ -822,6 +822,7 @@ export interface K8sProxyStatus {
 }
 
 export interface DiscoveredK8sWorkloadSummary {
+  config_checks?: import('../discovery/discovery.service').ConfigCheck[];
   kind?: string;
   name?: string;
   replicas?: number;

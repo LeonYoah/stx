@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/LeonYoah/stx/internal/seatunnel/precheck"
 	"gopkg.in/yaml.v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -31,11 +32,12 @@ import (
 )
 
 type WorkloadSummary struct {
-	Kind          string `json:"kind"`
-	Name          string `json:"name"`
-	Replicas      int32  `json:"replicas"`
-	ReadyReplicas int32  `json:"ready_replicas"`
-	Image         string `json:"image"`
+	ConfigChecks  []precheck.Check `json:"config_checks,omitempty"`
+	Kind          string           `json:"kind"`
+	Name          string           `json:"name"`
+	Replicas      int32            `json:"replicas"`
+	ReadyReplicas int32            `json:"ready_replicas"`
+	Image         string           `json:"image"`
 }
 
 type DiscoveredCluster struct {
@@ -468,11 +470,13 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 	groupCodes := map[string]string{}
 	groupPodLabels := map[string][]map[string]string{}
 	groupPorts := map[string]*discoveredContainerPorts{}
-	addWorkload := func(summary *WorkloadSummary, labels, matchLabels, podLabels map[string]string, configMapName string, ports []corev1.ContainerPort) {
+	addWorkload := func(summary *WorkloadSummary, labels, matchLabels, podLabels map[string]string, spec *corev1.PodSpec) {
 		role := workloadRole(summary.Name, labels, matchLabels, podLabels)
 		if role == "" {
 			return
 		}
+		summary.ConfigChecks = workloadChecks(ctx, clientset, namespace, summary, role, spec)
+		configMapName, ports := configMapNameFromPodSpec(spec), seaTunnelContainerPorts(spec)
 		base := baseNameOf(summary.Name, role)
 		if role == "hybrid" {
 			if existing, ok := groups[base]; ok && (existing.Master != nil || existing.Worker != nil) {
@@ -578,7 +582,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			Replicas:      replicas,
 			ReadyReplicas: sts.Status.ReadyReplicas,
 			Image:         image,
-		}, sts.Labels, matchLabels, sts.Spec.Template.Labels, configMapNameFromPodSpec(&sts.Spec.Template.Spec), seaTunnelContainerPorts(&sts.Spec.Template.Spec))
+		}, sts.Labels, matchLabels, sts.Spec.Template.Labels, &sts.Spec.Template.Spec)
 	}
 	for i := range deployList.Items {
 		dep := &deployList.Items[i]
@@ -600,7 +604,7 @@ func (d *Discoverer) Discover(ctx context.Context, hostID uint, namespace string
 			Replicas:      replicas,
 			ReadyReplicas: dep.Status.ReadyReplicas,
 			Image:         image,
-		}, dep.Labels, matchLabels, dep.Spec.Template.Labels, configMapNameFromPodSpec(&dep.Spec.Template.Spec), seaTunnelContainerPorts(&dep.Spec.Template.Spec))
+		}, dep.Labels, matchLabels, dep.Spec.Template.Labels, &dep.Spec.Template.Spec)
 	}
 
 	matchedServices := make(map[string][]*corev1.Service, len(groups))

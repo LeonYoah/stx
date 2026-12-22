@@ -20,35 +20,36 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"strconv"
 
 	pb "github.com/LeonYoah/stx/agent"
 	"github.com/LeonYoah/stx/agent/internal/config"
+	"github.com/LeonYoah/stx/agent/internal/discovery"
+	"github.com/LeonYoah/stx/agent/internal/process"
+	"github.com/LeonYoah/stx/internal/seatunnel/precheck"
 )
 
-// ConfigHandlers 配置相关命令处理器
 type ConfigHandlers struct {
 	configManager *config.Manager
 }
 
-// NewConfigHandlers 创建配置处理器实例
 func NewConfigHandlers() *ConfigHandlers {
 	return &ConfigHandlers{
 		configManager: config.NewManager(),
 	}
 }
 
-// RegisterHandlers 注册所有配置相关的命令处理器
 func (h *ConfigHandlers) RegisterHandlers(executor *CommandExecutor) {
 	executor.RegisterHandler(pb.CommandType_PULL_CONFIG, h.HandlePullConfig)
 	executor.RegisterHandler(pb.CommandType_UPDATE_CONFIG, h.HandleUpdateConfig)
 	executor.RegisterHandler(pb.CommandType_ROLLBACK_CONFIG, h.HandleRollbackConfig)
 }
 
-// HandlePullConfig 处理拉取配置命令
-// 参数:
-//   - install_dir: SeaTunnel 安装目录
-//   - config_type: 配置类型 (seatunnel.yaml, hazelcast.yaml, jvm_options 等)
 func (h *ConfigHandlers) HandlePullConfig(ctx context.Context, cmd *pb.CommandRequest, reporter ProgressReporter) (*pb.CommandResponse, error) {
+	if cmd.Parameters["config_type"] == "adoption_check" {
+		return h.repair(ctx, cmd, false), nil
+	}
 	installDir := cmd.Parameters["install_dir"]
 	configType := cmd.Parameters["config_type"]
 
@@ -59,12 +60,10 @@ func (h *ConfigHandlers) HandlePullConfig(ctx context.Context, cmd *pb.CommandRe
 		return CreateErrorResponse(cmd.CommandId, "config_type parameter is required"), nil
 	}
 
-	// 上报进度
 	if reporter != nil {
 		reporter.Report(10, "Starting to pull config file...")
 	}
 
-	// 拉取配置
 	result, err := h.configManager.PullConfig(installDir, configType)
 	if err != nil {
 		return CreateErrorResponse(cmd.CommandId, err.Error()), nil
@@ -74,22 +73,17 @@ func (h *ConfigHandlers) HandlePullConfig(ctx context.Context, cmd *pb.CommandRe
 		return CreateErrorResponse(cmd.CommandId, result.Message), nil
 	}
 
-	// 上报进度
 	if reporter != nil {
 		reporter.Report(100, "Config file pulled successfully")
 	}
 
-	// 返回结果
 	return CreateSuccessResponse(cmd.CommandId, result.ToJSON()), nil
 }
 
-// HandleUpdateConfig 处理更新配置命令
-// 参数:
-//   - install_dir: SeaTunnel 安装目录
-//   - config_type: 配置类型
-//   - content: 新的配置内容
-//   - backup: 是否备份原文件 ("true" 或 "false")
 func (h *ConfigHandlers) HandleUpdateConfig(ctx context.Context, cmd *pb.CommandRequest, reporter ProgressReporter) (*pb.CommandResponse, error) {
+	if cmd.Parameters["config_type"] == "adoption_check" {
+		return h.repair(ctx, cmd, true), nil
+	}
 	installDir := cmd.Parameters["install_dir"]
 	configType := cmd.Parameters["config_type"]
 	content := cmd.Parameters["content"]
@@ -107,12 +101,10 @@ func (h *ConfigHandlers) HandleUpdateConfig(ctx context.Context, cmd *pb.Command
 
 	backup := backupStr == "true"
 
-	// 上报进度
 	if reporter != nil {
 		reporter.Report(10, "Starting to update config file...")
 	}
 
-	// 更新配置
 	result, err := h.configManager.UpdateConfig(installDir, configType, content, backup)
 	if err != nil {
 		return CreateErrorResponse(cmd.CommandId, err.Error()), nil
@@ -122,20 +114,13 @@ func (h *ConfigHandlers) HandleUpdateConfig(ctx context.Context, cmd *pb.Command
 		return CreateErrorResponse(cmd.CommandId, result.Message), nil
 	}
 
-	// 上报进度
 	if reporter != nil {
 		reporter.Report(100, "Config file updated successfully")
 	}
 
-	// 返回结果
 	return CreateSuccessResponse(cmd.CommandId, result.ToJSON()), nil
 }
 
-// HandleRollbackConfig 处理回滚配置命令
-// 参数:
-//   - install_dir: SeaTunnel 安装目录
-//   - config_type: 配置类型
-//   - backup_path: 备份文件路径
 func (h *ConfigHandlers) HandleRollbackConfig(ctx context.Context, cmd *pb.CommandRequest, reporter ProgressReporter) (*pb.CommandResponse, error) {
 	installDir := cmd.Parameters["install_dir"]
 	configType := cmd.Parameters["config_type"]
@@ -151,19 +136,15 @@ func (h *ConfigHandlers) HandleRollbackConfig(ctx context.Context, cmd *pb.Comma
 		return CreateErrorResponse(cmd.CommandId, "backup_path parameter is required"), nil
 	}
 
-	// 上报进度
 	if reporter != nil {
 		reporter.Report(10, "Starting to rollback config file...")
 	}
 
-	// 读取备份文件内容
 	pullResult, err := h.configManager.PullConfig(installDir, configType)
 	if err != nil {
 		return CreateErrorResponse(cmd.CommandId, err.Error()), nil
 	}
 
-	// 这里简化处理：从备份路径读取内容并更新
-	// 实际实现中可能需要更复杂的逻辑
 	result, err := h.configManager.UpdateConfig(installDir, configType, pullResult.Content, false)
 	if err != nil {
 		return CreateErrorResponse(cmd.CommandId, err.Error()), nil
@@ -173,16 +154,50 @@ func (h *ConfigHandlers) HandleRollbackConfig(ctx context.Context, cmd *pb.Comma
 		return CreateErrorResponse(cmd.CommandId, result.Message), nil
 	}
 
-	// 上报进度
 	if reporter != nil {
 		reporter.Report(100, "Config file rolled back successfully")
 	}
 
-	// 返回结果
 	responseData := map[string]interface{}{
 		"success": true,
 		"message": "Config file rolled back successfully",
 	}
 	responseJSON, _ := json.Marshal(responseData)
 	return CreateSuccessResponse(cmd.CommandId, string(responseJSON)), nil
+}
+
+func (h *ConfigHandlers) repair(ctx context.Context, cmd *pb.CommandRequest, apply bool) *pb.CommandResponse {
+	p := cmd.Parameters
+	dir, role, kind := p["install_dir"], p["role"], p["file"]
+	reject := func() *pb.CommandResponse {
+		return CreateErrorResponse(cmd.CommandId, "cannot verify active configuration or safely back up and update it")
+	}
+	if apply != (p["revision"] != "") || ctx.Err() != nil || !filepath.IsAbs(dir) || (role != "hybrid" && role != "master" && role != "worker") || (kind != precheck.Hazelcast && kind != precheck.Engine) {
+		return reject()
+	}
+	pid, line, err := process.FindSeaTunnelProcess(ctx, dir, role)
+	if err != nil || pid <= 0 || !discovery.NewProcessScanner().MatchesNode(line, dir, role) {
+		return reject()
+	}
+	active := discovery.ActiveHazelcastConfig(line)
+	path := discovery.HazelcastPath(dir, role, active)
+	port, err := strconv.Atoi(p["port"])
+	if err != nil || port <= 0 || discovery.NewConfigReader().ReadHazelcastPortPrefer(dir, role, active) != port {
+		return reject()
+	}
+	if kind == precheck.Engine {
+		path = filepath.Join(dir, "config", precheck.EngineFile)
+	}
+	version := discovery.NewVersionDetector().DetectVersion(dir)
+	if version == "unknown" {
+		version = p["version"]
+	}
+	if ctx.Err() != nil {
+		return reject()
+	}
+	output, err := h.configManager.RepairConfig(config.RepairTarget{Dir: dir, Path: path, Kind: kind, PID: pid, Version: version}, p["revision"])
+	if err != nil {
+		return reject()
+	}
+	return CreateSuccessResponse(cmd.CommandId, output)
 }

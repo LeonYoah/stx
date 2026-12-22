@@ -23,9 +23,6 @@ import (
 	"time"
 )
 
-// BuildClustersFromProcesses 按安装目录把进程发现结果聚合成集群列表（主机「发现集群」用）。
-// BuildClustersFromProcesses groups process discovery results into clusters by install directory
-// (used by host 「发现集群」).
 func BuildClustersFromProcesses(processes []*DiscoveredProcess) []*DiscoveredCluster {
 	byDir := make(map[string]*DiscoveredCluster)
 	order := make([]string, 0)
@@ -69,6 +66,7 @@ func BuildClustersFromProcesses(processes []*DiscoveredProcess) []*DiscoveredClu
 		}
 		c.Nodes = append(c.Nodes, &DiscoveredNode{
 			PID:           p.PID,
+			ConfigChecks:  p.ConfigChecks,
 			Role:          strings.TrimSpace(p.Role),
 			HazelcastPort: p.HazelcastPort,
 			APIPort:       p.APIPort,

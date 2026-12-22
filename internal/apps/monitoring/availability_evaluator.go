@@ -909,6 +909,9 @@ func (s *Service) evaluateK8sClusterAvailability(
 		details := map[string]string{
 			"reason":          strings.Join(reasons, ","),
 			"reasons":         strings.Join(reasons, ","),
+			"role":            podRole,
+			"metrics_port":    strconv.Itoa(cfg.EffectiveMetricsPortForRole(podRole)),
+			"metrics_path":    cfg.MetricsPath,
 			"pod_name":        podName,
 			"pod_ip":          strings.TrimSpace(pod.PodIP),
 			"pod_phase":       strings.TrimSpace(pod.Phase),
@@ -1085,6 +1088,8 @@ func (s *Service) evaluateClusterAvailability(
 			"host_ip":         strings.TrimSpace(node.HostIP),
 			"node_status":     string(node.Status),
 			"is_online":       strconv.FormatBool(node.IsOnline),
+			"role":            string(node.Role),
+			"metrics_port":    strconv.Itoa(node.HazelcastPort),
 			"process_pid":     strconv.Itoa(node.ProcessPID),
 			"evaluation_mode": availabilityEvaluationMode,
 		}

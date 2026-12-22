@@ -17,6 +17,8 @@
 
 'use client';
 
+import {ConfigChecks} from '../cluster/ConfigChecks';
+import Link from 'next/link';
 import { useState, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
@@ -54,6 +56,7 @@ export function DiscoverClusterDialog({
 }: DiscoverClusterDialogProps) {
   const t = useTranslations();
   const [state, setState] = useState<DiscoveryState>('idle');
+  const [registered, setRegistered] = useState<number[]>([]);
   const [result, setResult] = useState<DiscoveryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedDirs, setSelectedDirs] = useState<Set<string>>(new Set());
@@ -112,17 +115,13 @@ export function DiscoverClusterDialog({
         java_homes: Object.keys(homes).length > 0 ? homes : undefined,
       });
 
+      setRegistered(response.cluster_ids || []);
       setState('confirmed');
       toast.success(t('discovery.importSuccess', {count: response.count}));
 
       if (onSuccess) {
         onSuccess(response.cluster_ids);
       }
-
-      setTimeout(() => {
-        onOpenChange(false);
-        resetState();
-      }, 1500);
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -131,7 +130,7 @@ export function DiscoverClusterDialog({
       );
       setState('error');
     }
-  }, [hostId, selectedDirs, javaHomes, t, onSuccess, onOpenChange]);
+  }, [hostId, selectedDirs, javaHomes, t, onSuccess]);
 
   const resetState = () => {
     setState('idle');
@@ -179,7 +178,7 @@ export function DiscoverClusterDialog({
               className="mt-1"
             />
           )}
-          <div className="flex-1 space-y-2">
+          <div className="min-w-0 flex-1 space-y-2">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Server className="h-4 w-4 text-muted-foreground" />
@@ -193,9 +192,9 @@ export function DiscoverClusterDialog({
             </div>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <FolderOpen className="size-3.5" />
-              <span className="font-mono">{cluster.install_dir}</span>
+              <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{cluster.install_dir}</span>
             </div>
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-4 text-sm">
               {cluster.version && (
                 <div className="flex items-center gap-1">
                   <Tag className="size-3.5" />
@@ -211,6 +210,7 @@ export function DiscoverClusterDialog({
                 </span>
               )}
             </div>
+            <ConfigChecks rows={(cluster.nodes ?? []).map(node => ({label: `${node.role} · PID ${node.pid}`, checks: node.config_checks}))} />
             {!isNew && cluster.existing_id > 0 && (
               <p className="text-xs text-muted-foreground">
                 {t('discovery.existingClusterId', { id: cluster.existing_id })}
@@ -284,7 +284,7 @@ export function DiscoverClusterDialog({
               </div>
 
               {result.clusters && result.clusters.length > 0 ? (
-                <ScrollArea className="h-[300px] pr-4">
+                <ScrollArea className="h-[min(56vh,580px)] pr-4">
                   <div className="space-y-3">
                     {result.clusters.map(renderClusterCard)}
                   </div>
@@ -309,6 +309,11 @@ export function DiscoverClusterDialog({
             <div className="flex flex-col items-center justify-center py-8">
               <CircleCheck className="h-12 w-12 text-green-500 mb-4" />
               <p className="text-green-600">{t('discovery.importComplete')}</p>
+              {registered.map(id => (
+                <Link key={id} href={`/clusters/${id}?tab=configs`} className="mt-3 text-sm text-primary underline">
+                  {t('configCheck.view')} #{id}
+                </Link>
+              ))}
             </div>
           )}
 
@@ -334,7 +339,7 @@ export function DiscoverClusterDialog({
               </Button>
             </>
           )}
-          {(state === 'idle' ||
+          {(state === 'idle' || state === 'confirmed' ||
             state === 'error' ||
             (state === 'discovered' && result?.new_count === 0)) && (
             <Button variant="outline" onClick={() => handleOpenChange(false)}>

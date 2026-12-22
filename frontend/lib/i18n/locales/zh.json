@@ -1525,6 +1525,35 @@
     "agentLagNotice": "在线 Agent 版本低于 STX 服务端版本 {version}",
     "agentLagAction": "前往系统升级"
   },
+  "configCheck": {
+    "passed": "配置正常",
+    "review": "配置需检查",
+    "unchecked": "未检查",
+    "legacy": "未收到完整的体检结果。请升级 Agent 后重新发现，或手动检查配置。",
+    "k8sUnknown": "没有可检查的挂载信息，请核对工作负载的 ConfigMap。",
+    "continue": "仍可注册。注册不会修改配置。",
+    "readOnly": "仍可注册。请在集群外部维护挂载的 ConfigMap，STX 仅读取。",
+    "missing": "缺少或无效",
+    "disabled": "已关闭",
+    "warning": "建议核对",
+    "view": "查看配置",
+    "snippet": "建议合入的 YAML",
+    "command": "自检命令",
+    "unreadable": "无法读取或解析文件。请检查文件路径、读取权限和 YAML 格式。",
+    "k8sUnreadable": "无法检查挂载内容。请核对 ConfigMap 名称、键名、YAML 格式及读取权限。",
+    "rest": "Hazelcast REST 不可用，可能无法采集节点指标。",
+    "cluster_write": "集群管理请求可能失败。",
+    "data": "无法通过 REST 读取引擎数据。",
+    "metrics": "可能缺少 node_state 等引擎指标。",
+    "http": "HTTP REST V2 请求可能失败。",
+    "fixed_port": "请选择可用的固定端口，示例端口可按需替换。",
+    "dynamic_port": "动态端口可能导致重启后无法连接。",
+    "unknown_version": "版本未知，尚未检查 HTTP REST V2。",
+    "engine": "指标端点可达但缺少 node_state 时，请确认引擎是否仍在初始化，并检查 seatunnel.yaml 的 telemetry.metric.enabled。",
+    "endpoint": "若进程仍在运行，请检查各节点的 Hazelcast REST、CLUSTER_WRITE 和 DATA。确认采集端能连到实际端口，Master 和 Hybrid 默认 5801，Worker 默认 5802。",
+    "active": "优先检查 -Dhazelcast.config 指定的文件，否则检查 {file}。",
+    "replace": "请在目标节点上执行，并核实服务端口。"
+  },
   "cluster": {
     "title": "集群管理",
     "description": "管理 SeaTunnel 集群和节点",
@@ -4448,6 +4477,9 @@
       "latestNoteLabel": "最新备注",
       "navigateToDiagnostics": "前往诊断中心深度排查",
       "payloadFields": {
+        "metrics_port": "指标端口",
+        "metrics_path": "指标路径",
+        "role": "节点角色",
         "reason": "原因",
         "node_status": "节点状态",
         "is_online": "节点在线",
@@ -4466,6 +4498,7 @@
         "offline_event_id": "离线事件"
       },
       "payloadReasons": {
+        "engine_not_ready": "引擎未就绪，指标缺少 node_state",
         "process_stopped": "进程已停止",
         "process_missing": "进程不存在",
         "node_error": "节点上报异常",

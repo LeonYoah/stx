@@ -1525,6 +1525,35 @@
     "agentLagNotice": "Online agents are behind STX server version {version}",
     "agentLagAction": "Open system upgrade"
   },
+  "configCheck": {
+    "passed": "Checks passed",
+    "review": "Review configuration",
+    "unchecked": "Not checked",
+    "legacy": "No complete check result. Upgrade the Agent and rediscover, or check the files manually.",
+    "k8sUnknown": "No mount information. Check the workload’s ConfigMap.",
+    "continue": "You can register without changing the configuration.",
+    "readOnly": "You can register. STX only reads the mounted ConfigMap. Manage it in Kubernetes.",
+    "missing": "Missing or invalid",
+    "disabled": "Disabled",
+    "warning": "Review",
+    "view": "View configuration",
+    "snippet": "YAML to merge",
+    "command": "Check command",
+    "unreadable": "Cannot read or parse this file. Check the path, permissions and YAML syntax.",
+    "k8sUnreadable": "Cannot check the mount. Verify the ConfigMap, key, YAML syntax and read access.",
+    "rest": "Hazelcast REST may be unavailable for node metrics.",
+    "cluster_write": "Cluster management requests may fail.",
+    "data": "Engine data may be unavailable over REST.",
+    "metrics": "Engine metrics such as node_state may be missing.",
+    "http": "HTTP REST V2 requests may fail.",
+    "fixed_port": "Choose an available fixed port. Replace the example port as needed.",
+    "dynamic_port": "A dynamic port can change after a restart.",
+    "unknown_version": "Version unknown. HTTP REST V2 was not checked.",
+    "engine": "If metrics respond without node_state, check whether the engine is still starting and verify telemetry.metric.enabled in seatunnel.yaml.",
+    "endpoint": "If the process is running, check Hazelcast REST, CLUSTER_WRITE and DATA on each node. Verify connectivity from the collector to the configured port. Master and Hybrid default to 5801, Worker to 5802.",
+    "active": "Check the file selected by -Dhazelcast.config, or {file} if unset.",
+    "replace": "Run on the affected node and verify the port."
+  },
   "cluster": {
     "title": "Cluster Management",
     "description": "Manage SeaTunnel clusters and nodes",
@@ -4448,6 +4477,9 @@
       "latestNoteLabel": "Latest Note",
       "navigateToDiagnostics": "Go to Diagnostics for Deep Analysis",
       "payloadFields": {
+        "metrics_port": "Metrics port",
+        "metrics_path": "Metrics path",
+        "role": "Node role",
         "reason": "Reason",
         "node_status": "Node status",
         "is_online": "Node online",
@@ -4466,6 +4498,7 @@
         "offline_event_id": "Offline event"
       },
       "payloadReasons": {
+        "engine_not_ready": "Engine not ready, node_state missing",
         "process_stopped": "Process stopped",
         "process_missing": "Process missing",
         "node_error": "Node reported an error",

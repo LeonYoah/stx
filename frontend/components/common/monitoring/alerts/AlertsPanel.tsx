@@ -17,6 +17,8 @@
 
 'use client';
 
+import {MetricGuidance} from '@/components/common/cluster/ConfigChecks';
+
 import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
@@ -1327,12 +1329,14 @@ function AlertDetailBody({
       <div className={layout.detailScroll}>
         {alert.summary || alert.description ? (
           <AlertPayload
+            clusterId={parsePositiveIntId(alert.cluster_id)}
             text={alert.summary || alert.description || ''}
             textClass={styles.descText}
           />
         ) : null}
         {alert.description && alert.description !== alert.summary ? (
           <AlertPayload
+            clusterId={parsePositiveIntId(alert.cluster_id)}
             text={alert.description}
             textClass={styles.hintBox}
           />
@@ -1733,7 +1737,8 @@ const PAYLOAD_FIELD_ORDER = [
 ];
 const PAYLOAD_TIME_KEYS = new Set(['observed_since', 'recovered_at']);
 
-function AlertPayload({text, textClass}: {text: string; textClass: string}) {
+export function AlertPayload({text, textClass, clusterId}: {text: string; textClass: string; clusterId?: number | null}) {
+  const router = useRouter();
   const tMc = useTranslations('monitoringCenter');
   const tCluster = useTranslations('cluster');
   const tCommon = useTranslations('common');
@@ -1816,6 +1821,18 @@ function AlertPayload({text, textClass}: {text: string; textClass: string}) {
     );
   }
 
+  const fields = Object.fromEntries(
+    parsed.entries.map(({key, raw}) => [key, raw]),
+  );
+  const reasons = (fields.reasons || fields.reason || '')
+    .split(',')
+    .map((code) => code.trim());
+  const stopped = reasons.some(
+    (code) => code === 'process_missing' || code === 'process_stopped',
+  );
+  const diagnostic = !stopped && reasons.find(
+    (code) => code === 'engine_not_ready' || code === 'metrics_endpoint_down',
+  );
   return (
     <div className={styles.payload}>
       <div className={styles.groupInner}>
@@ -1826,6 +1843,16 @@ function AlertPayload({text, textClass}: {text: string; textClass: string}) {
           </div>
         ))}
       </div>
+      {diagnostic && (
+        <MetricGuidance
+          reason={diagnostic}
+          host={fields.host_ip || fields.pod_ip}
+          role={fields.role}
+          port={Number(fields.metrics_port)}
+          path={fields.metrics_path}
+          onConfigs={clusterId ? () => router.push(buildClusterDetailHref(clusterId, 'configs')) : undefined}
+        />
+      )}
       <details className={styles.rawPayload}>
         <summary className={styles.rawSummary}>
           <ChevronRight className={styles.rawChevron} aria-hidden />

@@ -17,6 +17,8 @@
 
 'use client';
 
+import {ConfigChecks} from './ConfigChecks';
+
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {ChevronDown, ChevronRight, Cloud, Search} from 'lucide-react';
@@ -539,90 +541,95 @@ export function K8sAdoptClusterSection({
                 const hybridReady =
                   item.hybrid?.ready_replicas ?? hybridDesired;
                 return (
-                  <button
-                    key={key}
-                    type='button'
-                    data-testid={`k8s-discovered-card-${idx}`}
-                    disabled={adopted}
-                    aria-disabled={adopted || undefined}
-                    onClick={() => pickDiscovered(item, key)}
-                    className={cn(
-                      'flex flex-col gap-1.5 rounded-md border px-3 py-2.5 text-left transition-colors',
-                      adopted
-                        ? 'border-border/60 opacity-60'
-                        : selected
-                          ? 'border-primary bg-primary/8'
-                          : 'border-border/80 hover:border-foreground/30 hover:bg-muted/40',
-                    )}
-                  >
-                    <div className='flex items-center justify-between gap-2'>
-                      <span className='truncate text-xs font-semibold text-foreground'>
-                        {item.base_name ||
-                          item.hybrid_workload_name ||
-                          item.master?.name ||
-                          `cluster-${idx + 1}`}
-                      </span>
-                      <div className='flex shrink-0 items-center gap-1'>
-                        {hybridMode ? (
-                          <NeutralChip className='text-[10px]'>
-                            {t('cluster.k8s.modeHybrid')}
-                          </NeutralChip>
-                        ) : null}
-                        {item.version ? (
-                          <NeutralChip className='font-mono text-[10px] tabular-nums'>
-                            v{item.version}
-                          </NeutralChip>
-                        ) : null}
-                        {displayKind ? (
-                          <NeutralChip className='font-mono text-[10px]'>
-                            {displayKind}
-                          </NeutralChip>
-                        ) : null}
-                        {adopted ? (
-                          <span data-testid={`k8s-discovered-adopted-${idx}`}>
+                  <div key={key} className='min-w-0 only:col-span-full has-[details:open]:col-span-full'>
+                    <button
+                      type='button'
+                      data-testid={`k8s-discovered-card-${idx}`}
+                      disabled={adopted}
+                      aria-disabled={adopted || undefined}
+                      onClick={() => pickDiscovered(item, key)}
+                      className={cn(
+                        'flex w-full min-w-0 flex-col gap-1.5 rounded-md border px-3 py-2.5 text-left transition-colors',
+                        adopted
+                          ? 'border-border/60 opacity-60'
+                          : selected
+                            ? 'border-primary bg-primary/8'
+                            : 'border-border/80 hover:border-foreground/30 hover:bg-muted/40',
+                      )}
+                    >
+                      <div className='flex items-center justify-between gap-2'>
+                        <span className='truncate text-xs font-semibold text-foreground'>
+                          {item.base_name ||
+                            item.hybrid_workload_name ||
+                            item.master?.name ||
+                            `cluster-${idx + 1}`}
+                        </span>
+                        <div className='flex shrink-0 items-center gap-1'>
+                          {hybridMode ? (
                             <NeutralChip className='text-[10px]'>
-                              {t('cluster.k8s.alreadyAdopted', {
-                                name: item.adopted_cluster_name || '',
-                              })}
+                              {t('cluster.k8s.modeHybrid')}
                             </NeutralChip>
-                          </span>
+                          ) : null}
+                          {item.version ? (
+                            <NeutralChip className='font-mono text-[10px] tabular-nums'>
+                              v{item.version}
+                            </NeutralChip>
+                          ) : null}
+                          {displayKind ? (
+                            <NeutralChip className='font-mono text-[10px]'>
+                              {displayKind}
+                            </NeutralChip>
+                          ) : null}
+                          {adopted ? (
+                            <span data-testid={`k8s-discovered-adopted-${idx}`}>
+                              <NeutralChip className='text-[10px]'>
+                                {t('cluster.k8s.alreadyAdopted', {
+                                  name: item.adopted_cluster_name || '',
+                                })}
+                              </NeutralChip>
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className='flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground tabular-nums'>
+                        {hybridMode ? (
+                          <SoftChip tone='blue'>
+                            H {hybridReady}/{hybridDesired}
+                          </SoftChip>
+                        ) : (
+                          <>
+                            {item.master ? (
+                              <SoftChip tone='blue'>
+                                M {item.master.ready_replicas ?? 0}/{item.master.replicas ?? 0}
+                              </SoftChip>
+                            ) : null}
+                            {item.worker ? (
+                              <SoftChip tone='emerald'>
+                                W {item.worker.ready_replicas ?? 0}/{item.worker.replicas ?? 0}
+                              </SoftChip>
+                            ) : null}
+                          </>
+                        )}
+                        {item.master_http_port ? (
+                          <span>HTTP {item.master_http_port}</span>
+                        ) : null}
+                        {item.master_node_port ? (
+                          <span>NodePort {item.master_node_port}</span>
+                        ) : item.master_service_type ? (
+                          <span>{item.master_service_type}</span>
                         ) : null}
                       </div>
-                    </div>
-                    <div className='flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground tabular-nums'>
-                      {hybridMode ? (
-                        <SoftChip tone='blue'>
-                          H {hybridReady}/{hybridDesired}
-                        </SoftChip>
-                      ) : (
-                        <>
-                          {item.master ? (
-                            <SoftChip tone='blue'>
-                              M {item.master.ready_replicas ?? 0}/{item.master.replicas ?? 0}
-                            </SoftChip>
-                          ) : null}
-                          {item.worker ? (
-                            <SoftChip tone='emerald'>
-                              W {item.worker.ready_replicas ?? 0}/{item.worker.replicas ?? 0}
-                            </SoftChip>
-                          ) : null}
-                        </>
-                      )}
-                      {item.master_http_port ? (
-                        <span>HTTP {item.master_http_port}</span>
+                      {displayImage ? (
+                        <span className='truncate font-mono text-[11px] text-muted-foreground'>
+                          {displayImage}
+                        </span>
                       ) : null}
-                      {item.master_node_port ? (
-                        <span>NodePort {item.master_node_port}</span>
-                      ) : item.master_service_type ? (
-                        <span>{item.master_service_type}</span>
-                      ) : null}
-                    </div>
-                    {displayImage ? (
-                      <span className='truncate font-mono text-[11px] text-muted-foreground'>
-                        {displayImage}
-                      </span>
-                    ) : null}
-                  </button>
+                    </button>
+                    <ConfigChecks kubernetes rows={(['master', 'worker', 'hybrid'] as const).flatMap(role => {
+                      const workload = item[role];
+                      return workload ? [{label: workload.name || role, checks: workload.config_checks}] : [];
+                    })} />
+                  </div>
                 );
               })}
             </div>

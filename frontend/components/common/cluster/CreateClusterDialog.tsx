@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ConfigChecks} from './ConfigChecks';
 import {useState, useEffect, useRef} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -648,6 +649,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
         }
         resetForm();
         onSuccess();
+        if (result.data?.id && selectedProcessInfo.length > 0) {
+          router.push(`/clusters/${result.data.id}?tab=configs`);
+        }
       } else {
         toast.error(result.error || t('cluster.createError'));
       }
@@ -882,11 +886,11 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                       </Button>
                     </div>
                   </div>
-                  <div className='max-h-[250px] overflow-y-auto rounded-md border border-border/80'>
+                  <div className='max-h-[52vh] overflow-y-auto rounded-md border border-border/80'>
                     {Array.from(discoveredProcessesByHost.entries()).map(
                       ([hostId, processes]) => (
                         <div key={hostId} className='border-b last:border-b-0'>
-                          <div className='sticky top-0 z-10 flex items-center justify-between bg-muted/50 px-3 py-2'>
+                          <div className='sticky top-0 z-10 flex flex-wrap items-center justify-between gap-1 bg-muted px-3 py-2'>
                             <div className='flex items-center gap-2'>
                               <Server className='h-4 w-4 text-muted-foreground' />
                               <span className='text-sm font-medium'>
@@ -915,7 +919,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                               return (
                                 <div
                                   key={key}
-                                  className={`flex cursor-pointer items-center gap-3 p-3 transition-colors hover:bg-muted/50 ${
+                                  className={`flex cursor-pointer items-start gap-3 p-3 transition-colors hover:bg-muted/50 ${
                                     isSelected ? 'bg-primary/10' : ''
                                   }`}
                                   onClick={() => toggleProcessSelection(key)}
@@ -950,6 +954,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                                           </NeutralChip>
                                         )}
                                     </div>
+                                    <ConfigChecks rows={[{label: proc.role, checks: proc.config_checks}]} />
                                     <TruncatedText
                                       text={proc.install_dir}
                                       mode='path'
@@ -957,7 +962,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                                       copyable
                                       className='mt-1 text-xs text-muted-foreground'
                                     />
-                                    <div className='mt-1 flex items-center gap-3 font-mono text-xs text-muted-foreground tabular-nums'>
+                                    <div className='mt-1 flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground tabular-nums'>
                                       {proc.hazelcast_port > 0 && (
                                         <span>
                                           Hazelcast: {proc.hazelcast_port}

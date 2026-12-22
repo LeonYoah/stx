@@ -85,6 +85,8 @@ type verifiedStage struct {
 	ManifestDigest string
 }
 
+var renameStagedPath = os.Rename
+
 func isRegularDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
@@ -509,16 +511,16 @@ func replaceStagedVersion(stagingRoot, target, archivePath, mode string, mockMod
 	backupDir := targetDir + ".backup-" + uuid.NewString()
 	oldMoved := false
 	if _, err := os.Lstat(targetDir); err == nil {
-		if err := os.Rename(targetDir, backupDir); err != nil {
+		if err := renameStagedPath(targetDir, backupDir); err != nil {
 			return verifiedStage{}, err
 		}
 		oldMoved = true
 	} else if !os.IsNotExist(err) {
 		return verifiedStage{}, err
 	}
-	if err := os.Rename(tmpDir, targetDir); err != nil {
+	if err := renameStagedPath(tmpDir, targetDir); err != nil {
 		if oldMoved {
-			_ = os.Rename(backupDir, targetDir)
+			_ = renameStagedPath(backupDir, targetDir)
 		}
 		return verifiedStage{}, err
 	}
@@ -526,7 +528,7 @@ func replaceStagedVersion(stagingRoot, target, archivePath, mode string, mockMod
 	if err := syncDirectory(stagingRoot); err != nil {
 		_ = os.RemoveAll(targetDir)
 		if oldMoved {
-			_ = os.Rename(backupDir, targetDir)
+			_ = renameStagedPath(backupDir, targetDir)
 		}
 		return verifiedStage{}, err
 	}
@@ -558,14 +560,14 @@ func restoreStagedFromDisk(root, currentVersion string) (verifiedStage, time.Tim
 		}
 		statePath := filepath.Join(root, entry.Name(), stagedStateName)
 		var state stagedState
-		if err := readJSONFile(statePath, &state); err != nil || state.SchemaVersion != 1 || state.TargetVersion == "" || stxversion.Normalize(state.TargetVersion) != stxversion.Normalize(target) {
+		if err := readJSONFile(statePath, &state); err != nil || state.SchemaVersion != 1 || state.TargetVersion == "" || state.Mode == "" || state.StagedAt.IsZero() || stxversion.Normalize(state.TargetVersion) != stxversion.Normalize(target) {
 			continue
 		}
 		verified, err := verifyStagedUpgradeDir(filepath.Join(root, entry.Name()), currentVersion, false)
 		if err != nil || verified.TargetVersion != stxversion.Normalize(target) {
 			continue
 		}
-		if state.ManifestDigest != "" && verified.ManifestDigest != "" && !strings.EqualFold(state.ManifestDigest, verified.ManifestDigest) {
+		if !strings.EqualFold(state.ManifestDigest, verified.ManifestDigest) || !stagedStateMatches(filepath.Join(root, entry.Name()), state, verified) {
 			continue
 		}
 		if !bestTime.IsZero() && !state.StagedAt.After(bestTime) {
@@ -577,6 +579,40 @@ func restoreStagedFromDisk(root, currentVersion string) (verifiedStage, time.Tim
 		}
 	}
 	return best, bestTime, bestTarget, bestMode, bestTarget != ""
+}
+
+func stagedStateMatches(dir string, state stagedState, verified verifiedStage) bool {
+	expected := make(map[string]stagedStateAsset, len(verified.Assets))
+	for _, asset := range verified.Assets {
+		if asset.Status != AssetReady || asset.Path == "" {
+			continue
+		}
+		relative := filepath.ToSlash(strings.TrimPrefix(asset.Path, dir+string(filepath.Separator)))
+		if relative == asset.Path || relative == "" || strings.HasPrefix(relative, "../") {
+			return false
+		}
+		expected[relative] = stagedStateAsset{Path: relative, Size: asset.Size, Sha256: asset.Message, Required: asset.Required}
+	}
+	if len(state.Assets) != len(expected) {
+		return false
+	}
+	for _, actual := range state.Assets {
+		want, ok := expected[actual.Path]
+		if !ok || actual.Required != want.Required || !strings.EqualFold(actual.Sha256, want.Sha256) {
+			return false
+		}
+		info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(actual.Path)))
+		if err != nil {
+			return false
+		}
+		if info.IsDir() {
+			continue
+		}
+		if !info.Mode().IsRegular() || actual.Size != want.Size || info.Size() != actual.Size {
+			return false
+		}
+	}
+	return true
 }
 
 func archiveContainsUpgradeManifest(path string) bool {

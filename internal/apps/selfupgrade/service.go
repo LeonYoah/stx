@@ -79,6 +79,8 @@ var defaultGHProxyNodes = []string{
 	"https://gh-proxy.com",
 }
 
+var renameControlPlanePath = os.Rename
+
 func IsRunningInDocker() bool {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
 		return true
@@ -948,6 +950,10 @@ const (
 )
 
 func unpackTarGz(tarPath, destDir string) error {
+	return unpackTarGzWithLimits(tarPath, destDir, maxUpgradeArchiveBytes, maxUpgradeArchiveFiles)
+}
+
+func unpackTarGzWithLimits(tarPath, destDir string, maxBytes int64, maxFiles int) error {
 	f, err := os.Open(tarPath)
 	if err != nil {
 		return err
@@ -977,11 +983,11 @@ func unpackTarGz(tarPath, destDir string) error {
 			return err
 		}
 		fileCount++
-		if fileCount > maxUpgradeArchiveFiles {
-			return fmt.Errorf("archive contains more than %d entries", maxUpgradeArchiveFiles)
+		if fileCount > maxFiles {
+			return fmt.Errorf("archive contains more than %d entries", maxFiles)
 		}
-		if hdr.Size < 0 || hdr.Size > maxUpgradeArchiveBytes-totalBytes {
-			return fmt.Errorf("archive exceeds %s uncompressed limit", formatBytes(maxUpgradeArchiveBytes))
+		if hdr.Size < 0 || hdr.Size > maxBytes-totalBytes {
+			return fmt.Errorf("archive exceeds %s uncompressed limit", formatBytes(maxBytes))
 		}
 		totalBytes += hdr.Size
 
@@ -1912,23 +1918,23 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 			_ = os.Remove(bakPath)
 			oldMoved := false
 			if _, statErr := os.Stat(execPath); statErr == nil {
-				if err := os.Rename(execPath, bakPath); err != nil {
+				if err := renameControlPlanePath(execPath, bakPath); err != nil {
 					_ = os.Remove(tmpPath)
 					return fmt.Errorf("%w: failed to back up binary: %v", ErrStepFailControlPlane, err)
 				}
 				oldMoved = true
 			}
-			if err := os.Rename(tmpPath, execPath); err != nil {
+			if err := renameControlPlanePath(tmpPath, execPath); err != nil {
 				_ = os.Remove(tmpPath)
 				if oldMoved {
-					_ = os.Rename(bakPath, execPath)
+					_ = renameControlPlanePath(bakPath, execPath)
 				}
 				return fmt.Errorf("%w: failed to install binary: %v", ErrStepFailControlPlane, err)
 			}
 			if err := syncDirectory(filepath.Dir(execPath)); err != nil {
 				if oldMoved {
 					_ = os.Remove(execPath)
-					_ = os.Rename(bakPath, execPath)
+					_ = renameControlPlanePath(bakPath, execPath)
 				}
 				return fmt.Errorf("%w: failed to sync binary directory: %v", ErrStepFailControlPlane, err)
 			}

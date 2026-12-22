@@ -20,6 +20,7 @@ package selfupgrade
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	stxversion "github.com/LeonYoah/stx/internal/version"
 )
 
@@ -93,7 +95,11 @@ func verifyStagedUpgradeDir(dir, currentVersion string, mockMode bool) (verified
 		return verifiedStage{}, fmt.Errorf("%w: staged directory is missing", ErrBadOfflineImport)
 	}
 	if isOfflineInstallBundle(dir) {
-		return verifiedStage{}, fmt.Errorf("%w: 这是全新离线安装包（stx-offline），请改用自升级包（stx-upgrade-v*.tar.gz） / this is a full offline installation bundle (stx-offline), use a self-upgrade package (stx-upgrade-v*.tar.gz)", ErrBadOfflineImport)
+		return verifiedStage{}, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(
+			context.Background(),
+			"这是全新离线安装包（stx-offline），请改用自升级包（stx-upgrade-v*.tar.gz）",
+			"this is a full offline installation bundle (stx-offline), use a self-upgrade package (stx-upgrade-v*.tar.gz)",
+		))
 	}
 	manifestPath := filepath.Join(dir, upgradeManifestName)
 	if _, err := os.Stat(manifestPath); err == nil {
@@ -114,7 +120,10 @@ func verifyManifestStage(dir, currentVersion string, mockMode bool) (verifiedSta
 		return verifiedStage{}, fmt.Errorf("%w: invalid %s: %v", ErrBadOfflineImport, upgradeManifestName, err)
 	}
 	if manifest.SchemaVersion > upgradeManifestSchema || manifest.SchemaVersion < 1 {
-		return verifiedStage{}, fmt.Errorf("%w: unsupported upgrade manifest schema_version=%d, upgrade the current STX first / 不支持的升级包 schema_version=%d，请先升级当前 STX 到中间版本", ErrBadOfflineImport, manifest.SchemaVersion, manifest.SchemaVersion)
+		return verifiedStage{}, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(context.Background(),
+			fmt.Sprintf("不支持的升级包 schema_version=%d，请先升级当前 STX 到中间版本", manifest.SchemaVersion),
+			fmt.Sprintf("unsupported upgrade manifest schema_version=%d, upgrade the current STX first", manifest.SchemaVersion),
+		))
 	}
 	if manifest.BundleKind != "self-upgrade" {
 		return verifiedStage{}, fmt.Errorf("%w: bundle_kind must be self-upgrade", ErrBadOfflineImport)
@@ -130,14 +139,20 @@ func verifyManifestStage(dir, currentVersion string, mockMode bool) (verifiedSta
 		return verifiedStage{}, ErrAlreadyLatest
 	}
 	if manifest.OS != runtimeGOOS() || manifest.Arch != runtimeGOARCH() {
-		return verifiedStage{}, fmt.Errorf("%w: upgrade package platform %s/%s does not match runtime %s/%s / 升级包平台 %s/%s 与当前运行平台 %s/%s 不匹配", ErrBadOfflineImport, manifest.OS, manifest.Arch, runtimeGOOS(), runtimeGOARCH(), manifest.OS, manifest.Arch, runtimeGOOS(), runtimeGOARCH())
+		return verifiedStage{}, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(context.Background(),
+			fmt.Sprintf("升级包平台 %s/%s 与当前运行平台 %s/%s 不匹配", manifest.OS, manifest.Arch, runtimeGOOS(), runtimeGOARCH()),
+			fmt.Sprintf("upgrade package platform %s/%s does not match runtime %s/%s", manifest.OS, manifest.Arch, runtimeGOOS(), runtimeGOARCH()),
+		))
 	}
 	if strings.TrimSpace(manifest.MinUpgraderVersion) != "" {
 		if err := validateTargetVersion(manifest.MinUpgraderVersion); err != nil {
 			return verifiedStage{}, fmt.Errorf("%w: invalid min_upgrader_version: %v", ErrBadOfflineImport, err)
 		}
 		if stxversion.Compare(currentVersion, manifest.MinUpgraderVersion) < 0 {
-			return verifiedStage{}, fmt.Errorf("%w: this package requires upgrader %s, upgrade STX to an intermediate version first / 此包要求升级器版本至少为 %s，请先升级到中间版本", ErrBadOfflineImport, manifest.MinUpgraderVersion, manifest.MinUpgraderVersion)
+			return verifiedStage{}, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(context.Background(),
+				fmt.Sprintf("此包要求升级器版本至少为 %s，请先升级到中间版本", manifest.MinUpgraderVersion),
+				fmt.Sprintf("this package requires upgrader %s, upgrade STX to an intermediate version first", manifest.MinUpgraderVersion),
+			))
 		}
 	}
 	if len(manifest.Assets) == 0 {
@@ -178,7 +193,10 @@ func verifyManifestAsset(dir string, item UpgradeManifestAsset, mockMode bool) (
 	info, err := os.Lstat(path)
 	if err != nil {
 		if item.Required {
-			return AssetState{}, fmt.Errorf("%w: required asset %s is missing / 必需资产 %s 缺失", ErrBadOfflineImport, item.Path, item.Path)
+			return AssetState{}, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(context.Background(),
+				fmt.Sprintf("必需资产 %s 缺失", item.Path),
+				fmt.Sprintf("required asset %s is missing", item.Path),
+			))
 		}
 		return AssetState{AssetSpec: AssetSpec{ID: item.Role + ":" + item.Path, Name: item.Path, Required: false}, Status: AssetSkipped, Path: path}, nil
 	}
@@ -197,7 +215,10 @@ func verifyManifestAsset(dir string, item UpgradeManifestAsset, mockMode bool) (
 			return AssetState{}, fmt.Errorf("%w: hash %s: %v", ErrBadOfflineImport, item.Path, err)
 		}
 		if item.Sha256 == "" || !strings.EqualFold(digest, item.Sha256) {
-			return AssetState{}, fmt.Errorf("%w: asset %s sha256 mismatch / 资产 %s 的 SHA-256 不匹配", ErrBadOfflineImport, item.Path, item.Path)
+			return AssetState{}, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(context.Background(),
+				fmt.Sprintf("资产 %s 的 SHA-256 不匹配", item.Path),
+				fmt.Sprintf("asset %s sha256 mismatch", item.Path),
+			))
 		}
 		if !mockMode && runtimeGOOS() == "linux" && (item.Role == "control_plane" || item.Role == "agent") {
 			if err := verifyELFArchitecture(path, runtimeGOARCH()); err != nil {

@@ -899,7 +899,7 @@ func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, as
 		}
 		if !shaVerified && !archiveContainsUpgradeManifest(destPath) {
 			_ = os.Remove(destPath)
-			lastErr = fmt.Errorf("sha256 unavailable for %s and package has no internal upgrade manifest / 无法获取 %s 的 SHA-256，包内也没有 UPGRADE_MANIFEST.json", assetName, assetName)
+			lastErr = fmt.Errorf("%s", locale.Pick(ctx, fmt.Sprintf("无法获取 %s 的 SHA-256，包内也没有 UPGRADE_MANIFEST.json", assetName), fmt.Sprintf("sha256 unavailable for %s and package has no internal upgrade manifest", assetName)))
 			continue
 		}
 
@@ -1191,10 +1191,18 @@ func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, 
 	filename = filepath.Base(filename)
 	lower := strings.ToLower(filename)
 	if strings.HasSuffix(lower, ".zip") {
-		return nil, fmt.Errorf("%w: .zip is rejected, only .tar.gz and .tgz are supported / 拒绝 .zip，只支持 .tar.gz 和 .tgz", ErrBadOfflineImport)
+		return nil, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(
+			ctx,
+			"拒绝 .zip，只支持 .tar.gz 和 .tgz",
+			".zip is rejected, only .tar.gz and .tgz are supported",
+		))
 	}
 	if !isOfflineArchive(filename) {
-		return nil, fmt.Errorf("%w: unsupported archive type, only .tar.gz and .tgz are supported / 不支持的归档格式，只支持 .tar.gz 和 .tgz", ErrBadOfflineImport)
+		return nil, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(
+			ctx,
+			"不支持的归档格式，只支持 .tar.gz 和 .tgz",
+			"unsupported archive type, only .tar.gz and .tgz are supported",
+		))
 	}
 	if sim == CodeBadOfflineImport {
 		return nil, ErrBadOfflineImport

@@ -166,8 +166,8 @@ func verifyManifestStage(dir, currentVersion string, mockMode bool) (verifiedSta
 		if item.Path == "" || filepath.IsAbs(item.Path) || filepath.Clean(item.Path) != item.Path || item.Path == "." || strings.HasPrefix(item.Path, ".."+string(filepath.Separator)) || strings.ContainsRune(item.Path, '\\') {
 			return verifiedStage{}, fmt.Errorf("%w: invalid manifest asset path %q", ErrBadOfflineImport, item.Path)
 		}
-		if item.Kind != "file" && item.Kind != "dir" {
-			return verifiedStage{}, fmt.Errorf("%w: invalid manifest asset kind for %s", ErrBadOfflineImport, item.Path)
+		if err := validateManifestAssetDeclaration(item); err != nil {
+			return verifiedStage{}, err
 		}
 		if item.Required {
 			seenRequired[item.Role] = true
@@ -190,6 +190,41 @@ func verifyManifestStage(dir, currentVersion string, mockMode bool) (verifiedSta
 	return verifiedStage{TargetVersion: version, Assets: assets, ManifestDigest: hex.EncodeToString(digest[:])}, nil
 }
 
+func expectedManifestAssetKind(role string) (string, bool) {
+	switch role {
+	case "control_plane", "agent", "proxy", "preview_sink", "bin_script", "proxy_script":
+		return "file", true
+	case "frontend":
+		return "dir", true
+	default:
+		return "", false
+	}
+}
+
+func validateManifestAssetDeclaration(item UpgradeManifestAsset) error {
+	if item.Kind != "file" && item.Kind != "dir" {
+		return fmt.Errorf("%w: manifest role %s has invalid kind %q for %s", ErrBadOfflineImport, item.Role, item.Kind, item.Path)
+	}
+	expected, known := expectedManifestAssetKind(item.Role)
+	if known && item.Kind != expected {
+		return fmt.Errorf("%w: manifest role %s requires kind=%s, got %s for %s", ErrBadOfflineImport, item.Role, expected, item.Kind, item.Path)
+	}
+	return nil
+}
+
+func manifestAssetActualType(info os.FileInfo) string {
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "symlink"
+	}
+	if info.IsDir() {
+		return "directory"
+	}
+	if info.Mode().IsRegular() {
+		return "file"
+	}
+	return "special file"
+}
+
 func verifyManifestAsset(dir string, item UpgradeManifestAsset, mockMode bool) (AssetState, error) {
 	path := filepath.Join(dir, filepath.FromSlash(item.Path))
 	info, err := os.Lstat(path)
@@ -202,12 +237,16 @@ func verifyManifestAsset(dir string, item UpgradeManifestAsset, mockMode bool) (
 		}
 		return AssetState{AssetSpec: AssetSpec{ID: item.Role + ":" + item.Path, Name: item.Path, Required: false}, Status: AssetSkipped, Path: path}, nil
 	}
+	actualType := manifestAssetActualType(info)
 	if item.Kind == "file" {
+		if !info.Mode().IsRegular() {
+			return AssetState{}, fmt.Errorf("%w: manifest role %s expected file, actual %s at %s", ErrBadOfflineImport, item.Role, actualType, item.Path)
+		}
 		if item.Size <= 0 || strings.TrimSpace(item.Sha256) == "" {
 			return AssetState{}, fmt.Errorf("%w: file asset %s must declare sha256 and size", ErrBadOfflineImport, item.Path)
 		}
-		if !info.Mode().IsRegular() || info.Size() <= 0 {
-			return AssetState{}, fmt.Errorf("%w: asset %s must be a non-empty regular file", ErrBadOfflineImport, item.Path)
+		if info.Size() <= 0 {
+			return AssetState{}, fmt.Errorf("%w: manifest role %s expected non-empty file, actual %s at %s", ErrBadOfflineImport, item.Role, actualType, item.Path)
 		}
 		if item.Size > 0 && info.Size() != item.Size {
 			return AssetState{}, fmt.Errorf("%w: asset %s size mismatch", ErrBadOfflineImport, item.Path)
@@ -230,7 +269,7 @@ func verifyManifestAsset(dir string, item UpgradeManifestAsset, mockMode bool) (
 		return AssetState{AssetSpec: AssetSpec{ID: item.Role + ":" + item.Path, Name: item.Path, Required: item.Required}, Status: AssetReady, Size: info.Size(), Path: path, Message: digest}, nil
 	}
 	if !info.IsDir() {
-		return AssetState{}, fmt.Errorf("%w: asset %s must be a directory", ErrBadOfflineImport, item.Path)
+		return AssetState{}, fmt.Errorf("%w: manifest role %s expected directory, actual %s at %s", ErrBadOfflineImport, item.Role, actualType, item.Path)
 	}
 	if item.Role == "frontend" {
 		entry := filepath.Join(path, "server.js")

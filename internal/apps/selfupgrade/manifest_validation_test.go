@@ -126,6 +126,17 @@ func (f *manifestValidationFixture) refreshPathMetadata(t *testing.T, rel string
 	t.Fatalf("manifest asset %s not found", rel)
 }
 
+func (f *manifestValidationFixture) setAssetKind(t *testing.T, rel, kind string) {
+	t.Helper()
+	for i := range f.manifest.Assets {
+		if f.manifest.Assets[i].Path == rel {
+			f.manifest.Assets[i].Kind = kind
+			return
+		}
+	}
+	t.Fatalf("manifest asset %s not found", rel)
+}
+
 func (f *manifestValidationFixture) readELFSample(t *testing.T, rel string) []byte {
 	t.Helper()
 	content, err := os.ReadFile(filepath.Join(f.root, rel))
@@ -406,6 +417,152 @@ func TestManifestRejectsRequiredFilesAndFrontendEntry(t *testing.T) {
 				t.Fatal("expected required asset failure")
 			}
 		})
+	}
+}
+
+func TestManifestRejectsKnownRoleKindDeclarations(t *testing.T) {
+	cases := []struct {
+		name         string
+		role         string
+		path         string
+		declaredKind string
+		actualDir    bool
+	}{
+		{name: "control_plane", role: "control_plane", path: "stx", declaredKind: "dir", actualDir: true},
+		{name: "agent", role: "agent", path: filepath.Join("lib", "agent", "stx-agent-linux-"+runtimeGOARCH()), declaredKind: "dir", actualDir: true},
+		{name: "frontend", role: "frontend", path: "frontend", declaredKind: "file", actualDir: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newManifestValidationFixture(t, "9.9.30")
+			assetPath := filepath.Join(fixture.root, tc.path)
+			if err := os.RemoveAll(assetPath); err != nil {
+				t.Fatal(err)
+			}
+			if tc.actualDir {
+				if err := os.Mkdir(assetPath, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(assetPath, []byte("frontend file"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fixture.setAssetKind(t, filepath.ToSlash(tc.path), tc.declaredKind)
+			if !tc.actualDir {
+				fixture.refreshPathMetadata(t, filepath.ToSlash(tc.path))
+			}
+			fixture.writeManifest(t)
+			err := expectManifestErrorWithMockMode(t, fixture, false)
+			if !strings.Contains(err.Error(), "role "+tc.role) || !strings.Contains(err.Error(), "requires kind=") || !strings.Contains(err.Error(), "got "+tc.declaredKind) {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestManifestRejectsKnownRoleWithOppositeDiskType(t *testing.T) {
+	cases := []struct {
+		name      string
+		role      string
+		path      string
+		actualDir bool
+	}{
+		{name: "control_plane", role: "control_plane", path: "stx", actualDir: true},
+		{name: "agent", role: "agent", path: filepath.Join("lib", "agent", "stx-agent-linux-"+runtimeGOARCH()), actualDir: true},
+		{name: "proxy", role: "proxy", path: "lib/stx-java-proxy-v2.jar", actualDir: true},
+		{name: "preview_sink", role: "preview_sink", path: "lib/stx-preview-sink-v2.jar", actualDir: true},
+		{name: "bin_script", role: "bin_script", path: "bin/start.sh", actualDir: true},
+		{name: "proxy_script", role: "proxy_script", path: "scripts/stx-java-proxy.sh", actualDir: true},
+		{name: "frontend", role: "frontend", path: "frontend", actualDir: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newManifestValidationFixture(t, "9.9.31")
+			assetPath := filepath.Join(fixture.root, tc.path)
+			if err := os.RemoveAll(assetPath); err != nil {
+				t.Fatal(err)
+			}
+			if tc.actualDir {
+				if err := os.Mkdir(assetPath, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for i := range fixture.manifest.Assets {
+					if fixture.manifest.Assets[i].Path == filepath.ToSlash(tc.path) {
+						info, err := os.Stat(assetPath)
+						if err != nil {
+							t.Fatal(err)
+						}
+						fixture.manifest.Assets[i].Size = info.Size()
+						fixture.manifest.Assets[i].Sha256 = strings.Repeat("0", 64)
+					}
+				}
+			} else if err := os.WriteFile(assetPath, []byte("frontend file"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fixture.writeManifest(t)
+			err := expectManifestErrorWithMockMode(t, fixture, false)
+			if !strings.Contains(err.Error(), "role "+tc.role) || !strings.Contains(err.Error(), "expected ") || !strings.Contains(err.Error(), "actual ") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestManifestAcceptsUnknownRoleAndAdditionalFile(t *testing.T) {
+	fixture := newManifestValidationFixture(t, "9.9.32")
+	fixture.addOptionalFile(t, "future/optional.txt")
+	verified, err := verifyStagedUpgradeDir(fixture.root, stxversion.Current().Version, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.TargetVersion != "9.9.32" {
+		t.Fatalf("target = %q", verified.TargetVersion)
+	}
+}
+
+func TestManifestUnknownRoleDoesNotSatisfyRequiredRole(t *testing.T) {
+	fixture := newManifestValidationFixture(t, "9.9.33")
+	fixture.manifest.Assets[0].Role = "future_control_plane"
+	fixture.writeManifest(t)
+	err := expectManifestErrorWithMockMode(t, fixture, false)
+	if !strings.Contains(err.Error(), "required asset role control_plane") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestManifestRoleKindMismatchDoesNotEnterStage(t *testing.T) {
+	dataDir := t.TempDir()
+	service := NewService(dataDir)
+	service.mockMode = false
+	service.allowSim = false
+	valid := newManifestValidationFixture(t, "9.9.34")
+	importManifestFixture(t, service, valid)
+	before := service.StageSnapshot()
+	invalid := newManifestValidationFixture(t, "9.9.35")
+	if err := os.RemoveAll(filepath.Join(invalid.root, "stx")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(invalid.root, "stx"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	invalid.setAssetKind(t, "stx", "dir")
+	invalid.writeManifest(t)
+	archive := invalid.archive(t, "stx-upgrade-v9.9.35-linux-"+runtimeGOARCH()+".tar.gz")
+	content, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ImportOfflineWithTarget(context.Background(), filepath.Base(archive), bytes.NewReader(content), "", invalid.manifest.Version); err == nil {
+		t.Fatal("role kind mismatch unexpectedly entered staged")
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "self-upgrade", "v9.9.35")); !os.IsNotExist(err) {
+		t.Fatalf("invalid target directory exists, err=%v", err)
+	}
+	after := service.StageSnapshot()
+	if after.Status != before.Status || after.TargetVersion != before.TargetVersion || len(after.Assets) != len(before.Assets) {
+		t.Fatalf("stage changed after role kind mismatch: before=%+v after=%+v", before, after)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "self-upgrade", "v9.9.34", "stx")); err != nil {
+		t.Fatal(err)
 	}
 }
 

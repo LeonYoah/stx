@@ -72,6 +72,28 @@ describe('workbench draft save helpers', () => {
     expect(payload).not.toHaveProperty('publish');
   });
 
+  it('leaves the default preview callback to the server', () => {
+    const payload = buildTaskPayloadFromEditor(makeEditor(), []);
+    expect(payload.definition).not.toHaveProperty('preview_http_sink');
+    const url = `${window.location.origin}/stx/api/v1/sync/preview/collect`;
+    const sink = {url, array_mode: false};
+    const saved = buildTaskPayloadFromEditor(
+      makeEditor({definition: {preview_http_sink: sink}}),
+      [],
+    );
+    expect(saved.definition?.preview_http_sink).toEqual({array_mode: false});
+    expect(sink.url).toBe(url);
+  });
+
+  it('keeps explicit preview options and custom URLs', () => {
+    const sink = {url: 'https://custom.example/collect?source=x', array_mode: true};
+    const payload = buildTaskPayloadFromEditor(
+      makeEditor({definition: {preview_http_sink: sink}}),
+      [],
+    );
+    expect(payload.definition?.preview_http_sink).toEqual(sink);
+  });
+
   it('hasWorkbenchUnsavedRisk ignores read-only dirty drafts', () => {
     expect(
       hasWorkbenchUnsavedRisk({

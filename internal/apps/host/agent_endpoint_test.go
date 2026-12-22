@@ -231,11 +231,11 @@ func TestResolveAgentEndpointNonKubernetesAndCallbacks(t *testing.T) {
 
 func TestExtractRequestOriginFromHTTP(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		fwdHost   string
-		fwdProto  string
-		origin    string
-		want      string
+		name     string
+		fwdHost  string
+		fwdProto string
+		origin   string
+		want     string
 	}{
 		{name: "valid ipv4 with port", fwdHost: "10.0.0.8:17880", want: "http://10.0.0.8:17880"},
 		{name: "valid ipv6 loopback with port", fwdHost: "[::1]:17880", want: "http://[::1]:17880"},
@@ -260,5 +260,40 @@ func TestExtractRequestOriginFromHTTP(t *testing.T) {
 				t.Fatalf("extractRequestOriginFromHTTP() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAgentInstallCommandBehindGateway(t *testing.T) {
+	ctx := context.Background()
+	svc := newAgentEndpointTestService(t, "", 17890, "")
+	h := &Host{Name: "agent", IPAddress: "10.0.0.2"}
+	if err := svc.repo.Create(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "http://internal/api/v1/hosts", nil)
+	req.Header.Set("X-Forwarded-Host", "gateway.example:8443")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Prefix", "/stx")
+	base := extractRequestOriginFromHTTP(req)
+	cmd, status, err := svc.GetInstallCommandWithEndpoint(ctx, h.ID, base)
+	if err != nil || !strings.Contains(cmd, "https://gateway.example:8443/stx/api/v1/agent/install.sh") {
+		t.Fatalf("cmd=%q err=%v", cmd, err)
+	}
+	if status.GRPCAddr != "gateway.example:17890" || len(status.Warnings) != 1 || !strings.Contains(status.Warnings[0], "grpc_addr") {
+		t.Fatalf("status=%+v", status)
+	}
+	svc.grpcExternalAddr = "grpc.example:8444"
+	if status := svc.ResolveAgentEndpoint(ctx, base); status.GRPCAddr != svc.grpcExternalAddr || len(status.Warnings) != 0 {
+		t.Fatalf("status=%+v", status)
+	}
+	svc.grpcExternalAddr = ""
+	svc.controlPlaneAddr = "https://configured.example/platform"
+	if status := svc.ResolveAgentEndpoint(ctx, base); status.GRPCAddr != "configured.example:17890" || len(status.Warnings) != 0 {
+		t.Fatalf("status=%+v", status)
+	}
+	svc.controlPlaneAddr = "http://stx.default.svc:17800"
+	svc.publicURL = "https://vm.example/stx/"
+	if got := svc.ResolveVMCallbackBaseURL(ctx); got != "https://vm.example/stx" {
+		t.Fatalf("VM callback=%q", got)
 	}
 }

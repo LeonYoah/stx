@@ -24,23 +24,17 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-)
 
-var mountSegment = regexp.MustCompile(`^[a-zA-Z0-9._~-]+$`)
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
+)
 
 func webUIProxyPrefix(header http.Header, clusterID uint64) string {
 	route := "/api/v1/clusters/" + strconv.FormatUint(clusterID, 10) + "/webui"
 	values := header.Values("X-Forwarded-Prefix")
-	if len(values) != 1 || !strings.HasPrefix(values[0], "/") {
+	if len(values) != 1 {
 		return route
 	}
-	prefix := strings.TrimSuffix(values[0], "/")
-	for _, segment := range strings.Split(strings.TrimPrefix(prefix, "/"), "/") {
-		if segment == "." || segment == ".." || !mountSegment.MatchString(segment) {
-			return route
-		}
-	}
-	return prefix + route
+	return controlplaneurl.SanitizeForwardedPrefix(values[0]) + route
 }
 
 var vueHistoryBaseRe = regexp.MustCompile(`history:([A-Za-z_$][\w$]*)\("/"\)`)

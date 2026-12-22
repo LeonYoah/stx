@@ -36,6 +36,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/promquery"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
@@ -514,6 +515,7 @@ func (h *Handler) PreviewTask(c *gin.Context) {
 			return
 		}
 	}
+	req.requestBaseURL = controlplaneurl.ExtractRequestBaseURL(c.Request)
 	job, err := h.service.PreviewTaskForActor(c.Request.Context(), currentExecutionActor(c), id, &req, syncExecutionRequest(c, map[string]any{"task_id": id, "request": req}))
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
@@ -1086,7 +1088,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, syncalert.ErrConflict):
 		return http.StatusConflict
-	case errors.Is(err, ErrTaskAlertUnavailable):
+	case errors.Is(err, ErrTaskAlertUnavailable), errors.Is(err, ErrLocalExecutionUnavailable):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrJobCleanupRunning):
 		return http.StatusConflict

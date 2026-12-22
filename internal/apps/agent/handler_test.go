@@ -892,7 +892,7 @@ func TestGetInstallScriptUsesEndpointResolverAndForwardedOrigin(t *testing.T) {
 		GRPCPort:         "17890",
 		EndpointResolver: func(_ context.Context, requestOrigin string) (string, string) {
 			seenOrigin = requestOrigin
-			return "https://stx.example.com", "10.0.0.8:30890"
+			return "https://stx.example.com/stx", "10.0.0.8:30890"
 		},
 	})
 	router := setupTestRouter(handler)
@@ -900,17 +900,18 @@ func TestGetInstallScriptUsesEndpointResolverAndForwardedOrigin(t *testing.T) {
 	req, _ := http.NewRequest("GET", "/api/v1/agent/install.sh?host_id=7", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
 	req.Header.Set("X-Forwarded-Host", "stx.example.com")
+	req.Header.Set("X-Forwarded-Prefix", "/stx")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
-	if seenOrigin != "https://stx.example.com" {
-		t.Fatalf("seenOrigin = %q, want https://stx.example.com", seenOrigin)
+	if seenOrigin != "https://stx.example.com/stx" {
+		t.Fatalf("seenOrigin = %q, want https://stx.example.com/stx", seenOrigin)
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, `CONTROL_PLANE_ADDR="https://stx.example.com"`) {
+	if !strings.Contains(body, `CONTROL_PLANE_ADDR="https://stx.example.com/stx"`) {
 		t.Fatalf("install.sh missing resolved CONTROL_PLANE_ADDR: %s", body)
 	}
 	if !strings.Contains(body, `GRPC_ADDR="10.0.0.8:30890"`) {

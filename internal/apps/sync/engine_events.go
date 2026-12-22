@@ -27,7 +27,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	urlpkg "net/url"
 	"strconv"
 	"strings"
 	gosync "sync"
@@ -38,6 +37,7 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
 )
@@ -217,19 +217,7 @@ func (s *Service) isKubernetesApplicationTemplate(ctx context.Context, clusterID
 }
 
 func (s *Service) isKubernetesClusterForEvents(ctx context.Context, clusterID uint) bool {
-	if s == nil || clusterID == 0 {
-		return false
-	}
-	if s.isKubernetesApplicationTemplate(ctx, clusterID) {
-		return true
-	}
-	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
-		return true
-	}
-	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
-		return clusterObj.IsKubernetes()
-	}
-	return false
+	return s.clusterIsKubernetes(ctx, clusterID) || s.isKubernetesApplicationTemplate(ctx, clusterID)
 }
 
 func (s *Service) resolveK8sCallbackOverride(ctx context.Context, clusterID uint) string {
@@ -244,44 +232,27 @@ func (s *Service) resolveK8sCallbackOverride(ctx context.Context, clusterID uint
 		}
 	}
 	if clusterObj := s.getClusterByID(ctx, clusterID); clusterObj != nil {
-		if tplCfg := clusterObj.K8sApplicationConfig(); tplCfg != nil {
-			if trimmed := strings.TrimSpace(tplCfg.STXCallbackURL); trimmed != "" {
-				return trimmed
-			}
-		}
-		if sessCfg := clusterObj.K8sSessionConfig(); sessCfg != nil {
-			if trimmed := strings.TrimSpace(sessCfg.STXCallbackURL); trimmed != "" {
-				return trimmed
-			}
+		if spec := clusterObj.K8sCompanionProxyConfig(); spec != nil {
+			return strings.TrimSpace(spec.STXCallbackURL)
 		}
 	}
 	return ""
 }
 
+func engineEventsURL(base string, clusterID uint) string {
+	return controlplaneurl.BuildCallbackURL(base, controlplaneurl.EngineEventsPath+"/"+strconv.FormatUint(uint64(clusterID), 10))
+}
+
 func (s *Service) resolveEngineEventsURL(ctx context.Context, clusterID uint) string {
-	isK8s := s.isKubernetesClusterForEvents(ctx, clusterID)
-	base := ""
-	if isK8s {
-		base = strings.TrimRight(s.resolveK8sCallbackOverride(ctx, clusterID), "/")
-	}
-	if base == "" {
-		base = s.resolveDefaultCallbackBaseURL(ctx, isK8s)
-	}
-	if base == "" {
-		return ""
-	}
-	return normalizeCallbackBase(base) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+	return engineEventsURL(s.resolveClusterCallbackBaseURL(ctx, clusterID), clusterID)
 }
 
 func normalizeCallbackBase(base string) string {
-	if idx := strings.Index(base, "/api/v1/sync/engine-events"); idx >= 0 {
-		return strings.TrimRight(base[:idx], "/")
-	}
-	return strings.TrimRight(base, "/")
+	return controlplaneurl.NormalizeCallbackBase(base)
 }
 
 func isLoopbackCallbackHost(host string) bool {
-	return clusterapp.IsLoopbackCallbackHost(host)
+	return controlplaneurl.IsLoopbackHost(host)
 }
 
 func eventChannelState(channel *EngineEventChannel) string {
@@ -328,11 +299,7 @@ func (s *Service) toEventChannelStatus(ctx context.Context, clusterID uint, chan
 	versionSupported := seatunnel.SupportsJobStateEvents(version)
 	isAppTemplate := s.isKubernetesApplicationTemplate(ctx, clusterID)
 	isK8s := s.isKubernetesClusterForEvents(ctx, clusterID)
-	defaultBase := s.resolveDefaultCallbackBaseURL(ctx, isK8s)
-	defaultURL := ""
-	if defaultBase != "" {
-		defaultURL = normalizeCallbackBase(defaultBase) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
-	}
+	defaultURL := engineEventsURL(s.resolveCallbackBaseURL(ctx, isK8s, ""), clusterID)
 	status := &EventChannelStatus{
 		ClusterID:  clusterID,
 		State:      EventChannelStateDisabled,
@@ -417,17 +384,15 @@ func (s *Service) PrepareEventChannelForK8sDeploy(ctx context.Context, clusterID
 	}
 	var url string
 	if override != "" {
-		url = normalizeCallbackBase(override) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+		url = engineEventsURL(override, clusterID)
 	} else {
 		url = s.resolveEngineEventsURL(ctx, clusterID)
 	}
 	if url == "" {
 		return nil, ErrEventChannelExternalURLMissing
 	}
-	if parsed, parseErr := urlpkg.Parse(url); parseErr == nil {
-		if isLoopbackCallbackHost(parsed.Hostname()) {
-			return nil, ErrEventChannelCallbackLoopback
-		}
+	if controlplaneurl.IsLoopbackURL(url) {
+		return nil, ErrEventChannelCallbackLoopback
 	}
 	if config.Config == nil || strings.TrimSpace(config.Config.App.SessionSecret) == "" {
 		return nil, ErrEventChannelSecretMissing
@@ -546,17 +511,13 @@ func (s *Service) updateEventChannel(ctx context.Context, actor executionapp.Act
 		}
 		url := s.resolveEngineEventsURL(ctx, clusterID)
 		if isK8s && callbackOverrideSet && callbackOverride != "" && s.clusterK8sCallbackProvider == nil {
-			url = normalizeCallbackBase(callbackOverride) + "/api/v1/sync/engine-events/" + strconv.FormatUint(uint64(clusterID), 10)
+			url = engineEventsURL(callbackOverride, clusterID)
 		}
 		if url == "" {
 			return nil, ErrEventChannelExternalURLMissing
 		}
-		if isK8s {
-			if parsed, parseErr := urlpkg.Parse(url); parseErr == nil {
-				if isLoopbackCallbackHost(parsed.Hostname()) {
-					return nil, ErrEventChannelCallbackLoopback
-				}
-			}
+		if isK8s && controlplaneurl.IsLoopbackURL(url) {
+			return nil, ErrEventChannelCallbackLoopback
 		}
 		if config.Config == nil || strings.TrimSpace(config.Config.App.SessionSecret) == "" {
 			return nil, ErrEventChannelSecretMissing

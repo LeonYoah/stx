@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -123,6 +124,52 @@ func (f *manifestValidationFixture) refreshPathMetadata(t *testing.T, rel string
 		}
 	}
 	t.Fatalf("manifest asset %s not found", rel)
+}
+
+func (f *manifestValidationFixture) readELFSample(t *testing.T, rel string) []byte {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(f.root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(content) < 20 {
+		t.Fatalf("ELF sample %s has length %d", rel, len(content))
+	}
+	return append([]byte(nil), content...)
+}
+
+func writeELFSampleVariant(t *testing.T, fixture *manifestValidationFixture, rel string, mutate func([]byte)) {
+	t.Helper()
+	content := fixture.readELFSample(t, rel)
+	mutate(content)
+	if err := os.WriteFile(filepath.Join(fixture.root, rel), content, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func elfMachineForTestArch(t *testing.T, arch string) uint16 {
+	t.Helper()
+	switch arch {
+	case "amd64":
+		return 62
+	case "arm64":
+		return 183
+	default:
+		t.Fatalf("unsupported architecture %s", arch)
+		return 0
+	}
+}
+
+func completeELFHeaderForTest(t *testing.T, arch string) []byte {
+	t.Helper()
+	content := make([]byte, 32)
+	copy(content[:4], []byte{0x7f, 'E', 'L', 'F'})
+	content[4] = 2
+	content[5] = 1
+	machine := elfMachineForTestArch(t, arch)
+	content[18] = byte(machine)
+	content[19] = byte(machine >> 8)
+	return content
 }
 
 func (f *manifestValidationFixture) addOptionalFile(t *testing.T, rel string) {
@@ -378,12 +425,12 @@ func TestManifestRejectsELFMagicAndMachineOnLinux(t *testing.T) {
 	for _, asset := range assets {
 		t.Run(asset.name+"/magic", func(t *testing.T) {
 			fixture := newManifestValidationFixture(t, "9.9.16")
-			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), []byte("not an ELF"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			writeELFSampleVariant(t, fixture, asset.path, func(content []byte) {
+				copy(content[:4], []byte("NOPE"))
+			})
 			fixture.refreshPathMetadata(t, filepath.ToSlash(asset.path))
 			fixture.writeManifest(t)
-			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "not an ELF") {
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.HasSuffix(err.Error(), "file is not an ELF binary") {
 				t.Fatalf("error = %v", err)
 			}
 		})
@@ -393,17 +440,15 @@ func TestManifestRejectsELFMagicAndMachineOnLinux(t *testing.T) {
 			if runtime.GOARCH == "amd64" {
 				wrong = 183
 			}
-			content := make([]byte, 20)
-			copy(content, []byte{0x7f, 'E', 'L', 'F'})
-			content[18] = byte(wrong)
-			content[19] = byte(wrong >> 8)
-			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), content, 0o755); err != nil {
-				t.Fatal(err)
-			}
+			writeELFSampleVariant(t, fixture, asset.path, func(content []byte) {
+				content[18] = byte(wrong)
+				content[19] = byte(wrong >> 8)
+			})
 			fixture.refreshPathMetadata(t, filepath.ToSlash(asset.path))
 			fixture.writeManifest(t)
-			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "ELF machine") {
-				t.Fatalf("error = %v", err)
+			want := fmt.Sprintf("ELF machine %d does not match %s", wrong, runtime.GOARCH)
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.HasSuffix(err.Error(), want) {
+				t.Fatalf("error = %v, want suffix %q", err, want)
 			}
 		})
 	}
@@ -416,6 +461,28 @@ func TestManifestAcceptsSameArchitectureELFOnLinux(t *testing.T) {
 	t.Setenv("STX_SELF_UPGRADE_GOOS", runtime.GOOS)
 	t.Setenv("STX_SELF_UPGRADE_GOARCH", runtime.GOARCH)
 	fixture := newManifestValidationFixture(t, "9.9.18")
+	verified, err := verifyStagedUpgradeDir(fixture.root, stxversion.Current().Version, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.TargetVersion != "9.9.18" {
+		t.Fatalf("target = %q", verified.TargetVersion)
+	}
+}
+
+func TestLegacyAcceptsSameArchitectureELFOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("ELF validation is Linux-only")
+	}
+	t.Setenv("STX_SELF_UPGRADE_GOOS", runtime.GOOS)
+	t.Setenv("STX_SELF_UPGRADE_GOARCH", runtime.GOARCH)
+	fixture := newManifestValidationFixture(t, "9.9.18")
+	if err := os.Remove(filepath.Join(fixture.root, upgradeManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.root, "BUILD_INFO"), []byte("version=9.9.18\narch="+runtime.GOARCH+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	verified, err := verifyStagedUpgradeDir(fixture.root, stxversion.Current().Version, false)
 	if err != nil {
 		t.Fatal(err)
@@ -447,10 +514,10 @@ func TestLegacyRejectsELFMagicAndMachineOnLinux(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(fixture.root, "BUILD_INFO"), []byte("version=9.9.19\narch="+runtime.GOARCH+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), []byte("not an ELF"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "not an ELF") {
+			writeELFSampleVariant(t, fixture, asset.path, func(content []byte) {
+				copy(content[:4], []byte("NOPE"))
+			})
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.HasSuffix(err.Error(), "file is not an ELF binary") {
 				t.Fatalf("error = %v", err)
 			}
 		})
@@ -466,18 +533,78 @@ func TestLegacyRejectsELFMagicAndMachineOnLinux(t *testing.T) {
 			if runtime.GOARCH == "amd64" {
 				wrong = 183
 			}
-			content := make([]byte, 20)
-			copy(content, []byte{0x7f, 'E', 'L', 'F'})
-			content[18] = byte(wrong)
-			content[19] = byte(wrong >> 8)
-			if err := os.WriteFile(filepath.Join(fixture.root, asset.path), content, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.Contains(err.Error(), "ELF machine") {
-				t.Fatalf("error = %v", err)
+			writeELFSampleVariant(t, fixture, asset.path, func(content []byte) {
+				content[18] = byte(wrong)
+				content[19] = byte(wrong >> 8)
+			})
+			want := fmt.Sprintf("ELF machine %d does not match %s", wrong, runtime.GOARCH)
+			if err := expectManifestErrorWithMockMode(t, fixture, false); !strings.HasSuffix(err.Error(), want) {
+				t.Fatalf("error = %v, want suffix %q", err, want)
 			}
 		})
 	}
+}
+
+func TestVerifyELFArchitectureHeaderCases(t *testing.T) {
+	t.Run("short header", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "short")
+		if err := os.WriteFile(path, []byte{0x7f, 'E', 'L', 'F'}, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := verifyELFArchitecture(path, "amd64")
+		if err == nil || err.Error() != "invalid ELF header" {
+			t.Fatalf("error = %v", err)
+		}
+	})
+	t.Run("full header wrong magic", func(t *testing.T) {
+		content := completeELFHeaderForTest(t, "amd64")
+		if len(content) < 20 || !bytes.Equal(content[:4], []byte{0x7f, 'E', 'L', 'F'}) {
+			t.Fatalf("sample length=%d magic=%v", len(content), content[:4])
+		}
+		copy(content[:4], []byte("NOPE"))
+		path := filepath.Join(t.TempDir(), "wrong-magic")
+		if err := os.WriteFile(path, content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := verifyELFArchitecture(path, "amd64")
+		if err == nil || err.Error() != "file is not an ELF binary" {
+			t.Fatalf("error = %v", err)
+		}
+	})
+	t.Run("wrong machine", func(t *testing.T) {
+		arch := "amd64"
+		wantMachine := uint16(183)
+		content := completeELFHeaderForTest(t, arch)
+		content[18] = byte(wantMachine)
+		content[19] = byte(wantMachine >> 8)
+		path := filepath.Join(t.TempDir(), "wrong-machine")
+		if err := os.WriteFile(path, content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := verifyELFArchitecture(path, arch)
+		want := fmt.Sprintf("ELF machine %d does not match %s", wantMachine, arch)
+		if err == nil || err.Error() != want {
+			t.Fatalf("error = %v, want %q", err, want)
+		}
+	})
+	t.Run("same architecture", func(t *testing.T) {
+		arch := "arm64"
+		content := completeELFHeaderForTest(t, arch)
+		if len(content) < 20 || !bytes.Equal(content[:4], []byte{0x7f, 'E', 'L', 'F'}) {
+			t.Fatalf("sample length=%d magic=%v", len(content), content[:4])
+		}
+		machine := uint16(content[18]) | uint16(content[19])<<8
+		if machine != elfMachineForTestArch(t, arch) {
+			t.Fatalf("machine = %d", machine)
+		}
+		path := filepath.Join(t.TempDir(), "same-machine")
+		if err := os.WriteFile(path, content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyELFArchitecture(path, arch); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestLegacyRenamedPackageReadsBuildInfoAndRejectsManifestFallback(t *testing.T) {

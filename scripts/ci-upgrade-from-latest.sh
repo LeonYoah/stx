@@ -511,18 +511,29 @@ snapshot_upgrade_state() {
 }
 
 assert_wrong_offline_package_rejected() {
-  [[ -f "$FROM_BUNDLE" ]] || return 0
+  [[ "$ONLINE_STAGE" == true && -f "$FROM_BUNDLE" ]] || return 0
   log "assertions: stx-offline package is rejected without state changes"
-  local before after code
+  local before after no_confirm_code confirmed_output confirmed_code
   before="$(snapshot_upgrade_state)"
-  code="$(run_in_service_netns curl -sS -o /dev/null -w '%{http_code}' \
-    -H "Authorization: Bearer $(cli_token)" \
-    -H "X-STX-Client: cli" \
-    -F "file=@${FROM_BUNDLE}" -F "target_version=${TARGET}" \
-    "${API_BASE}/self-upgrade/stage/import" 2>/dev/null || true)"
+  if run_in_service_netns "$STX" self-upgrade import "$FROM_BUNDLE" --namespace "$CLI_NS" >/dev/null 2>&1; then
+    no_confirm_code=0
+  else
+    no_confirm_code=$?
+  fi
   after="$(snapshot_upgrade_state)"
-  assert_true "stx-offline package import returns HTTP 400" [ "$code" = "400" ]
-  assert_true "rejected package does not change staging state or files" [ "$before" = "$after" ]
+  assert_true "import without --confirm exits non-zero" [ "$no_confirm_code" -ne 0 ]
+  assert_true "import without --confirm does not change staging state or files" [ "$before" = "$after" ]
+
+  before="$after"
+  if confirmed_output="$(run_in_service_netns "$STX" self-upgrade import "$FROM_BUNDLE" --confirm --namespace "$CLI_NS" 2>&1)"; then
+    confirmed_code=0
+  else
+    confirmed_code=$?
+  fi
+  after="$(snapshot_upgrade_state)"
+  assert_true "stx-offline package import with --confirm exits non-zero" [ "$confirmed_code" -ne 0 ]
+  assert_true "stx-offline package is explicitly rejected" grep -Eiq '(bad_offline_import|stx-offline)' <<<"$confirmed_output"
+  assert_true "confirmed rejected package does not change staging state or files" [ "$before" = "$after" ]
 }
 
 assert_staged_after_restart() {
@@ -623,6 +634,32 @@ run_self_upgrade() {
   fi
   assert_staged_after_restart
 
+  local dry_run_supported=false dry_run_task_id dry_run_status version_payload execute_help
+  execute_help="$(run_in_service_netns "$STX" self-upgrade execute --help 2>/dev/null || true)"
+  if cli_has self-upgrade execute \
+      && cli_has self-upgrade task get \
+      && grep -qF -- "--dry-run" <<<"$execute_help"; then
+    dry_run_supported=true
+  fi
+  if [[ "$dry_run_supported" == true ]]; then
+    cli_call out self-upgrade execute --dry-run || die "self-upgrade dry-run failed via CLI"
+    dry_run_task_id="$(jq -r '.data.id // empty' <<<"$out")"
+    [[ -n "$dry_run_task_id" ]] || die "dry-run execute did not return a task id"
+    cli_call out self-upgrade task get "$dry_run_task_id" --wait --timeout 6m \
+      || die "dry-run task $dry_run_task_id did not succeed (see stderr above)"
+    assert_true "dry-run task succeeded" jq -e '.data.status == "succeeded"' <<<"$out"
+    assert_true "dry-run task reports dry_run" jq -e '.data.dry_run == true' <<<"$out"
+    version_payload="$(api_call GET "/version")"
+    assert_true "dry-run leaves service at FROM_VER" \
+      version_equals "$(jq -r '.data.version // empty' <<<"$version_payload")" "$FROM_VER"
+    dry_run_status="$(api_call GET "/self-upgrade/status")"
+    assert_true "dry-run preserves staged target" \
+      jq -e --arg target "$TARGET" '(.data.overall_status == "staged") and (.data.stage.status == "staged") and (.data.stage.target_version == $target)' \
+      <<<"$dry_run_status"
+  else
+    notice "installed CLI does not advertise self-upgrade execute --dry-run; dry-run assertion skipped"
+  fi
+
   local task_id
   if cli_has self-upgrade execute; then
     cli_call out self-upgrade execute || die "self-upgrade execute failed via CLI"
@@ -665,6 +702,16 @@ run_self_upgrade() {
   log "verifying CLI credentials survived the upgrade ..."
   cli_credentials_ok
   log "CLI credentials valid after upgrade"
+
+  local status_out history_out
+  cli_call status_out self-upgrade status || die "self-upgrade status failed via CLI"
+  assert_true "self-upgrade status reports TARGET" \
+    jq -e --arg target "$TARGET" '.data.current_version == $target' <<<"$status_out"
+  cli_call history_out self-upgrade history || die "self-upgrade history failed via CLI"
+  assert_true "self-upgrade history contains the formal successful task" \
+    jq -e --arg task_id "$task_id" --arg target "$TARGET" \
+    'any(.data[]?; (.id == $task_id) and (.status == "succeeded") and (.target_version == $target))' \
+    <<<"$history_out"
 }
 
 systemd_active() {

@@ -18,6 +18,7 @@
 'use client';
 
 import {motion} from 'motion/react';
+import {TruncatedText} from '@/components/common/layout';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 
@@ -336,6 +337,8 @@ function drawGrid(
 interface Endpoint {
   label: string;
   tooltip?: string;
+  tableLabel?: string;
+  tableTooltip?: string;
   onClick: () => void;
 }
 
@@ -791,6 +794,18 @@ export function FlowScene({
               <span className='line-clamp-2 wrap-anywhere'>
                 {endpoint.label}
               </span>
+              {endpoint.tableLabel ? (
+                <span aria-hidden='true' className='block max-w-full'>
+                  <TruncatedText
+                    text={endpoint.tableLabel}
+                    tooltip={endpoint.tableTooltip}
+                    alwaysTooltip
+                    mono
+                    className='block max-w-full'
+                    textClassName='text-[10px] leading-4 text-muted-foreground/70'
+                  />
+                </span>
+              ) : null}
             </button>
           ))}
         </div>

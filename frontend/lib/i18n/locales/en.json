@@ -7315,6 +7315,7 @@
         "title": "Flow view",
         "written": "Total rows written",
         "terminal": "{status} · {duration}",
+        "tables": "{count} tables",
         "source": "{count} Sources",
         "transform": "{count} Transforms",
         "sink": "{count} Sinks",

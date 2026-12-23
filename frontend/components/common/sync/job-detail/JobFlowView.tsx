@@ -55,6 +55,8 @@ export interface Stage {
   onClick: () => void;
   count: number | null;
   activity?: string;
+  tableLabel?: string;
+  tableTooltip?: string;
 }
 
 interface FlowProps {
@@ -152,6 +154,33 @@ export function summarizeFlowMetrics(
   };
 }
 
+function concreteTablePaths(vertex: DagVertex) {
+  return Array.from(
+    new Set(
+      vertex.tablePaths
+        .map((path) => path.trim())
+        .filter((path) => path.length > 0 && !/[*?\[\]]/.test(path)),
+    ),
+  );
+}
+
+function tableLabelForGroup(
+  group: DagVertex[],
+  countLabel: (count: number) => string,
+) {
+  if (group.length !== 1) {
+    return undefined;
+  }
+  const tables = concreteTablePaths(group[0]);
+  if (tables.length === 1) {
+    return {label: tables[0], tooltip: tables[0]};
+  }
+  if (tables.length > 1) {
+    return {label: countLabel(tables.length), tooltip: tables.join('\n')};
+  }
+  return undefined;
+}
+
 function transformLabel(
   connector: string,
   countLabel: (count: number) => string,
@@ -219,6 +248,14 @@ export function JobFlowView({
         type === 'transform'
           ? group.map((v) => v.rawName).join('\n')
           : undefined,
+      ...(() => {
+        const table = tableLabelForGroup(group, (count) =>
+          t('jobDetail.flow.tables', {count}),
+        );
+        return table
+          ? {tableLabel: table.label, tableTooltip: table.tooltip}
+          : {};
+      })(),
       onClick: () => onSelect(first.vertexId),
       activity:
         group.length === 1 && busy != null

@@ -224,8 +224,10 @@ export function resolveFlowFallback(input: {
     reason,
     canConfigure:
       (input.clusterId ?? 0) > 0 &&
-      input.channelSupported !== false &&
-      !input.error,
+      !input.error &&
+      (!input.eventsSupported ||
+        input.channelSupported === false ||
+        input.disabled),
   };
 }
 
@@ -462,21 +464,20 @@ export function FlowTrack({
           canceled={canceled}
         />
       )}
-      {!showEvents &&
-        (fallback.canConfigure || fallback.reason === 'error') && (
-          <div className='flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 py-2 text-xs text-muted-foreground'>
-            <span>{t(fallback.reason)}</span>
-            {fallback.canConfigure && (
-              <Link
-                className='inline-flex items-center gap-1 whitespace-nowrap text-foreground hover:underline'
-                href={`/clusters/${clusterId}?tab=configs`}
-              >
-                <span>{t('configure')}</span>
-                <ArrowUpRight aria-hidden className='size-3' />
-              </Link>
-            )}
-          </div>
-        )}
+      {!showEvents && (
+        <div className='flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 py-2 text-xs text-muted-foreground'>
+          <span>{t(fallback.reason)}</span>
+          {fallback.canConfigure && (
+            <Link
+              className='inline-flex items-center gap-1 whitespace-nowrap text-foreground hover:underline'
+              href={`/clusters/${clusterId}?tab=configs`}
+            >
+              <span>{t('configure')}</span>
+              <ArrowUpRight aria-hidden className='size-3' />
+            </Link>
+          )}
+        </div>
+      )}
     </div>
   );
 }

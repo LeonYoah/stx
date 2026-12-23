@@ -7315,6 +7315,7 @@
         "title": "流转视图",
         "written": "累计写入行数",
         "terminal": "{status} · {duration}",
+        "tables": "{count} 张表",
         "source": "{count} 个来源",
         "transform": "{count} 个转换",
         "sink": "{count} 个目标",

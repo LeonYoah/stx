@@ -279,9 +279,6 @@ describe('流转视图状态', () => {
       tone,
     );
     expect(screen.queryByRole('link')).toBeNull();
-    expect(
-      screen.queryByText(zh.workbenchStudio.jobDetail.flow.empty),
-    ).toBeNull();
   });
 
   it('仅运行中展示真实吞吐和有效延迟', () => {
@@ -338,6 +335,55 @@ describe('流转视图状态', () => {
     expect(red.some((x) => x < 460)).toBe(true);
     expect(red.some((x) => x > 540)).toBe(true);
     expect(red.some((x) => Math.abs(x - 500) < 20)).toBe(false);
+  });
+
+  it('单表显示淡灰表名，多表显示数量，模式串和缺失表信息不显示', async () => {
+    const single = {
+      vertexInfoMap: vertices.map((vertex) => ({
+        ...vertex,
+        tablePaths:
+          vertex.vertexId === 1 || vertex.vertexId === 3 ? ['shop.orders'] : [],
+      })),
+    };
+    const {unmount} = render(
+      wrap(<JobTopology {...topologyProps} jobDag={single} />),
+    );
+    const tables = screen.getAllByText('shop.orders');
+    expect(tables).toHaveLength(2);
+    fireEvent.pointerEnter(tables[0], {pointerType: 'mouse'});
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent('shop.orders'),
+    );
+    unmount();
+
+    const multiple = {
+      vertexInfoMap: vertices.map((vertex) => ({
+        ...vertex,
+        tablePaths:
+          vertex.vertexId === 1 || vertex.vertexId === 3
+            ? ['shop.orders', 'shop.customers', 'shop.products']
+            : [],
+      })),
+    };
+    const multiView = render(
+      wrap(<JobTopology {...topologyProps} jobDag={multiple} />),
+    );
+    expect(screen.getAllByText('3 张表')).toHaveLength(2);
+    multiView.unmount();
+
+    const ignored = {
+      vertexInfoMap: vertices.map((vertex) => ({
+        ...vertex,
+        tablePaths:
+          vertex.vertexId === 1 || vertex.vertexId === 3
+            ? ['shop.*', 'shop.orders[0-9]']
+            : [],
+      })),
+    };
+    render(wrap(<JobTopology {...topologyProps} jobDag={ignored} />));
+    expect(screen.queryByText('0 张表')).toBeNull();
+    expect(screen.queryByText('shop.*')).toBeNull();
+    expect(screen.queryByText('shop.orders[0-9]')).toBeNull();
   });
 
   it('英文终态使用真实耗时，缺少结束时间时不估算耗时', () => {
@@ -431,15 +477,21 @@ describe('流转视图状态', () => {
       render(
         wrap(<JobTopology {...topologyProps} flow={{...flow, clusterId: 9}} />),
       );
-      expect(await screen.findByRole('link')).toHaveAttribute(
-        'href',
-        '/clusters/9?tab=configs',
+      if (enabled) {
+        expect(screen.queryByRole('link')).toBeNull();
+      } else {
+        expect(await screen.findByRole('link')).toHaveAttribute(
+          'href',
+          '/clusters/9?tab=configs',
+        );
+      }
+      await waitFor(() =>
+        expect(
+          screen.getByText(
+            zh.workbenchStudio.jobDetail.flow[enabled ? 'empty' : 'disabled'],
+          ),
+        ).toBeVisible(),
       );
-      expect(
-        screen.getByText(
-          zh.workbenchStudio.jobDetail.flow[enabled ? 'empty' : 'disabled'],
-        ),
-      ).toBeVisible();
       expect(mockedUseJobEvents).toHaveBeenLastCalledWith(7, enabled, false);
     },
   );
@@ -532,6 +584,57 @@ describe('流转视图状态', () => {
         error: 'network',
       }),
     ).toBe('operators');
+  });
+
+  it('已启用且健康的事件通道暂无事件时不显示配置入口', async () => {
+    getEventChannel.mockResolvedValue({
+      cluster_id: 9,
+      enabled: true,
+      state: 'healthy',
+      supported: true,
+    });
+    mockedUseJobEvents.mockReturnValue({
+      jobId: 7,
+      events: [],
+      total: 0,
+      loading: false,
+      refreshing: false,
+      error: null,
+    });
+    render(
+      wrap(
+        <FlowTrack
+          jobId={7}
+          context={{
+            active: true,
+            eventsSupported: true,
+            clusterId: 9,
+            status: 'FINISHED',
+          }}
+          running={false}
+          moving={false}
+          failed={false}
+          canceled={false}
+          stages={stages}
+        />,
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText(zh.workbenchStudio.jobDetail.flow.empty),
+      ).toBeVisible(),
+    );
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(getEventChannel).toHaveBeenCalledWith(9);
+    expect(
+      resolveFlowFallback({
+        eventsSupported: true,
+        channelSupported: true,
+        disabled: false,
+        error: null,
+        clusterId: 9,
+      }),
+    ).toEqual({reason: 'empty', canConfigure: false});
   });
 
   it('底栏降级态提供说明和集群事件通道入口', () => {

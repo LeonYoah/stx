@@ -18,6 +18,7 @@
 'use client';
 
 import {motion} from 'motion/react';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 
 export const UP = '#10b981';
@@ -30,16 +31,6 @@ const KEYWORDS =
 const glide = {type: 'spring', stiffness: 420, damping: 36} as const;
 const roll = {type: 'spring', stiffness: 260, damping: 26} as const;
 const instant = {duration: 0} as const;
-
-export function Ledger({children}: {children: ReactNode}) {
-  return (
-    <div className='mx-auto w-full max-w-[520px] rounded-[22px] border border-border/50 bg-muted/50 p-1.5 text-foreground shadow-[0_1px_1px_rgb(0_0_0/4%),0_8px_16px_-8px_rgb(0_0_0/12%),0_28px_56px_-24px_rgb(0_0_0/28%)]'>
-      <div className='overflow-hidden rounded-[16px] border border-border/50 bg-background shadow-[0_1px_2px_rgb(0_0_0/6%),0_6px_16px_-8px_rgb(0_0_0/16%),inset_0_1px_0_rgb(255_255_255/4%)]'>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 function RollingDigit({
   value,
@@ -71,7 +62,12 @@ function RollingDigit({
 
 export function RollingCount({text, moving}: {text: string; moving: boolean}) {
   return (
-    <span className='inline-flex font-mono text-2xl leading-none tracking-tight tabular-nums'>
+    <span
+      className='inline-flex text-foreground font-mono leading-none font-normal tracking-tight tabular-nums'
+      style={{
+        fontSize: `min(32px, calc((100cqw - 96px) / ${Math.max(1, text.length * 0.62)}))`,
+      }}
+    >
       <span className='sr-only'>{text}</span>
       <span className='inline-flex items-center' aria-hidden>
         {text
@@ -207,7 +203,8 @@ export function Sql({text, dim}: {text: string; dim?: boolean}) {
 const PITCH = 3;
 const CELL = 2;
 const LEVELS = 12;
-const SCENE_H = 180;
+const SCENE_H = 248;
+const HEADER_H = 76;
 const BAR_CELLS = Array.from({length: 34}, (_, index) => index);
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
   (v) => (v + 0.5) / 16,
@@ -243,13 +240,14 @@ const smooth = (edge0: number, edge1: number, x: number) => {
 };
 
 function sceneGeometry(width: number) {
-  const cw = 74;
-  const ry = 8.5;
-  const top = 62;
-  const body = 56;
-  const inset = Math.max(8, Math.min(30, (width - 210) / 2));
-  const left = inset + cw / 2;
-  const right = width - inset - cw / 2;
+  const cw = Math.min(104, width * 0.2);
+  const ry = Math.min(11, cw * 0.12);
+  const compact = width < 850;
+  const top = compact ? 136 : 118;
+  const body = Math.min(compact ? 62 : 74, cw * 0.8);
+  const span = Math.min(460, width * 0.46);
+  const left = (width - span) / 2;
+  const right = width - left;
   return {
     body,
     cw,
@@ -259,7 +257,7 @@ function sceneGeometry(width: number) {
     top,
     arch: {
       p0: {x: left + cw / 2 - 12, y: top - 5},
-      c: {x: width / 2, y: top - 80},
+      c: {x: width / 2, y: top - (compact ? 42 : 78)},
       p1: {x: right - cw / 2 + 12, y: top - 5},
     },
   };
@@ -337,6 +335,7 @@ function drawGrid(
 
 interface Endpoint {
   label: string;
+  tooltip?: string;
   onClick: () => void;
 }
 
@@ -358,10 +357,10 @@ export function shouldRequestFlowFrame(input: {
   return input.moving && !input.failed && !input.canceled && input.qps > 0;
 }
 
-export function useFlowMotion(enabled: boolean) {
+export function useFlowMotion(enabled: boolean, qps: number) {
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
-    if (!enabled || !window.matchMedia) {
+    if (!enabled || qps <= 0 || !window.matchMedia) {
       return;
     }
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -371,7 +370,7 @@ export function useFlowMotion(enabled: boolean) {
           enabled,
           visible: document.visibilityState === 'visible',
           reduced: media.matches,
-          qps: 1,
+          qps,
         }),
       );
     update();
@@ -382,8 +381,8 @@ export function useFlowMotion(enabled: boolean) {
       document.removeEventListener('visibilitychange', update);
       setAllowed(false);
     };
-  }, [enabled]);
-  return enabled && allowed;
+  }, [enabled, qps]);
+  return enabled && qps > 0 && allowed;
 }
 
 function makeBody(fill: number): Body {
@@ -391,6 +390,7 @@ function makeBody(fill: number): Body {
 }
 
 export function FlowScene({
+  children,
   source,
   sink,
   transform,
@@ -401,6 +401,7 @@ export function FlowScene({
   read,
   written,
 }: {
+  children: ReactNode;
   source: Endpoint;
   sink: Endpoint;
   transform?: Endpoint;
@@ -455,7 +456,7 @@ export function FlowScene({
       const texture: number[] = [];
       for (let r = 0; r < rowCount; r++) {
         for (let c = 0; c < cols; c++) {
-          if (hash(c, r, 7) > 0.955) {
+          if (BAYER[(r % 4) * 4 + (c % 4)] < 0.25 && hash(c, r, 7) > 0.87) {
             texture.push(r * cols + c);
           }
         }
@@ -725,7 +726,7 @@ export function FlowScene({
     const theme = new MutationObserver(resize);
     theme.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ['class', 'data-theme'],
     });
     if (shouldRequestFlowFrame({moving, failed, canceled, qps})) {
       frame = requestAnimationFrame(tick);
@@ -742,62 +743,82 @@ export function FlowScene({
   const g = sceneGeometry(width);
   return (
     <div
-      className='relative border-y border-border/70 bg-[radial-gradient(70%_90%_at_50%_0%,color-mix(in_srgb,currentColor_4%,transparent),transparent)]'
+      className='relative w-full shrink-0 border-b border-border/50'
       ref={wrapperRef}
     >
-      <canvas
-        ref={canvasRef}
-        className='block w-full'
-        style={{height: SCENE_H}}
-        aria-hidden
-      />
-      <svg
-        aria-hidden
-        className='pointer-events-none absolute inset-0 size-full'
+      {children}
+      <div
+        className='relative flex justify-center pb-3'
+        style={{minHeight: SCENE_H - HEADER_H}}
       >
-        <g transform={`translate(${g.left} 0)`}>
-          <Cylinder g={g} />
-        </g>
-        <g transform={`translate(${g.right} 0)`}>
-          <Cylinder g={g} tone={tone} />
-        </g>
-      </svg>
-      {[source, sink].map((endpoint, i) => (
-        <button
-          key={i}
-          type='button'
-          onClick={endpoint.onClick}
-          title={endpoint.label}
-          className='absolute top-[146px] flex max-w-[180px] cursor-pointer items-start rounded-lg px-3 text-left font-mono text-xs leading-tight whitespace-normal hover:bg-muted/30 hover:underline'
+        <canvas
+          ref={canvasRef}
+          className='pointer-events-none absolute w-full'
+          style={{height: SCENE_H, top: -HEADER_H}}
+          aria-hidden
+        />
+        <svg
+          aria-hidden
+          className='pointer-events-none absolute w-full'
+          style={{height: SCENE_H, top: -HEADER_H}}
+        >
+          <g transform={`translate(${g.left} 0)`}>
+            <Cylinder g={g} />
+          </g>
+          <g transform={`translate(${g.right} 0)`}>
+            <Cylinder g={g} tone={tone} />
+          </g>
+        </svg>
+        <div
+          className='relative grid grid-cols-2 items-start justify-items-center'
           style={{
-            left: i ? undefined : 8,
-            right: i ? 8 : undefined,
-            width: 'calc(50% - 8px)',
-            color: i && (failed || canceled) ? tone : undefined,
+            width: (g.right - g.left) * 2 || '92%',
+            marginTop: g.top - g.ry - HEADER_H,
           }}
         >
-          <span
-            className={i ? 'ml-auto break-words text-right' : 'break-words'}
-          >
-            {endpoint.label}
-          </span>
-        </button>
-      ))}
-      {transform && (
-        <button
-          type='button'
-          title={transform.label}
-          onClick={transform.onClick}
-          className='absolute top-1.5 left-1/2 max-w-[50%] -translate-x-1/2 cursor-pointer truncate rounded-full border bg-background px-2.5 py-1 font-mono text-xs shadow-xs hover:bg-muted'
-        >
-          <span
-            aria-hidden
-            className='mr-1.5 inline-block size-1 rounded-[1px] align-middle'
-            style={{background: tone}}
-          />
-          {transform.label}
-        </button>
-      )}
+          {[source, sink].map((endpoint, i) => (
+            <button
+              key={i}
+              type='button'
+              onClick={endpoint.onClick}
+              title={endpoint.label}
+              className='w-full max-w-[272px] cursor-pointer rounded-lg px-2 text-center font-mono text-xs leading-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring'
+              style={{
+                paddingTop: g.body + 2 * g.ry + 16,
+                color: i && (failed || canceled) ? tone : undefined,
+              }}
+            >
+              <span className='line-clamp-2 wrap-anywhere'>
+                {endpoint.label}
+              </span>
+            </button>
+          ))}
+        </div>
+        {transform && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type='button'
+                onClick={transform.onClick}
+                className='absolute top-1 left-1/2 max-w-[48%] @[850px]:-top-8 @[850px]:max-w-[20%] -translate-x-1/2 cursor-pointer truncate rounded-full border border-border/70 bg-background px-2.5 py-1 font-mono text-xs hover:bg-muted'
+              >
+                <span
+                  aria-hidden
+                  className='mr-1.5 inline-block size-1 rounded-[1px] align-middle'
+                  style={{background: tone}}
+                />
+                {transform.label}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent
+              className='max-w-[min(80vw,480px)] font-mono break-all whitespace-pre-wrap'
+              sideOffset={6}
+            >
+              {transform.tooltip}
+            </TooltipContent>
+          </Tooltip>
+        )}
+      </div>
     </div>
   );
 }
@@ -927,7 +948,7 @@ export function StatusGlyph({
   return (
     <span
       aria-label={label}
-      className='grid shrink-0 grid-cols-5 gap-[2px] text-muted-foreground'
+      className='pointer-events-auto grid shrink-0 grid-cols-5 gap-[2px] text-muted-foreground'
       role='img'
       title={label}
     >

@@ -127,7 +127,15 @@ export function EventRawData({event}: {event: SyncEngineEvent}) {
     null,
     2,
   );
-  return <ExpandableTextPanel content={content} height={240} className='mt-1.5' />;
+  return (
+    <ExpandableTextPanel
+      content={content}
+      height={240}
+      tone='plain'
+      showToolbar
+      className='mt-1.5 flex min-w-0 flex-col shadow-none'
+    />
+  );
 }
 
 function LifecycleSubRow({event}: {event: SyncEngineEvent}) {

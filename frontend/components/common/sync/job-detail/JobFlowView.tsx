@@ -30,7 +30,6 @@ import {
 import {
   FAIL,
   FlowScene,
-  Ledger,
   RollingCount,
   StatusGlyph,
   NEUTRAL,
@@ -44,6 +43,7 @@ export interface FlowContext {
   eventsSupported: boolean;
   clusterId?: number;
   status: string;
+  duration?: string;
   delay?: SyncJobCDCDelay;
   errorMessage?: string;
 }
@@ -51,6 +51,7 @@ export interface FlowContext {
 export interface Stage {
   type: 'source' | 'transform' | 'sink';
   label: string;
+  tooltip?: string;
   onClick: () => void;
   count: number | null;
   activity?: string;
@@ -151,6 +152,21 @@ export function summarizeFlowMetrics(
   };
 }
 
+function transformLabel(
+  connector: string,
+  countLabel: (count: number) => string,
+) {
+  const names = Array.from(
+    connector.matchAll(/Transform\[\d+\]\s*-\s*([^,\]]+)/gi),
+    (match) => match[1].trim(),
+  );
+  if (names.length > 1) {
+    return countLabel(names.length);
+  }
+  const name = names[0] ?? connector;
+  return /^sql$/i.test(name) ? 'SqlTransform' : name;
+}
+
 export function JobFlowView({
   jobId,
   context,
@@ -165,10 +181,11 @@ export function JobFlowView({
   const t = useTranslations('workbenchStudio');
   const locale = useLocale();
   const status = jobStatusLabelKey(context.status);
+  const statusLabel = t(`jobEvents.status.${status}`);
   const failed = status === 'failed';
   const canceled = status === 'canceled';
-  const live =
-    running && !failed && status !== 'finished' && status !== 'canceled';
+  const live = running && status === 'running';
+  const terminal = failed || canceled || status === 'finished';
   const summary = summarizeFlowMetrics(
     metrics,
     metricIndex,
@@ -179,9 +196,7 @@ export function JobFlowView({
   const sources = vertices.filter((v) => v.type === 'source');
   const transforms = vertices.filter((v) => v.type === 'transform');
   const sinks = vertices.filter((v) => v.type === 'sink');
-  const moving = useFlowMotion(
-    context.active && live && qps !== null && qps > 0,
-  );
+  const moving = useFlowMotion(context.active && live, qps ?? 0);
   const stage = (
     type: Stage['type'],
     group: DagVertex[],
@@ -189,13 +204,21 @@ export function JobFlowView({
   ): Stage => {
     const first = group[0];
     const busy = overlay?.busy.get(first.vertexId);
+    const grouped = (size: number) =>
+      t(`jobDetail.flow.${type}`, {count: size});
     return {
       type,
       count,
       label:
-        group.length === 1
-          ? first.connector
-          : t(`jobDetail.flow.${type}`, {count: group.length}),
+        group.length > 1
+          ? grouped(group.length)
+          : type === 'transform'
+            ? transformLabel(first.connector, grouped)
+            : first.connector,
+      tooltip:
+        type === 'transform'
+          ? group.map((v) => v.rawName).join('\n')
+          : undefined,
       onClick: () => onSelect(first.vertexId),
       activity:
         group.length === 1 && busy != null
@@ -219,47 +242,10 @@ export function JobFlowView({
           ? 'up'
           : 'pending';
   return (
-    <Ledger>
-      <header className='px-4 pt-3.5 pb-3'>
-        <div className='flex items-center justify-between gap-3 text-sm text-muted-foreground'>
-          <span>{t('jobDetail.flow.written')}</span>
-          <StatusGlyph
-            label={t(`jobEvents.status.${live ? 'running' : status}`)}
-            name={glyph}
-            tone={
-              failed
-                ? FAIL
-                : canceled
-                  ? NEUTRAL
-                  : live || status === 'finished'
-                    ? UP
-                    : undefined
-            }
-            reduceMotion={!moving}
-          />
-        </div>
-        <div className='mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono tabular-nums'>
-          <RollingCount
-            text={written === null ? '–' : written.toLocaleString(locale)}
-            moving={moving}
-          />
-          <span className='flex flex-wrap gap-x-3 text-xs text-muted-foreground'>
-            {qps !== null && (
-              <span className='whitespace-nowrap'>
-                {qps.toLocaleString(locale, {maximumFractionDigits: 2})}{' '}
-                {t('metricFlowRowsPerSecondUnit')}
-              </span>
-            )}
-            {delay != null && (
-              <span className='whitespace-nowrap'>
-                {t('jobEvents.delayValue', {
-                  value: `${delay.toLocaleString(locale)} ms`,
-                })}
-              </span>
-            )}
-          </span>
-        </div>
-      </header>
+    <div
+      className='@container flex min-h-full w-full @[560px]:h-full @[560px]:min-h-[424px] flex-col text-foreground'
+      data-testid='job-flow'
+    >
       <FlowScene
         source={source}
         sink={sink}
@@ -270,7 +256,51 @@ export function JobFlowView({
         qps={qps ?? 0}
         read={read ?? 0}
         written={written ?? 0}
-      />
+      >
+        <header className='pointer-events-none relative z-[1] flex min-h-[76px] items-start justify-between gap-3 px-4 pt-3 @[720px]:px-6 @[720px]:pt-4'>
+          <div className='min-w-0 text-xs text-muted-foreground @[850px]:max-w-[39%]'>
+            <span>{t('jobDetail.flow.written')}</span>
+            <div className='mt-1 flex flex-wrap items-center gap-x-3 font-mono tabular-nums'>
+              <RollingCount
+                text={written === null ? '–' : written.toLocaleString(locale)}
+                moving={moving}
+              />
+              {live ? (
+                <span className='flex flex-wrap gap-x-3'>
+                  {qps !== null && (
+                    <span className='whitespace-nowrap'>
+                      {qps.toLocaleString(locale, {maximumFractionDigits: 2})}{' '}
+                      {t('metricFlowRowsPerSecondUnit')}
+                    </span>
+                  )}
+                  {delay != null && (
+                    <span className='whitespace-nowrap'>
+                      {t('jobEvents.delayValue', {
+                        value: `${delay.toLocaleString(locale)} ms`,
+                      })}
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <span>
+                  {terminal && context.duration
+                    ? t('jobDetail.flow.terminal', {
+                        status: statusLabel,
+                        duration: context.duration,
+                      })
+                    : statusLabel}
+                </span>
+              )}
+            </div>
+          </div>
+          <StatusGlyph
+            label={statusLabel}
+            name={glyph}
+            tone={live ? UP : flowStatusTone(context.status)}
+            reduceMotion={!moving}
+          />
+        </header>
+      </FlowScene>
       <FlowTrack
         jobId={jobId}
         context={context}
@@ -280,6 +310,6 @@ export function JobFlowView({
         canceled={canceled}
         stages={transform ? [source, transform, sink] : [source, sink]}
       />
-    </Ledger>
+    </div>
   );
 }

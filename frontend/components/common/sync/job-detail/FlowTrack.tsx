@@ -74,8 +74,17 @@ function TrackRow({
   onSelect?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (open) {
+      row.current?.scrollIntoView({block: 'nearest'});
+    }
+  }, [open]);
   return (
-    <li className='relative rounded-lg has-[button:hover]:bg-muted/50'>
+    <li
+      ref={row}
+      className='relative rounded-lg has-[button:hover]:bg-muted/50'
+    >
       <button
         type='button'
         className='flex w-full cursor-pointer items-center gap-2 py-2 pr-2 text-left'
@@ -214,7 +223,7 @@ export function resolveFlowFallback(input: {
   return {
     reason,
     canConfigure:
-      Boolean(input.clusterId) &&
+      (input.clusterId ?? 0) > 0 &&
       input.channelSupported !== false &&
       !input.error,
   };
@@ -284,7 +293,7 @@ function EventTrack({
   return (
     <div
       ref={track}
-      className='max-h-64 overflow-auto'
+      className='min-h-0 flex-1 @[520px]:overflow-auto'
       onScroll={(event) => {
         const el = event.currentTarget;
         following.current =
@@ -383,7 +392,7 @@ export function FlowTrack({
   const t = useTranslations('workbenchStudio.jobDetail.flow');
   const {active, eventsSupported, clusterId, errorMessage} = context;
   const [channel, setChannel] = useState<SyncEventChannelStatus | null>();
-  const checkChannel = active && eventsSupported && Boolean(clusterId);
+  const checkChannel = active && eventsSupported && (clusterId ?? 0) > 0;
   useEffect(() => {
     setChannel(undefined);
     if (!checkChannel || !clusterId) {
@@ -438,7 +447,7 @@ export function FlowTrack({
       error,
     }) === 'events';
   return (
-    <div className='@container'>
+    <div className='@container mx-auto flex min-h-0 w-full max-w-[720px] flex-1 flex-col px-2 py-2 @[720px]:py-4'>
       {showEvents ? (
         <EventTrack
           events={events}
@@ -453,20 +462,21 @@ export function FlowTrack({
           canceled={canceled}
         />
       )}
-      {(!showEvents || error) && (
-        <div className='flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/70 px-4 py-2.5 text-xs text-muted-foreground'>
-          <span>{t(fallback.reason)}</span>
-          {fallback.canConfigure && (
-            <Link
-              className='inline-flex items-center gap-1 whitespace-nowrap text-foreground hover:underline'
-              href={`/clusters/${clusterId}?tab=configs`}
-            >
-              <span>{t('configure')}</span>
-              <ArrowUpRight aria-hidden className='size-3' />
-            </Link>
-          )}
-        </div>
-      )}
+      {!showEvents &&
+        (fallback.canConfigure || fallback.reason === 'error') && (
+          <div className='flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 py-2 text-xs text-muted-foreground'>
+            <span>{t(fallback.reason)}</span>
+            {fallback.canConfigure && (
+              <Link
+                className='inline-flex items-center gap-1 whitespace-nowrap text-foreground hover:underline'
+                href={`/clusters/${clusterId}?tab=configs`}
+              >
+                <span>{t('configure')}</span>
+                <ArrowUpRight aria-hidden className='size-3' />
+              </Link>
+            )}
+          </div>
+        )}
     </div>
   );
 }

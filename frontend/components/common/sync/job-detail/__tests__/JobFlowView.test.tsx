@@ -15,12 +15,20 @@
  * limitations under the License.
  */
 
-import {fireEvent, render, screen} from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import type {ReactNode} from 'react';
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
-import type {SyncEngineEvent} from '@/lib/services/sync';
+import en from '@/lib/i18n/locales/en.json';
+import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
 import {buildMetricIndex, type DagVertex} from '../dag-model';
 import {
   flowStatusTone,
@@ -28,10 +36,8 @@ import {
   type FlowContext,
   type Stage,
 } from '../JobFlowView';
-import {
-  persistTopologyViewPreference,
-  readTopologyViewPreference,
-} from '../JobTopology';
+import JobTopology from '../JobTopology';
+import {JobDetailDialog} from '../JobDetailDialog';
 import {
   extractSchemaDdl,
   FlowTrack,
@@ -39,13 +45,26 @@ import {
   resolveFlowFallback,
   resolveFlowTrackMode,
 } from '../FlowTrack';
-import {shouldAnimateFlow, shouldRequestFlowFrame} from '../migration-ledger';
+import {
+  FlowScene,
+  shouldAnimateFlow,
+  shouldRequestFlowFrame,
+  useFlowMotion,
+} from '../migration-ledger';
 import {useJobEvents} from '../../use-job-events';
 import {
   schemaChangeSummary,
   buildTimelineRows,
 } from '../../JobEventTimelineDialog';
 
+const getEventChannel = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({useRouter: () => ({push: vi.fn()})}));
+vi.mock('@/lib/services', () => ({default: {sync: {getEventChannel}}}));
+vi.mock('../JobDagCanvas', () => ({
+  default: () => <div data-testid='topology-canvas' />,
+}));
+vi.mock('../../StudioDialogs', () => ({JobScriptDialogContent: () => null}));
+vi.mock('../JobMetricsPanel', () => ({JobMetricsPanel: () => null}));
 vi.mock('../../use-job-events', () => ({useJobEvents: vi.fn()}));
 
 const mockedUseJobEvents = vi.mocked(useJobEvents);
@@ -76,29 +95,408 @@ const stages: Stage[] = [
   {type: 'sink', label: 'Jdbc-MultiTableSink', onClick: vi.fn(), count: 12},
 ];
 
+const transformName = 'TransformChain[Transform[0]-Sql]';
+const vertices = [
+  {vertexId: 1, type: 'source', connectorType: 'Source[0]-Postgres'},
+  {vertexId: 2, type: 'transform', connectorType: transformName},
+  {vertexId: 3, type: 'sink', connectorType: 'Sink[0]-Jdbc-MultiTableSink'},
+];
+const jobDag = {vertexInfoMap: vertices};
+const metrics = {
+  SourceReceivedCount: 150,
+  SinkWriteCount: 120,
+  SinkWriteQPS: 0,
+};
+const preference = 'stx.jobTopology.view';
+const delay = {
+  fresh: true,
+  latest_ms: 53,
+  max_1m_ms: 70,
+  at: '2026-12-01T00:01:00Z',
+};
+const job: SyncJobInstance = {
+  id: 7,
+  task_id: 2,
+  platform_job_id: 'stx-7',
+  engine_job_id: '',
+  error_message: '',
+  created_by: 1,
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:08:00Z',
+  task_version: 1,
+  run_type: 'run',
+  source: 'external',
+  status: 'success',
+  started_at: '2026-12-01T00:00:00Z',
+  finished_at: '2026-12-01T00:08:00Z',
+  submit_spec: {},
+  result_preview: {job_dag: jobDag, metrics},
+};
+const dialogProps = {
+  job,
+  open: true,
+  onOpenChange: vi.fn(),
+  tab: 'topology' as const,
+  onTabChange: vi.fn(),
+  actionContext: {
+    isAdmin: false,
+    isOwner: false,
+    canRun: false,
+    disableRecover: true,
+  },
+  onRecover: vi.fn(),
+  onCancel: vi.fn(),
+  onSavepointStop: vi.fn(),
+  logsSlot: null,
+  checkpointSlot: null,
+  monacoTheme: 'light',
+};
+const flow = {
+  active: true,
+  eventsSupported: true,
+  status: 'success',
+  duration: '8m 00s',
+};
+const topologyProps = {
+  mode: 'runtime' as const,
+  jobId: 7,
+  jobDag,
+  metrics,
+  flow,
+  planDagEnabled: false,
+};
+
+beforeEach(() => {
+  mockedUseJobEvents.mockReturnValue({
+    jobId: 7,
+    events: [],
+    total: 0,
+    loading: false,
+    refreshing: false,
+    error: null,
+  });
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    setTransform: vi.fn(),
+    clearRect: vi.fn(),
+    rect: vi.fn(),
+    beginPath: vi.fn(),
+    fill: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.removeItem(preference);
+});
+
 describe('流转视图状态', () => {
-  it('只接受本地保存的流转视图值，其他值回到拓扑图', () => {
-    expect(readTopologyViewPreference('flow')).toBe('flow');
-    expect(readTopologyViewPreference('topology')).toBe('topology');
-    expect(readTopologyViewPreference('invalid')).toBe('topology');
-    expect(readTopologyViewPreference(null)).toBe('topology');
+  it('默认拓扑图，在页签行切换并恢复本地偏好，离开流程图时隐藏切换控件', async () => {
+    const first = render(wrap(<JobDetailDialog {...dialogProps} />));
+    const tabs = screen.getByRole('tablist').closest('.studio-detail-tabs');
+    expect(tabs).toContainElement(
+      screen.getByRole('group', {name: '作业视图'}),
+    );
+    expect(screen.getByRole('button', {name: '拓扑图'})).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(await screen.findByTestId('topology-canvas')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '流转视图'}));
+    expect(localStorage.getItem(preference)).toBe('flow');
+    const root = await screen.findByTestId('job-flow');
+    expect(root).toHaveClass('w-full');
+    expect(root.firstElementChild).toHaveClass('border-b');
+    expect(root.firstElementChild).not.toHaveClass('rounded-[22px]');
+    expect(
+      root.querySelector('canvas')?.closest('[class*="rounded-"]'),
+    ).toBeNull();
+    expect(root.lastElementChild).toHaveClass('mx-auto', 'max-w-[720px]');
+    expect(root).toHaveTextContent('已完成 · 8m 00s');
+    first.unmount();
+    const second = render(wrap(<JobDetailDialog {...dialogProps} />));
+    expect(await screen.findByTestId('job-flow')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '拓扑图'}));
+    expect(localStorage.getItem(preference)).toBe('topology');
+    second.rerender(wrap(<JobDetailDialog {...dialogProps} tab='logs' />));
+    expect(screen.queryByRole('group', {name: '作业视图'})).toBeNull();
+    second.rerender(
+      wrap(
+        <JobDetailDialog
+          {...dialogProps}
+          job={{
+            ...job,
+            result_preview: {job_dag: {vertexInfoMap: vertices.slice(0, 1)}},
+          }}
+        />,
+      ),
+    );
+    expect(screen.queryByRole('group', {name: '作业视图'})).toBeNull();
   });
 
-  it('默认使用拓扑图并持久化流转视图偏好，存储异常不影响界面', () => {
-    expect(readTopologyViewPreference(null)).toBe('topology');
-    const storage = {setItem: vi.fn()};
-    persistTopologyViewPreference('flow', storage);
-    expect(storage.setItem).toHaveBeenCalledWith(
-      'stx.jobTopology.view',
-      'flow',
+  it('存储读写受限仍可从拓扑图切换到流转视图', async () => {
+    const unavailable = () => {
+      throw new Error('storage unavailable');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(unavailable);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(unavailable);
+    render(wrap(<JobDetailDialog {...dialogProps} />));
+    expect(screen.getByRole('button', {name: '拓扑图'})).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
-    expect(() =>
-      persistTopologyViewPreference('flow', {
-        setItem: () => {
-          throw new Error('storage unavailable');
-        },
+    fireEvent.click(screen.getByRole('button', {name: '流转视图'}));
+    expect(await screen.findByTestId('job-flow')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['success', '已完成', '#10b981'],
+    ['FINISHED', '已完成', '#10b981'],
+    ['FAILED', '失败', '#ef4444'],
+    ['CANCELED', '已取消', 'var(--muted-foreground)'],
+  ])('终态 %s 显示状态和耗时并清除速率与延迟', (status, label, tone) => {
+    const {container} = render(
+      wrap(
+        <JobTopology
+          {...topologyProps}
+          running
+          flow={{...flow, status, delay}}
+        />,
+      ),
+    );
+    const header = container.querySelector('header');
+    expect(header).toHaveTextContent(`${label} · 8m 00s`);
+    expect(header).not.toHaveTextContent(/行\/秒|53 ms/);
+    expect(container.querySelector('svg > g:nth-child(2) > g')).toHaveAttribute(
+      'stroke',
+      tone,
+    );
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(
+      screen.queryByText(zh.workbenchStudio.jobDetail.flow.empty),
+    ).toBeNull();
+  });
+
+  it('仅运行中展示真实吞吐和有效延迟', () => {
+    const {container} = render(
+      wrap(
+        <JobTopology
+          {...topologyProps}
+          running
+          metrics={{...metrics, SinkWriteQPS: 82}}
+          flow={{...flow, status: 'RUNNING', delay}}
+        />,
+      ),
+    );
+    const header = container.querySelector('header');
+    expect(header).toHaveTextContent('82 行/秒');
+    expect(header).toHaveTextContent('53 ms');
+    expect(header).not.toHaveTextContent('8m 00s');
+  });
+
+  it('失败画布的红色弧线在中央断开且不绘制跨越断点的粒子', () => {
+    const red: number[] = [];
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+    const ctx = {
+      fillStyle: '',
+      setTransform: vi.fn(),
+      clearRect: () => {
+        red.length = 0;
+      },
+      beginPath: vi.fn(),
+      fill: vi.fn(),
+      rect: (x: number, y: number) => {
+        if (ctx.fillStyle === '#ef4444' && y < 110) {
+          red.push(x);
+        }
+      },
+    };
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(
+      ctx as unknown as CanvasRenderingContext2D,
+    );
+    render(
+      <FlowScene
+        source={stages[0]}
+        sink={stages[1]}
+        qps={100}
+        read={0}
+        written={0}
+        moving={false}
+        failed
+        canceled={false}
+      >
+        {null}
+      </FlowScene>,
+    );
+    expect(red.some((x) => x < 460)).toBe(true);
+    expect(red.some((x) => x > 540)).toBe(true);
+    expect(red.some((x) => Math.abs(x - 500) < 20)).toBe(false);
+  });
+
+  it('英文终态使用真实耗时，缺少结束时间时不估算耗时', () => {
+    const view = (duration?: string) => (
+      <NextIntlClientProvider locale='en' messages={en} timeZone='UTC'>
+        <JobTopology {...topologyProps} flow={{...flow, duration}} />
+      </NextIntlClientProvider>
+    );
+    const {rerender} = render(view('8m 00s'));
+    expect(screen.getByText('Finished · 8m 00s')).toBeVisible();
+    rerender(view());
+    expect(screen.getByText('Finished')).toBeVisible();
+    expect(screen.queryByText(/8m 00s/)).toBeNull();
+  });
+
+  it('单来源和目标显示连接器名，转换按钮显示短名，浮层和抽屉保留原名', async () => {
+    const {rerender} = render(wrap(<JobTopology {...topologyProps} />));
+    expect(screen.getByRole('button', {name: 'Postgres'})).toBeVisible();
+    expect(
+      screen.getByRole('button', {name: 'Jdbc-MultiTableSink'}),
+    ).toBeVisible();
+    expect(screen.queryByTestId('dag-node-drawer')).toBeNull();
+    const button = screen.getByRole('button', {name: 'SqlTransform'});
+    act(() => button.focus());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(transformName);
+    fireEvent.click(button);
+    const drawer = screen.getByTestId('dag-node-drawer');
+    expect(drawer).toHaveTextContent(transformName);
+    expect(drawer.parentElement).toHaveFocus();
+    fireEvent.click(within(drawer).getByRole('button', {name: '关闭'}));
+    await waitFor(() =>
+      expect(screen.queryByTestId('dag-node-drawer')).toBeNull(),
+    );
+    expect(button).toHaveFocus();
+    for (const [connectorType, label] of [
+      ['TransformChain[Transform[0]-Copy]', 'Copy'],
+      ['TransformChain[Transform[0]-Sql, Transform[1]-Copy]', '2 个转换'],
+    ]) {
+      rerender(
+        wrap(
+          <JobTopology
+            {...topologyProps}
+            jobDag={{
+              vertexInfoMap: [
+                vertices[0],
+                {...vertices[1], connectorType},
+                vertices[2],
+              ],
+            }}
+          />,
+        ),
+      );
+      expect(screen.getByRole('button', {name: label})).toBeVisible();
+    }
+  });
+
+  it('多来源、多目标和转换按类型聚合，圆柱和指标行共用算子抽屉', () => {
+    const dag = {
+      vertexInfoMap: [
+        ...vertices,
+        ...vertices.map((v) => ({
+          ...v,
+          vertexId: v.vertexId + 3,
+          connectorType: v.connectorType.replace('[0]', '[1]'),
+        })),
+      ],
+    };
+    render(wrap(<JobTopology {...topologyProps} jobDag={dag} />));
+    for (const [label, name] of [
+      ['2 个来源', 'Source[0]-Postgres'],
+      ['2 个目标', 'Sink[0]-Jdbc-MultiTableSink'],
+      ['2 个转换', transformName],
+    ]) {
+      fireEvent.click(screen.getByRole('button', {name: label}));
+      expect(screen.getByTestId('dag-node-drawer')).toHaveTextContent(name);
+    }
+    fireEvent.click(
+      within(screen.getByTestId('job-flow')).getByRole('button', {
+        name: /2 个来源\s*150/,
       }),
-    ).not.toThrow();
+    );
+    expect(screen.getByTestId('dag-node-drawer')).toHaveTextContent(
+      'Source[0]-Postgres',
+    );
+  });
+
+  it.each([true, false])(
+    '通道开启为 %s 且无事件时显示指标和配置入口',
+    async (enabled) => {
+      getEventChannel.mockResolvedValue({supported: true, enabled});
+      render(
+        wrap(<JobTopology {...topologyProps} flow={{...flow, clusterId: 9}} />),
+      );
+      expect(await screen.findByRole('link')).toHaveAttribute(
+        'href',
+        '/clusters/9?tab=configs',
+      );
+      expect(
+        screen.getByText(
+          zh.workbenchStudio.jobDetail.flow[enabled ? 'empty' : 'disabled'],
+        ),
+      ).toBeVisible();
+      expect(mockedUseJobEvents).toHaveBeenLastCalledWith(7, enabled, false);
+    },
+  );
+
+  it('运行时随页面可见性、减少动效及吞吐变化启动和取消画布帧', () => {
+    const media = Object.assign(new EventTarget(), {matches: false});
+    vi.stubGlobal('matchMedia', () => media);
+    const request = vi.fn().mockReturnValue(42);
+    const cancel = vi.fn();
+    vi.stubGlobal('requestAnimationFrame', request);
+    vi.stubGlobal('cancelAnimationFrame', cancel);
+    const visibility = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('visible');
+    function Scene({qps, failed = false}: {qps: number; failed?: boolean}) {
+      const moving = useFlowMotion(true, qps);
+      return (
+        <FlowScene
+          source={stages[0]}
+          sink={stages[1]}
+          qps={qps}
+          read={5}
+          written={4}
+          moving={moving}
+          failed={failed}
+          canceled={false}
+        >
+          {null}
+        </FlowScene>
+      );
+    }
+    const {rerender} = render(<Scene qps={2} />);
+    expect(request).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(cancel).toHaveBeenCalledWith(42);
+    visibility.mockReturnValue('visible');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    media.matches = true;
+    act(() => {
+      media.dispatchEvent(new Event('change'));
+    });
+    expect(cancel).toHaveBeenCalledTimes(2);
+    media.matches = false;
+    act(() => {
+      media.dispatchEvent(new Event('change'));
+    });
+    expect(request).toHaveBeenCalledTimes(3);
+    rerender(<Scene qps={2} failed />);
+    expect(cancel).toHaveBeenCalledTimes(3);
+    rerender(<Scene qps={0} />);
+    expect(request).toHaveBeenCalledTimes(3);
   });
 
   it('有事件时显示事件轨，无事件或读取失败时显示算子指标轨', () => {
@@ -256,7 +654,15 @@ describe('流转视图状态', () => {
 
     fireEvent.click(screen.getByRole('button', {name: /作业失败/}));
     expect(screen.getByText('source connection lost')).toBeTruthy();
-    expect(screen.getByText(/"event_type": "FAILED"/)).toBeTruthy();
+    const raw = screen.getByText(/"event_type": "FAILED"/);
+    const toolbar = raw.parentElement?.previousElementSibling;
+    expect(toolbar).toHaveClass('shrink-0');
+    expect(toolbar).toHaveTextContent(zh.common.expandView);
+    expect(toolbar).toHaveTextContent(zh.common.copyFullText);
+    expect(toolbar).not.toContainElement(raw);
+    expect(raw.textContent?.trimStart().startsWith('{')).toBe(true);
+    fireEvent.click(screen.getByRole('button', {name: /作业失败/}));
+    expect(raw).not.toBeInTheDocument();
   });
 
   it('按节点汇总多来源、多目标与 Transform 的运行指标', () => {

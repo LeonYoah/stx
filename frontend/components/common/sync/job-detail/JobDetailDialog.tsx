@@ -72,12 +72,14 @@ import {
   toObject,
   type MetricUnitMode,
 } from '../sync-studio-utils';
+import {cn} from '@/lib/utils';
 import {normalizeJobDag} from './dag-model';
 import {useJobPlanDag} from './use-job-realtime';
 import {extractK8sEventsSnapshot} from '@/lib/sync-snapshots';
 import type {JobDetailTab} from './types';
 import {jobDisplayName} from '../job-table/job-table-format';
 
+const TOPOLOGY_VIEW_KEY = 'stx.jobTopology.view';
 const HIDDEN_CONFIG_KEYS = ['engine.observability', 'external_url', 'preview_sink_jar'];
 
 function isHiddenConfigKey(key: string): boolean {
@@ -176,6 +178,25 @@ export function JobDetailDialog({
   const tStudio = useTranslations('workbenchStudio');
   const tObs = useTranslations('observability');
   const router = useRouter();
+  const [topologyView, setTopologyView] = useState<'topology' | 'flow'>('topology');
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(TOPOLOGY_VIEW_KEY) === 'flow') {
+        setTopologyView('flow');
+      }
+    } catch {
+      setTopologyView('topology');
+    }
+  }, []);
+  const changeTopologyView = (value: string) => {
+    const next = value === 'flow' ? 'flow' : 'topology';
+    setTopologyView(next);
+    try {
+      window.localStorage.setItem(TOPOLOGY_VIEW_KEY, next);
+    } catch {
+      return;
+    }
+  };
   const [errorExpanded, setErrorExpanded] = useState(false);
   const [metricsView, setMetricsView] = useState<'snapshot' | 'trend'>('snapshot');
   const [k8sEvents, setK8sEvents] = useState<SyncJobK8sEvent[]>([]);
@@ -187,10 +208,13 @@ export function JobDetailDialog({
   const external = job?.source === 'external';
   const hasSubmittedContent = typeof submitSpecObj.submitted_content === 'string' && submitSpecObj.submitted_content.trim() !== '';
   const runtimeJobDag = job?.result_preview?.job_dag;
-  const hasRuntimeDag = useMemo(
-    () => normalizeJobDag(runtimeJobDag).vertices.length > 0,
-    [runtimeJobDag],
-  );
+  const runtimeGraph = useMemo(() => normalizeJobDag(runtimeJobDag), [runtimeJobDag]);
+  const hasRuntimeDag = runtimeGraph.vertices.length > 0;
+  const canSwitchView =
+    tab === 'topology' &&
+    runtimeGraph.vertices.some((v) => v.type === 'source') &&
+    runtimeGraph.vertices.some((v) => v.type === 'sink');
+  const showFlow = canSwitchView && topologyView === 'flow';
   const planDag = useJobPlanDag(
     job?.id ?? null,
     open &&
@@ -291,6 +315,7 @@ export function JobDetailDialog({
     ? eventsSnapshot!.events
     : k8sEvents;
 
+  const duration = formatJobDuration(job.started_at, job.finished_at);
   const meta: Array<{label: string; value: string; mono?: boolean; copy?: boolean}> = [
     ...(job.platform_job_id ? [{label: t('meta.platformJobId'), value: job.platform_job_id, mono: true, copy: true}] : []),
     ...(applicationId
@@ -301,7 +326,7 @@ export function JobDetailDialog({
     {label: t('meta.channel'), value: getExecutionChannelLabel(job, 'detail')},
     {label: t('meta.startTime'), value: formatJobDateTime(job.started_at), mono: true},
     ...(job.finished_at ? [{label: t('meta.endTime'), value: formatJobDateTime(job.finished_at), mono: true}] : []),
-    {label: t('meta.duration'), value: formatJobDuration(job.started_at, job.finished_at), mono: true},
+    {label: t('meta.duration'), value: duration, mono: true},
   ];
 
   return (
@@ -428,7 +453,7 @@ export function JobDetailDialog({
 
         <Tabs value={tab} onValueChange={(value) => onTabChange(value as JobDetailTab)} className='flex min-h-0 flex-1 flex-col'>
           <div className='studio-detail-tabs flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-5 pt-2.5'>
-          <div className='min-w-0 max-w-full overflow-x-auto'>
+          <div className={cn('min-w-0 max-w-full overflow-x-auto', canSwitchView && 'flex-[1_1_230px]')}>
           <TabsList aria-label={t('title', {id: job.id})}>
             <TabsTrigger value='topology'>{t('tabs.topology')}</TabsTrigger>
             <TabsTrigger value='metrics'>{t('tabs.metrics')}</TabsTrigger>
@@ -456,6 +481,18 @@ export function JobDetailDialog({
             <TabsTrigger value='script'>{t('tabs.script')}</TabsTrigger>
           </TabsList>
           </div>
+          {canSwitchView && (
+            <SegmentedControl
+              className='ml-auto max-w-full'
+              label={t('flow.view')}
+              value={topologyView}
+              options={[
+                {value: 'topology', label: t('flow.topology')},
+                {value: 'flow', label: t('flow.title')},
+              ]}
+              onValueChange={changeTopologyView}
+            />
+          )}
           {tab === 'metrics' ? (
             <div className='ml-auto flex max-w-full flex-wrap items-center gap-1.5'>
               {clusterId && !local ? (
@@ -509,25 +546,26 @@ export function JobDetailDialog({
           ) : null}
           </div>
 
-          <div className='min-h-0 flex-1 px-5 pb-4'>
+          <div className={showFlow ? 'min-h-0 flex-1' : 'min-h-0 flex-1 px-5 pb-4'}>
             <TabsContent value='topology' className='mt-0! h-full min-h-0 overflow-hidden'>
               {hasRuntimeDag ? (
                 <JobTopology
                   mode='runtime'
                   jobDag={runtimeJobDag}
                   metrics={job.result_preview?.metrics}
-                  flow={{
+                  flow={showFlow ? {
                     active: open && tab === 'topology',
                     eventsSupported,
                     clusterId: clusterId ?? job.cluster_id,
                     status: job.status,
+                    duration: job.finished_at && duration !== '-' ? duration : undefined,
                     delay: job.cdc_delay,
                     errorMessage,
-                  }}
+                  } : undefined}
                   jobId={job.id}
                   planDagEnabled={!external || hasSubmittedContent}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}
-                  running={realtimeEntry.running}
+                  running={showFlow ? statusLower === 'running' : realtimeEntry.running}
                   k8sAppTerminalSnapshot={isK8sAppJob && isTerminalJobStatus}
                 />
               ) : planDag.loading ? (

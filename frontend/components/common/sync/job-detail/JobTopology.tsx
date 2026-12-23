@@ -18,7 +18,8 @@
 'use client';
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
+import {motionTokens} from '@/components/arc/motion-tokens';
 import {Select} from '@/components/arc/select/select';
 import {JobFlowView, type FlowContext} from './JobFlowView';
 import {GripHorizontal} from 'lucide-react';
@@ -36,23 +37,6 @@ import {DagNodeDrawer} from './DagNodeDrawer';
 import {OperatorList} from './OperatorList';
 import {useJobPlanDag, useJobRealtime} from './use-job-realtime';
 
-const VIEW_KEY = 'stx.jobTopology.view';
-export type TopologyView = 'topology' | 'flow';
-
-export function readTopologyViewPreference(value: string | null): TopologyView {
-  return value === 'flow' ? 'flow' : 'topology';
-}
-
-export function persistTopologyViewPreference(
-  view: TopologyView,
-  storage?: Pick<Storage, 'setItem'>,
-) {
-  try {
-    storage?.setItem(VIEW_KEY, view);
-  } catch {
-    return;
-  }
-}
 const GRAPH_RATIO = 0.62;
 const GRAPH_MIN = 200;
 const LIST_MIN = 120;
@@ -138,30 +122,17 @@ export default function JobTopology({
     }
   }, [graph.vertices, selectedVertexId]);
 
-  const [view, setView] = useState<TopologyView>('topology');
-  const canSwitch =
-    runtime &&
-    flow &&
-    graph.vertices.some((v) => v.type === 'source') &&
-    graph.vertices.some((v) => v.type === 'sink');
-  const showFlow = Boolean(canSwitch && view === 'flow');
+  const showFlow = runtime && Boolean(flow);
+  const reduced = useReducedMotion();
   const peers =
     showFlow && selectedVertex
       ? graph.vertices.filter((v) => v.type === selectedVertex.type)
       : [];
 
   useEffect(() => {
-    if (!runtime) {
-      return;
-    }
-    try {
-      if (window.localStorage.getItem(VIEW_KEY) === 'flow') {
-        setView('flow');
-      }
-    } catch {
-      setView('topology');
-    }
-  }, [runtime]);
+    setSelectedVertexId(null);
+    setDrawerFull(false);
+  }, [showFlow, jobId]);
 
   const splitRef = useRef<HTMLDivElement | null>(null);
   const [graphHeight, setGraphHeight] = useState<number | null>(null);
@@ -213,6 +184,18 @@ export default function JobTopology({
     [],
   );
 
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const flowDrawerOpen = showFlow && selectedVertex !== null;
+  useEffect(() => {
+    if (flowDrawerOpen) {
+      drawerRef.current?.focus({preventScroll: true});
+    } else if (returnFocus.current) {
+      returnFocus.current.focus({preventScroll: true});
+      returnFocus.current = null;
+    }
+  }, [flowDrawerOpen]);
+
   const selectVertex = useCallback((vertexId: number | null) => {
     setSelectedVertexId(vertexId);
     if (vertexId === null) {
@@ -235,30 +218,6 @@ export default function JobTopology({
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col gap-2', className)}>
-      {canSwitch && (
-        <div className='flex shrink-0 justify-end'>
-          <SegmentedControl
-            label={t('flow.view')}
-            value={view}
-            options={[
-              {value: 'topology', label: t('flow.topology')},
-              {value: 'flow', label: t('flow.title')},
-            ]}
-            onValueChange={(next) => {
-              selectVertex(null);
-              setView(readTopologyViewPreference(next));
-              try {
-                persistTopologyViewPreference(
-                  next as TopologyView,
-                  window.localStorage,
-                );
-              } catch {
-                return;
-              }
-            }}
-          />
-        </div>
-      )}
       {warnings && warnings.length > 0 ? (
         <div className='flex flex-wrap gap-1.5'>
           {warnings.map((warning, index) => (
@@ -274,15 +233,16 @@ export default function JobTopology({
       ) : null}
       <div
         className={cn(
-          'flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row',
+          '@container relative flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row',
           !showFlow && 'rounded-lg border border-border/60',
         )}
       >
         {showFlow && flow && metricIndex ? (
           <div
             className={cn(
-              'min-h-0 min-w-0 flex-1 overflow-auto px-1 py-3 sm:px-4',
-              drawerFull && selectedVertex && 'hidden',
+              'min-h-0 min-w-0 flex-1 overflow-y-auto',
+              selectedVertex &&
+                (drawerFull ? 'hidden' : 'invisible @[720px]:visible'),
             )}
           >
             <JobFlowView
@@ -295,7 +255,12 @@ export default function JobTopology({
               metricIndex={metricIndex}
               overlay={overlay}
               realtime={realtimeEnabled ? realtime.data : null}
-              onSelect={selectVertex}
+              onSelect={(id) => {
+                if (document.activeElement instanceof HTMLElement) {
+                  returnFocus.current = document.activeElement;
+                }
+                selectVertex(id);
+              }}
             />
           </div>
         ) : (
@@ -340,51 +305,71 @@ export default function JobTopology({
             </div>
           </div>
         )}
-        {selectedVertex ? (
-          <div
-            className={cn(
-              'flex min-h-0 min-w-0 shrink-0 flex-col',
-              drawerFull
-                ? 'flex-1'
-                : 'h-1/2 w-full max-w-full sm:h-auto sm:w-[42%] sm:min-w-[340px] sm:max-w-[560px]',
-            )}
-          >
-            {peers.length > 1 && (
-              <Select
-                aria-label={t('flow.operator')}
-                className='mx-3 my-1.5'
-                options={peers.map((v) => ({
-                  value: String(v.vertexId),
-                  label: `#${v.vertexId} ${v.displayName}`,
-                }))}
-                value={String(selectedVertex.vertexId)}
-                onValueChange={(id) => selectVertex(Number(id))}
-              />
-            )}
-            <DagNodeDrawer
-              vertex={selectedVertex}
-              mode={mode}
-              metricIndex={metricIndex}
-              overlay={overlay}
-              k8sAppTerminalSnapshot={k8sAppTerminalSnapshot}
-              plan={
-                runtime && planDagEnabled
-                  ? {
-                      loading: plan.loading,
-                      available: Boolean(plan.data?.available),
-                      reason: plan.data?.reason,
-                      message: plan.data?.message,
-                      error: plan.error,
-                      onRefresh: plan.refresh,
-                    }
-                  : undefined
+        <AnimatePresence initial={false}>
+          {selectedVertex ? (
+            <motion.div
+              key='drawer'
+              ref={drawerRef}
+              role={showFlow ? 'region' : undefined}
+              aria-label={showFlow ? selectedVertex.displayName : undefined}
+              tabIndex={showFlow ? -1 : undefined}
+              initial={showFlow && !reduced ? {x: '100%'} : false}
+              animate={{x: 0}}
+              exit={{x: '100%'}}
+              transition={
+                showFlow && !reduced
+                  ? motionTokens.spring.smooth
+                  : {duration: 0}
               }
-              full={drawerFull}
-              onToggleFull={() => setDrawerFull((value) => !value)}
-              onClose={() => selectVertex(null)}
-            />
-          </div>
-        ) : null}
+              className={cn(
+                'flex min-h-0 min-w-0 shrink-0 flex-col bg-background',
+                showFlow
+                  ? drawerFull
+                    ? 'absolute inset-0 z-10'
+                    : 'absolute inset-y-0 right-0 z-10 w-full @[720px]:static @[720px]:w-[clamp(340px,38%,520px)]'
+                  : drawerFull
+                    ? 'flex-1'
+                    : 'h-1/2 w-full max-w-full sm:h-auto sm:w-[42%] sm:min-w-[340px] sm:max-w-[560px]',
+              )}
+            >
+              {peers.length > 1 && (
+                <div className='min-w-0 shrink-0 border-l border-border/60 px-3 py-1.5'>
+                  <Select
+                    aria-label={t('flow.operator')}
+                    options={peers.map((v) => ({
+                      value: String(v.vertexId),
+                      label: `#${v.vertexId} ${v.displayName}`,
+                    }))}
+                    value={String(selectedVertex.vertexId)}
+                    onValueChange={(id) => selectVertex(Number(id))}
+                  />
+                </div>
+              )}
+              <DagNodeDrawer
+                vertex={selectedVertex}
+                mode={mode}
+                metricIndex={metricIndex}
+                overlay={overlay}
+                k8sAppTerminalSnapshot={k8sAppTerminalSnapshot}
+                plan={
+                  runtime && planDagEnabled
+                    ? {
+                        loading: plan.loading,
+                        available: Boolean(plan.data?.available),
+                        reason: plan.data?.reason,
+                        message: plan.data?.message,
+                        error: plan.error,
+                        onRefresh: plan.refresh,
+                      }
+                    : undefined
+                }
+                full={drawerFull}
+                onToggleFull={() => setDrawerFull((value) => !value)}
+                onClose={() => selectVertex(null)}
+              />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
     </div>
   );

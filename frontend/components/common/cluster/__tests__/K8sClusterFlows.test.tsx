@@ -982,6 +982,7 @@ describe('Unified Kubernetes Cluster Flows', () => {
 
     const adoptedCard = await screen.findByTestId('k8s-discovered-card-0');
     expect(adoptedCard).toBeDisabled();
+    expect(adoptedCard).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByTestId('k8s-discovered-adopted-0')).toHaveTextContent(
       zh.cluster.k8s.alreadyAdopted.replace('{name}', 'prod-existing'),
     );

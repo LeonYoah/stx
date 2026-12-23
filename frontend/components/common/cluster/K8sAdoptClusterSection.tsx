@@ -573,6 +573,7 @@ export function K8sAdoptClusterSection({
                       type='button'
                       data-testid={`k8s-discovered-card-${idx}`}
                       disabled={adopted}
+                      aria-disabled={adopted || undefined}
                       aria-pressed={selected}
                       onClick={() => pickDiscovered(item, key)}
                       className='flex min-w-0 flex-[1_1_16rem] cursor-pointer flex-col gap-1.5 text-left after:absolute after:inset-0 disabled:cursor-default disabled:opacity-60'

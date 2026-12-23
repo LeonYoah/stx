@@ -43,13 +43,16 @@ TARGET_VERSION="${TARGET_VERSION:-}"
 LEGACY_STACK=false
 SEEDED_CHANNEL=false
 OFFLINE_EXEC="${OFFLINE_EXEC:-false}"
-if [[ "${CI:-false}" == true ]]; then
+ONLINE_STAGE="${ONLINE_STAGE:-false}"
+STOP_AFTER_INSTALL="${STOP_AFTER_INSTALL:-false}"
+if [[ "${CI:-false}" == true && "$ONLINE_STAGE" != true ]]; then
   OFFLINE_EXEC=true
 fi
 OFFLINE_NETNS_NAME=""
 OFFLINE_NETNS_READY=false
 OFFLINE_DROPIN_DIRS=()
 OFFLINE_WRAPPER_DIR=""
+RELEASE_SOURCE_DROPIN=""
 SEEDED_FOLDER=false
 SEEDED_LEGACY_ALERT=false
 SEEDED_LEGACY_ROUTE=false
@@ -79,6 +82,8 @@ Environment:
   DIST_DIR           Upgrade bundle output directory (default: dist/upgrade-ci)
   COLLECT_DIR        Diagnostic artifacts directory (default: dist/upgrade-ci-artifacts)
   OFFLINE_EXEC       Enable persistent systemd network namespace execution
+  ONLINE_STAGE       Use self-upgrade stage download instead of local import
+  STOP_AFTER_INSTALL Leave the baseline running for an external browser check
 EOF
 }
 
@@ -160,6 +165,31 @@ setup_offline_systemd_netns() {
   log "offline systemd network namespace: $OFFLINE_NETNS_NAME"
 }
 
+configure_release_source() {
+  [[ "$ONLINE_STAGE" == true ]] || return 0
+  [[ -n "${STX_SELF_UPGRADE_RELEASE_BASE_URL:-}" ]] || die "online stage requires a release source"
+  require_cmds systemctl
+  if [[ -n "${ONLINE_UPGRADER:-}" ]]; then
+    sudo -n systemctl stop stx
+    sudo -n install -m 0755 "$ONLINE_UPGRADER" "$STX"
+  fi
+  local dropin_dir
+  dropin_dir="/etc/systemd/system/stx.service.d"
+  RELEASE_SOURCE_DROPIN="${dropin_dir}/ci-release-source.conf"
+  sudo -n mkdir -p "$dropin_dir"
+  printf '%s\n' '[Service]' "Environment=STX_SELF_UPGRADE_RELEASE_BASE_URL=${STX_SELF_UPGRADE_RELEASE_BASE_URL}" \
+    | sudo -n tee "$RELEASE_SOURCE_DROPIN" >/dev/null
+  sudo -n systemctl daemon-reload
+  sudo -n systemctl restart stx
+}
+
+cleanup_release_source() {
+  [[ -n "$RELEASE_SOURCE_DROPIN" ]] || return 0
+  sudo -n rm -f "$RELEASE_SOURCE_DROPIN" || true
+  sudo -n systemctl daemon-reload || true
+  RELEASE_SOURCE_DROPIN=""
+}
+
 cleanup_offline_systemd_netns() {
   [[ "$OFFLINE_NETNS_READY" == true ]] || return 0
   local dropin_dir
@@ -207,6 +237,7 @@ collect() {
 on_exit() {
   local rc=$?
   stop_webhook_sink || true
+  cleanup_release_source || true
   cleanup_offline_systemd_netns || true
   collect || true
   exit "$rc"
@@ -322,7 +353,7 @@ install_from() {
 
   log "installing $FROM_TAG ..."
   local bundle_args=()
-  if [[ "$OFFLINE_EXEC" == true ]]; then
+  if [[ "$OFFLINE_EXEC" == true || "$ONLINE_STAGE" == true ]]; then
     [[ -f "$FROM_BUNDLE" ]] || die "offline baseline bundle not found: $FROM_BUNDLE"
     bundle_args+=(--bundle-file "$FROM_BUNDLE")
   fi
@@ -472,13 +503,81 @@ probe_script_replace() {
   fi
 }
 
+snapshot_upgrade_state() {
+  local status_payload fs_state
+  status_payload="$(api_call GET "/self-upgrade/status" | jq -ce '.data | {overall_status,stage,staged_candidates}')"
+  fs_state="$(sudo -n find "$INSTALL_DIR/data/self-upgrade" -type f -printf '%P:%s\n' 2>/dev/null | sort || true)"
+  printf '%s\n---FILES---\n%s\n' "$status_payload" "$fs_state"
+}
+
+assert_wrong_offline_package_rejected() {
+  [[ -f "$FROM_BUNDLE" ]] || return 0
+  log "assertions: stx-offline package is rejected without state changes"
+  local before after code
+  before="$(snapshot_upgrade_state)"
+  code="$(run_in_service_netns curl -sS -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer $(cli_token)" \
+    -H "X-STX-Client: cli" \
+    -F "file=@${FROM_BUNDLE}" -F "target_version=${TARGET}" \
+    "${API_BASE}/self-upgrade/stage/import" 2>/dev/null || true)"
+  after="$(snapshot_upgrade_state)"
+  assert_true "stx-offline package import returns HTTP 400" [ "$code" = "400" ]
+  assert_true "rejected package does not change staging state or files" [ "$before" = "$after" ]
+}
+
+assert_staged_after_restart() {
+  [[ "$OFFLINE_EXEC" == true || "$ONLINE_STAGE" == true ]] || return 0
+  log "assertions: staged package survives a real STX Server restart"
+  sudo -n systemctl restart stx
+  wait_for_version "$FROM_VER" 240
+  if [[ "$FROM_VER" == 1.8.0 && "$ONLINE_STAGE" != true ]]; then
+    log "v1.8.0 requires scanning the saved archive after restart"
+    local out
+    cli_call out self-upgrade stage scan --file "v${TARGET}/$(basename "$UPGRADE_PKG")" --target-version "$TARGET" --confirm \
+      || die "cannot restore the uploaded v1.8.0 archive"
+  fi
+  local status_payload
+  status_payload="$(api_call GET "/self-upgrade/status")"
+  assert_true "staged status restored after restart with target version" \
+    jq -e --arg target "$TARGET" '(.data.overall_status == "staged") and (.data.stage.status == "staged") and (.data.stage.target_version == $target)' <<<"$status_payload"
+}
+
+stage_online_bundle() {
+  local out task_id
+  log "staging target bundle through the configured local release source ..."
+  if cli_has self-upgrade stage; then
+    cli_call out self-upgrade stage --target-version "$TARGET" || die "online stage failed via CLI"
+    task_id="$(jq -r '.data.id // empty' <<<"$out")"
+  else
+    notice "installed CLI has no 'self-upgrade stage'; staging via API fallback"
+    out="$(api_call POST "/self-upgrade/stage/download" -d "$(jq -nc --arg v "$TARGET" '{target_version:$v}')")"
+    task_id="$(jq -r '.data.id // empty' <<<"$out")"
+  fi
+  [[ -n "$task_id" ]] || die "online stage did not return a task id"
+  local start status
+  start="$(date +%s)"
+  while true; do
+    status="$(api_call GET "/self-upgrade/tasks/${task_id}" | jq -er '.data.status')"
+    case "$status" in
+      staged) return 0 ;;
+      staging) ;;
+      *) die "online stage task $task_id ended with status=$status" ;;
+    esac
+    (($(date +%s) - start < 360)) || die "online stage task timed out"
+    sleep 5
+  done
+}
+
 run_self_upgrade() {
   local out
 
   PRE_FRONTEND_BUILD_ID="$(sudo -n cat "$INSTALL_DIR/frontend/.next/BUILD_ID" 2>/dev/null || true)"
 
   log "checking target version via self-upgrade check ..."
-  if cli_has self-upgrade check; then
+  if [[ "$ONLINE_STAGE" == true && "$TARGET" != *-* ]]; then
+    cli_call out self-upgrade check || die "local release check failed"
+    jq -e --arg target "$TARGET" '.data.latest_version == $target and .data.update_available' <<<"$out" >/dev/null || die "unexpected release from local source"
+  elif cli_has self-upgrade check; then
     cli_call out self-upgrade check --force-latest "$TARGET" >/dev/null \
       || die "self-upgrade check failed via CLI"
   else
@@ -486,20 +585,26 @@ run_self_upgrade() {
     api_call POST "/self-upgrade/check" -d "$(jq -nc --arg v "$TARGET" '{force_latest:$v}')" >/dev/null
   fi
 
-  log "importing upgrade bundle ..."
-  if cli_has self-upgrade import; then
-    cli_call out self-upgrade import "$UPGRADE_PKG" --confirm >/dev/null \
-      || die "self-upgrade import failed via CLI"
-    log "bundle imported via CLI"
+  if [[ "$ONLINE_STAGE" == true ]]; then
+    stage_online_bundle
+    assert_wrong_offline_package_rejected
   else
-    notice "installed CLI has no 'self-upgrade import'; importing bundle via API fallback"
-    run_in_service_netns curl -fsS \
-      -H "Authorization: Bearer $(cli_token)" \
-      -H "X-STX-Client: cli" \
-      -F "file=@${UPGRADE_PKG}" \
-      "${API_BASE}/self-upgrade/stage/import" | jq -e '.data' >/dev/null \
-      || die "upgrade bundle import failed via API fallback"
+    log "importing upgrade bundle ..."
+    if cli_has self-upgrade import; then
+      cli_call out self-upgrade import "$UPGRADE_PKG" --confirm >/dev/null \
+        || die "self-upgrade import failed via CLI"
+      log "bundle imported via CLI"
+    else
+      notice "installed CLI has no 'self-upgrade import'; importing bundle via API fallback"
+      run_in_service_netns curl -fsS \
+        -H "Authorization: Bearer $(cli_token)" \
+        -H "X-STX-Client: cli" \
+        -F "file=@${UPGRADE_PKG}" \
+        "${API_BASE}/self-upgrade/stage/import" | jq -e '.data' >/dev/null \
+        || die "upgrade bundle import failed via API fallback"
+    fi
   fi
+  assert_staged_after_restart
 
   local task_id
   if cli_has self-upgrade execute; then
@@ -729,10 +834,17 @@ main() {
     exit 0
   fi
   build_upgrade_package
-  if [[ "$OFFLINE_EXEC" == true ]]; then
+  if [[ "$OFFLINE_EXEC" == true || "$ONLINE_STAGE" == true ]]; then
     prepare_from_assets
   fi
   install_from
+  if [[ "$STOP_AFTER_INSTALL" == true ]]; then
+    wait_for_version "$FROM_VER"
+    wait_for_frontend "$FRONTEND_URL" 120
+    echo "bundle=$(realpath "$UPGRADE_PKG")" >> "${GITHUB_OUTPUT:?}"
+    return 0
+  fi
+  configure_release_source
   setup_offline_systemd_netns
   wait_for_version "$FROM_VER"
   open_install_dir_for_cli

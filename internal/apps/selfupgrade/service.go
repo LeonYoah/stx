@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -450,7 +451,7 @@ func (s *Service) resumeStagedPackage() {
 func (s *Service) resolveLatest(ctx context.Context, force string) (string, string, error) {
 	if force != "" {
 		v := stxversion.Normalize(force)
-		return v, fmt.Sprintf("https://github.com/LeonYoah/stx/releases/tag/v%s", v), nil
+		return v, releaseTagURL(v), nil
 	}
 	if s.mockMode {
 		cur := stxversion.Current().Version
@@ -460,9 +461,9 @@ func (s *Service) resolveLatest(ctx context.Context, force string) (string, stri
 			var patch int
 			fmt.Sscanf(parts[2], "%d", &patch)
 			latest := fmt.Sprintf("%s.%s.%d", parts[0], parts[1], patch+1)
-			return latest, fmt.Sprintf("https://github.com/LeonYoah/stx/releases/tag/v%s", latest), nil
+			return latest, releaseTagURL(latest), nil
 		}
-		return "1.0.1", "https://github.com/LeonYoah/stx/releases/tag/v1.0.1", nil
+		return "1.0.1", releaseTagURL("1.0.1"), nil
 	}
 
 	owner := envOr("STX_GITHUB_OWNER", "LeonYoah")
@@ -471,7 +472,7 @@ func (s *Service) resolveLatest(ctx context.Context, force string) (string, stri
 	directCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
-	latestAPI := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo)
+	latestAPI := releaseLatestURL(owner, repo)
 	if req, err := http.NewRequestWithContext(directCtx, http.MethodGet, latestAPI, nil); err == nil {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("User-Agent", "stx-self-upgrade")
@@ -489,6 +490,9 @@ func (s *Service) resolveLatest(ctx context.Context, force string) (string, stri
 		}
 	}
 
+	if releaseSourceBaseURL() != "" {
+		return "", "", ErrNetworkUnreachable
+	}
 	for _, node := range defaultGHProxyNodes {
 		mirrorURL := fmt.Sprintf("%s/https://github.com/%s/%s/releases/latest", strings.TrimRight(node, "/"), owner, repo)
 		proxyCtx, pCancel := context.WithTimeout(ctx, 4*time.Second)
@@ -530,6 +534,31 @@ func envOr(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func releaseSourceBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("STX_SELF_UPGRADE_RELEASE_BASE_URL")), "/")
+}
+
+func releaseLatestURL(owner, repo string) string {
+	if base := releaseSourceBaseURL(); base != "" {
+		return base + "/releases/latest"
+	}
+	return fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo)
+}
+
+func releaseTagURL(version string) string {
+	if base := releaseSourceBaseURL(); base != "" {
+		return base + "/releases/tag/v" + url.PathEscape(stxversion.Normalize(version))
+	}
+	return fmt.Sprintf("https://github.com/LeonYoah/stx/releases/tag/v%s", stxversion.Normalize(version))
+}
+
+func releaseAssetURL(owner, repo, tag, assetName string) string {
+	if base := releaseSourceBaseURL(); base != "" {
+		return base + "/releases/download/" + url.PathEscape(tag) + "/" + url.PathEscape(assetName)
+	}
+	return fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", owner, repo, tag, assetName)
 }
 
 func (s *Service) StartDownload(ctx context.Context, req StageDownloadRequest) (*TaskState, error) {
@@ -772,11 +801,11 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 }
 
 func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, assetName, destPath string, progressCb func(done, total int64)) error {
-	candidates := []string{
-		fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", owner, repo, tag, assetName),
-	}
-	for _, node := range defaultGHProxyNodes {
-		candidates = append(candidates, fmt.Sprintf("%s/https://github.com/%s/%s/releases/download/%s/%s", strings.TrimRight(node, "/"), owner, repo, tag, assetName))
+	candidates := []string{releaseAssetURL(owner, repo, tag, assetName)}
+	if releaseSourceBaseURL() == "" {
+		for _, node := range defaultGHProxyNodes {
+			candidates = append(candidates, fmt.Sprintf("%s/https://github.com/%s/%s/releases/download/%s/%s", strings.TrimRight(node, "/"), owner, repo, tag, assetName))
+		}
 	}
 
 	var lastErr error

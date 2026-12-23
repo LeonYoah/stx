@@ -44,6 +44,7 @@ export const allSpecs = [
 ];
 
 export const smokeExcludedSpecs = new Set([
+  'e2e/self-upgrade-cross-version.spec.ts',
   'e2e/install-wizard-real.spec.ts',
   'e2e/stx-cli-installer-real.spec.ts',
   'e2e/workbench-real.spec.ts',

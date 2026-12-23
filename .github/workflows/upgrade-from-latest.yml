@@ -571,6 +571,7 @@ jobs:
           FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
           TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
           ADMIN_PASSWORD: ci-compose-${{ github.run_id }}
+          KEEP_COMPOSE: 'true'
         run: |
           bash scripts/ci-docker-compose-upgrade.sh \
             --from "${FROM_VERSION}" \
@@ -619,3 +620,7 @@ jobs:
           path: dist/docker-compose-upgrade-artifacts/**
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Stop Docker Compose services after browser check
+        if: always()
+        run: docker rm -f stx-backend stx-frontend >/dev/null 2>&1 || true

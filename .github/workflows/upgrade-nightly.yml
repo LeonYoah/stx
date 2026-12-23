@@ -1,0 +1,63 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Upgrade Nightly
+
+on:
+  schedule:
+    - cron: '35 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  resolve:
+    name: Resolve upgrade baselines
+    runs-on: ubuntu-latest
+    outputs:
+      baselines: ${{ steps.resolve.outputs.baselines }}
+      target: ${{ steps.resolve.outputs.target }}
+    steps:
+      - name: Checkout resolver
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/resolve-upgrade-baselines.sh
+          sparse-checkout-cone-mode: false
+      - name: Resolve fixed and latest baselines
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          baselines="$(bash scripts/resolve-upgrade-baselines.sh --latest-tag "$latest_tag" v1.8.0 latest)"
+          echo "baselines=${baselines}" >> "$GITHUB_OUTPUT"
+          latest="${latest_tag#v}"
+          IFS=. read -r major minor patch <<< "${latest%%-*}"
+          echo "target=${major}.${minor}.$((patch + 1))-nightly.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+  upgrade:
+    name: Upgrade (${{ matrix.from_version }} -> HEAD)
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        from_version: ${{ fromJSON(needs.resolve.outputs.baselines) }}
+    uses: ./.github/workflows/upgrade-from-latest.yml
+    with:
+      from_version: ${{ matrix.from_version }}
+      target_version: ${{ needs.resolve.outputs.target }}
+      run_helm: true

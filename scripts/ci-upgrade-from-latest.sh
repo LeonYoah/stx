@@ -574,9 +574,26 @@ run_self_upgrade() {
   PRE_FRONTEND_BUILD_ID="$(sudo -n cat "$INSTALL_DIR/frontend/.next/BUILD_ID" 2>/dev/null || true)"
 
   log "checking target version via self-upgrade check ..."
-  if [[ "$ONLINE_STAGE" == true && "$TARGET" != *-* ]]; then
-    cli_call out self-upgrade check || die "local release check failed"
-    jq -e --arg target "$TARGET" '.data.latest_version == $target and .data.update_available' <<<"$out" >/dev/null || die "unexpected release from local source"
+  if [[ "$ONLINE_STAGE" == true ]]; then
+    local stable_target="${TARGET%%-*}"
+    if cli_has self-upgrade check; then
+      cli_call out self-upgrade check || die "local release check failed"
+    else
+      notice "installed CLI has no 'self-upgrade check'; checking stable release via API fallback"
+      out="$(api_call POST "/self-upgrade/check" -d '{}')"
+    fi
+    jq -e --arg source "${STX_SELF_UPGRADE_RELEASE_BASE_URL%/}" --arg stable "$stable_target" \
+      '(.data.latest_version == $stable) and ((.data.latest_version | contains("-")) | not) and (.data.update_available == true) and (.data.release_url | startswith($source))' \
+      <<<"$out" >/dev/null || die "unexpected stable release from local source"
+    if cli_has self-upgrade check; then
+      cli_call out self-upgrade check --force-latest "$TARGET" \
+        || die "pre-release self-upgrade check failed via CLI"
+    else
+      out="$(api_call POST "/self-upgrade/check" -d "$(jq -nc --arg v "$TARGET" '{force_latest:$v}')")"
+    fi
+    jq -e --arg source "${STX_SELF_UPGRADE_RELEASE_BASE_URL%/}" --arg target "$TARGET" \
+      '(.data.latest_version == $target) and (.data.update_available == true) and (.data.release_url | startswith($source))' \
+      <<<"$out" >/dev/null || die "unexpected pre-release target from local source"
   elif cli_has self-upgrade check; then
     cli_call out self-upgrade check --force-latest "$TARGET" >/dev/null \
       || die "self-upgrade check failed via CLI"

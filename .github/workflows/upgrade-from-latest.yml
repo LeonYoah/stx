@@ -21,6 +21,7 @@ on:
       - 'internal/apps/selfupgrade/**'
       - 'install/**'
       - 'deploy/docker/**'
+      - 'deploy/helm/**'
       - '.github/docker/**'
       - 'internal/db/**'
       - 'internal/config/**'
@@ -29,6 +30,7 @@ on:
       - 'internal/apps/diagnostics/auto_policy*'
       - 'scripts/ci-upgrade-from-latest.sh'
       - 'scripts/ci-docker-compose-upgrade.sh'
+      - 'scripts/ci-helm-kind-smoke.sh'
       - 'scripts/resolve-upgrade-baselines.sh'
       - 'scripts/test-resolve-upgrade-baselines.sh'
       - 'frontend/e2e/self-upgrade-cross-version.spec.ts'
@@ -96,6 +98,7 @@ jobs:
       from_version: ${{ steps.versions.outputs.from_version }}
       target_version: ${{ steps.versions.outputs.target_version }}
       artifact_name: ${{ steps.versions.outputs.artifact_name }}
+      run_helm: ${{ steps.versions.outputs.run_helm }}
 
     steps:
       - name: Resolve baseline and target versions
@@ -105,6 +108,9 @@ jobs:
           INPUT_FROM: ${{ inputs.from_version }}
           INPUT_TARGET: ${{ inputs.target_version }}
           INPUT_ARTIFACT: ${{ inputs.packages_artifact_name }}
+          INPUT_RUN_HELM: ${{ inputs.run_helm }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           from_tag="$INPUT_FROM"
           if [[ -z "$from_tag" ]]; then
@@ -128,10 +134,24 @@ jobs:
             artifact_name="stx-upgrade-ci-assets-${GITHUB_RUN_ID}-${from_tag}"
           fi
 
+          run_helm="${INPUT_RUN_HELM:-false}"
+          if [[ "$run_helm" != true && "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" ]]; then
+            changed_files="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' 2>/dev/null || true)"
+            while IFS= read -r changed_file; do
+              case "$changed_file" in
+                .github/workflows/upgrade-*.yml|.github/workflows/release-on-tag.yml|scripts/resolve-upgrade-baselines.sh|scripts/test-resolve-upgrade-baselines.sh|scripts/ci-helm-kind-smoke.sh)
+                  run_helm=true
+                  break
+                  ;;
+              esac
+            done <<<"$changed_files"
+          fi
+
           {
             echo "from_version=${from_tag}"
             echo "target_version=${target_ver}"
             echo "artifact_name=${artifact_name}"
+            echo "run_helm=${run_helm}"
           } >>"$GITHUB_OUTPUT"
           echo "Resolved: FROM=${from_tag} TARGET=${target_ver} ARTIFACT=${artifact_name}"
 
@@ -346,7 +366,8 @@ jobs:
           name="stx-upgrade-v${TARGET_VERSION}-linux-amd64.tar.gz"
           cp dist/releases/stx-upgrade-linux-amd64.tar.gz "$dest/$name"
           (cd "$dest" && sha256sum "$name" > "$name.sha256")
-          printf '{"tag_name":"v%s","html_url":"http://127.0.0.1:18901/releases/tag/v%s"}\n' "$TARGET_VERSION" "$TARGET_VERSION" > dist/release-source/releases/latest
+          stable_version="${TARGET_VERSION%%-*}"
+          printf '{"tag_name":"v%s","html_url":"http://127.0.0.1:18901/releases/tag/v%s"}\n' "$stable_version" "$stable_version" > dist/release-source/releases/latest
           python3 -m http.server 18901 --bind 127.0.0.1 --directory dist/release-source > dist/release-source.log 2>&1 &
           echo $! > dist/release-source.pid
           curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:18901/releases/latest >/dev/null
@@ -381,7 +402,7 @@ jobs:
 
   upgrade-helm:
     name: Upgrade Helm kind Leg A (${{ needs.prepare-assets.outputs.from_version }} -> ${{ needs.prepare-assets.outputs.target_version }})
-    if: ${{ inputs.run_helm }}
+    if: ${{ needs.prepare-assets.outputs.run_helm == 'true' }}
     needs: prepare-assets
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -437,12 +458,17 @@ jobs:
             -f .github/docker/Dockerfile.backend \
             --build-arg APP_VERSION="$TARGET_VERSION" \
             --build-arg GIT_COMMIT="$GIT_COMMIT" \
+            --provenance=false \
+            --sbom=false \
             -t "${TARGET_IMAGE_REGISTRY}/stx-backend:${TARGET_IMAGE_TAG}" .
           docker buildx build --load --platform linux/amd64 \
             -f .github/docker/Dockerfile.frontend \
             --build-arg APP_VERSION="$TARGET_VERSION" \
             --build-arg GIT_COMMIT="$GIT_COMMIT" \
+            --provenance=false \
+            --sbom=false \
             -t "${TARGET_IMAGE_REGISTRY}/stx-frontend:${TARGET_IMAGE_TAG}" .
+          docker buildx use default
 
       - name: Run Helm kind Leg A
         env:
@@ -460,7 +486,44 @@ jobs:
             --image-tag "${TARGET_IMAGE_TAG}" \
             --releases-dir dist/releases \
             --skip-leg-b \
+            --keep-cluster \
             --collect-dir dist/helm-kind-artifacts
+
+      - name: Set up pnpm for Helm browser check
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - name: Set up Node.js for Helm browser check
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies for Helm browser check
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser for Helm browser check
+        uses: ./.github/actions/setup-playwright
+
+      - name: Validate Helm system upgrade page in a real browser
+        env:
+          E2E_API_MODE: real
+          E2E_EXTERNAL_SERVERS: '1'
+          E2E_FRONTEND_BASE_URL: http://127.0.0.1:30880
+          E2E_BACKEND_BASE_URL: http://127.0.0.1:30880
+          E2E_UPGRADE_CONTAINER_MODE: '1'
+          E2E_UPGRADE_EXPECTED_DEPLOYMENT: kubernetes
+        working-directory: frontend
+        run: |
+          E2E_PASSWORD="$(kubectl -n stx get secret stx-auth -o jsonpath='{.data.admin-password}' | base64 -d)" \
+            pnpm exec playwright test e2e/self-upgrade-cross-version.spec.ts --retries=0
+
+      - name: Delete Helm kind cluster after browser check
+        if: always()
+        run: kind delete cluster --name stx-helm-ci || true
 
       - name: Upload Helm artifacts
         if: always()
@@ -507,6 +570,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
           TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+          ADMIN_PASSWORD: ci-compose-${{ github.run_id }}
         run: |
           bash scripts/ci-docker-compose-upgrade.sh \
             --from "${FROM_VERSION}" \
@@ -515,6 +579,37 @@ jobs:
             --image-registry "local.stx.ci/stx" \
             --image-tag "ci-amd64" \
             --collect-dir dist/docker-compose-upgrade-artifacts
+
+      - name: Set up pnpm for Docker Compose browser check
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - name: Set up Node.js for Docker Compose browser check
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies for Docker Compose browser check
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser for Docker Compose browser check
+        uses: ./.github/actions/setup-playwright
+
+      - name: Validate Docker Compose system upgrade page in a real browser
+        env:
+          E2E_API_MODE: real
+          E2E_EXTERNAL_SERVERS: '1'
+          E2E_PASSWORD: ci-compose-${{ github.run_id }}
+          E2E_FRONTEND_BASE_URL: http://127.0.0.1:17880
+          E2E_BACKEND_BASE_URL: http://127.0.0.1:17800
+          E2E_UPGRADE_CONTAINER_MODE: '1'
+          E2E_UPGRADE_EXPECTED_DEPLOYMENT: docker
+        working-directory: frontend
+        run: pnpm exec playwright test e2e/self-upgrade-cross-version.spec.ts --retries=0
 
       - name: Upload Docker Compose upgrade artifacts
         if: always()

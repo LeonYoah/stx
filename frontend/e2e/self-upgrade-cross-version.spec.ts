@@ -127,8 +127,45 @@ test('uploads an offline upgrade, restores staged state after restart, and execu
   await expect(page.getByTestId('self-upgrade-deployment-mode')).toHaveText(
     /Bare-metal host|主机/i,
   );
-  await page.goto('/dashboard');
-  await expect(page.getByRole('heading', {level: 1})).toHaveText(
-    /控制台|Dashboard/i,
+  await page.goto('/workbench', {waitUntil: 'domcontentloaded'});
+  await expect(page).toHaveURL(/\/workbench/);
+  await expect(page.locator('body')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(
+    /ChunkLoadError|Loading chunk|Application error|Unhandled Runtime Error/,
+  );
+});
+
+test('renders container deployment guidance without host upgrade controls', async ({
+  page,
+}) => {
+  test.skip(
+    process.env.E2E_UPGRADE_CONTAINER_MODE !== '1',
+    'Requires an isolated Docker Compose or Helm deployment',
+  );
+  test.setTimeout(120_000);
+  expect(process.env.E2E_API_MODE).toBe('real');
+  expect(process.env.E2E_EXTERNAL_SERVERS).toBe('1');
+  const deployment = requiredEnvironment('E2E_UPGRADE_EXPECTED_DEPLOYMENT');
+  expect(['docker', 'kubernetes']).toContain(deployment);
+
+  await page.goto('/system-upgrade', {waitUntil: 'domcontentloaded'});
+  await expect(page.getByTestId('self-upgrade-deployment-mode')).toHaveText(
+    deployment === 'docker' ? /Docker|容器/i : /Kubernetes/i,
+  );
+  const guidance = page.getByTestId('container-upgrade-guidance');
+  await expect(guidance).toBeVisible();
+  if (deployment === 'docker') {
+    await expect(guidance).toContainText(
+      'docker compose pull && docker compose up -d',
+    );
+  } else {
+    await expect(guidance).toContainText(/helm upgrade/i);
+  }
+  await expect(
+    page.getByTestId('self-upgrade-offline-upload-input'),
+  ).toHaveCount(0);
+  await expect(page.getByTestId('self-upgrade-start')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(
+    /ChunkLoadError|Loading chunk|Application error|Unhandled Runtime Error/,
   );
 });

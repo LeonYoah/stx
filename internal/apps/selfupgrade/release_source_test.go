@@ -28,6 +28,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	stxversion "github.com/LeonYoah/stx/internal/version"
 )
 
 func TestCustomReleaseSourceResolvesLatestAndBuildsAssetURL(t *testing.T) {
@@ -60,6 +62,58 @@ func TestCustomReleaseSourceResolvesLatestAndBuildsAssetURL(t *testing.T) {
 	}
 	if strings.Contains(assetURL, "github.com") {
 		t.Fatalf("custom source unexpectedly used GitHub URL: %q", assetURL)
+	}
+}
+
+func TestCustomReleaseSourceCheckUsesStableReleaseMetadata(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"tag_name":"v1.9.0","html_url":%q}`, server.URL+"/releases/tag/v1.9.0")
+	}))
+	defer server.Close()
+	t.Setenv("STX_SELF_UPGRADE_RELEASE_BASE_URL", server.URL)
+	s := newTestService(t)
+	s.mockMode = false
+	result, err := s.Check(context.Background(), CheckRequest{})
+	if err != nil {
+		t.Fatalf("Check returned error: %v", err)
+	}
+	if result.LatestVersion != "1.9.0" || !result.UpdateAvailable {
+		t.Fatalf("unexpected check result: %+v", result)
+	}
+	if result.ReleaseURL != server.URL+"/releases/tag/v1.9.0" {
+		t.Fatalf("release URL=%q", result.ReleaseURL)
+	}
+}
+
+func TestCustomReleaseSourceCheckIgnoresPrereleaseWithoutForce(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"tag_name":"v1.9.0-rc.1","html_url":%q}`, server.URL+"/releases/tag/v1.9.0-rc.1")
+	}))
+	defer server.Close()
+	t.Setenv("STX_SELF_UPGRADE_RELEASE_BASE_URL", server.URL)
+	s := newTestService(t)
+	s.mockMode = false
+	result, err := s.Check(context.Background(), CheckRequest{})
+	if err != nil {
+		t.Fatalf("Check returned error: %v", err)
+	}
+	if result.LatestVersion != stxversion.Current().Version || result.UpdateAvailable {
+		t.Fatalf("prerelease was not ignored: %+v", result)
+	}
+	if result.ReleaseURL != "" || !strings.Contains(result.Message, "pre-release") {
+		t.Fatalf("prerelease protection missing: %+v", result)
 	}
 }
 

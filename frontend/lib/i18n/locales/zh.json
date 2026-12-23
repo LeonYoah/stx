@@ -7807,7 +7807,7 @@
     "step3Execute": "3. 部署升级",
     "step4Verify": "4. 校验就绪",
     "selectedFile": "已选离线包",
-    "dropHint": "支持将 .tar.gz / .tgz / .zip 离线发布包拖拽至此处，或点击选择文件",
+    "dropHint": "支持将 .tar.gz / .tgz 离线发布包拖拽至此处，或点击选择文件",
     "devToolsTitle": "开发测试注入工具 (Mock Mode)",
     "historyCard": "升级历史记录",
     "historyEmpty": "暂无升级执行记录",

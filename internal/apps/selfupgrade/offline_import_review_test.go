@@ -19,7 +19,6 @@ package selfupgrade
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -62,7 +61,6 @@ func TestOfflineFilenameVersionPatterns(t *testing.T) {
 		"stx-upgrade-1.8.0-linux-amd64.tar.gz":         "1.8.0",
 		"stx-upgrade-v1.8.0-beta.1-linux-arm64.tar.gz": "1.8.0-beta.1",
 		"stx-upgrade-1.8.0-darwin-arm64.tar.gz":        "1.8.0",
-		"stx-upgrade-1.8.0.zip":                        "1.8.0",
 	}
 	for name, want := range cases {
 		if got := extractOfflineFilenameVersion(name); got != want {
@@ -73,6 +71,8 @@ func TestOfflineFilenameVersionPatterns(t *testing.T) {
 
 func TestImportOfflineMetadataWinsOverLatestAndAcceptsNonSeekReader(t *testing.T) {
 	service := NewService(t.TempDir())
+	service.mockMode = true
+	service.allowSim = true
 	service.checked = true
 	service.updateAvailable = true
 	service.latestVersion = "1.8.1"
@@ -108,35 +108,11 @@ func TestScanOfflineStageRejectsUnsafePathsAndReportsCandidates(t *testing.T) {
 	}
 }
 
-func TestInferArchiveVersionSupportsLargeZip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bundle.zip")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writer := zip.NewWriter(file)
-	entry, err := writer.Create("VERSION")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := entry.Write([]byte("1.8.4")); err != nil {
-		t.Fatal(err)
-	}
-	padding, err := writer.Create("padding.bin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := padding.Write(make([]byte, 17<<20)); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := inferArchiveVersionFile(path, ".zip"); err != nil || got != "1.8.4" {
-		t.Fatalf("inferArchiveVersionFile() = %q, %v", got, err)
+func TestImportOfflineRejectsZip(t *testing.T) {
+	service := newTestService(t)
+	_, err := service.ImportOffline("stx-upgrade-1.8.4.zip", strings.NewReader("zip"), "")
+	if !errors.Is(err, ErrBadOfflineImport) || !strings.Contains(err.Error(), ".tar.gz") {
+		t.Fatalf("zip error = %v", err)
 	}
 }
 
@@ -166,6 +142,8 @@ func TestScanOfflineStageStagesRootAndVersionDirectoryCandidates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			service := NewService(t.TempDir())
+			service.mockMode = true
+			service.allowSim = true
 			candidate := filepath.Join(service.stagingDir, filepath.FromSlash(tc.rel))
 			if err := os.MkdirAll(filepath.Dir(candidate), 0o755); err != nil {
 				t.Fatal(err)

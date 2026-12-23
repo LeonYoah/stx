@@ -94,8 +94,8 @@ export function StageSection({
   const [targetVersion, setTargetVersion] = useState('');
   const fileVersion = (file: File) => {
     const patterns = [
-      /^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)-(?:linux|darwin)(?:-[0-9A-Za-z._-]+)?\.(?:tar\.gz|tgz|zip)$/i,
-      /^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)\.(?:tar\.gz|tgz|zip)$/i,
+      /^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)-(?:linux|darwin)(?:-[0-9A-Za-z._-]+)?\.(?:tar\.gz|tgz)$/i,
+      /^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)\.(?:tar\.gz|tgz)$/i,
     ];
     for (const pattern of patterns) {
       const match = pattern.exec(file.name);
@@ -228,7 +228,7 @@ export function StageSection({
             <FileUpload
               ref={fileUploadRef}
               variant='dropzone'
-              accept='.tar.gz,.gz,.tgz,.zip,application/gzip'
+              accept='.tar.gz,.tgz,application/gzip'
               resetOnSelect
               showClear={false}
               disabled={uploadBlocked}

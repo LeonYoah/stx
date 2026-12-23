@@ -19,7 +19,6 @@ package selfupgrade
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -53,7 +52,7 @@ func DefaultAssetCatalog() []AssetSpec {
 		{ID: "stx", Name: fmt.Sprintf("stx-%s-%s", runtimeGOOS(), runtimeGOARCH()), Description: "Control plane binary", Required: true},
 		{ID: "agent", Name: fmt.Sprintf("stx-agent-%s-%s", runtimeGOOS(), runtimeGOARCH()), Description: "Agent binary", Required: true},
 		{ID: "proxy", Name: "stx-java-proxy-*.jar", Description: "All Java Proxy jars", Required: true, Glob: true},
-		{ID: "frontend", Name: "frontend-standalone-*.tar.gz", Description: "Frontend standalone", Required: false, Glob: true},
+		{ID: "frontend", Name: "frontend-standalone-*.tar.gz", Description: "Frontend standalone", Required: true, Glob: true},
 	}
 }
 
@@ -79,6 +78,8 @@ var defaultGHProxyNodes = []string{
 	"https://axisnow.gh-proxy.org",
 	"https://gh-proxy.com",
 }
+
+var renameControlPlanePath = os.Rename
 
 func IsRunningInDocker() bool {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
@@ -139,9 +140,10 @@ type Service struct {
 	releaseURL           string
 	lastCheck            *CheckResult
 
-	stage   StageState
-	task    *TaskState
-	cancelF context.CancelFunc
+	stage          StageState
+	stageImporting bool
+	task           *TaskState
+	cancelF        context.CancelFunc
 
 	taskWg sync.WaitGroup
 
@@ -185,6 +187,9 @@ func NewService(dataDir string) *Service {
 		},
 	}
 	s.resumeAfterRestart()
+	if s.task == nil {
+		s.resumeStagedPackage()
+	}
 	return s
 }
 
@@ -393,27 +398,53 @@ func (s *Service) reconcileStageAfterCheckLocked(cur, latest string, available b
 
 func (s *Service) stagedPackageUsableLocked(cur string) bool {
 	target := s.stage.TargetVersion
-	if validateTargetVersion(target) != nil || stxversion.Compare(cur, target) >= 0 {
+	if validateTargetVersion(target) != nil || stxversion.Compare(cur, target) >= 0 || len(s.stage.Assets) == 0 {
 		return false
 	}
+	required := 0
 	ready := 0
 	for _, asset := range s.stage.Assets {
-		if asset.Status != AssetReady {
+		if !asset.Required {
 			continue
 		}
-		if asset.Path == "" {
+		required++
+		if asset.Status != AssetReady || asset.Path == "" {
 			return false
 		}
 		fi, err := os.Stat(asset.Path)
-		if err != nil {
+		if err != nil || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 			return false
 		}
-		if fi.Mode().IsRegular() && asset.Size > 0 && fi.Size() != asset.Size {
-			return false
+		if fi.Mode().IsRegular() {
+			if fi.Size() <= 0 || (asset.Size > 0 && fi.Size() != asset.Size) {
+				return false
+			}
+			if asset.Message != "" {
+				digest, hashErr := fileSha256(asset.Path)
+				if hashErr != nil || !strings.EqualFold(digest, asset.Message) {
+					return false
+				}
+			}
 		}
 		ready++
 	}
-	return ready > 0
+	return required > 0 && ready == required
+}
+
+func (s *Service) resumeStagedPackage() {
+	verified, stagedAt, target, mode, ok := restoreStagedFromDisk(s.stagingDir, stxversion.Current().Version)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.task != nil || !stagedAt.IsZero() && s.stage.Status == StatusStaging {
+		return
+	}
+	s.stage = StageState{Mode: mode, Status: StatusStaged, Progress: 100, TargetVersion: target, Assets: verified.Assets, Message: "staged upgrade restored after restart", Cancellable: false}
+	s.latestVersion = target
+	s.updateAvailable = true
+	s.checked = true
 }
 
 func (s *Service) resolveLatest(ctx context.Context, force string) (string, string, error) {
@@ -527,7 +558,7 @@ func (s *Service) StartDownload(ctx context.Context, req StageDownloadRequest) (
 		}
 		return nil, fmt.Errorf("%w: check for updates first", ErrInvalid())
 	}
-	if s.stage.Status == StatusStaging || (s.task != nil && (s.task.Status == StatusStaging || s.task.Status == StatusUpgrading)) {
+	if s.stage.Status == StatusStaging || s.stageImporting || (s.task != nil && (s.task.Status == StatusStaging || s.task.Status == StatusUpgrading)) {
 		s.mu.Unlock()
 		return nil, ErrConcurrentUpgrade
 	}
@@ -673,26 +704,20 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	repo := envOr("STX_GITHUB_REPO", "stx")
 	arch := runtimeGOARCH()
 	tag := "v" + stxversion.Normalize(target)
-	ctx = logger.WithFields(ctx,
-		zap.String("task_id", taskID),
-		zap.String("target_version", target),
-		zap.String("arch", arch),
-	)
-	dir, dirErr := s.versionStagingDir(target)
-	if dirErr != nil {
-		s.failStage(taskID, dirErr, CodeInvalidRequest, dirErr.Error())
+	ctx = logger.WithFields(ctx, zap.String("task_id", taskID), zap.String("target_version", target), zap.String("arch", arch))
+	if err := os.MkdirAll(s.stagingDir, 0o755); err != nil {
+		s.failStage(taskID, err, CodeInvalidRequest, err.Error())
 		return
 	}
-	_ = os.MkdirAll(dir, 0o755)
-
+	tmpDir := filepath.Join(s.stagingDir, ".tmp-download-"+uuid.NewString())
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		s.failStage(taskID, err, CodeInvalidRequest, err.Error())
+		return
+	}
+	defer os.RemoveAll(tmpDir)
 	bundleName := fmt.Sprintf("stx-upgrade-%s-linux-%s.tar.gz", tag, arch)
-	bundleAlias := fmt.Sprintf("stx-upgrade-linux-%s.tar.gz", arch)
-	destPath := filepath.Join(dir, bundleName)
-
-	logger.Info(ctx, "self-upgrade bundle download started",
-		zap.String("bundle", bundleName),
-	)
-
+	destPath := filepath.Join(tmpDir, bundleName)
+	logger.Info(ctx, "self-upgrade bundle download started", zap.String("bundle", bundleName))
 	s.mu.Lock()
 	if len(s.stage.Assets) > 0 {
 		s.stage.Assets[0].Status = AssetLoading
@@ -700,86 +725,50 @@ func (s *Service) runRealDownload(ctx context.Context, taskID, target, sim strin
 	s.stage.Message = "downloading " + bundleName
 	s.stage.Progress = 5
 	s.mu.Unlock()
-
 	err := s.downloadWithFallback(ctx, owner, repo, tag, bundleName, destPath, func(done, total int64) {
-		if total > 0 {
-			pct := int(float64(done) / float64(total) * 85.0)
-			s.mu.Lock()
-			s.stage.Progress = pct
-			s.stage.Message = fmt.Sprintf("downloading %s (%d%%)", bundleName, pct)
-			s.mu.Unlock()
-		}
-	})
-
-	if err != nil {
-		logger.Warn(ctx, "self-upgrade versioned bundle download failed, falling back to alias",
-			zap.String("bundle", bundleName),
-			zap.String("fallback", bundleAlias),
-			zap.Error(err),
-		)
-
-		err = s.downloadWithFallback(ctx, owner, repo, tag, bundleAlias, destPath, func(done, total int64) {
-			if total > 0 {
-				pct := int(float64(done) / float64(total) * 85.0)
-				s.mu.Lock()
-				s.stage.Progress = pct
-				s.stage.Message = fmt.Sprintf("downloading %s (%d%%)", bundleAlias, pct)
-				s.mu.Unlock()
-			}
-		})
-	}
-
-	if err != nil {
-		stxName := fmt.Sprintf("stx-linux-%s", arch)
-		logger.Warn(ctx, "self-upgrade alias bundle download failed, falling back to standalone binary",
-			zap.String("fallback", stxName),
-			zap.Error(err),
-		)
-		stxDest := filepath.Join(dir, stxName)
-		err = s.downloadWithFallback(ctx, owner, repo, tag, stxName, stxDest, func(done, total int64) {
-			if total > 0 {
-				pct := int(float64(done) / float64(total) * 85.0)
-				s.mu.Lock()
-				s.stage.Progress = pct
-				s.stage.Message = fmt.Sprintf("downloading %s (%d%%)", stxName, pct)
-				s.mu.Unlock()
-			}
-		})
-		if err != nil {
-			s.failStage(taskID, err, ErrorCode(err), err.Error())
+		if total <= 0 {
 			return
 		}
-	} else {
-
+		pct := int(float64(done) / float64(total) * 85.0)
 		s.mu.Lock()
-		s.stage.Progress = 90
-		s.stage.Message = "unpacking upgrade bundle"
+		s.stage.Progress = pct
+		s.stage.Message = fmt.Sprintf("downloading %s (%d%%)", bundleName, pct)
 		s.mu.Unlock()
-
-		if uErr := unpackTarGz(destPath, dir); uErr != nil {
-			s.failStage(taskID, uErr, CodeBadOfflineImport, "unpack failed: "+uErr.Error())
-			return
-		}
+	})
+	if err != nil {
+		s.failStage(taskID, err, ErrorCode(err), err.Error())
+		return
 	}
-
+	s.mu.Lock()
+	s.stage.Progress = 90
+	s.stage.Message = "unpacking and verifying upgrade bundle"
+	s.mu.Unlock()
+	verified, err := replaceStagedVersion(s.stagingDir, target, destPath, ModeOnline, false)
+	if err != nil {
+		s.failStage(taskID, err, ErrorCode(err), err.Error())
+		return
+	}
+	if verified.TargetVersion != stxversion.Normalize(target) {
+		s.failStage(taskID, ErrBadOfflineImport, CodeBadOfflineImport, "downloaded package version does not match target version")
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.task == nil || s.task.ID != taskID {
 		return
 	}
-	s.refreshStagedAssets(dir)
 	now := time.Now().UTC()
 	s.stage.Status = StatusStaged
 	s.stage.Progress = 100
 	s.stage.Message = "assets staged and verified in local cache"
 	s.stage.Cancellable = false
+	s.stage.TargetVersion = verified.TargetVersion
+	s.stage.Assets = verified.Assets
 	s.task.Status = StatusStaged
 	s.task.Cancellable = false
 	s.task.CompletedAt = &now
 	s.cancelF = nil
-	logger.Info(ctx, "self-upgrade bundle staged",
-		zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
-	)
+	logger.Info(ctx, "self-upgrade bundle staged", zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()))
 }
 
 func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, assetName, destPath string, progressCb func(done, total int64)) error {
@@ -892,21 +881,28 @@ func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, as
 
 		shaURL := candidateURL + ".sha256"
 		shaReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, shaURL, nil)
+		shaVerified := false
 		if shaReq != nil {
 			shaReq.Header.Set("User-Agent", "stx-self-upgrade")
 			if shaResp, sErr := s.httpClient.Do(shaReq); sErr == nil && shaResp.StatusCode == http.StatusOK {
-				shaBody, _ := io.ReadAll(io.LimitReader(shaResp.Body, 128))
+				shaBody, readErr := io.ReadAll(io.LimitReader(shaResp.Body, 128))
 				shaResp.Body.Close()
 				fields := strings.Fields(string(shaBody))
-				if len(fields) > 0 {
+				if readErr == nil && len(fields) > 0 {
 					expectedSha := strings.ToLower(strings.TrimSpace(fields[0]))
 					actualSha := hex.EncodeToString(hasher.Sum(nil))
-					if expectedSha != "" && actualSha != expectedSha {
+					if expectedSha == "" || actualSha != expectedSha {
 						_ = os.Remove(destPath)
 						return fmt.Errorf("sha256 mismatch for %s: want %s, got %s", assetName, expectedSha, actualSha)
 					}
+					shaVerified = true
 				}
 			}
+		}
+		if !shaVerified && !archiveContainsUpgradeManifest(destPath) {
+			_ = os.Remove(destPath)
+			lastErr = fmt.Errorf("%s", locale.Pick(ctx, fmt.Sprintf("无法获取 %s 的 SHA-256，包内也没有 UPGRADE_MANIFEST.json", assetName), fmt.Sprintf("sha256 unavailable for %s and package has no internal upgrade manifest", assetName)))
+			continue
 		}
 
 		return nil
@@ -916,65 +912,6 @@ func (s *Service) downloadWithFallback(ctx context.Context, owner, repo, tag, as
 		return fmt.Errorf("%w: %v", ErrDownloadPartial, lastErr)
 	}
 	return ErrDownloadPartial
-}
-
-func (s *Service) refreshStagedAssets(dir string) {
-	for i := range s.stage.Assets {
-		switch s.stage.Assets[i].ID {
-		case "bundle":
-			matches, _ := filepath.Glob(filepath.Join(dir, "stx-upgrade-*.tar.gz"))
-			if len(matches) > 0 {
-				s.stage.Assets[i].Status = AssetReady
-				s.stage.Assets[i].Path = matches[0]
-				if fi, err := os.Stat(matches[0]); err == nil {
-					s.stage.Assets[i].Size = fi.Size()
-				}
-			}
-		case "stx":
-			stxPath := filepath.Join(dir, "stx")
-			if _, err := os.Stat(stxPath); err == nil {
-				s.stage.Assets[i].Status = AssetReady
-				s.stage.Assets[i].Path = stxPath
-			} else {
-				matches, _ := filepath.Glob(filepath.Join(dir, "stx-*"))
-				if len(matches) > 0 {
-					s.stage.Assets[i].Status = AssetReady
-					s.stage.Assets[i].Path = matches[0]
-				}
-			}
-		case "agent":
-			agentPath := filepath.Join(dir, "lib", "agent")
-			matches, _ := filepath.Glob(filepath.Join(agentPath, "stx-agent-*"))
-			if len(matches) == 0 {
-				matches, _ = filepath.Glob(filepath.Join(dir, "stx-agent-*"))
-			}
-			if len(matches) > 0 {
-				s.stage.Assets[i].Status = AssetReady
-				s.stage.Assets[i].Path = matches[0]
-			}
-		case "proxy":
-			matches, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-java-proxy-*.jar"))
-			if len(matches) == 0 {
-				matches, _ = filepath.Glob(filepath.Join(dir, "stx-java-proxy-*.jar"))
-			}
-			if len(matches) > 0 {
-				s.stage.Assets[i].Status = AssetReady
-				s.stage.Assets[i].Path = matches[0]
-			}
-		case "frontend":
-			feDir := filepath.Join(dir, "frontend")
-			if fi, err := os.Stat(feDir); err == nil && fi.IsDir() {
-				s.stage.Assets[i].Status = AssetReady
-				s.stage.Assets[i].Path = feDir
-			} else {
-				matches, _ := filepath.Glob(filepath.Join(dir, "frontend-standalone-*.tar.gz"))
-				if len(matches) > 0 {
-					s.stage.Assets[i].Status = AssetReady
-					s.stage.Assets[i].Path = matches[0]
-				}
-			}
-		}
-	}
 }
 
 func resolveInDir(root, target string) (string, error) {
@@ -1007,7 +944,16 @@ func resolveInDir(root, target string) (string, error) {
 	return filepath.Join(real, filepath.Base(target)), nil
 }
 
+const (
+	maxUpgradeArchiveBytes = int64(2 << 30)
+	maxUpgradeArchiveFiles = 100000
+)
+
 func unpackTarGz(tarPath, destDir string) error {
+	return unpackTarGzWithLimits(tarPath, destDir, maxUpgradeArchiveBytes, maxUpgradeArchiveFiles)
+}
+
+func unpackTarGzWithLimits(tarPath, destDir string, maxBytes int64, maxFiles int) error {
 	f, err := os.Open(tarPath)
 	if err != nil {
 		return err
@@ -1026,6 +972,8 @@ func unpackTarGz(tarPath, destDir string) error {
 		cleanDest = resolved
 	}
 
+	var fileCount int
+	var totalBytes int64
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -1034,6 +982,14 @@ func unpackTarGz(tarPath, destDir string) error {
 		if err != nil {
 			return err
 		}
+		fileCount++
+		if fileCount > maxFiles {
+			return fmt.Errorf("archive contains more than %d entries", maxFiles)
+		}
+		if hdr.Size < 0 || hdr.Size > maxBytes-totalBytes {
+			return fmt.Errorf("archive exceeds %s uncompressed limit", formatBytes(maxBytes))
+		}
+		totalBytes += hdr.Size
 
 		targetPath := filepath.Clean(filepath.Join(destDir, hdr.Name))
 		lexDest := filepath.Clean(destDir)
@@ -1096,52 +1052,17 @@ func unpackTarGz(tarPath, destDir string) error {
 			if err != nil {
 				return err
 			}
-			if _, err := io.Copy(outF, tr); err != nil {
-				outF.Close()
-				return err
+			written, copyErr := io.CopyN(outF, tr, hdr.Size)
+			closeErr := outF.Close()
+			if copyErr != nil {
+				return copyErr
 			}
-			outF.Close()
-		}
-	}
-	return nil
-}
-
-func unpackZip(zipPath, destDir string) error {
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return err
-	}
-	defer zr.Close()
-
-	cleanDest := filepath.Clean(destDir)
-	for _, f := range zr.File {
-		targetPath := filepath.Clean(filepath.Join(destDir, f.Name))
-		if !strings.HasPrefix(targetPath, cleanDest+string(filepath.Separator)) && targetPath != cleanDest {
-			return fmt.Errorf("illegal file path in zip: %s", f.Name)
-		}
-		if f.FileInfo().IsDir() {
-			_ = os.MkdirAll(targetPath, 0o755)
-			continue
-		}
-		_ = os.MkdirAll(filepath.Dir(targetPath), 0o755)
-		rc, err := f.Open()
-		if err != nil {
-			return err
-		}
-		mode := f.Mode()
-		if mode == 0 {
-			mode = 0o644
-		}
-		outF, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-		if err != nil {
-			rc.Close()
-			return err
-		}
-		_, err = io.Copy(outF, rc)
-		rc.Close()
-		outF.Close()
-		if err != nil {
-			return err
+			if written != hdr.Size {
+				return io.ErrUnexpectedEOF
+			}
+			if closeErr != nil {
+				return closeErr
+			}
 		}
 	}
 	return nil
@@ -1256,10 +1177,11 @@ func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, 
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: Docker 容器部署无需导入宿主机离线包，请通过 'docker compose pull && docker compose up -d' 升级服务端镜像 / docker deployment does not need offline host packages; upgrade via 'docker compose pull && docker compose up -d'", ErrInvalid())
 	}
-	if s.stage.Status == StatusStaging || (s.task != nil && s.task.Status == StatusUpgrading) {
+	if s.stage.Status == StatusStaging || s.stageImporting || (s.task != nil && s.task.Status == StatusUpgrading) {
 		s.mu.Unlock()
 		return nil, ErrConcurrentUpgrade
 	}
+	s.stageImporting = true
 	sim := ""
 	if s.allowSim {
 		sim = simulateFailure
@@ -1267,14 +1189,26 @@ func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, 
 	checked, updateAvailable, latest := s.checked, s.updateAvailable, s.latestVersion
 	current := stxversion.Current().Version
 	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.stageImporting = false; s.mu.Unlock() }()
 
 	if strings.TrimSpace(filename) == "" {
 		return nil, ErrBadOfflineImport
 	}
 	filename = filepath.Base(filename)
 	lower := strings.ToLower(filename)
+	if strings.HasSuffix(lower, ".zip") {
+		return nil, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(
+			ctx,
+			"拒绝 .zip，只支持 .tar.gz 和 .tgz",
+			".zip is rejected, only .tar.gz and .tgz are supported",
+		))
+	}
 	if !isOfflineArchive(filename) {
-		return nil, fmt.Errorf("%w: unsupported archive type", ErrBadOfflineImport)
+		return nil, fmt.Errorf("%w: %s", ErrBadOfflineImport, locale.Pick(
+			ctx,
+			"不支持的归档格式，只支持 .tar.gz 和 .tgz",
+			"unsupported archive type, only .tar.gz and .tgz are supported",
+		))
 	}
 	if sim == CodeBadOfflineImport {
 		return nil, ErrBadOfflineImport
@@ -1294,7 +1228,9 @@ func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, 
 	archivePath := sourcePath
 	temporaryPath := ""
 	if archivePath == "" {
-		_ = os.MkdirAll(s.stagingDir, 0o755)
+		if err := os.MkdirAll(s.stagingDir, 0o755); err != nil {
+			return nil, err
+		}
 		tmp, err := os.CreateTemp(s.stagingDir, ".offline-import-*.tmp")
 		if err != nil {
 			if isNoSpace(err) {
@@ -1347,18 +1283,7 @@ func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, 
 		return nil, ErrAlreadyLatest
 	}
 
-	dir, err := s.versionStagingDir(target)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-
 	if s.mockMode {
-		if temporaryPath != "" {
-			_ = os.Remove(temporaryPath)
-		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		assets := initialAssets()
@@ -1379,79 +1304,26 @@ func (s *Service) ImportOfflineWithTarget(ctx context.Context, filename string, 
 	}
 
 	startedAt := time.Now()
-	destPath := filepath.Join(dir, filename)
-	if filepath.Clean(archivePath) != filepath.Clean(destPath) {
-		if temporaryPath == "" {
-			tmp, createErr := os.CreateTemp(dir, ".offline-import-*.tmp")
-			if createErr != nil {
-				return nil, createErr
-			}
-			temporaryPath = tmp.Name()
-			defer os.Remove(temporaryPath)
-			if _, copyErr := io.Copy(tmp, io.LimitReader(r, maxSize+1)); copyErr != nil {
-				_ = tmp.Close()
-				return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, copyErr)
-			}
-			if closeErr := tmp.Close(); closeErr != nil {
-				return nil, closeErr
-			}
-			archivePath = temporaryPath
-		}
+	verified, err := replaceStagedVersion(s.stagingDir, target, archivePath, ModeOffline, false)
+	if err != nil {
+		return nil, err
 	}
-
-	if strings.HasSuffix(lower, ".zip") {
-		if err := unpackZip(archivePath, dir); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, err)
-		}
-	} else if err := unpackTarGz(archivePath, dir); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBadOfflineImport, err)
+	if verified.TargetVersion != stxversion.Normalize(target) {
+		return nil, fmt.Errorf("%w: requested target version %s does not match package version %s", ErrBadOfflineImport, target, verified.TargetVersion)
 	}
-	if filepath.Clean(archivePath) != filepath.Clean(destPath) {
-		if err := os.Rename(archivePath, destPath); err != nil {
-			return nil, err
-		}
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refreshStagedAssets(dir)
-	s.stage = StageState{Mode: ModeOffline, Status: StatusStaged, Progress: 100, TargetVersion: target, Assets: s.stage.Assets, Message: "offline import unpacked and verified in local cache", Cancellable: false}
+	s.stage = StageState{Mode: ModeOffline, Status: StatusStaged, Progress: 100, TargetVersion: verified.TargetVersion, Assets: verified.Assets, Message: "offline import unpacked and verified in local cache", Cancellable: false}
 	now := time.Now().UTC()
-	s.task = &TaskState{ID: uuid.NewString(), Kind: "stage", Status: StatusStaged, TargetVersion: target, Cancellable: false, StartedAt: &now, CompletedAt: &now}
+	s.task = &TaskState{ID: uuid.NewString(), Kind: "stage", Status: StatusStaged, TargetVersion: verified.TargetVersion, Cancellable: false, StartedAt: &now, CompletedAt: &now}
+	s.latestVersion = verified.TargetVersion
+	s.updateAvailable = true
 	cp := cloneStage(s.stage)
-	logger.Info(ctx, "self-upgrade offline bundle imported", zap.String("task_id", s.task.ID), zap.String("target_version", target), zap.String("file_name", filename), zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()))
+	logger.Info(ctx, "self-upgrade offline bundle imported", zap.String("task_id", s.task.ID), zap.String("target_version", verified.TargetVersion), zap.String("file_name", filename), zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()))
 	return &cp, nil
 }
 
 func inferArchiveVersionFile(path, lowerName string) (string, error) {
-	if strings.HasSuffix(lowerName, ".zip") {
-		reader, err := zip.OpenReader(path)
-		if err != nil {
-			return "", err
-		}
-		defer reader.Close()
-		for _, file := range reader.File {
-			if !isArchiveMetadataPath(file.Name) {
-				continue
-			}
-			base := filepath.Base(file.Name)
-			if base != "VERSION" && base != "manifest.json" {
-				continue
-			}
-			opened, openErr := file.Open()
-			if openErr != nil {
-				continue
-			}
-			content, readErr := io.ReadAll(io.LimitReader(opened, 1<<20))
-			opened.Close()
-			if readErr == nil {
-				if version := versionFromMetadata(base, content); version != "" {
-					return version, nil
-				}
-			}
-		}
-		return "", ErrInvalidRequest
-	}
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -1475,7 +1347,7 @@ func inferArchiveVersionFile(path, lowerName string) (string, error) {
 			continue
 		}
 		base := filepath.Base(header.Name)
-		if base != "VERSION" && base != "manifest.json" {
+		if base != "VERSION" && base != "manifest.json" && base != upgradeManifestName && base != "BUILD_INFO" {
 			continue
 		}
 		content, readErr := io.ReadAll(io.LimitReader(tr, 1<<20))
@@ -1498,7 +1370,7 @@ func isArchiveMetadataPath(name string) bool {
 		return false
 	}
 	base := parts[len(parts)-1]
-	return base == "VERSION" || base == "manifest.json"
+	return base == "VERSION" || base == "manifest.json" || base == upgradeManifestName || base == "BUILD_INFO"
 }
 
 func versionFromMetadata(name string, content []byte) string {
@@ -1506,6 +1378,13 @@ func versionFromMetadata(name string, content []byte) string {
 		value := strings.TrimSpace(string(content))
 		if stxversion.ValidateReleaseVersion(value) == nil {
 			return value
+		}
+		return ""
+	}
+	if name == "BUILD_INFO" {
+		info, err := readBuildInfoContent(content)
+		if err == nil && stxversion.ValidateReleaseVersion(info.version) == nil {
+			return stxversion.Normalize(info.version)
 		}
 		return ""
 	}
@@ -1528,8 +1407,8 @@ func formatBytes(size int64) string {
 	return strconv.FormatInt(size, 10) + " bytes"
 }
 
-var offlineFilenameVersionPattern = regexp.MustCompile(`(?i)^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)-(?:linux|darwin)(?:-[0-9A-Za-z._-]+)?\.(?:tar\.gz|tgz|zip)$`)
-var offlineFilenameVersionPlainPattern = regexp.MustCompile(`(?i)^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)\.(?:tar\.gz|tgz|zip)$`)
+var offlineFilenameVersionPattern = regexp.MustCompile(`(?i)^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)-(?:linux|darwin)(?:-[0-9A-Za-z._-]+)?\.(?:tar\.gz|tgz)$`)
+var offlineFilenameVersionPlainPattern = regexp.MustCompile(`(?i)^stx-upgrade-v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._-]+)?)\.(?:tar\.gz|tgz)$`)
 
 func extractOfflineFilenameVersion(filename string) string {
 	for _, pattern := range []*regexp.Regexp{offlineFilenameVersionPattern, offlineFilenameVersionPlainPattern} {
@@ -1555,11 +1434,18 @@ func scanStagedCandidates(root, currentVersion string) []StagedBundleCandidate {
 			if !strings.HasPrefix(entry.Name(), "v") {
 				continue
 			}
-			subentries, readErr := os.ReadDir(path)
-			if readErr != nil {
-				continue
+			if _, stateErr := os.Stat(filepath.Join(path, stagedStateName)); stateErr == nil {
+				var state stagedState
+				version := strings.TrimPrefix(entry.Name(), "v")
+				if readJSONFile(filepath.Join(path, stagedStateName), &state) == nil && state.TargetVersion != "" {
+					version = stxversion.Normalize(state.TargetVersion)
+				}
+				if info, statErr := entry.Info(); statErr == nil {
+					valid := stxversion.ValidateReleaseVersion(version) == nil && stxversion.Compare(currentVersion, version) < 0
+					candidates = append(candidates, StagedBundleCandidate{FileName: entry.Name(), RelativePath: filepath.ToSlash(entry.Name()), Size: info.Size(), ModTime: info.ModTime(), InferredVersion: version, ValidVersion: valid})
+				}
 			}
-			for _, sub := range subentries {
+			for _, sub := range mustReadDir(path) {
 				if sub.IsDir() || sub.Type()&os.ModeSymlink != 0 || !isOfflineArchive(sub.Name()) {
 					continue
 				}
@@ -1579,9 +1465,17 @@ func scanStagedCandidates(root, currentVersion string) []StagedBundleCandidate {
 	return candidates
 }
 
+func mustReadDir(path string) []os.DirEntry {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil
+	}
+	return entries
+}
+
 func isOfflineArchive(name string) bool {
 	lower := strings.ToLower(name)
-	return strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip")
+	return strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz")
 }
 
 func stagedCandidate(root, path string, info os.FileInfo, currentVersion string) StagedBundleCandidate {
@@ -1610,7 +1504,24 @@ func (s *Service) ScanOfflineStage(ctx context.Context, fileName, targetVersion 
 		return nil, fmt.Errorf("%w: staged file must be in root or one-level version directory", ErrInvalidRequest)
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || !isOfflineArchive(info.Name()) {
+	if err != nil {
+		return nil, ErrBadOfflineImport
+	}
+	if info.IsDir() {
+		verified, _, target, mode, ok := restoreStagedFromDisk(s.stagingDir, stxversion.Current().Version)
+		if !ok || filepath.Base(path) != "v"+target {
+			return nil, ErrBadOfflineImport
+		}
+		s.mu.Lock()
+		s.stage = StageState{Mode: mode, Status: StatusStaged, Progress: 100, TargetVersion: target, Assets: verified.Assets, Message: "staged upgrade restored from disk", Cancellable: false}
+		s.latestVersion = target
+		s.updateAvailable = true
+		s.checked = true
+		cp := cloneStage(s.stage)
+		s.mu.Unlock()
+		return &cp, nil
+	}
+	if !info.Mode().IsRegular() || !isOfflineArchive(info.Name()) {
 		return nil, ErrBadOfflineImport
 	}
 	resolvedRoot, rootErr := filepath.EvalSymlinks(s.stagingDir)
@@ -1953,54 +1864,100 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 	if err != nil {
 		return err
 	}
+	if s.mockMode && code != StepVerify {
+		return nil
+	}
+	var verified verifiedStage
+	if !s.mockMode && len(s.stage.Assets) > 0 && code != StepVerify && !IsRunningInDocker() {
+		verified, err = verifyStagedUpgradeDir(dir, stxversion.Current().Version, false)
+		if err != nil {
+			return err
+		}
+	}
+	assetPaths := func(role string) []string {
+		paths := make([]string, 0)
+		for _, asset := range verified.Assets {
+			if strings.HasPrefix(asset.ID, role+":") && asset.Status == AssetReady {
+				paths = append(paths, asset.Path)
+			}
+		}
+		return paths
+	}
+	singleAsset := func(role string) string {
+		paths := assetPaths(role)
+		if len(paths) == 0 {
+			return ""
+		}
+		return paths[0]
+	}
 	switch code {
 	case StepControlPlane:
 		if IsRunningInDocker() {
-
 			return nil
 		}
-		newBin := filepath.Join(dir, "stx")
+		newBin := singleAsset("control_plane")
+		if newBin == "" {
+			newBin = filepath.Join(dir, "stx")
+		}
 		if _, err := os.Stat(newBin); err != nil {
-			matches, _ := filepath.Glob(filepath.Join(dir, "stx-*"))
-			if len(matches) > 0 {
-				newBin = matches[0]
-			} else {
-				return fmt.Errorf("%w: control plane package missing", ErrStepFailControlPlane)
-			}
+			return fmt.Errorf("%w: control plane package missing", ErrStepFailControlPlane)
 		}
 		if apply && !s.mockMode {
 			execPath := restartExecutable()
+			tmpPath := execPath + ".new"
 			bakPath := execPath + ".bak"
-			_ = os.Remove(bakPath)
-			_ = os.Rename(execPath, bakPath)
-			if err := copyFile(newBin, execPath); err != nil {
-				_ = os.Rename(bakPath, execPath)
-				return fmt.Errorf("%w: failed to replace binary: %v", ErrStepFailControlPlane, err)
+			_ = os.Remove(tmpPath)
+			if err := copyFile(newBin, tmpPath); err != nil {
+				_ = os.Remove(tmpPath)
+				return fmt.Errorf("%w: failed to prepare binary: %v", ErrStepFailControlPlane, err)
 			}
-			_ = os.Chmod(execPath, 0o755)
-
+			if err := os.Chmod(tmpPath, 0o755); err != nil {
+				_ = os.Remove(tmpPath)
+				return fmt.Errorf("%w: failed to chmod binary: %v", ErrStepFailControlPlane, err)
+			}
+			_ = os.Remove(bakPath)
+			oldMoved := false
+			if _, statErr := os.Stat(execPath); statErr == nil {
+				if err := renameControlPlanePath(execPath, bakPath); err != nil {
+					_ = os.Remove(tmpPath)
+					return fmt.Errorf("%w: failed to back up binary: %v", ErrStepFailControlPlane, err)
+				}
+				oldMoved = true
+			}
+			if err := renameControlPlanePath(tmpPath, execPath); err != nil {
+				_ = os.Remove(tmpPath)
+				if oldMoved {
+					_ = renameControlPlanePath(bakPath, execPath)
+				}
+				return fmt.Errorf("%w: failed to install binary: %v", ErrStepFailControlPlane, err)
+			}
+			if err := syncDirectory(filepath.Dir(execPath)); err != nil {
+				if oldMoved {
+					_ = os.Remove(execPath)
+					_ = renameControlPlanePath(bakPath, execPath)
+				}
+				return fmt.Errorf("%w: failed to sync binary directory: %v", ErrStepFailControlPlane, err)
+			}
 			if err := applyStagedBinScripts(dir, filepath.Dir(execPath)); err != nil {
 				return fmt.Errorf("%w: failed to refresh bin scripts: %v", ErrStepFailControlPlane, err)
 			}
 		}
 	case StepAgent:
-		agentSrcDir := filepath.Join(dir, "lib", "agent")
-		agentDstDir := "./lib/agent"
 		if apply && !s.mockMode {
-
-			agentDstDir = s.cpAgentLibDir()
+			agentDstDir := s.cpAgentLibDir()
 			if err := os.MkdirAll(agentDstDir, 0o755); err != nil {
 				return fmt.Errorf("%w: create %s: %v", ErrStepFailAgent, agentDstDir, err)
 			}
-			var sources []string
-			if entries, err := os.ReadDir(agentSrcDir); err == nil && len(entries) > 0 {
-				for _, entry := range entries {
-					if !entry.IsDir() {
-						sources = append(sources, filepath.Join(agentSrcDir, entry.Name()))
+			sources := assetPaths("agent")
+			if len(sources) == 0 && len(s.stage.Assets) == 0 {
+				entries, readErr := os.ReadDir(filepath.Join(dir, "lib", "agent"))
+				if readErr == nil {
+					for _, entry := range entries {
+						if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+							sources = append(sources, filepath.Join(dir, "lib", "agent", entry.Name()))
+						}
 					}
 				}
-			} else {
-				sources, _ = filepath.Glob(filepath.Join(dir, "stx-agent-*"))
 			}
 			if len(sources) == 0 {
 				return fmt.Errorf("%w: upgrade package contains no agent binary", ErrStepFailAgent)
@@ -2011,39 +1968,51 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 					_ = os.Remove(dst + ".new")
 					return fmt.Errorf("%w: copy %s: %v", ErrStepFailAgent, filepath.Base(src), err)
 				}
-				_ = os.Chmod(dst+".new", 0o755)
+				if err := os.Chmod(dst+".new", 0o755); err != nil {
+					_ = os.Remove(dst + ".new")
+					return fmt.Errorf("%w: chmod %s: %v", ErrStepFailAgent, filepath.Base(src), err)
+				}
 				if err := os.Rename(dst+".new", dst); err != nil {
+					_ = os.Remove(dst + ".new")
 					return fmt.Errorf("%w: install %s: %v", ErrStepFailAgent, filepath.Base(src), err)
 				}
 			}
 		}
 	case StepProxy:
-		proxyDstDir := "./lib"
 		if apply && !s.mockMode {
-			_ = os.MkdirAll(proxyDstDir, 0o755)
-			matches, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-java-proxy-*.jar"))
-			if len(matches) == 0 {
-				matches, _ = filepath.Glob(filepath.Join(dir, "stx-java-proxy-*.jar"))
+			proxyDstDir := "./lib"
+			if err := os.MkdirAll(proxyDstDir, 0o755); err != nil {
+				return fmt.Errorf("%w: create proxy directory: %v", ErrStepFailProxy, err)
 			}
-			for _, m := range matches {
-				_ = copyFile(m, filepath.Join(proxyDstDir, filepath.Base(m)))
+			proxySources := append(assetPaths("proxy"), assetPaths("preview_sink")...)
+			if len(proxySources) == 0 && len(s.stage.Assets) == 0 {
+				proxySources, _ = filepath.Glob(filepath.Join(dir, "lib", "stx-java-proxy-*.jar"))
+				previewSources, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-preview-sink*.jar"))
+				proxySources = append(proxySources, previewSources...)
 			}
-			previewMatches, _ := filepath.Glob(filepath.Join(dir, "lib", "stx-preview-sink*.jar"))
-			if len(previewMatches) == 0 {
-				previewMatches, _ = filepath.Glob(filepath.Join(dir, "stx-preview-sink*.jar"))
+			for _, src := range proxySources {
+				dst := filepath.Join(proxyDstDir, filepath.Base(src))
+				if err := copyFile(src, dst); err != nil {
+					return fmt.Errorf("%w: copy %s: %v", ErrStepFailProxy, filepath.Base(src), err)
+				}
 			}
-			for _, m := range previewMatches {
-				_ = copyFile(m, filepath.Join(proxyDstDir, filepath.Base(m)))
+			proxySh := singleAsset("proxy_script")
+			if proxySh == "" && len(s.stage.Assets) == 0 {
+				proxySh = filepath.Join(dir, "scripts", "stx-java-proxy.sh")
 			}
-			proxySh := filepath.Join(dir, "scripts", "stx-java-proxy.sh")
-			if _, err := os.Stat(proxySh); err == nil {
-				_ = os.MkdirAll("./scripts", 0o755)
-				_ = copyFile(proxySh, "./scripts/stx-java-proxy.sh")
-				_ = os.Chmod("./scripts/stx-java-proxy.sh", 0o755)
+			if _, statErr := os.Stat(proxySh); proxySh != "" && statErr == nil {
+				if err := os.MkdirAll("./scripts", 0o755); err != nil {
+					return fmt.Errorf("%w: create scripts directory: %v", ErrStepFailProxy, err)
+				}
+				if err := copyFile(proxySh, "./scripts/stx-java-proxy.sh"); err != nil {
+					return fmt.Errorf("%w: copy proxy script: %v", ErrStepFailProxy, err)
+				}
+				if err := os.Chmod("./scripts/stx-java-proxy.sh", 0o755); err != nil {
+					return fmt.Errorf("%w: chmod proxy script: %v", ErrStepFailProxy, err)
+				}
 			}
 		}
 	case StepVerify:
-
 		info := stxversion.Current()
 		if info.Version == "" {
 			return ErrVerifyFail

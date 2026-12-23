@@ -385,7 +385,7 @@ export function SystemUpgradeMain() {
     } catch (err) {
       const apiErr = err as SelfUpgradeApiError;
       if (apiErr.errorCode === 'bad_offline_import') {
-        setErrorBanner(t('errBadImport'));
+        setErrorBanner(apiErr.message && apiErr.message !== apiErr.errorCode ? apiErr.message : t('errBadImport'));
       } else if (apiErr.errorCode === 'disk_full') {
         setErrorBanner(t('errDiskFull'));
       } else if (apiErr.errorCode === 'concurrent_upgrade') {

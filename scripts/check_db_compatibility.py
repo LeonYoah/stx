@@ -126,7 +126,7 @@ def scan_file(filepath: str) -> List[str]:
     for line_idx, line in enumerate(lines, start=1):
         stripped = line.strip()
         if stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*"):
-            non_comment_lines.append("")
+            non_comment_lines.append("\n")
             continue
         non_comment_lines.append(line)
 
@@ -151,7 +151,7 @@ def scan_file(filepath: str) -> List[str]:
         violations.append(
             f"[FORBIDDEN_ORDER_DESC_FIRST] {rel_path}:{line_idx}\n"
             f"  Content: {snippet}\n"
-            f"  CN: 禁止对 DESC 排序再调用 First()（GORM 会额外拼接主键 ASC），请改用 Take()",
+            f"  CN: 禁止对 DESC 排序再调用 First()（GORM 会额外拼接主键 ASC），请改用 Take()\n"
             f"  EN: Forbidden Order(... DESC).First() (GORM appends primary key ASC); use Take() instead",
         )
 

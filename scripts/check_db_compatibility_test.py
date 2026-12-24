@@ -170,6 +170,26 @@ class DistinctJsonCompatibilityTest(unittest.TestCase):
             tables = checker.collect_json_tables(tmp)
             self.assertEqual(tables, {"custom_models": {"raw_payload"}})
 
+    def test_scan_file_preserves_line_numbers_after_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "repo.go")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(
+                    "/*\n"
+                    " * Licensed header line 1\n"
+                    " * Licensed header line 2\n"
+                    " */\n"
+                    "package demo\n"
+                    "func q(db any) {\n"
+                    '  db.Order("created_at DESC").\n'
+                    "    First(nil)\n"
+                    "}\n"
+                )
+            violations = checker.scan_file(path)
+            self.assertEqual(len(violations), 1)
+            self.assertIn("FORBIDDEN_ORDER_DESC_FIRST", violations[0])
+            self.assertIn("repo.go:7", violations[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -270,7 +270,8 @@ export function JobListTab({
             toast.warning(t('action.deleteSkipped', {id: job.id}));
           }
         } else if (action === 'forceStop') {
-          await services.sync.forceStopJob(job.id);
+          const stopped = await services.sync.forceStopJob(job.id);
+          setDetail((prev) => prev?.job.id === job.id ? {...prev, job: stopped} : prev);
           toast.success(t('action.forceStopOk', {id: job.id}));
         } else if (action === 'recover') {
           await services.sync.recoverJob(

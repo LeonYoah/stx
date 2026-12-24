@@ -29,7 +29,15 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import en from '@/lib/i18n/locales/en.json';
 import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
-import {buildMetricIndex, type DagVertex} from '../dag-model';
+import {
+  flowBranches,
+  groupEndpoints,
+  highlightedVertices,
+  hasBackpressure,
+  sourceFill,
+  sinkFill,
+} from '../flow-model';
+import {normalizeJobDag, buildMetricIndex, type DagVertex} from '../dag-model';
 import {
   flowStatusTone,
   summarizeFlowMetrics,
@@ -40,7 +48,8 @@ import JobTopology from '../JobTopology';
 import {JobDetailDialog} from '../JobDetailDialog';
 import {
   extractSchemaDdl,
-  FlowTrack,
+  FlowTrack as Track,
+  useFlowEvents,
   isFailedFlowEvent,
   resolveFlowFallback,
   resolveFlowTrackMode,
@@ -95,6 +104,29 @@ const stages: Stage[] = [
   {type: 'sink', label: 'Jdbc-MultiTableSink', onClick: vi.fn(), count: 12},
 ];
 
+function FlowTrack({
+  jobId,
+  running,
+  ...props
+}: {
+  jobId: number;
+  context: FlowContext;
+  running: boolean;
+  moving: boolean;
+  failed: boolean;
+  canceled: boolean;
+  stages: Stage[];
+}) {
+  const data = useFlowEvents(jobId, props.context, running);
+  return (
+    <Track
+      {...props}
+      data={data}
+      linkage={{targets: new Map(), highlight: vi.fn()}}
+      clear={vi.fn()}
+    />
+  );
+}
 const transformName = 'TransformChain[Transform[0]-Sql]';
 const vertices = [
   {vertexId: 1, type: 'source', connectorType: 'Source[0]-Postgres'},
@@ -298,6 +330,60 @@ describe('流转视图状态', () => {
     expect(header).not.toHaveTextContent('8m 00s');
   });
 
+  it.each(['failed', 'canceled'])(
+    '进入 %s 时保留最后一次绘制的液位',
+    (status) => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(
+        1000,
+      );
+      const dots: number[] = [];
+      const ctx = {
+        fillStyle: '',
+        setTransform: vi.fn(),
+        beginPath: vi.fn(),
+        fill: vi.fn(),
+        clearRect: () => {
+          dots.length = 0;
+        },
+        rect: (x: number, y: number) => {
+          if (
+            x > 230 &&
+            x < 310 &&
+            y > 120 &&
+            y < 192 &&
+            ctx.globalAlpha > 0.1
+          ) {
+            dots.push(y);
+          }
+        },
+        globalAlpha: 1,
+      };
+      vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(
+        ctx as unknown as CanvasRenderingContext2D,
+      );
+      const view = (fill: number, stopped: boolean) => (
+        <FlowScene
+          sources={[{...stages[0], fill}]}
+          sinks={[{...stages[1], fill}]}
+          branches={[{from: 0, to: 0, failed: stopped && status === 'failed'}]}
+          qps={0}
+          moving={false}
+          failed={stopped && status === 'failed'}
+          canceled={stopped && status === 'canceled'}
+        >
+          {null}
+        </FlowScene>
+      );
+      const {rerender} = render(view(0.7, false));
+      const previous = Math.min(...dots);
+      expect(previous).toBeLessThan(150);
+      rerender(view(0.1, true));
+      expect(Math.min(...dots)).toBe(previous);
+      rerender(view(0.24, false));
+      expect(Math.min(...dots)).toBeGreaterThan(previous);
+    },
+  );
+
   it('失败画布的红色弧线在中央断开且不绘制跨越断点的粒子', () => {
     const red: number[] = [];
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
@@ -320,11 +406,10 @@ describe('流转视图状态', () => {
     );
     render(
       <FlowScene
-        source={stages[0]}
-        sink={stages[1]}
+        sources={[stages[0]]}
+        sinks={[stages[1]]}
+        branches={[{from: 0, to: 0, failed: true}]}
         qps={100}
-        read={0}
-        written={0}
         moving={false}
         failed
         canceled={false}
@@ -369,6 +454,14 @@ describe('流转视图状态', () => {
       wrap(<JobTopology {...topologyProps} jobDag={multiple} />),
     );
     expect(screen.getAllByText('3 张表')).toHaveLength(2);
+    fireEvent.pointerEnter(screen.getAllByText('3 张表')[0], {
+      pointerType: 'mouse',
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent(
+        'shop.orders shop.customers shop.products',
+      ),
+    );
     multiView.unmount();
 
     const ignored = {
@@ -440,33 +533,209 @@ describe('流转视图状态', () => {
     }
   });
 
-  it('多来源、多目标和转换按类型聚合，圆柱和指标行共用算子抽屉', () => {
-    const dag = {
-      vertexInfoMap: [
-        ...vertices,
-        ...vertices.map((v) => ({
-          ...v,
-          vertexId: v.vertexId + 3,
-          connectorType: v.connectorType.replace('[0]', '[1]'),
-        })),
-      ],
-    };
-    render(wrap(<JobTopology {...topologyProps} jobDag={dag} />));
-    for (const [label, name] of [
-      ['2 个来源', 'Source[0]-Postgres'],
-      ['2 个目标', 'Sink[0]-Jdbc-MultiTableSink'],
-      ['2 个转换', transformName],
-    ]) {
-      fireEvent.click(screen.getByRole('button', {name: label}));
-      expect(screen.getByTestId('dag-node-drawer')).toHaveTextContent(name);
-    }
-    fireEvent.click(
-      within(screen.getByTestId('job-flow')).getByRole('button', {
-        name: /2 个来源\s*150/,
-      }),
+  it('按吞吐和累计量计算液位，数据积压时抬升来源，缺值时保持中性', () => {
+    expect(sinkFill(4, null)).toBeLessThan(sinkFill(5000, null));
+    expect(sinkFill(5000, null)).toBeLessThan(sinkFill(10000000, null));
+    expect(sinkFill(10000000, null)).toBe(0.88);
+    expect(sinkFill(100, 1000)).toBeLessThan(sinkFill(100, 100));
+    expect(sinkFill(100, null, 200)).toBeCloseTo(0.49);
+    expect(sourceFill(100000, true, false, 0.88)).toBe(0.24);
+    expect(sourceFill(10, false, false, 0)).toBeLessThan(
+      sourceFill(1000, false, false, 0),
     );
+    expect(sourceFill(10, false, true, 0.88)).toBeGreaterThan(0.88);
+    expect(hasBackpressure(10, 9, undefined)).toBe(true);
+    expect(hasBackpressure(10, 10, {queue: '4'})).toBe(true);
+    expect(hasBackpressure(10, null, undefined)).toBe(false);
+    for (const invalid of [undefined, null, NaN, Infinity, '', -5]) {
+      expect(sinkFill(invalid, null)).toBe(0.42);
+      expect(sourceFill(invalid, false, false, 0)).toBe(0.42);
+    }
+    const {container} = render(
+      wrap(
+        <JobTopology
+          {...topologyProps}
+          running
+          flow={{...flow, status: 'running'}}
+        />,
+      ),
+    );
+    expect(screen.getByText('写入积压')).toHaveClass('text-(--warning)');
+    expect(container.querySelector('header')).not.toHaveTextContent(/%|NaN/);
+  });
+
+  function parallel(n: number) {
+    return {
+      vertexInfoMap: Array.from({length: n}, (_, i) => [
+        {
+          vertexId: i * 2 + 1,
+          type: 'source',
+          connectorType: `Source[${i}]-Postgres`,
+          tablePaths: [`db.src${i}`],
+        },
+        {
+          vertexId: i * 2 + 2,
+          type: 'sink',
+          connectorType: `Sink[${i}]-Jdbc`,
+          tablePaths: [`db.out${i}`],
+        },
+      ]).flat(),
+      pipelineEdges: {
+        1: Array.from({length: n}, (_, i) => ({
+          inputVertexId: i * 2 + 1,
+          targetVertexId: i * 2 + 2,
+        })),
+      },
+    };
+  }
+  it('转换事件只关联可到达的来源和目标，失败沿实际连线传播', () => {
+    const graph = normalizeJobDag({
+      ...jobDag,
+      pipelineEdges: {
+        1: [
+          {inputVertexId: 1, targetVertexId: 2},
+          {inputVertexId: 2, targetVertexId: 3},
+        ],
+      },
+    });
+    const [source, transform, sink] = graph.vertices;
+    expect(highlightedVertices([2], [transform], graph.edges)).toEqual(
+      new Set([1, 2, 3]),
+    );
+    expect(
+      flowBranches([[source]], [[sink]], graph.edges, new Set([2])),
+    ).toEqual([{from: 0, to: 0, failed: true}]);
+  });
+
+  it.each([2, 3])(
+    '分开绘制 %s 对来源和目标，单条链路失败不影响其他分支',
+    (n) => {
+      const dag = parallel(n);
+      const graph = normalizeJobDag(dag);
+      const sides = ['source', 'sink'].map((type) =>
+        graph.vertices.filter((v) => v.type === type).map((v) => [v]),
+      );
+      const branches = flowBranches(
+        sides[0],
+        sides[1],
+        graph.edges,
+        new Set([4]),
+      );
+      expect(branches).toHaveLength(n);
+      expect(branches.filter((b) => b.failed)).toEqual([
+        {from: 1, to: 1, failed: true},
+      ]);
+      const {container} = render(
+        wrap(
+          <JobTopology
+            {...topologyProps}
+            running
+            flow={{...flow, status: 'running'}}
+            jobDag={{
+              ...dag,
+              vertexInfoMap: dag.vertexInfoMap.map((v) => ({
+                ...v,
+                status: v.vertexId === 4 ? 'FAILED' : 'RUNNING',
+              })),
+            }}
+          />,
+        ),
+      );
+      expect(container.querySelectorAll('[data-vertices]')).toHaveLength(n * 2);
+      expect(container.querySelectorAll('[data-failed=true]')).toHaveLength(1);
+      expect(container.querySelector('[data-vertices="4"]')).toHaveAttribute(
+        'data-failed',
+        'true',
+      );
+      fireEvent.click(container.querySelector('[data-vertices="4"]')!);
+      expect(screen.getByTestId('dag-node-drawer')).toHaveTextContent(
+        'Sink[1]-Jdbc',
+      );
+      const operator = within(
+        screen.getByTestId('job-flow').querySelector('ol')!,
+      ).getByRole('button', {name: /db.src1/});
+      fireEvent.mouseEnter(operator);
+      expect(container.querySelector('[data-vertices="3"]')).toHaveAttribute(
+        'data-highlighted',
+        'true',
+      );
+      fireEvent.click(operator);
+      expect(screen.getByTestId('dag-node-drawer')).toHaveTextContent(
+        'Source[1]-Postgres',
+      );
+    },
+  );
+  it('单独显示失败算子及高吞吐算子，折叠其他节点，事件高亮和筛选保留全局状态', () => {
+    const dag = parallel(5);
+    const graph = normalizeJobDag(dag);
+    const rates = {TableSinkWriteQPS: {'Sink[2].db.out2': 900}};
+    const index = buildMetricIndex(rates, graph.vertices);
+    expect(
+      groupEndpoints(
+        graph.vertices.filter((v) => v.type === 'sink'),
+        index,
+        new Set([10]),
+      ).map((group) => group.map((v) => v.vertexId)),
+    ).toEqual([[10], [6], [2, 4, 8]]);
+    const events = [
+      event(4, 'FAILED', {payload: {vertexId: 10}}),
+      event(3, 'READER_MESSAGE_DELAYED', {payload: {tableName: 'db.out2'}}),
+      event(2, 'READER_MESSAGE_DELAYED', {
+        payload: {operatorName: 'Sink[0]-Jdbc'},
+      }),
+      event(1, 'JOB_STATUS', {job_status: 'RUNNING'}),
+    ];
+    mockedUseJobEvents.mockReturnValue({
+      jobId: 7,
+      events,
+      total: 4,
+      loading: false,
+      refreshing: false,
+      error: null,
+    });
+    const {container} = render(
+      wrap(
+        <JobTopology
+          {...topologyProps}
+          jobDag={dag}
+          metrics={rates}
+          running
+          flow={{...flow, status: 'running'}}
+        />,
+      ),
+    );
+    const stack = container.querySelector('[data-vertices="2,4,8"]')!;
+    expect(stack).toHaveTextContent('+3 个目标');
+    expect(screen.getByText('+3 个来源')).toBeVisible();
+    const row = screen.getByRole('button', {name: /Sink\[0\]-Jdbc/});
+    fireEvent.mouseEnter(row);
+    expect(stack).toHaveAttribute('data-highlighted', 'true');
+    fireEvent.mouseLeave(row);
+    expect(stack).toHaveAttribute('data-highlighted', 'false');
+    fireEvent.click(row);
+    expect(stack).toHaveAttribute('data-highlighted', 'true');
+    fireEvent.click(stack);
     expect(screen.getByTestId('dag-node-drawer')).toHaveTextContent(
-      'Source[0]-Postgres',
+      'Sink[0]-Jdbc',
+    );
+    const track = screen.getByTestId('job-flow').querySelector('ol')!;
+    expect(track.children).toHaveLength(2);
+    expect(track).toHaveTextContent('Sink[0]-Jdbc');
+    fireEvent.click(screen.getByText(/查看全部/));
+    expect(track.children).toHaveLength(4);
+  });
+  it('多转换聚合后仍可打开抽屉', () => {
+    render(
+      wrap(
+        <JobTopology
+          {...topologyProps}
+          jobDag={{vertexInfoMap: [...vertices, {...vertices[1], vertexId: 4}]}}
+        />,
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', {name: '2 个转换'}));
+    expect(screen.getByTestId('dag-node-drawer')).toHaveTextContent(
+      transformName,
     );
   });
 
@@ -510,11 +779,10 @@ describe('流转视图状态', () => {
       const moving = useFlowMotion(true, qps);
       return (
         <FlowScene
-          source={stages[0]}
-          sink={stages[1]}
+          sources={[stages[0]]}
+          sinks={[stages[1]]}
+          branches={[{from: 0, to: 0, failed: true}]}
           qps={qps}
-          read={5}
-          written={4}
           moving={moving}
           failed={failed}
           canceled={false}

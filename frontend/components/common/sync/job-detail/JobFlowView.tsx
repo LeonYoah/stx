@@ -17,6 +17,7 @@
 
 'use client';
 
+import {useMemo, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import type {SyncJobCDCDelay, SyncJobRealtime} from '@/lib/services/sync';
 import {jobStatusLabelKey} from '../event-copy';
@@ -24,6 +25,7 @@ import {parseMetricNumber, toObject} from '../sync-studio-utils';
 import {
   formatPercent,
   type DagVertex,
+  type DagEdge,
   type MetricIndex,
   type RealtimeOverlay,
 } from './dag-model';
@@ -36,7 +38,19 @@ import {
   UP,
   useFlowMotion,
 } from './migration-ledger';
-import {FlowTrack} from './FlowTrack';
+import {FlowTrack, isFailedFlowEvent, useFlowEvents} from './FlowTrack';
+import {
+  flowTables,
+  flowBranches,
+  highlightedVertices,
+  sourceFill,
+  sinkFill,
+  hasBackpressure,
+  indexFlowEvents,
+  failedVertices,
+  groupEndpoints,
+  metric,
+} from './flow-model';
 
 export interface FlowContext {
   active: boolean;
@@ -49,6 +63,13 @@ export interface FlowContext {
 }
 
 export interface Stage {
+  ids?: number[];
+  failed?: boolean;
+  fill?: number;
+  stacked?: boolean;
+  highlighted?: boolean;
+  dimmed?: boolean;
+
   type: 'source' | 'transform' | 'sink';
   label: string;
   tooltip?: string;
@@ -64,6 +85,8 @@ interface FlowProps {
   context: FlowContext;
   running: boolean;
   vertices: DagVertex[];
+  edges: DagEdge[];
+  jobDag: unknown;
   metrics: unknown;
   metricIndex: MetricIndex;
   overlay?: RealtimeOverlay;
@@ -154,33 +177,6 @@ export function summarizeFlowMetrics(
   };
 }
 
-function concreteTablePaths(vertex: DagVertex) {
-  return Array.from(
-    new Set(
-      vertex.tablePaths
-        .map((path) => path.trim())
-        .filter((path) => path.length > 0 && !/[*?\[\]]/.test(path)),
-    ),
-  );
-}
-
-function tableLabelForGroup(
-  group: DagVertex[],
-  countLabel: (count: number) => string,
-) {
-  if (group.length !== 1) {
-    return undefined;
-  }
-  const tables = concreteTablePaths(group[0]);
-  if (tables.length === 1) {
-    return {label: tables[0], tooltip: tables[0]};
-  }
-  if (tables.length > 1) {
-    return {label: countLabel(tables.length), tooltip: tables.join('\n')};
-  }
-  return undefined;
-}
-
 function transformLabel(
   connector: string,
   countLabel: (count: number) => string,
@@ -201,6 +197,8 @@ export function JobFlowView({
   context,
   running,
   vertices,
+  edges,
+  jobDag,
   metrics,
   metricIndex,
   overlay,
@@ -210,7 +208,12 @@ export function JobFlowView({
   const t = useTranslations('workbenchStudio');
   const locale = useLocale();
   const status = jobStatusLabelKey(context.status);
-  const statusLabel = t(`jobEvents.status.${status}`);
+  const tJob = useTranslations('jobTable');
+  const statusLabel = /^(cancel_requested|cancelling|canceling)$/i.test(
+    context.status,
+  )
+    ? tJob('groups.stopping')
+    : t(`jobEvents.status.${status}`);
   const failed = status === 'failed';
   const canceled = status === 'canceled';
   const live = running && status === 'running';
@@ -225,46 +228,154 @@ export function JobFlowView({
   const sources = vertices.filter((v) => v.type === 'source');
   const transforms = vertices.filter((v) => v.type === 'transform');
   const sinks = vertices.filter((v) => v.type === 'sink');
-  const moving = useFlowMotion(context.active && live, qps ?? 0);
+  const root = toObject(metrics);
+  const sourceRate =
+    metric(root.SourceReceivedQPS) ??
+    sum(
+      sources.map(
+        (v) => metricIndex.vertices.get(v.metricPrefix ?? '')?.readQps,
+      ),
+    );
+  const throughput = Math.max(qps ?? 0, sourceRate ?? 0);
+  const moving = useFlowMotion(context.active && live, throughput);
+  const pressure =
+    live && hasBackpressure(read, written, root.IntermediateQueueSize);
+  const data = useFlowEvents(jobId, context, live);
+  const [highlight, setHighlight] = useState<number[]>([]);
+  const [focus, setFocus] = useState<{ids: number[]; label: string}>();
+  const targets = useMemo(
+    () => indexFlowEvents(data.events, vertices, metricIndex),
+    [data.events, vertices, metricIndex],
+  );
+  const failures =
+    canceled || status === 'finished'
+      ? new Set<number>()
+      : failedVertices(jobDag);
+  for (const event of data.events) {
+    const ids = targets.get(event.id)?.ids;
+    if ((live || failed) && isFailedFlowEvent(event) && ids?.length) {
+      const destinations = sinks.filter((v) => ids.includes(v.vertexId));
+      if (ids.length === 1) {
+        failures.add(ids[0]);
+      } else if (destinations.length === 1) {
+        failures.add(destinations[0].vertexId);
+      }
+    }
+  }
+  if (failed && sinks.length === 1 && !failures.size) {
+    failures.add(sinks[0].vertexId);
+  }
+  const left = groupEndpoints(sources, metricIndex, failures);
+  const right = groupEndpoints(sinks, metricIndex, failures);
+  const branches = flowBranches(left, right, edges, failures);
+  const highlightedIds = highlightedVertices(highlight, transforms, edges);
+  const matches = (v: DagVertex) => highlightedIds.has(v.vertexId);
+  const hasHighlight = [...sources, ...sinks].some(matches);
+  const stats = (v: DagVertex) =>
+    metricIndex.vertices.get(v.metricPrefix ?? '');
+  const volume = (group: DagVertex[], source: boolean) =>
+    sum(
+      group.map((v) => (source ? stats(v)?.readCount : stats(v)?.writeCount)),
+    );
+  const volumes = right.map((group) =>
+    sinks.length === 1 ? written : volume(group, false),
+  );
+  const maximum =
+    sinks.length > 1 ? Math.max(0, ...volumes.map((v) => v ?? 0)) : undefined;
+  const levels = volumes.map((value) => sinkFill(value, read, maximum));
   const stage = (
     type: Stage['type'],
     group: DagVertex[],
     count: number | null,
+    multiple = false,
   ): Stage => {
     const first = group[0];
+    const ids = group.map((v) => v.vertexId);
     const busy = overlay?.busy.get(first.vertexId);
     const grouped = (size: number) =>
       t(`jobDetail.flow.${type}`, {count: size});
+    const stacked = group.length > 1 && type !== 'transform';
+    const tables =
+      group.length === 1 && type !== 'transform'
+        ? flowTables(first, metricIndex)
+        : [];
+    const tableLabel =
+      tables.length > 1
+        ? t('jobDetail.flow.tables', {count: tables.length})
+        : tables[0];
+    const connector = multiple
+      ? first.connector.replace(/-?MultiTable(?:Sink|Source)$/i, '') ||
+        first.connector
+      : first.connector;
+    const label = stacked
+      ? `+${grouped(group.length)}`
+      : group.length > 1
+        ? grouped(group.length)
+        : type === 'transform'
+          ? transformLabel(first.connector, grouped)
+          : multiple && tableLabel
+            ? tables.length === 1
+              ? tableLabel
+              : `${connector} · ${tableLabel}`
+            : first.connector;
+    const highlighted = group.some(matches);
     return {
       type,
+      ids,
       count,
-      label:
-        group.length > 1
-          ? grouped(group.length)
-          : type === 'transform'
-            ? transformLabel(first.connector, grouped)
-            : first.connector,
+      stacked,
+      label,
+      highlighted,
+      dimmed: hasHighlight && !highlighted,
+      failed: group.some((v) => failures.has(v.vertexId)),
       tooltip:
-        type === 'transform'
+        type === 'transform' || stacked
           ? group.map((v) => v.rawName).join('\n')
-          : undefined,
-      ...(() => {
-        const table = tableLabelForGroup(group, (count) =>
-          t('jobDetail.flow.tables', {count}),
-        );
-        return table
-          ? {tableLabel: table.label, tableTooltip: table.tooltip}
-          : {};
-      })(),
-      onClick: () => onSelect(first.vertexId),
+          : multiple
+            ? tables.join('\n') || first.rawName
+            : undefined,
+      tableLabel: multiple ? undefined : tableLabel,
+      tableTooltip: tables.join('\n'),
+      onClick: () => {
+        setFocus({ids, label});
+        setHighlight(ids);
+        onSelect(first.vertexId);
+      },
       activity:
         group.length === 1 && busy != null
           ? `${t('jobDetail.col.busy')} ${formatPercent(busy)}`
           : undefined,
     };
   };
-  const source = stage('source', sources, read);
-  const sink = stage('sink', sinks, written);
+  const sourceStages = left.map((group, i) => {
+    const rate =
+      sources.length === 1
+        ? (sourceRate ?? metric(stats(group[0])?.readQps))
+        : sum(group.map((v) => stats(v)?.readQps));
+    const target = Math.max(
+      0,
+      ...branches.filter((b) => b.from === i).map((b) => levels[b.to]),
+    );
+    return {
+      ...stage(
+        'source',
+        group,
+        sources.length === 1 ? read : volume(group, true),
+        sources.length > 1,
+      ),
+      fill: sourceFill(rate, status === 'finished', pressure, target),
+    };
+  });
+  const sinkStages = right.map((group, i) => {
+    const incoming = branches.filter((b) => b.to === i);
+    return {
+      ...stage('sink', group, volumes[i], sinks.length > 1),
+      fill: levels[i],
+      failed:
+        group.some((v) => failures.has(v.vertexId)) ||
+        (incoming.length > 0 && incoming.every((b) => b.failed)),
+    };
+  });
   const transform = transforms.length
     ? stage('transform', transforms, summary.transform)
     : undefined;
@@ -284,15 +395,15 @@ export function JobFlowView({
       data-testid='job-flow'
     >
       <FlowScene
-        source={source}
-        sink={sink}
+        sources={sourceStages}
+        sinks={sinkStages}
+        branches={branches}
         transform={transform}
         moving={moving}
+        finished={status === 'finished'}
         failed={failed}
         canceled={canceled}
-        qps={qps ?? 0}
-        read={read ?? 0}
-        written={written ?? 0}
+        qps={throughput}
       >
         <header className='pointer-events-none relative z-[1] flex min-h-[76px] items-start justify-between gap-3 px-4 pt-3 @[720px]:px-6 @[720px]:pt-4'>
           <div className='min-w-0 text-xs text-muted-foreground @[850px]:max-w-[39%]'>
@@ -308,6 +419,11 @@ export function JobFlowView({
                     <span className='whitespace-nowrap'>
                       {qps.toLocaleString(locale, {maximumFractionDigits: 2})}{' '}
                       {t('metricFlowRowsPerSecondUnit')}
+                    </span>
+                  )}
+                  {pressure && (
+                    <span className='whitespace-nowrap text-(--warning)'>
+                      {t('jobDetail.flow.pressure')}
                     </span>
                   )}
                   {delay != null && (
@@ -339,13 +455,22 @@ export function JobFlowView({
         </header>
       </FlowScene>
       <FlowTrack
-        jobId={jobId}
         context={context}
-        running={live}
+        data={data}
+        linkage={{targets, highlight: setHighlight}}
+        focus={focus}
+        clear={() => {
+          setFocus(undefined);
+          setHighlight([]);
+        }}
         moving={moving}
         failed={failed}
         canceled={canceled}
-        stages={transform ? [source, transform, sink] : [source, sink]}
+        stages={[
+          ...sourceStages,
+          ...(transform ? [transform] : []),
+          ...sinkStages,
+        ]}
       />
     </div>
   );

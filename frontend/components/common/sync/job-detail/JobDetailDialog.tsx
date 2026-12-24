@@ -154,6 +154,7 @@ export function JobDetailDialog({
   actionContext,
   onRecover,
   onCancel,
+  onForceStop,
   onSavepointStop,
   logsSlot,
   checkpointSlot,
@@ -167,12 +168,14 @@ export function JobDetailDialog({
   actionContext: JobDetailActionContext;
   onRecover: (jobId: number) => void;
   onCancel: (jobId: number) => void;
+  onForceStop?: (job: SyncJobInstance) => void;
   onSavepointStop: (jobId: number) => void;
   logsSlot: ReactNode;
   checkpointSlot: ReactNode;
   monacoTheme: string;
 }) {
   const t = useTranslations('workbenchStudio.jobDetail');
+  const tJob = useTranslations('jobTable');
   const tCommon = useTranslations('common');
   const tMetrics = useTranslations('workbenchStudio.jobDetail.metricsView');
   const tStudio = useTranslations('workbenchStudio');
@@ -340,7 +343,7 @@ export function JobDetailDialog({
           <span className='flex flex-wrap items-center gap-2 pr-4'>
             <span>{jobDisplayName(job)}</span>
             <Badge tone={jobStatusTone(displayStatus)} size='sm' dot outline>
-              {getJobStatusLabel(displayStatus)}
+              {job.status === 'cancelling' || job.status === 'cancel_requested' ? tJob('groups.stopping') : getJobStatusLabel(displayStatus)}
             </Badge>
             <JobOutcomeHints job={job} />
             <span className='ml-auto flex flex-wrap items-center gap-1.5'>
@@ -372,6 +375,11 @@ export function JobDetailDialog({
                     {tStudio('stop')}
                   </Button>
                 </>
+              ) : null}
+              {onForceStop && actions.showForceStop && actions.canForceStop ? (
+                <Button size='sm' variant='danger' onClick={() => onForceStop(job)}>
+                  {tJob('forceStop')}
+                </Button>
               ) : null}
             </span>
           </span>

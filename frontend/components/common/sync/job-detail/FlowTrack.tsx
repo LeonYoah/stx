@@ -52,6 +52,7 @@ import {
   UP,
   WARN,
 } from './migration-ledger';
+import type {EventTarget} from './flow-model';
 import type {FlowContext, Stage} from './JobFlowView';
 
 function TrackRow({
@@ -63,6 +64,7 @@ function TrackRow({
   suffix,
   detail,
   onSelect,
+  onHighlight,
 }: {
   tone: string;
   lit: number[];
@@ -72,6 +74,7 @@ function TrackRow({
   suffix: ReactNode;
   detail?: ReactNode;
   onSelect?: () => void;
+  onHighlight?: (active: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const row = useRef<HTMLLIElement>(null);
@@ -88,7 +91,18 @@ function TrackRow({
       <button
         type='button'
         className='flex w-full cursor-pointer items-center gap-2 py-2 pr-2 text-left'
-        onClick={onSelect ?? (() => setOpen((v) => !v))}
+        onMouseEnter={() => onHighlight?.(true)}
+        onMouseLeave={() => onHighlight?.(false)}
+        onFocus={() => onHighlight?.(true)}
+        onBlur={() => onHighlight?.(false)}
+        onClick={() => {
+          onHighlight?.(true);
+          if (onSelect) {
+            onSelect();
+          } else {
+            setOpen((v) => !v);
+          }
+        }}
         aria-expanded={detail ? open : undefined}
       >
         <span className='relative flex w-8 shrink-0 justify-center'>
@@ -119,12 +133,18 @@ function TrackRow({
   );
 }
 
+interface Linkage {
+  targets: Map<number, EventTarget>;
+  highlight: (ids: number[]) => void;
+}
 function EventRow({
+  linkage,
   row,
   head,
   moving,
   errorMessage,
 }: {
+  linkage: Linkage;
   row: TimelineRow;
   head: boolean;
   moving: boolean;
@@ -134,6 +154,13 @@ function EventRow({
   const eventTitle = useEventTitle();
   const group = row.kind === 'lifecycle';
   const event = group ? row.events[row.events.length - 1] : row.event;
+  const related = (group ? row.events : [event]).map((e) =>
+    linkage.targets.get(e.id),
+  );
+  const ids = related.flatMap((target) => target?.ids ?? []);
+  const prefix = [
+    ...new Set(related.map((target) => target?.label).filter(Boolean)),
+  ].join(', ');
   const family = engineEventFamily(event.event_type);
   const failed = isFailedFlowEvent(event);
   const tone = failed
@@ -143,6 +170,11 @@ function EventRow({
       : family === 'schema'
         ? 'var(--primary)'
         : UP;
+  const title = group
+    ? tEvents('lifecycleGroup', {count: row.events.length})
+    : failed
+      ? tEvents('eventLabel.jobFailed')
+      : eventTitle(event);
   const payload = event.payload ?? {};
   const ddl = extractSchemaDdl(payload);
   const error = [
@@ -158,13 +190,8 @@ function EventRow({
       lit={failed ? CROSS : group ? PLUS : RING}
       head={head}
       moving={moving && head}
-      label={
-        group
-          ? tEvents('lifecycleGroup', {count: row.events.length})
-          : failed
-            ? tEvents('eventLabel.jobFailed')
-            : eventTitle(event)
-      }
+      onHighlight={(active) => linkage.highlight(active ? ids : [])}
+      label={prefix && !title.includes(prefix) ? `${prefix} · ${title}` : title}
       suffix={
         <time
           title={formatDateTimeTz(event.event_time_ms)}
@@ -235,7 +262,9 @@ export function isFailedFlowEvent(event: SyncEngineEvent) {
   return (
     jobStatusLabelKey(event.job_status ?? '') === 'failed' ||
     event.event_type === 'FAILED' ||
-    event.event_type === 'JOB_FAILED'
+    event.event_type === 'JOB_FAILED' ||
+    event.event_type === 'OPERATOR_FAILED' ||
+    event.event_type === 'LIFECYCLE_FAILED'
   );
 }
 
@@ -262,10 +291,12 @@ const listClass =
   'relative space-y-0.5 p-2 font-mono text-xs tabular-nums before:absolute before:inset-y-6 before:left-6 before:border-l before:border-dotted before:border-muted-foreground/50';
 
 function EventTrack({
+  linkage,
   events,
   moving,
   errorMessage,
 }: {
+  linkage: Linkage;
   events: SyncEngineEvent[];
   moving: boolean;
   errorMessage?: string;
@@ -305,6 +336,7 @@ function EventTrack({
       <ol className={listClass}>
         {rows.map((row, i) => (
           <EventRow
+            linkage={linkage}
             key={row.kind === 'event' ? row.event.id : row.events[0].id}
             row={row}
             head={i === rows.length - 1}
@@ -318,11 +350,13 @@ function EventTrack({
 }
 
 function OperatorTrack({
+  highlight,
   stages,
   moving,
   failed,
   canceled,
 }: {
+  highlight: Linkage['highlight'];
   stages: Stage[];
   moving: boolean;
   failed: boolean;
@@ -332,9 +366,9 @@ function OperatorTrack({
   const t = useTranslations('workbenchStudio.jobDetail.flow');
   const max = Math.max(1, ...stages.map((s) => s.count ?? 0));
   return (
-    <ol className={listClass}>
+    <ol className={cn(listClass, 'min-h-0 overflow-auto')}>
       {stages.map((stage) => {
-        const broken = failed && stage.type === 'sink';
+        const broken = stage.failed ?? (failed && stage.type === 'sink');
         const tone = broken
           ? FAIL
           : canceled && stage.type === 'sink'
@@ -342,12 +376,13 @@ function OperatorTrack({
             : UP;
         return (
           <TrackRow
-            key={stage.type}
+            key={stage.ids?.[0] ?? stage.type}
+            onHighlight={(active) => highlight(active ? (stage.ids ?? []) : [])}
             tone={tone}
             lit={
               broken ? CROSS : canceled && stage.type === 'sink' ? PLUS : RING
             }
-            head={stage.type === 'sink'}
+            head={stage === stages.at(-1)}
             moving={moving}
             label={stage.label}
             onSelect={stage.onClick}
@@ -374,25 +409,12 @@ function OperatorTrack({
   );
 }
 
-export function FlowTrack({
-  jobId,
-  context,
-  running,
-  moving,
-  failed,
-  canceled,
-  stages,
-}: {
-  jobId: number;
-  context: FlowContext;
-  running: boolean;
-  moving: boolean;
-  failed: boolean;
-  canceled: boolean;
-  stages: Stage[];
-}) {
-  const t = useTranslations('workbenchStudio.jobDetail.flow');
-  const {active, eventsSupported, clusterId, errorMessage} = context;
+export function useFlowEvents(
+  jobId: number,
+  context: FlowContext,
+  running: boolean,
+) {
+  const {active, eventsSupported, clusterId} = context;
   const [channel, setChannel] = useState<SyncEventChannelStatus | null>();
   const checkChannel = active && eventsSupported && (clusterId ?? 0) > 0;
   useEffect(() => {
@@ -438,9 +460,6 @@ export function FlowTrack({
     clusterId,
   });
 
-  if (checking || (enabled && loading)) {
-    return <Skeleton className='m-4' label={t('loading')} lines={3} />;
-  }
   const showEvents =
     resolveFlowTrackMode({
       enabled,
@@ -448,16 +467,82 @@ export function FlowTrack({
       loading,
       error,
     }) === 'events';
+  return {
+    pending: checking || (enabled && loading),
+    events: showEvents ? events : [],
+    fallback,
+  };
+}
+
+export function FlowTrack({
+  data,
+  context,
+  moving,
+  failed,
+  canceled,
+  stages,
+  linkage,
+  focus,
+  clear,
+}: {
+  data: ReturnType<typeof useFlowEvents>;
+  context: FlowContext;
+  moving: boolean;
+  failed: boolean;
+  canceled: boolean;
+  stages: Stage[];
+  linkage: Linkage;
+  focus?: {ids: number[]; label: string};
+  clear: () => void;
+}) {
+  const {clusterId, errorMessage} = context;
+  const {events, fallback, pending} = data;
+  const t = useTranslations('workbenchStudio.jobDetail.flow');
+  if (pending) {
+    return <Skeleton className='m-4' label={t('loading')} lines={3} />;
+  }
+  const showEvents = events.length > 0;
+  const matches = new Set(
+    focus
+      ? events
+          .filter((e) =>
+            linkage.targets.get(e.id)?.ids.some((id) => focus.ids.includes(id)),
+          )
+          .map((e) => e.id)
+      : [],
+  );
+  const filtered = matches.size
+    ? events.filter(
+        (e) =>
+          matches.has(e.id) ||
+          (!linkage.targets.get(e.id)?.label &&
+            ['JOB_STATUS', 'FAILED', 'JOB_FAILED'].includes(e.event_type)),
+      )
+    : events;
   return (
     <div className='@container mx-auto flex min-h-0 w-full max-w-[720px] flex-1 flex-col px-2 py-2 @[720px]:py-4'>
+      {focus && matches.size > 0 && (
+        <button
+          type='button'
+          onClick={clear}
+          className='mx-2 flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-xs'
+        >
+          <span className='min-w-0 truncate'>
+            {t('focused', {name: focus.label, count: matches.size})}
+          </span>
+          <span className='ml-auto shrink-0'>{t('clearFocus')} ×</span>
+        </button>
+      )}
       {showEvents ? (
         <EventTrack
-          events={events}
+          events={filtered}
+          linkage={linkage}
           moving={moving}
           errorMessage={errorMessage}
         />
       ) : (
         <OperatorTrack
+          highlight={linkage.highlight}
           stages={stages}
           moving={moving}
           failed={failed}

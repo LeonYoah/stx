@@ -251,6 +251,8 @@ export default function JobTopology({
               context={flow}
               running={running}
               vertices={graph.vertices}
+              edges={graph.edges}
+              jobDag={jobDag}
               metrics={metrics}
               metricIndex={metricIndex}
               overlay={overlay}

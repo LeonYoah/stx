@@ -17,6 +17,7 @@
 
 'use client';
 
+import type {Stage} from './JobFlowView';
 import {motion} from 'motion/react';
 import {TruncatedText} from '@/components/common/layout';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -211,7 +212,7 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
   (v) => (v + 0.5) / 16,
 );
 
-type Geometry = ReturnType<typeof sceneGeometry>;
+type Geometry = ReturnType<typeof sceneGeometry>['nodes'][number];
 
 type Body = {
   fill: number;
@@ -221,6 +222,8 @@ type Body = {
   bubbles: {u: number; y: number; speed: number; seed: number}[];
 };
 type Grid = {
+  ink?: number;
+  strength?: number;
   cols: number;
   rows: number;
   alpha: Float32Array;
@@ -240,36 +243,97 @@ const smooth = (edge0: number, edge1: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-function sceneGeometry(width: number) {
-  const cw = Math.min(104, width * 0.2);
-  const ry = Math.min(11, cw * 0.12);
+function sceneGeometry(width: number, sources: Stage[], sinks: Stage[]) {
   const compact = width < 850;
-  const top = compact ? 136 : 118;
-  const body = Math.min(compact ? 62 : 74, cw * 0.8);
-  const span = Math.min(460, width * 0.46);
-  const left = (width - span) / 2;
-  const right = width - left;
-  return {
-    body,
-    cw,
-    left,
-    right,
-    ry,
-    top,
-    arch: {
-      p0: {x: left + cw / 2 - 12, y: top - 5},
-      c: {x: width / 2, y: top - (compact ? 42 : 78)},
-      p1: {x: right - cw / 2 + 12, y: top - 5},
-    },
-  };
+  const count = Math.max(sources.length, sinks.length);
+  const vertical = width < 740 && count > 1;
+  const span = vertical ? width * 0.58 : Math.min(480, width * 0.46);
+  const step = Math.min(140, width * 0.146);
+  const side = (items: Stage[], right: boolean) =>
+    items.map((item, i) => {
+      const multi = items.length > 1;
+      const cw = multi
+        ? Math.min(vertical ? 50 : 64, width * 0.16)
+        : Math.min(104, width * 0.2);
+      const ry = Math.min(11, cw * 0.12);
+      const body = multi
+        ? vertical
+          ? 34
+          : 46
+        : Math.min(compact ? 62 : 74, cw * 0.8);
+      const offset = i - (items.length - 1) / 2;
+      const top = vertical
+        ? 128 + ((count - 1) / 2 + offset) * 102
+        : (compact ? 136 : 118) + (items.length - 1 - i) * 22;
+      const x =
+        width / 2 +
+        (right ? 1 : -1) *
+          (span / 2 + (vertical ? (i % 2) * 4 : offset * step));
+      const labelWidth =
+        multi && !vertical
+          ? step
+          : Math.min(
+              vertical ? width * 0.37 : 272,
+              2 * Math.min(x, width - x) - 12,
+            );
+      return {
+        item,
+        x,
+        top,
+        body,
+        ry,
+        cw,
+        right,
+        labelWidth,
+        key: item.ids?.join(',') ?? item.type,
+      };
+    });
+  const left = side(sources, false);
+  const right = side(sinks, true);
+  const nodes = [...left, ...right];
+  const height = Math.max(
+    SCENE_H,
+    ...nodes.map(
+      (g) =>
+        g.top +
+        g.body +
+        g.ry +
+        16 +
+        (g.item.tableLabel
+          ? 48
+          : g.item.ids && (g.right ? sinks : sources).length > 1
+            ? 16
+            : 32) +
+        12,
+    ),
+  );
+  return {nodes, left, right, height};
 }
 
-function archPoint(g: Geometry, u: number) {
-  const {p0, c, p1} = g.arch;
+function branchArch(
+  left: Geometry,
+  right: Geometry,
+  width: number,
+  index: number,
+  multi: boolean,
+) {
+  const inset = (node: Geometry) => Math.min(12, node.cw * 0.22);
+  const p0 = {x: left.x + left.cw / 2 - inset(left), y: left.top - 5};
+  const p1 = {x: right.x - right.cw / 2 + inset(right), y: right.top - 5};
+  const vertical = width < 740 && multi;
+  const rise = vertical
+    ? 34
+    : (width < 850 ? 42 : 78) + (multi ? (index % 3) * 8 : 0);
+  return {p0, p1, rise, vertical};
+}
+function archPoint(arch: ReturnType<typeof branchArch>, u: number) {
+  const {p0, p1, rise, vertical} = arch;
   const k = 1 - u;
+  const across = vertical ? (1 - k ** 5 + u ** 5) / 2 : u;
+  const down = vertical ? smooth(0.23, 0.77, u) : u;
   return {
-    x: k * k * p0.x + 2 * k * u * c.x + u * u * p1.x,
-    y: k * k * p0.y + 2 * k * u * c.y + u * u * p1.y,
+    x: p0.x + (p1.x - p0.x) * across,
+    y: p0.y + (p1.y - p0.y) * down - 2 * k * u * rise,
   };
 }
 
@@ -277,10 +341,11 @@ function put(grid: Grid, c: number, r: number, a: number, lit: boolean) {
   if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows || a <= 0) {
     return;
   }
+  a *= grid.strength ?? 1;
   const i = r * grid.cols + c;
   if (a > grid.alpha[i] || (lit && !grid.lit[i] && a > grid.alpha[i] * 0.6)) {
     grid.alpha[i] = Math.min(1, Math.max(a, grid.alpha[i]));
-    grid.lit[i] = lit ? 1 : grid.lit[i];
+    grid.lit[i] = lit ? (grid.ink ?? 1) : grid.lit[i];
   }
 }
 
@@ -303,14 +368,14 @@ function drawGrid(
   lit: string,
   dim: string,
 ) {
-  const buckets: number[][] = Array.from({length: LEVELS * 2}, () => []);
+  const buckets: number[][] = Array.from({length: LEVELS * 3}, () => []);
   for (let i = 0; i < grid.alpha.length; i++) {
     const level = Math.min(
       LEVELS - 1,
       Math.round(grid.alpha[i] * (LEVELS - 1)),
     );
     if (level > 0) {
-      buckets[level + (grid.lit[i] ? LEVELS : 0)].push(i);
+      buckets[level + grid.lit[i] * LEVELS].push(i);
     }
   }
   buckets.forEach((cells, key) => {
@@ -318,7 +383,7 @@ function drawGrid(
       return;
     }
     const level = key % LEVELS;
-    ctx.fillStyle = key >= LEVELS ? lit : dim;
+    ctx.fillStyle = key >= LEVELS * 2 ? FAIL : key >= LEVELS ? lit : dim;
     ctx.globalAlpha = level / (LEVELS - 1);
     ctx.beginPath();
     for (const i of cells) {
@@ -332,14 +397,6 @@ function drawGrid(
     ctx.fill();
   });
   ctx.globalAlpha = 1;
-}
-
-interface Endpoint {
-  label: string;
-  tooltip?: string;
-  tableLabel?: string;
-  tableTooltip?: string;
-  onClick: () => void;
 }
 
 export function shouldAnimateFlow(input: {
@@ -392,38 +449,97 @@ function makeBody(fill: number): Body {
   return {bubbles: [], fill, ripples: [], slosh: 0, sloshV: 0};
 }
 
+function settleSources(
+  canvas: HTMLCanvasElement,
+  wrapper: HTMLDivElement,
+  sources: Stage[],
+  sinks: Stage[],
+  bodies: Map<string, Body>,
+) {
+  const dpr = canvas.width / wrapper.clientWidth;
+  for (const source of sceneGeometry(wrapper.clientWidth, sources, sinks)
+    .left) {
+    const previous = bodies.get(source.key);
+    if (!previous || previous.fill <= (source.item.fill ?? 0)) {
+      continue;
+    }
+    const layer = document.createElement('canvas');
+    const x = source.x - source.cw / 2;
+    const top = source.top - source.ry;
+    const height = source.body + source.ry * 2;
+    const drop = source.body * (previous.fill - (source.item.fill ?? 0));
+    layer.width = Math.round(source.cw * dpr);
+    layer.height = Math.round(height * dpr);
+    layer
+      .getContext('2d')
+      ?.drawImage(
+        canvas,
+        x * dpr,
+        top * dpr,
+        layer.width,
+        layer.height,
+        0,
+        0,
+        layer.width,
+        layer.height,
+      );
+    layer.className = 'absolute pointer-events-none';
+    Object.assign(layer.style, {
+      top: `${top - HEADER_H}px`,
+      left: `${x}px`,
+      width: `${source.cw}px`,
+      height: `${height}px`,
+    });
+    canvas.after(layer);
+    const animation = layer.animate(
+      [
+        {transform: 'translateY(0)', opacity: 1, clipPath: 'inset(0)'},
+        {
+          transform: `translateY(${drop}px)`,
+          opacity: 0,
+          clipPath: `inset(0 0 ${drop}px)`,
+        },
+      ],
+      {duration: 420, easing: 'ease-out'},
+    );
+    animation.onfinish = () => layer.remove();
+    animation.oncancel = () => layer.remove();
+  }
+}
+
 export function FlowScene({
   children,
-  source,
-  sink,
+  sources,
+  sinks,
+  branches,
+  finished,
   transform,
   moving,
   failed,
   canceled,
   qps,
-  read,
-  written,
 }: {
   children: ReactNode;
-  source: Endpoint;
-  sink: Endpoint;
-  transform?: Endpoint;
+  finished?: boolean;
+  sources: Stage[];
+  sinks: Stage[];
+  branches: {from: number; to: number; failed: boolean}[];
+  transform?: Stage;
   moving: boolean;
   failed: boolean;
   canceled: boolean;
   qps: number;
-  read: number;
-  written: number;
 }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
-  const state = useRef({clock: 0, left: makeBody(0), right: makeBody(0)});
-  const maximum = Math.max(1, read, written);
-  const leftFill = read / maximum;
-  const rightFill = written / maximum;
-  const tone = failed ? FAIL : canceled ? NEUTRAL : UP;
-
+  const state = useRef({
+    clock: 0,
+    moving: false,
+    bodies: new Map<string, Body>(),
+  });
+  const tone = canceled ? NEUTRAL : UP;
+  const layout = sceneGeometry(width, sources, sinks);
   useEffect(() => {
     const canvas = canvasRef.current;
     const wrapper = wrapperRef.current;
@@ -432,12 +548,33 @@ export function FlowScene({
       return;
     }
     const scene = state.current;
+    if (
+      finished &&
+      scene.moving &&
+      wrapper.clientWidth > 0 &&
+      typeof canvas.animate === 'function' &&
+      document.visibilityState === 'visible' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      settleSources(canvas, wrapper, sources, sinks, scene.bodies);
+    }
+    scene.moving = moving;
     const phases: number[] = [];
+    let geometry = sceneGeometry(0, sources, sinks);
     let frame = 0;
     let last = 0;
     const speed = 0.3 + Math.min(2.5, Math.log10(1 + Math.max(qps, 0)) * 0.44);
-    scene.left.fill = leftFill;
-    scene.right.fill = rightFill;
+    const nodes = [...sources, ...sinks];
+    const bodies = new Map<string, Body>();
+    for (const item of nodes) {
+      const key = item.ids?.join(',') ?? item.type;
+      const body = scene.bodies.get(key) ?? makeBody(item.fill ?? 0.42);
+      if (!failed && !canceled && !item.failed && !moving) {
+        body.fill = item.fill ?? 0.42;
+      }
+      bodies.set(key, body);
+    }
+    scene.bodies = bodies;
     let w = 0;
     let dim = '';
     let canvasTone = tone;
@@ -451,11 +588,12 @@ export function FlowScene({
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       w = wrapper.clientWidth;
+      geometry = sceneGeometry(w, sources, sinks);
       canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(SCENE_H * dpr);
+      canvas.height = Math.round(geometry.height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const cols = Math.ceil(w / PITCH) + 2;
-      const rowCount = Math.ceil(SCENE_H / PITCH) + 2;
+      const rowCount = Math.ceil(geometry.height / PITCH) + 2;
       const texture: number[] = [];
       for (let r = 0; r < rowCount; r++) {
         for (let c = 0; c < cols; c++) {
@@ -615,23 +753,26 @@ export function FlowScene({
       if (w <= 0) {
         return;
       }
-      const g = sceneGeometry(w);
+
       grid.alpha.fill(0);
       grid.lit.fill(0);
       for (const i of grid.texture) {
         grid.alpha[i] = 0.05;
       }
-      const inlet = 16 - g.cw / 2;
-      for (const slot of ['left', 'right'] as const) {
-        const body = scene[slot];
-        const cx = slot === 'left' ? g.left : g.right;
-        const isReceiving = slot === 'right';
-        if (dt) {
-          body.sloshV += (-38 * body.slosh - 1.6 * body.sloshV) * dt;
-          body.slosh += body.sloshV * dt;
+      for (const g of geometry.nodes) {
+        const {x: cx, item, right: isReceiving} = g;
+        const body = bodies.get(g.key)!;
+        grid.ink = item.failed ? 2 : 1;
+        grid.strength = item.dimmed ? 0.32 : 1;
+        const dtNode = item.failed ? 0 : dt;
+        if (dtNode) {
+          body.fill +=
+            ((item.fill ?? 0.42) - body.fill) * (1 - Math.exp(-dtNode * 6));
+          body.sloshV += (-38 * body.slosh - 1.6 * body.sloshV) * dtNode;
+          body.slosh += body.sloshV * dtNode;
         }
         for (let i = body.ripples.length - 1; i >= 0; i--) {
-          body.ripples[i].age += dt;
+          body.ripples[i].age += dtNode;
           if (body.ripples[i].age > 0.9) {
             body.ripples.splice(i, 1);
           }
@@ -639,12 +780,17 @@ export function FlowScene({
         const surface = surfaceAt(g, body);
         for (let i = body.bubbles.length - 1; i >= 0; i--) {
           const bubble = body.bubbles[i];
-          bubble.y -= bubble.speed * dt;
+          bubble.y -= bubble.speed * dtNode;
           if (bubble.y < surface + 2) {
             body.bubbles.splice(i, 1);
           }
         }
-        if (isReceiving && dt && body.fill > 0.12 && Math.random() < dt * 7) {
+        if (
+          isReceiving &&
+          dtNode &&
+          body.fill > 0.12 &&
+          Math.random() < dtNode * 7
+        ) {
           body.bubbles.push({
             seed: Math.random(),
             speed: rand(10, 22),
@@ -653,70 +799,102 @@ export function FlowScene({
           });
         }
         shadow(g, cx);
-        cylinder(g, cx, body, isReceiving, isReceiving ? 1 : 0.65);
+        cylinder(
+          g,
+          cx,
+          body,
+          isReceiving || !!item.highlighted || !!item.failed,
+          isReceiving || item.highlighted ? 1 : 0.65,
+        );
       }
-      const samples = Math.ceil(w / 1.2);
-      for (let i = 0; i <= samples; i++) {
-        const u = i / samples;
-        const point = archPoint(g, u);
-        const ends = smooth(0, 0.06, u) * smooth(0, 0.06, 1 - u);
-        let a = 0.16;
-        let lit = false;
-        if (qps > 0 && !failed && !canceled) {
-          const flow = Math.sin(u * 26 - clock * 7) * 0.5 + 0.5;
-          a = 0.14 + flow * 0.5;
-          lit = flow > 0.35;
-        } else if (failed) {
-          if (Math.abs(u - 0.5) < 0.075) {
-            continue;
+      const multi = geometry.nodes.length > 2;
+      branches.forEach(({from, to, failed: broken}, index) => {
+        const left = geometry.left[from];
+        const right = geometry.right[to];
+        const arch = branchArch(left, right, w, index, multi);
+        const inlet = arch.p1.x - right.x;
+        grid.ink = broken ? 2 : 1;
+        grid.strength =
+          left.item.highlighted || right.item.highlighted
+            ? 1.5
+            : left.item.dimmed || right.item.dimmed
+              ? 0.25
+              : 1;
+        const samples = Math.ceil((right.x - left.x) / 1.2);
+        for (let i = 0; i <= samples; i++) {
+          const u = i / samples;
+          const point = archPoint(arch, u);
+          const ends = smooth(0, 0.06, u) * smooth(0, 0.06, 1 - u);
+          let a = 0.16;
+          let lit = !canceled;
+          if (qps > 0 && !broken && !canceled) {
+            const flow = Math.sin(u * 26 - clock * 7) * 0.5 + 0.5;
+            a = 0.14 + flow * 0.5;
+            lit = flow > 0.35;
+          } else if (broken) {
+            if (Math.abs(u - 0.5) < 0.075) {
+              continue;
+            }
+            lit = true;
+            a = 0.35 + hash(Math.round(point.x / PITCH), 0, 1) * 0.45;
           }
-          lit = true;
-          a = 0.35 + hash(Math.round(point.x / PITCH), 0, 1) * 0.45;
+          splat(grid, point.x, point.y, a * ends, lit);
+          splat(grid, point.x, point.y + PITCH * 0.9, a * 0.45 * ends, lit);
         }
-        splat(grid, point.x, point.y, a * ends, lit);
-        splat(grid, point.x, point.y + PITCH * 0.9, a * 0.45 * ends, lit);
-      }
 
-      if (!failed && !canceled && qps > 0) {
-        const target = scene.right;
-        const count = 7;
-        for (let j = 0; j < count; j++) {
-          const phase = (clock / 1.25 + j / count) % 1;
-          if (phases[j] !== undefined && phase < phases[j]) {
-            target.ripples.push({age: 0, x: inlet});
-            target.sloshV += rand(0.5, 0.9);
-          }
-          phases[j] = phase;
-          const u = phase;
-          const fade = smooth(0, 0.08, phase) * smooth(0, 0.08, 1 - phase);
-          const size = 2;
-          for (let t = 0; t < 6; t++) {
-            const point = archPoint(g, Math.min(1, Math.max(0, u - t * 0.012)));
-            const a = fade * (1 - t / 6);
-            for (let dx = -size; dx <= size; dx++) {
-              splat(grid, point.x + dx * PITCH * 0.8, point.y - PITCH, a, true);
-              if (t === 0) {
+        if (!broken && !canceled && qps > 0) {
+          const target = bodies.get(right.key)!;
+          const count = multi ? 4 : 7;
+          for (let j = 0; j < count; j++) {
+            const phase = (clock / 1.25 + j / count) % 1;
+            if (
+              phases[index * 7 + j] !== undefined &&
+              phase < phases[index * 7 + j]
+            ) {
+              target.ripples.push({age: 0, x: inlet});
+              target.sloshV += rand(0.5, 0.9);
+            }
+            phases[index * 7 + j] = phase;
+            const u = phase;
+            const fade = smooth(0, 0.08, phase) * smooth(0, 0.08, 1 - phase);
+            const size = multi ? 1 : 2;
+            for (let t = 0; t < 6; t++) {
+              const point = archPoint(
+                arch,
+                Math.min(1, Math.max(0, u - t * 0.012)),
+              );
+              const a = fade * (1 - t / 6);
+              for (let dx = -size; dx <= size; dx++) {
                 splat(
                   grid,
                   point.x + dx * PITCH * 0.8,
-                  point.y - PITCH * 2,
-                  a * 0.7,
+                  point.y - PITCH,
+                  a,
                   true,
                 );
+                if (t === 0) {
+                  splat(
+                    grid,
+                    point.x + dx * PITCH * 0.8,
+                    point.y - PITCH * 2,
+                    a * 0.7,
+                    true,
+                  );
+                }
               }
             }
           }
+          const end = archPoint(arch, 1);
+          const x = right.x + inlet;
+          const surface = surfaceAt(right, target);
+          for (let y = end.y; y < surface; y += PITCH * 0.5) {
+            const flow = Math.sin(y * 0.55 - clock * 16) * 0.5 + 0.5;
+            const reach = smooth(end.y, end.y + 8, y);
+            splat(grid, x, y, (0.25 + flow * 0.6) * reach, true);
+          }
         }
-        const end = archPoint(g, 1);
-        const x = g.right + inlet;
-        const surface = surfaceAt(g, target);
-        for (let y = end.y; y < surface; y += PITCH * 0.5) {
-          const flow = Math.sin(y * 0.55 - clock * 16) * 0.5 + 0.5;
-          const reach = smooth(end.y, end.y + 8, y);
-          splat(grid, x, y, (0.25 + flow * 0.6) * reach, true);
-        }
-      }
-      ctx.clearRect(0, 0, w, SCENE_H);
+      });
+      ctx.clearRect(0, 0, w, geometry.height);
       drawGrid(ctx, grid, canvasTone, dim);
     };
     const tick = (now: number) => {
@@ -741,9 +919,8 @@ export function FlowScene({
       observer.disconnect();
       theme.disconnect();
     };
-  }, [moving, failed, canceled, qps, leftFill, rightFill, tone]);
+  }, [moving, finished, failed, canceled, qps, sources, sinks, branches, tone]);
 
-  const g = sceneGeometry(width);
   return (
     <div
       className='relative w-full shrink-0 border-b border-border/50'
@@ -752,63 +929,111 @@ export function FlowScene({
       {children}
       <div
         className='relative flex justify-center pb-3'
-        style={{minHeight: SCENE_H - HEADER_H}}
+        style={{minHeight: layout.height - HEADER_H}}
       >
         <canvas
           ref={canvasRef}
           className='pointer-events-none absolute w-full'
-          style={{height: SCENE_H, top: -HEADER_H}}
+          style={{height: layout.height, top: -HEADER_H}}
           aria-hidden
         />
         <svg
           aria-hidden
           className='pointer-events-none absolute w-full'
-          style={{height: SCENE_H, top: -HEADER_H}}
+          style={{height: layout.height, top: -HEADER_H}}
         >
-          <g transform={`translate(${g.left} 0)`}>
-            <Cylinder g={g} />
-          </g>
-          <g transform={`translate(${g.right} 0)`}>
-            <Cylinder g={g} tone={tone} />
-          </g>
+          {layout.nodes.map((g) => (
+            <g
+              key={g.key}
+              transform={`translate(${g.x} 0)`}
+              opacity={g.item.dimmed ? 0.35 : 1}
+            >
+              {g.item.stacked &&
+                [12, 6].map((dx) => (
+                  <g
+                    key={dx}
+                    transform={`translate(${g.right ? dx : -dx} ${-dx * 0.65})`}
+                    opacity={0.32}
+                  >
+                    <Cylinder g={g} />
+                  </g>
+                ))}
+              <Cylinder
+                g={g}
+                tone={
+                  g.item.failed
+                    ? FAIL
+                    : g.right || g.item.highlighted
+                      ? tone
+                      : undefined
+                }
+              />
+            </g>
+          ))}
         </svg>
-        <div
-          className='relative grid grid-cols-2 items-start justify-items-center'
-          style={{
-            width: (g.right - g.left) * 2 || '92%',
-            marginTop: g.top - g.ry - HEADER_H,
-          }}
-        >
-          {[source, sink].map((endpoint, i) => (
+        {layout.nodes.map((g) => {
+          const endpoint = g.item;
+          const small = (g.right ? sinks : sources).length > 1;
+          return (
             <button
-              key={i}
+              key={g.key}
               type='button'
+              data-vertices={endpoint.ids?.join(',')}
+              data-highlighted={!!endpoint.highlighted}
+              data-failed={!!endpoint.failed}
               onClick={endpoint.onClick}
-              title={endpoint.label}
-              className='w-full max-w-[272px] cursor-pointer rounded-lg px-2 text-center font-mono text-xs leading-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring'
+              title={small ? undefined : endpoint.label}
+              className='absolute cursor-pointer rounded-lg px-1 text-center font-mono text-xs leading-4 transition-opacity hover:underline focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none'
               style={{
+                top: g.top - g.ry - HEADER_H,
+                left: g.x - g.labelWidth / 2,
+                width: g.labelWidth,
                 paddingTop: g.body + 2 * g.ry + 16,
-                color: i && (failed || canceled) ? tone : undefined,
+                opacity: endpoint.dimmed ? 0.45 : 1,
+                color: endpoint.failed
+                  ? FAIL
+                  : g.right && canceled
+                    ? NEUTRAL
+                    : undefined,
               }}
             >
-              <span className='line-clamp-2 wrap-anywhere'>
-                {endpoint.label}
-              </span>
-              {endpoint.tableLabel ? (
+              {small ? (
+                <TruncatedText
+                  text={endpoint.label}
+                  tooltip={
+                    <span className='whitespace-pre-line'>
+                      {endpoint.tooltip}
+                    </span>
+                  }
+                  alwaysTooltip
+                  mono
+                  className='block max-w-full'
+                  textClassName='text-[11px] leading-4'
+                />
+              ) : (
+                <span className='line-clamp-2 wrap-anywhere'>
+                  {endpoint.label}
+                </span>
+              )}
+              {endpoint.tableLabel && (
                 <span aria-hidden='true' className='block max-w-full'>
                   <TruncatedText
                     text={endpoint.tableLabel}
-                    tooltip={endpoint.tableTooltip}
+                    tooltip={
+                      <span className='whitespace-pre-line'>
+                        {endpoint.tableTooltip}
+                      </span>
+                    }
                     alwaysTooltip
                     mono
                     className='block max-w-full'
                     textClassName='text-[10px] leading-4 text-muted-foreground/70'
                   />
                 </span>
-              ) : null}
+              )}
             </button>
-          ))}
-        </div>
+          );
+        })}
         {transform && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -820,7 +1045,7 @@ export function FlowScene({
                 <span
                   aria-hidden
                   className='mr-1.5 inline-block size-1 rounded-[1px] align-middle'
-                  style={{background: tone}}
+                  style={{background: failed ? FAIL : tone}}
                 />
                 {transform.label}
               </button>

@@ -41,6 +41,7 @@ import {
 import {FlowTrack, isFailedFlowEvent, useFlowEvents} from './FlowTrack';
 import {
   flowTables,
+  displayTableLabel,
   flowBranches,
   highlightedVertices,
   sourceFill,
@@ -117,6 +118,19 @@ export function flowStatusTone(status: string) {
     return UP;
   }
   return undefined;
+}
+
+export function isUnlocatedFlowFailure(input: {
+  failed: boolean;
+  sourceCount: number;
+  sinkCount: number;
+  failureCount: number;
+}) {
+  return (
+    input.failed &&
+    (input.sourceCount > 1 || input.sinkCount > 1) &&
+    input.failureCount === 0
+  );
 }
 
 export interface FlowMetricSummary {
@@ -228,6 +242,9 @@ export function JobFlowView({
   const sources = vertices.filter((v) => v.type === 'source');
   const transforms = vertices.filter((v) => v.type === 'transform');
   const sinks = vertices.filter((v) => v.type === 'sink');
+  const allTablePaths = [...sources, ...sinks].flatMap((v) =>
+    flowTables(v, metricIndex),
+  );
   const root = toObject(metrics);
   const sourceRate =
     metric(root.SourceReceivedQPS) ??
@@ -265,6 +282,12 @@ export function JobFlowView({
   if (failed && sinks.length === 1 && !failures.size) {
     failures.add(sinks[0].vertexId);
   }
+  const unlocatedFailure = isUnlocatedFlowFailure({
+    failed,
+    sourceCount: sources.length,
+    sinkCount: sinks.length,
+    failureCount: failures.size,
+  });
   const left = groupEndpoints(sources, metricIndex, failures);
   const right = groupEndpoints(sinks, metricIndex, failures);
   const branches = flowBranches(left, right, edges, failures);
@@ -302,7 +325,9 @@ export function JobFlowView({
     const tableLabel =
       tables.length > 1
         ? t('jobDetail.flow.tables', {count: tables.length})
-        : tables[0];
+        : tables[0]
+          ? displayTableLabel(tables[0], allTablePaths)
+          : undefined;
     const connector = multiple
       ? first.connector.replace(/-?MultiTable(?:Sink|Source)$/i, '') ||
         first.connector
@@ -403,6 +428,7 @@ export function JobFlowView({
         finished={status === 'finished'}
         failed={failed}
         canceled={canceled}
+        unlocatedFailure={unlocatedFailure}
         qps={throughput}
       >
         <header className='pointer-events-none relative z-[1] flex min-h-[76px] items-start justify-between gap-3 px-4 pt-3 @[720px]:px-6 @[720px]:pt-4'>
@@ -466,6 +492,7 @@ export function JobFlowView({
         moving={moving}
         failed={failed}
         canceled={canceled}
+        unlocatedFailure={unlocatedFailure}
         stages={[
           ...sourceStages,
           ...(transform ? [transform] : []),

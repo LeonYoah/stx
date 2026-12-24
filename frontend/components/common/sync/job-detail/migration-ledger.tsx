@@ -517,6 +517,7 @@ export function FlowScene({
   moving,
   failed,
   canceled,
+  unlocatedFailure = false,
   qps,
 }: {
   children: ReactNode;
@@ -528,6 +529,7 @@ export function FlowScene({
   moving: boolean;
   failed: boolean;
   canceled: boolean;
+  unlocatedFailure?: boolean;
   qps: number;
 }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -538,7 +540,8 @@ export function FlowScene({
     moving: false,
     bodies: new Map<string, Body>(),
   });
-  const tone = canceled ? NEUTRAL : UP;
+  const stopped = canceled || Boolean(unlocatedFailure);
+  const tone = stopped ? NEUTRAL : UP;
   const layout = sceneGeometry(width, sources, sinks);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -569,7 +572,7 @@ export function FlowScene({
     for (const item of nodes) {
       const key = item.ids?.join(',') ?? item.type;
       const body = scene.bodies.get(key) ?? makeBody(item.fill ?? 0.42);
-      if (!failed && !canceled && !item.failed && !moving) {
+      if (!failed && !stopped && !item.failed && !moving) {
         body.fill = item.fill ?? 0.42;
       }
       bodies.set(key, body);
@@ -826,8 +829,8 @@ export function FlowScene({
           const point = archPoint(arch, u);
           const ends = smooth(0, 0.06, u) * smooth(0, 0.06, 1 - u);
           let a = 0.16;
-          let lit = !canceled;
-          if (qps > 0 && !broken && !canceled) {
+          let lit = !stopped;
+          if (qps > 0 && !broken && !stopped) {
             const flow = Math.sin(u * 26 - clock * 7) * 0.5 + 0.5;
             a = 0.14 + flow * 0.5;
             lit = flow > 0.35;
@@ -842,7 +845,7 @@ export function FlowScene({
           splat(grid, point.x, point.y + PITCH * 0.9, a * 0.45 * ends, lit);
         }
 
-        if (!broken && !canceled && qps > 0) {
+        if (!broken && !stopped && qps > 0) {
           const target = bodies.get(right.key)!;
           const count = multi ? 4 : 7;
           for (let j = 0; j < count; j++) {
@@ -919,7 +922,19 @@ export function FlowScene({
       observer.disconnect();
       theme.disconnect();
     };
-  }, [moving, finished, failed, canceled, qps, sources, sinks, branches, tone]);
+  }, [
+    moving,
+    finished,
+    failed,
+    canceled,
+    unlocatedFailure,
+    qps,
+    sources,
+    sinks,
+    branches,
+    tone,
+    stopped,
+  ]);
 
   return (
     <div
@@ -1045,7 +1060,7 @@ export function FlowScene({
                 <span
                   aria-hidden
                   className='mr-1.5 inline-block size-1 rounded-[1px] align-middle'
-                  style={{background: failed ? FAIL : tone}}
+                  style={{background: failed && !unlocatedFailure ? FAIL : tone}}
                 />
                 {transform.label}
               </button>

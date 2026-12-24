@@ -7270,6 +7270,7 @@
       },
       "eventLabel": {
         "jobFailed": "Job failed",
+        "operatorFailed": "Operator failure · branch exception",
         "jobRecovered": "Job recovered",
         "status": "Job status",
         "schema": "Schema change",

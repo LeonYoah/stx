@@ -143,12 +143,14 @@ function EventRow({
   head,
   moving,
   errorMessage,
+  jobFailed,
 }: {
   linkage: Linkage;
   row: TimelineRow;
   head: boolean;
   moving: boolean;
   errorMessage?: string;
+  jobFailed: boolean;
 }) {
   const tEvents = useTranslations('workbenchStudio.jobEvents');
   const eventTitle = useEventTitle();
@@ -163,6 +165,11 @@ function EventRow({
   ].join(', ');
   const family = engineEventFamily(event.event_type);
   const failed = isFailedFlowEvent(event);
+  const overallFailure = jobFailed || isJobFailedFlowEvent(event);
+  const failureTitle =
+    overallFailure
+      ? tEvents('eventLabel.jobFailed')
+      : tEvents('eventLabel.operatorFailed');
   const tone = failed
     ? FAIL
     : family === 'delay'
@@ -173,7 +180,7 @@ function EventRow({
   const title = group
     ? tEvents('lifecycleGroup', {count: row.events.length})
     : failed
-      ? tEvents('eventLabel.jobFailed')
+      ? failureTitle
       : eventTitle(event);
   const payload = event.payload ?? {};
   const ddl = extractSchemaDdl(payload);
@@ -209,7 +216,7 @@ function EventRow({
               <pre className='max-h-36 overflow-auto whitespace-pre-wrap text-destructive [overflow-wrap:anywhere]'>
                 {typeof error === 'string'
                   ? error
-                  : tEvents('eventLabel.jobFailed')}
+                  : failureTitle}
               </pre>
             )}
             {family === 'schema' && (
@@ -258,13 +265,23 @@ export function resolveFlowFallback(input: {
   };
 }
 
-export function isFailedFlowEvent(event: SyncEngineEvent) {
+export function isJobFailedFlowEvent(event: SyncEngineEvent) {
+  return jobStatusLabelKey(event.job_status ?? '') === 'failed';
+}
+
+export function isOperatorFailedFlowEvent(event: SyncEngineEvent) {
   return (
-    jobStatusLabelKey(event.job_status ?? '') === 'failed' ||
-    event.event_type === 'FAILED' ||
-    event.event_type === 'JOB_FAILED' ||
     event.event_type === 'OPERATOR_FAILED' ||
     event.event_type === 'LIFECYCLE_FAILED'
+  );
+}
+
+export function isFailedFlowEvent(event: SyncEngineEvent) {
+  return (
+    isJobFailedFlowEvent(event) ||
+    isOperatorFailedFlowEvent(event) ||
+    event.event_type === 'FAILED' ||
+    event.event_type === 'JOB_FAILED'
   );
 }
 
@@ -295,11 +312,13 @@ function EventTrack({
   events,
   moving,
   errorMessage,
+  jobFailed,
 }: {
   linkage: Linkage;
   events: SyncEngineEvent[];
   moving: boolean;
   errorMessage?: string;
+  jobFailed: boolean;
 }) {
   const rows = useMemo(
     () =>
@@ -342,6 +361,7 @@ function EventTrack({
             head={i === rows.length - 1}
             moving={moving}
             errorMessage={errorMessage}
+            jobFailed={jobFailed}
           />
         ))}
       </ol>
@@ -355,12 +375,14 @@ function OperatorTrack({
   moving,
   failed,
   canceled,
+  unlocatedFailure,
 }: {
   highlight: Linkage['highlight'];
   stages: Stage[];
   moving: boolean;
   failed: boolean;
   canceled: boolean;
+  unlocatedFailure: boolean;
 }) {
   const locale = useLocale();
   const t = useTranslations('workbenchStudio.jobDetail.flow');
@@ -369,9 +391,10 @@ function OperatorTrack({
     <ol className={cn(listClass, 'min-h-0 overflow-auto')}>
       {stages.map((stage) => {
         const broken = stage.failed ?? (failed && stage.type === 'sink');
+        const stopped = unlocatedFailure || (canceled && stage.type === 'sink');
         const tone = broken
           ? FAIL
-          : canceled && stage.type === 'sink'
+          : stopped
             ? NEUTRAL
             : UP;
         return (
@@ -380,7 +403,11 @@ function OperatorTrack({
             onHighlight={(active) => highlight(active ? (stage.ids ?? []) : [])}
             tone={tone}
             lit={
-              broken ? CROSS : canceled && stage.type === 'sink' ? PLUS : RING
+              broken
+                ? CROSS
+                : stopped
+                  ? PLUS
+                  : RING
             }
             head={stage === stages.at(-1)}
             moving={moving}
@@ -480,6 +507,7 @@ export function FlowTrack({
   moving,
   failed,
   canceled,
+  unlocatedFailure = false,
   stages,
   linkage,
   focus,
@@ -490,6 +518,7 @@ export function FlowTrack({
   moving: boolean;
   failed: boolean;
   canceled: boolean;
+  unlocatedFailure?: boolean;
   stages: Stage[];
   linkage: Linkage;
   focus?: {ids: number[]; label: string};
@@ -539,6 +568,7 @@ export function FlowTrack({
           linkage={linkage}
           moving={moving}
           errorMessage={errorMessage}
+          jobFailed={failed}
         />
       ) : (
         <OperatorTrack
@@ -547,6 +577,7 @@ export function FlowTrack({
           moving={moving}
           failed={failed}
           canceled={canceled}
+          unlocatedFailure={unlocatedFailure}
         />
       )}
       {!showEvents && (

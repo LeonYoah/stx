@@ -7270,6 +7270,7 @@
       },
       "eventLabel": {
         "jobFailed": "作业失败",
+        "operatorFailed": "算子失败 · 分支异常",
         "jobRecovered": "作业恢复",
         "status": "作业状态",
         "schema": "表结构变更",

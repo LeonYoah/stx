@@ -92,6 +92,15 @@ export function flowTables(vertex: DagVertex, index: MetricIndex) {
   );
 }
 
+export function displayTableLabel(path: string, allPaths: string[]) {
+  const short = path.split('.').at(-1) ?? path;
+  const collision = allPaths.some(
+    (candidate) =>
+      candidate !== path && (candidate.split('.').at(-1) ?? candidate) === short,
+  );
+  return collision ? path : short;
+}
+
 export function groupEndpoints(
   vertices: DagVertex[],
   index: MetricIndex,

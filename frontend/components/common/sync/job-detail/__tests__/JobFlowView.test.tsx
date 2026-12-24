@@ -30,6 +30,7 @@ import zh from '@/lib/i18n/locales/zh.json';
 import en from '@/lib/i18n/locales/en.json';
 import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
 import {
+  displayTableLabel,
   flowBranches,
   groupEndpoints,
   highlightedVertices,
@@ -40,6 +41,7 @@ import {
 import {normalizeJobDag, buildMetricIndex, type DagVertex} from '../dag-model';
 import {
   flowStatusTone,
+  isUnlocatedFlowFailure,
   summarizeFlowMetrics,
   type FlowContext,
   type Stage,
@@ -51,6 +53,8 @@ import {
   FlowTrack as Track,
   useFlowEvents,
   isFailedFlowEvent,
+  isJobFailedFlowEvent,
+  isOperatorFailedFlowEvent,
   resolveFlowFallback,
   resolveFlowTrackMode,
 } from '../FlowTrack';
@@ -422,6 +426,25 @@ describe('流转视图状态', () => {
     expect(red.some((x) => Math.abs(x - 500) < 20)).toBe(false);
   });
 
+  it('多管道未定位失败时目标圆柱使用中性灰且不显示健康绿色', () => {
+    const {container} = render(
+      <FlowScene
+        sources={[stages[0], {...stages[0], ids: [2], label: 'Postgres 2'}]}
+        sinks={[stages[1], {...stages[1], ids: [4], label: 'Jdbc 2'}]}
+        branches={[{from: 0, to: 0, failed: false}, {from: 1, to: 1, failed: false}]}
+        qps={100}
+        moving={false}
+        failed
+        canceled={false}
+        unlocatedFailure
+      >
+        {null}
+      </FlowScene>,
+    );
+    expect(container.querySelector('svg g[stroke="var(--muted-foreground)"]')).toBeTruthy();
+    expect(container.querySelector('svg g[stroke="#10b981"]')).toBeNull();
+  });
+
   it('单表显示淡灰表名，多表显示数量，模式串和缺失表信息不显示', async () => {
     const single = {
       vertexInfoMap: vertices.map((vertex) => ({
@@ -433,7 +456,7 @@ describe('流转视图状态', () => {
     const {unmount} = render(
       wrap(<JobTopology {...topologyProps} jobDag={single} />),
     );
-    const tables = screen.getAllByText('shop.orders');
+    const tables = screen.getAllByText('orders');
     expect(tables).toHaveLength(2);
     fireEvent.pointerEnter(tables[0], {pointerType: 'mouse'});
     await waitFor(() =>
@@ -477,6 +500,19 @@ describe('流转视图状态', () => {
     expect(screen.queryByText('0 张表')).toBeNull();
     expect(screen.queryByText('shop.*')).toBeNull();
     expect(screen.queryByText('shop.orders[0-9]')).toBeNull();
+  });
+
+  it('长表名优先显示短名，同名表退回完整路径', () => {
+    expect(displayTableLabel('e2e_real_src.cdc_events', ['e2e_real_src.cdc_events'])).toBe(
+      'cdc_events',
+    );
+    expect(
+      displayTableLabel('db_a.orders', ['db_a.orders', 'db_b.orders']),
+    ).toBe('db_a.orders');
+    expect(
+      displayTableLabel('db_b.orders', ['db_a.orders', 'db_b.orders']),
+    ).toBe('db_b.orders');
+    expect(displayTableLabel('orders', ['orders'])).toBe('orders');
   });
 
   it('英文终态使用真实耗时，缺少结束时间时不估算耗时', () => {
@@ -653,7 +689,7 @@ describe('流转视图状态', () => {
       );
       const operator = within(
         screen.getByTestId('job-flow').querySelector('ol')!,
-      ).getByRole('button', {name: /db.src1/});
+      ).getByRole('button', {name: /src1/});
       fireEvent.mouseEnter(operator);
       expect(container.querySelector('[data-vertices="3"]')).toHaveAttribute(
         'data-highlighted',
@@ -1023,7 +1059,9 @@ describe('流转视图状态', () => {
     fireEvent.click(schema as HTMLElement);
     expect(screen.getAllByText(/ALTER/).length).toBeGreaterThanOrEqual(2);
 
-    fireEvent.click(screen.getByRole('button', {name: /作业失败/}));
+    fireEvent.click(
+      screen.getByRole('button', {name: /算子失败 · 分支异常/}),
+    );
     expect(screen.getByText('source connection lost')).toBeTruthy();
     const raw = screen.getByText(/"event_type": "FAILED"/);
     const toolbar = raw.parentElement?.previousElementSibling;
@@ -1032,7 +1070,9 @@ describe('流转视图状态', () => {
     expect(toolbar).toHaveTextContent(zh.common.copyFullText);
     expect(toolbar).not.toContainElement(raw);
     expect(raw.textContent?.trimStart().startsWith('{')).toBe(true);
-    fireEvent.click(screen.getByRole('button', {name: /作业失败/}));
+    fireEvent.click(
+      screen.getByRole('button', {name: /算子失败 · 分支异常/}),
+    );
     expect(raw).not.toBeInTheDocument();
   });
 
@@ -1109,6 +1149,33 @@ describe('流转视图状态', () => {
     expect(flowStatusTone('RUNNING')).toBeUndefined();
   });
 
+  it('多管道整体失败且没有故障定位时使用中性静止态，单管道仍可标红', () => {
+    expect(
+      isUnlocatedFlowFailure({
+        failed: true,
+        sourceCount: 3,
+        sinkCount: 3,
+        failureCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      isUnlocatedFlowFailure({
+        failed: true,
+        sourceCount: 1,
+        sinkCount: 1,
+        failureCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      isUnlocatedFlowFailure({
+        failed: true,
+        sourceCount: 3,
+        sinkCount: 3,
+        failureCount: 1,
+      }),
+    ).toBe(false);
+  });
+
   it('识别失败事件并提取 schema DDL', () => {
     expect(
       isFailedFlowEvent(event(1, 'JOB_STATUS', {job_status: 'FAILED'})),
@@ -1118,6 +1185,12 @@ describe('流转视图状态', () => {
     expect(
       isFailedFlowEvent(event(4, 'JOB_STATUS', {job_status: 'RUNNING'})),
     ).toBe(false);
+    expect(isJobFailedFlowEvent(event(5, 'FAILED'))).toBe(false);
+    expect(
+      isJobFailedFlowEvent(event(6, 'JOB_STATUS', {job_status: 'FAILED'})),
+    ).toBe(true);
+    expect(isOperatorFailedFlowEvent(event(7, 'OPERATOR_FAILED'))).toBe(true);
+    expect(isOperatorFailedFlowEvent(event(8, 'LIFECYCLE_FAILED'))).toBe(true);
     expect(extractSchemaDdl({ddl: 'ALTER TABLE a ADD c INT'})).toBe(
       'ALTER TABLE a ADD c INT',
     );
@@ -1127,6 +1200,57 @@ describe('流转视图状态', () => {
     expect(extractSchemaDdl({ddlSql: 'ALTER TABLE a UPDATE c'})).toBe(
       'ALTER TABLE a UPDATE c',
     );
+  });
+
+  it('运行中的算子失败事件使用算子异常文案，整任务失败仍使用作业失败文案', () => {
+    mockedUseJobEvents.mockReturnValue({
+      jobId: 7,
+      events: [event(1, 'OPERATOR_FAILED', {payload: {message: 'branch stopped'}})],
+      total: 1,
+      loading: false,
+      refreshing: false,
+      error: null,
+    });
+    const view = (failed: boolean) => (
+      <FlowTrack
+        jobId={7}
+        context={{active: true, eventsSupported: true, status: failed ? 'FAILED' : 'RUNNING'}}
+        running={false}
+        moving={false}
+        failed={failed}
+        canceled={false}
+        stages={stages}
+      />
+    );
+    const {rerender} = render(wrap(view(false)));
+    expect(screen.getByRole('button', {name: /算子失败 · 分支异常/})).toBeVisible();
+    rerender(wrap(view(true)));
+    expect(screen.getByRole('button', {name: /作业失败/})).toBeVisible();
+  });
+
+  it('运行中的通用失败事件不误写作业失败', () => {
+    mockedUseJobEvents.mockReturnValue({
+      jobId: 7,
+      events: [event(1, 'FAILED', {payload: {message: 'checkpoint timeout'}})],
+      total: 1,
+      loading: false,
+      refreshing: false,
+      error: null,
+    });
+    render(
+      wrap(
+        <FlowTrack
+          jobId={7}
+          context={{active: true, eventsSupported: true, status: 'RUNNING'}}
+          running={false}
+          moving={false}
+          failed={false}
+          canceled={false}
+          stages={stages}
+        />,
+      ),
+    );
+    expect(screen.getByRole('button', {name: /算子失败 · 分支异常/})).toBeVisible();
   });
 
   it('折叠连续生命周期事件并保留 schema 变更摘要', () => {

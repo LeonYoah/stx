@@ -126,12 +126,13 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
         dimmed && 'opacity-35',
       )}
       style={{borderColor: surface.border, backgroundColor: surface.background}}
+      data-icon-hover=''
       data-testid={`dag-node-${vertex.vertexId}`}
     >
       <Handle type='target' position={Position.Left} isConnectable={false} className='!size-1.5 !border-0 !bg-muted-foreground/40' />
       <div className='flex flex-col gap-1 px-3 pt-2.5'>
         <div className='flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground'>
-          <OperatorIcon type={vertex.type} className='size-3.5' />
+          <OperatorIcon type={vertex.type} animated />
           <span className='truncate uppercase tracking-wide'>{vertex.metricPrefix ?? vertex.type}</span>
           <span className='text-muted-foreground/50'>·</span>
           <span>#{vertex.vertexId}</span>
@@ -369,7 +370,7 @@ function JobDagCanvasInner({graph, mode, metricIndex, overlay, selectedVertexId,
           pannable
           zoomable
           position='bottom-right'
-          nodeColor={(node) => operatorAccent((node.data as OperatorNodeData).vertex.type)}
+          nodeColor={(node) => operatorAccent((node.data as OperatorNodeData).vertex.type, theme)}
         />
       ) : null}
     </ReactFlow>

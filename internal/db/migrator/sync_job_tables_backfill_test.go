@@ -20,14 +20,12 @@ package migrator
 import (
 	"context"
 	"fmt"
-	"os"
-	"strconv"
 	"testing"
 	"time"
 
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
-	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"gorm.io/gorm"
 )
 
@@ -36,99 +34,33 @@ func openBackfillTestDBs(t *testing.T) map[string]*gorm.DB {
 	dbs := map[string]*gorm.DB{
 		db.DatabaseTypeSQLite: openTestSQLiteDB(t),
 	}
-
-	if portStr := os.Getenv("TEST_POSTGRES_PORT"); portStr != "" {
-		port, err := strconv.Atoi(portStr)
+	requireAll := dbtest.RequireMultiDB()
+	for _, driver := range []string{db.DatabaseTypePostgres, db.DatabaseTypeMySQL} {
+		if !requireAll && !dbtest.HasExplicitConfig(driver) {
+			continue
+		}
+		cfg, _ := dbtest.OpenIsolatedConfig(t, driver, dbtest.WithPrefix("backfill"))
+		conn, err := db.OpenDB(cfg)
 		if err != nil {
-			t.Fatalf("invalid TEST_POSTGRES_PORT=%q: %v", portStr, err)
+			t.Fatalf("open test %s: %v", driver, err)
 		}
-		host := os.Getenv("TEST_POSTGRES_HOST")
-		if host == "" {
-			host = "127.0.0.1"
-		}
-		user := os.Getenv("TEST_POSTGRES_USER")
-		if user == "" {
-			user = "stx"
-		}
-		password := os.Getenv("TEST_POSTGRES_PASSWORD")
-		if password == "" {
-			password = "stx_password_2026"
-		}
-		dbName := os.Getenv("TEST_POSTGRES_DB")
-		if dbName == "" {
-			dbName = "stx"
-		}
-		pgDB, openErr := db.OpenDB(config.DatabaseConfig{
-			Enabled:  true,
-			Type:     db.DatabaseTypePostgres,
-			Host:     host,
-			Port:     port,
-			Username: user,
-			Password: password,
-			Database: dbName,
-			LogLevel: "silent",
+		t.Cleanup(func() {
+			if sqlDB, sqlErr := conn.DB(); sqlErr == nil {
+				_ = sqlDB.Close()
+			}
 		})
-		if openErr != nil {
-			t.Fatalf("open test postgres: %v", openErr)
-		}
-		sqlDB, err := pgDB.DB()
+		sqlDB, err := conn.DB()
 		if err != nil {
-			t.Fatalf("postgres sqlDB: %v", err)
+			t.Fatalf("%s sqlDB: %v", driver, err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := sqlDB.PingContext(ctx); err != nil {
-			t.Fatalf("ping test postgres: %v", err)
+		pingErr := sqlDB.PingContext(ctx)
+		cancel()
+		if pingErr != nil {
+			t.Fatalf("ping test %s: %v", driver, pingErr)
 		}
-		dbs[db.DatabaseTypePostgres] = pgDB
+		dbs[driver] = conn
 	}
-
-	if portStr := os.Getenv("TEST_MYSQL_PORT"); portStr != "" {
-		port, err := strconv.Atoi(portStr)
-		if err != nil {
-			t.Fatalf("invalid TEST_MYSQL_PORT=%q: %v", portStr, err)
-		}
-		host := os.Getenv("TEST_MYSQL_HOST")
-		if host == "" {
-			host = "127.0.0.1"
-		}
-		user := os.Getenv("TEST_MYSQL_USER")
-		if user == "" {
-			user = "root"
-		}
-		password := os.Getenv("TEST_MYSQL_PASSWORD")
-		if password == "" {
-			password = "root"
-		}
-		dbName := os.Getenv("TEST_MYSQL_DB")
-		if dbName == "" {
-			dbName = "stx_test"
-		}
-		mysqlDB, openErr := db.OpenDB(config.DatabaseConfig{
-			Enabled:  true,
-			Type:     db.DatabaseTypeMySQL,
-			Host:     host,
-			Port:     port,
-			Username: user,
-			Password: password,
-			Database: dbName,
-			LogLevel: "silent",
-		})
-		if openErr != nil {
-			t.Fatalf("open test mysql: %v", openErr)
-		}
-		sqlDB, err := mysqlDB.DB()
-		if err != nil {
-			t.Fatalf("mysql sqlDB: %v", err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := sqlDB.PingContext(ctx); err != nil {
-			t.Fatalf("ping test mysql: %v", err)
-		}
-		dbs[db.DatabaseTypeMySQL] = mysqlDB
-	}
-
 	return dbs
 }
 

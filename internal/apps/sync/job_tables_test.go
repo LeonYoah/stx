@@ -414,14 +414,16 @@ func TestJobTablesLifecycleSearchFilterDeleteAndPlan(t *testing.T) {
 		t.Fatalf("unexpected ListJobs API response: %+v", apiResp)
 	}
 
-	planGlobal := explainSQLiteQueryPlan(t, db, "SELECT job_instance_id FROM sync_job_tables WHERE side IN ('sink', 'source') AND table_path <> '' AND LOWER(table_path) LIKE LOWER(?) ESCAPE '!'", "%ods%")
-	if !strings.Contains(planGlobal, "idx_sync_job_tables_side_path_job") {
-		t.Fatalf("global table query did not use idx_sync_job_tables_side_path_job:\n%s", planGlobal)
-	}
+	if db.Dialector.Name() == "sqlite" {
+		planGlobal := explainSQLiteQueryPlan(t, db, "SELECT job_instance_id FROM sync_job_tables WHERE side IN ('sink', 'source') AND table_path <> '' AND LOWER(table_path) LIKE LOWER(?) ESCAPE '!'", "%ods%")
+		if !strings.Contains(planGlobal, "idx_sync_job_tables_side_path_job") {
+			t.Fatalf("global table query did not use idx_sync_job_tables_side_path_job:\n%s", planGlobal)
+		}
 
-	planCluster := explainSQLiteQueryPlan(t, db, "SELECT job_instance_id FROM sync_job_tables WHERE cluster_id = ? AND side IN ('sink', 'source') AND table_path <> '' AND LOWER(table_path) LIKE LOWER(?) ESCAPE '!'", 11, "%ods%")
-	if !strings.Contains(planCluster, "idx_sync_job_tables_cluster_side_path") {
-		t.Fatalf("cluster table query did not use idx_sync_job_tables_cluster_side_path:\n%s", planCluster)
+		planCluster := explainSQLiteQueryPlan(t, db, "SELECT job_instance_id FROM sync_job_tables WHERE cluster_id = ? AND side IN ('sink', 'source') AND table_path <> '' AND LOWER(table_path) LIKE LOWER(?) ESCAPE '!'", 11, "%ods%")
+		if !strings.Contains(planCluster, "idx_sync_job_tables_cluster_side_path") {
+			t.Fatalf("cluster table query did not use idx_sync_job_tables_cluster_side_path:\n%s", planCluster)
+		}
 	}
 
 	if err := db.AutoMigrate(&EngineEvent{}); err != nil {

@@ -21,53 +21,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
-	"github.com/glebarez/sqlite"
 	"github.com/leanovate/gopter"
 	"github.com/leanovate/gopter/gen"
 	"github.com/leanovate/gopter/prop"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
-// setupServiceTestDB creates an in-memory SQLite database for service testing
-// setupServiceTestDB 创建用于服务测试的内存 SQLite 数据库
 func setupServiceTestDB(t *testing.T) (*gorm.DB, func()) {
-	tempDir, err := os.MkdirTemp("", "host_service_test_*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-
-	dbPath := filepath.Join(tempDir, "test.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		os.RemoveAll(tempDir)
-		t.Fatalf("Failed to open database: %v", err)
-	}
-
-	// Auto-migrate models
-	// 自动迁移模型
+	t.Helper()
+	db, cleanup := dbtest.Open(t, dbtest.WithPrefix("host_svc"))
 	if err := db.AutoMigrate(&Host{}, &cluster.Cluster{}, &cluster.ClusterNode{}); err != nil {
-		os.RemoveAll(tempDir)
+		cleanup()
 		t.Fatalf("Failed to migrate: %v", err)
 	}
-
-	cleanup := func() {
-		sqlDB, _ := db.DB()
-		if sqlDB != nil {
-			sqlDB.Close()
-		}
-		os.RemoveAll(tempDir)
-	}
-
 	return db, cleanup
 }
 
@@ -128,7 +100,7 @@ func TestProperty_AgentRegistrationIPMatching(t *testing.T) {
 	// **Validates: Requirements 3.2**
 
 	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
+	parameters.MinSuccessfulTests = dbtest.PropertyTestRuns(100, 10)
 	parameters.Rng.Seed(42)
 
 	properties := gopter.NewProperties(parameters)
@@ -283,7 +255,7 @@ func TestProperty_HeartbeatDataPersistence(t *testing.T) {
 	// **Validates: Requirements 3.3**
 
 	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
+	parameters.MinSuccessfulTests = dbtest.PropertyTestRuns(100, 10)
 	parameters.Rng.Seed(42)
 
 	properties := gopter.NewProperties(parameters)
@@ -588,7 +560,7 @@ func TestProperty_HostDeletionConstraint(t *testing.T) {
 	// **Validates: Requirements 3.6**
 
 	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
+	parameters.MinSuccessfulTests = dbtest.PropertyTestRuns(100, 10)
 	parameters.Rng.Seed(42)
 
 	properties := gopter.NewProperties(parameters)

@@ -27,8 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/db"
@@ -192,15 +191,9 @@ func (s *stubExecutionTargetResolver) ResolveExecutionTargets(ctx context.Contex
 func newTestSyncService(t *testing.T) *Service {
 	t.Helper()
 
-	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("failed to open sqlite: %v", err)
-	}
+	database, _ := dbtest.Open(t, dbtest.WithPrefix("sync_svc"))
 	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
 		t.Fatalf("failed to migrate sync models: %v", err)
-	}
-	if sqlDB, err := database.DB(); err == nil {
-		sqlDB.SetMaxOpenConns(1)
 	}
 
 	return NewService(NewRepository(database))

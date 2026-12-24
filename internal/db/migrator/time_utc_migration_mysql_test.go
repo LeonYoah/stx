@@ -18,15 +18,12 @@
 package migrator
 
 import (
-	"fmt"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"gorm.io/driver/mysql"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -39,51 +36,17 @@ type legacyMySQLRow struct {
 
 func (legacyMySQLRow) TableName() string { return "legacy_mysql_rows" }
 
-// openMigratorTestMySQL 连接 STX_TEST_MYSQL_PORT 指定的 MySQL，并重建独立测试库。
-// openMigratorTestMySQL connects to the MySQL at STX_TEST_MYSQL_PORT and recreates a dedicated database.
 func openMigratorTestMySQL(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	port := os.Getenv("STX_TEST_MYSQL_PORT")
-	if port == "" {
-		t.Skip("STX_TEST_MYSQL_PORT not set")
+	if !dbtest.RequireMultiDB() && !dbtest.HasExplicitConfig(dbtest.DriverMySQL) {
+		t.Skip("mysql test config not set")
 	}
-	if _, err := strconv.Atoi(port); err != nil {
-		t.Fatalf("invalid STX_TEST_MYSQL_PORT %q", port)
-	}
-	host := os.Getenv("STX_TEST_MYSQL_HOST")
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	user := os.Getenv("STX_TEST_MYSQL_USER")
-	if user == "" {
-		user = "root"
-	}
-	server := fmt.Sprintf("%s:%s@tcp(%s:%s)/", user, os.Getenv("STX_TEST_MYSQL_PASSWORD"), host, port)
-	admin, err := gorm.Open(mysql.Open(server+"?parseTime=true&loc=UTC"), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dbName := "stx_utc_mig_" + name
-	for _, stmt := range []string{"DROP DATABASE IF EXISTS `" + dbName + "`", "CREATE DATABASE `" + dbName + "`"} {
-		if err := admin.Exec(stmt).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() {
-		admin.Exec("DROP DATABASE IF EXISTS `" + dbName + "`")
-		if sqlDB, err := admin.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
-	database, err := gorm.Open(mysql.Open(server+dbName+"?parseTime=true&loc=UTC"), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := database.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
+	database, _ := dbtest.Open(
+		t,
+		dbtest.WithDriver(dbtest.DriverMySQL),
+		dbtest.WithPrefix("utc_mig_"+name),
+		dbtest.WithLogger(logger.Discard),
+	)
 	if err := database.AutoMigrate(&legacyMySQLRow{}); err != nil {
 		t.Fatal(err)
 	}

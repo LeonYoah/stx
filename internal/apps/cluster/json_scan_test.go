@@ -75,6 +75,9 @@ func TestClusterConfigScan_AcceptsBytesStringNilAndRejectsInvalid(t *testing.T) 
 func TestListWithWarnings_TextAndInvalidConfigDoNotFailPage(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()
+	if db.Dialector.Name() != "sqlite" {
+		t.Skip("SQLite TEXT-affinity corrupt JSON fixture")
+	}
 	repo := NewRepository(db)
 	ctx := context.Background()
 

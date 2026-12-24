@@ -22,8 +22,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -35,12 +33,11 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/processidentity"
-	"github.com/glebarez/sqlite"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"github.com/leanovate/gopter"
 	"github.com/leanovate/gopter/gen"
 	"github.com/leanovate/gopter/prop"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -143,33 +140,12 @@ func (m *MockHostProvider) GetHostByID(ctx context.Context, id uint) (*HostInfo,
 }
 
 func setupServiceTestDB(t *testing.T) (*gorm.DB, func()) {
-	tempDir, err := os.MkdirTemp("", "cluster_service_test_*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-
-	dbPath := filepath.Join(tempDir, "test.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		os.RemoveAll(tempDir)
-		t.Fatalf("Failed to open database: %v", err)
-	}
-
+	t.Helper()
+	db, cleanup := dbtest.Open(t, dbtest.WithPrefix("cluster_svc"))
 	if err := db.AutoMigrate(&Cluster{}, &ClusterNode{}); err != nil {
-		os.RemoveAll(tempDir)
+		cleanup()
 		t.Fatalf("Failed to migrate: %v", err)
 	}
-
-	cleanup := func() {
-		sqlDB, _ := db.DB()
-		if sqlDB != nil {
-			sqlDB.Close()
-		}
-		os.RemoveAll(tempDir)
-	}
-
 	return db, cleanup
 }
 
@@ -500,7 +476,7 @@ func genNodeRole() gopter.Gen {
 func TestProperty_NodeAssociationValidation(t *testing.T) {
 
 	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
+	parameters.MinSuccessfulTests = dbtest.PropertyTestRuns(100, 10)
 	parameters.Rng.Seed(42)
 
 	properties := gopter.NewProperties(parameters)
@@ -666,7 +642,7 @@ func TestProperty_NodeAssociationValidation(t *testing.T) {
 func TestProperty_ClusterHealthStatusPropagation(t *testing.T) {
 
 	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
+	parameters.MinSuccessfulTests = dbtest.PropertyTestRuns(100, 10)
 	parameters.Rng.Seed(42)
 
 	properties := gopter.NewProperties(parameters)

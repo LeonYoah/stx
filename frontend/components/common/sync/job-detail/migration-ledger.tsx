@@ -1050,7 +1050,7 @@ export function FlowScene({
           );
         })}
         {transform && (
-          <Tooltip>
+          <Tooltip delayDuration={400}>
             <TooltipTrigger asChild>
               <button
                 type='button'

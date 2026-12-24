@@ -77,7 +77,7 @@ import {normalizeJobDag} from './dag-model';
 import {useJobPlanDag} from './use-job-realtime';
 import {extractK8sEventsSnapshot} from '@/lib/sync-snapshots';
 import type {JobDetailTab} from './types';
-import {jobDisplayName} from '../job-table/job-table-format';
+import {jobDisplayName, jobWorkbenchHref} from '../job-table/job-table-format';
 
 const TOPOLOGY_VIEW_KEY = 'stx.jobTopology.view';
 const HIDDEN_CONFIG_KEYS = ['engine.observability', 'external_url', 'preview_sink_jar'];
@@ -155,6 +155,7 @@ export function JobDetailDialog({
   onRecover,
   onCancel,
   onForceStop,
+  showOpenInWorkbench = false,
   onSavepointStop,
   logsSlot,
   checkpointSlot,
@@ -169,6 +170,7 @@ export function JobDetailDialog({
   onRecover: (jobId: number) => void;
   onCancel: (jobId: number) => void;
   onForceStop?: (job: SyncJobInstance) => void;
+  showOpenInWorkbench?: boolean;
   onSavepointStop: (jobId: number) => void;
   logsSlot: ReactNode;
   checkpointSlot: ReactNode;
@@ -349,6 +351,19 @@ export function JobDetailDialog({
             <span className='ml-auto flex flex-wrap items-center gap-1.5'>
               {clusterId && engineJobId && !local && !isK8sAppJob ? (
                 <SeaTunnelObserveMenu clusterId={clusterId} engineJobId={engineJobId} variant='button' />
+              ) : null}
+              {showOpenInWorkbench && job.source !== 'external' && Number(job.task_id) > 0 ? (
+                <Button
+                  size='sm'
+                  variant='secondary'
+                  onClick={() => {
+                    onOpenChange(false);
+                    router.push(jobWorkbenchHref(job));
+                  }}
+                >
+                  <ExternalLink className='size-3.5' aria-hidden />
+                  {tJob('openInWorkbench')}
+                </Button>
               ) : null}
               {actions.showRecover ? (
                 <Tooltip>

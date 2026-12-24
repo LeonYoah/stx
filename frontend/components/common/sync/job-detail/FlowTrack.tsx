@@ -32,13 +32,21 @@ import type {
 import {
   buildTimelineRows,
   engineEventFamily,
+  lifecycleSummary,
   EventRawData,
+  DelayGroupDetail,
   LifecycleGroupDetail,
+  delaySampleRange,
   useEventTitle,
   type TimelineRow,
 } from '../JobEventTimelineDialog';
 import {useJobEvents} from '../use-job-events';
-import {jobStatusLabelKey} from '../event-copy';
+import {
+  delayLevel,
+  delayMilliseconds,
+  engineEventLabelKey,
+  jobStatusLabelKey,
+} from '../event-copy';
 import {
   CROSS,
   DitherBar,
@@ -155,8 +163,9 @@ function EventRow({
   const tEvents = useTranslations('workbenchStudio.jobEvents');
   const eventTitle = useEventTitle();
   const group = row.kind === 'lifecycle';
-  const event = group ? row.events[row.events.length - 1] : row.event;
-  const related = (group ? row.events : [event]).map((e) =>
+  const delayGroup = row.kind === 'delay';
+  const event = row.kind === 'event' ? row.event : row.events[row.events.length - 1];
+  const related = (group || delayGroup ? row.events : [event]).map((e) =>
     linkage.targets.get(e.id),
   );
   const ids = related.flatMap((target) => target?.ids ?? []);
@@ -173,12 +182,40 @@ function EventRow({
   const tone = failed
     ? FAIL
     : family === 'delay'
-      ? WARN
+      ? delayLevel(delayMilliseconds(event.payload)) === 'danger'
+        ? FAIL
+        : delayLevel(delayMilliseconds(event.payload)) === 'warning'
+          ? WARN
+          : NEUTRAL
       : family === 'schema'
         ? 'var(--primary)'
         : UP;
   const title = group
-    ? tEvents('lifecycleGroup', {count: row.events.length})
+    ? tEvents('lifecycleGroup', {
+        count: row.events.length,
+        summary: lifecycleSummary(row.events, (eventType) =>
+          tEvents(`eventLabel.${engineEventLabelKey(eventType)}`),
+        ),
+      })
+    : delayGroup
+      ? (() => {
+          const range = delaySampleRange(row.events);
+          if (range.count === 1) {
+            return tEvents('delaySingle', {
+              value: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
+            });
+          }
+          return range.min === range.max
+            ? tEvents('delayStableSingle', {
+                value: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
+                count: range.count,
+              })
+            : tEvents('delayStableRange', {
+                min: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
+                max: `${((range.max ?? 0) / 1000).toFixed(1)}s`,
+                count: range.count,
+              });
+        })()
     : failed
       ? failureTitle
       : eventTitle(event);
@@ -210,6 +247,8 @@ function EventRow({
       detail={
         group ? (
           <LifecycleGroupDetail events={row.events} />
+        ) : delayGroup ? (
+          <DelayGroupDetail events={row.events} />
         ) : (
           <>
             {failed && (
@@ -321,12 +360,7 @@ function EventTrack({
   jobFailed: boolean;
 }) {
   const rows = useMemo(
-    () =>
-      buildTimelineRows(
-        [...events].sort(
-          (a, b) => a.event_time_ms - b.event_time_ms || a.id - b.id,
-        ),
-      ),
+    () => buildTimelineRows(events),
     [events],
   );
   const track = useRef<HTMLDivElement>(null);
@@ -356,7 +390,7 @@ function EventTrack({
         {rows.map((row, i) => (
           <EventRow
             linkage={linkage}
-            key={row.kind === 'event' ? row.event.id : row.events[0].id}
+            key={row.kind === 'event' ? row.event.id : `${row.kind}-${row.events[0].id}`}
             row={row}
             head={i === rows.length - 1}
             moving={moving}

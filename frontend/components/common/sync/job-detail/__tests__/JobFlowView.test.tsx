@@ -68,7 +68,15 @@ import {useJobEvents} from '../../use-job-events';
 import {
   schemaChangeSummary,
   buildTimelineRows,
+  delaySampleRange,
+  orderTimelineEvents,
 } from '../../JobEventTimelineDialog';
+import {
+  delayLevel,
+  delayMilliseconds,
+  engineEventLabelKey,
+  jobStatusLabelKey,
+} from '../../event-copy';
 
 const getEventChannel = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({useRouter: () => ({push: vi.fn()})}));
@@ -290,6 +298,49 @@ describe('流转视图状态', () => {
     );
     fireEvent.click(screen.getByRole('button', {name: '流转视图'}));
     expect(await screen.findByTestId('job-flow')).toBeInTheDocument();
+  });
+
+  it('仅非工作台、非 external 且有 task_id 的详情显示在工作台打开', () => {
+    const internal = {...job, source: 'stx' as const, task_id: 2};
+    render(
+      wrap(
+        <JobDetailDialog
+          {...dialogProps}
+          job={internal}
+          showOpenInWorkbench
+        />,
+      ),
+    );
+    expect(
+      screen.getByRole('button', {name: '在工作台打开'}),
+    ).toBeInTheDocument();
+  });
+
+  it('外部作业、无任务或工作台内部调用都不显示工作台入口', () => {
+    const {rerender} = render(
+      wrap(
+        <JobDetailDialog
+          {...dialogProps}
+          job={{...job, source: 'external', task_id: 2}}
+          showOpenInWorkbench
+        />,
+      ),
+    );
+    expect(screen.queryByRole('button', {name: '在工作台打开'})).toBeNull();
+    rerender(
+      wrap(
+        <JobDetailDialog
+          {...dialogProps}
+          job={{...job, source: 'stx', task_id: 0}}
+          showOpenInWorkbench
+        />,
+      ),
+    );
+    expect(screen.queryByRole('button', {name: '在工作台打开'})).toBeNull();
+    rerender(
+      wrap(<JobDetailDialog {...dialogProps} job={{...job, source: 'stx'}} />),
+    );
+    expect(screen.queryByRole('button', {name: '在工作台打开'})).toBeNull();
   });
 
   it.each([
@@ -1049,10 +1100,16 @@ describe('流转视图状态', () => {
     );
 
     const lifecycle = screen.getByRole('button', {
-      name: /2 条生命周期事件/,
+      name: /2 条生命周期 ·/,
     });
     fireEvent.click(lifecycle);
-    expect(screen.getByText(/生命周期变化 · 已开始/)).toBeTruthy();
+    expect(screen.getAllByText(/生命周期变化 · 已开始/).length).toBeGreaterThan(0);
+    const lifecycleDetail = screen
+      .getAllByRole('button', {name: /生命周期变化 · 已开始/})
+      .at(-1);
+    expect(lifecycleDetail).toBeTruthy();
+    fireEvent.click(lifecycleDetail as HTMLElement);
+    expect(screen.getByText('引擎未附带详情')).toBeVisible();
 
     const schema = screen.getByText(/shop\.orders/).closest('button');
     expect(schema).toBeTruthy();
@@ -1200,6 +1257,66 @@ describe('流转视图状态', () => {
     expect(extractSchemaDdl({ddlSql: 'ALTER TABLE a UPDATE c'})).toBe(
       'ALTER TABLE a UPDATE c',
     );
+  });
+
+  it('识别 SeaTunnel 状态、算子生命周期和延迟分级', () => {
+    expect(jobStatusLabelKey('SCHEDULED')).toBe('scheduled');
+    expect(jobStatusLabelKey('FAILING')).toBe('failing');
+    expect(jobStatusLabelKey('CANCEL_REQUESTED')).toBe('cancelRequested');
+    expect(jobStatusLabelKey('CANCELLING')).toBe('cancelling');
+    expect(jobStatusLabelKey('DOING_SAVEPOINT')).toBe('doingSavepoint');
+    expect(engineEventLabelKey('LIFECYCLE_ENUMERATOR_OPEN')).toBe(
+      'lifecycleEnumeratorOpen',
+    );
+    expect(engineEventLabelKey('LIFECYCLE_ENUMERATOR_CLOSE')).toBe(
+      'lifecycleEnumeratorClose',
+    );
+    expect(engineEventLabelKey('LIFECYCLE_READER_OPEN')).toBe(
+      'lifecycleReaderOpen',
+    );
+    expect(engineEventLabelKey('LIFECYCLE_READER_CLOSE')).toBe(
+      'lifecycleReaderClose',
+    );
+    expect(engineEventLabelKey('LIFECYCLE_WRITER_CLOSE')).toBe(
+      'lifecycleWriterClose',
+    );
+    expect(delayMilliseconds({delay_ms: '1400'})).toBe(1400);
+    expect(delayLevel(1400)).toBe('normal');
+    expect(delayLevel(5000)).toBe('warning');
+    expect(delayLevel(30000)).toBe('danger');
+  });
+
+  it('修正整分钟延迟倒挂并折叠连续低延迟采样', () => {
+    const events = [
+      event(1, 'JOB_STATUS', {
+        job_status: 'PENDING',
+        event_time_ms: 1798113874994,
+      }),
+      event(2, 'READER_MESSAGE_DELAYED', {
+        event_time_ms: 1798113840000,
+        payload: {delay_ms: 1300},
+      }),
+      event(3, 'READER_MESSAGE_DELAYED', {
+        event_time_ms: 1798113900000,
+        payload: {delay_ms: 1400},
+      }),
+      event(4, 'READER_MESSAGE_DELAYED', {
+        event_time_ms: 1798113960000,
+        payload: {delay_ms: 5000},
+      }),
+    ];
+    const ordered = orderTimelineEvents(events);
+    expect(ordered[0].event_type).toBe('JOB_STATUS');
+    const rows = buildTimelineRows(events);
+    expect(rows[0].kind).toBe('event');
+    expect(rows[1].kind).toBe('delay');
+    expect(rows[1].kind === 'delay' ? rows[1].events : []).toHaveLength(2);
+    expect(
+      rows[2].kind === 'event' ? rows[2].event.payload?.delay_ms : null,
+    ).toBe(5000);
+    expect(
+      delaySampleRange(rows[1].kind === 'delay' ? rows[1].events : []),
+    ).toEqual({min: 1300, max: 1400, count: 2});
   });
 
   it('运行中的算子失败事件使用算子异常文案，整任务失败仍使用作业失败文案', () => {

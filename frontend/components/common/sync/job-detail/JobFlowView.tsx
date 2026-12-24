@@ -36,6 +36,7 @@ import {
   StatusGlyph,
   NEUTRAL,
   UP,
+  WARN,
   useFlowMotion,
 } from './migration-ledger';
 import {FlowTrack, isFailedFlowEvent, useFlowEvents} from './FlowTrack';
@@ -110,6 +111,9 @@ export function flowStatusTone(status: string) {
   const key = jobStatusLabelKey(status);
   if (key === 'failed') {
     return FAIL;
+  }
+  if (key === 'failing') {
+    return WARN;
   }
   if (key === 'canceled') {
     return NEUTRAL;

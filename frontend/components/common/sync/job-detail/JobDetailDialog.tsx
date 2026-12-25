@@ -129,6 +129,7 @@ function jobStatusTone(status: string): BadgeTone {
     case 'RUNNING':
       return 'info';
     case 'FAILED':
+    case 'SAVEPOINT_FAILED':
       return 'danger';
     case 'CANCELED':
     case 'CANCELLED':
@@ -266,7 +267,8 @@ export function JobDetailDialog({
     statusLower === 'failed' ||
     statusLower === 'canceled' ||
     statusLower === 'cancelled' ||
-    statusLower === 'savepoint_done';
+    statusLower === 'savepoint_done' ||
+    statusLower === 'savepoint_failed';
 
   const loadK8sEvents = useCallback(async () => {
     if (!job || !isK8sAppJob) {

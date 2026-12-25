@@ -55,11 +55,14 @@ import {
   isFailedFlowEvent,
   isJobFailedFlowEvent,
   isOperatorFailedFlowEvent,
+  resolveEventTrackTones,
   resolveFlowFallback,
   resolveFlowTrackMode,
 } from '../FlowTrack';
 import {
   FlowScene,
+  NEUTRAL,
+  WARN,
   shouldAnimateFlow,
   shouldRequestFlowFrame,
   useFlowMotion,
@@ -72,7 +75,6 @@ import {
   orderTimelineEvents,
 } from '../../JobEventTimelineDialog';
 import {
-  delayLevel,
   delayMilliseconds,
   engineEventLabelKey,
   jobStatusLabelKey,
@@ -348,6 +350,8 @@ describe('流转视图状态', () => {
     ['FINISHED', '已完成', '#10b981'],
     ['FAILED', '失败', '#ef4444'],
     ['CANCELED', '已取消', 'var(--muted-foreground)'],
+    ['SAVEPOINT_DONE', '保存点已完成', '#10b981'],
+    ['SAVEPOINT_FAILED', '保存点失败', '#ef4444'],
   ])('终态 %s 显示状态和耗时并清除速率与延迟', (status, label, tone) => {
     const {container} = render(
       wrap(
@@ -809,7 +813,7 @@ describe('流转视图状态', () => {
     expect(track.children).toHaveLength(2);
     expect(track).toHaveTextContent('Sink[0]-Jdbc');
     fireEvent.click(screen.getByText(/查看全部/));
-    expect(track.children).toHaveLength(4);
+    expect(track.children).toHaveLength(3);
   });
   it('多转换聚合后仍可打开抽屉', () => {
     render(
@@ -1259,12 +1263,14 @@ describe('流转视图状态', () => {
     );
   });
 
-  it('识别 SeaTunnel 状态、算子生命周期和延迟分级', () => {
+  it('识别 SeaTunnel 状态、算子生命周期和延迟数据', () => {
     expect(jobStatusLabelKey('SCHEDULED')).toBe('scheduled');
     expect(jobStatusLabelKey('FAILING')).toBe('failing');
     expect(jobStatusLabelKey('CANCEL_REQUESTED')).toBe('cancelRequested');
     expect(jobStatusLabelKey('CANCELLING')).toBe('cancelling');
     expect(jobStatusLabelKey('DOING_SAVEPOINT')).toBe('doingSavepoint');
+    expect(jobStatusLabelKey('SAVEPOINT_DONE')).toBe('savepointDone');
+    expect(jobStatusLabelKey('SAVEPOINT_FAILED')).toBe('savepointFailed');
     expect(engineEventLabelKey('LIFECYCLE_ENUMERATOR_OPEN')).toBe(
       'lifecycleEnumeratorOpen',
     );
@@ -1281,12 +1287,9 @@ describe('流转视图状态', () => {
       'lifecycleWriterClose',
     );
     expect(delayMilliseconds({delay_ms: '1400'})).toBe(1400);
-    expect(delayLevel(1400)).toBe('normal');
-    expect(delayLevel(5000)).toBe('warning');
-    expect(delayLevel(30000)).toBe('danger');
   });
 
-  it('修正整分钟延迟倒挂并折叠连续低延迟采样', () => {
+  it('修正整分钟延迟倒挂并折叠连续延迟采样', () => {
     const events = [
       event(1, 'JOB_STATUS', {
         job_status: 'PENDING',
@@ -1310,13 +1313,37 @@ describe('流转视图状态', () => {
     const rows = buildTimelineRows(ordered);
     expect(rows[0].kind).toBe('event');
     expect(rows[1].kind).toBe('delay');
-    expect(rows[1].kind === 'delay' ? rows[1].events : []).toHaveLength(2);
-    expect(
-      rows[2].kind === 'event' ? rows[2].event.payload?.delay_ms : null,
-    ).toBe(5000);
+    expect(rows).toHaveLength(2);
+    expect(rows[1].kind === 'delay' ? rows[1].events : []).toHaveLength(3);
     expect(
       delaySampleRange(rows[1].kind === 'delay' ? rows[1].events : []),
-    ).toEqual({min: 1300, max: 1400, count: 2});
+    ).toEqual({min: 1300, max: 5000, count: 3});
+  });
+
+  it('不同量级的连续 CDC 延迟采样统一折叠并使用克制 warning 点', () => {
+    const samples = [
+      event(1, 'READER_MESSAGE_DELAYED', {payload: {delay_ms: 1400}}),
+      event(2, 'READER_MESSAGE_DELAYED', {payload: {delay_ms: 8000}}),
+      event(3, 'READER_MESSAGE_DELAYED', {payload: {delay_ms: 45000}}),
+    ];
+    const rows = buildTimelineRows(samples);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind === 'delay' ? rows[0].events : []).toHaveLength(3);
+    expect(delaySampleRange(samples)).toEqual({min: 1400, max: 45000, count: 3});
+    expect(zh.workbenchStudio.jobEvents.delaySingle).toBe('CDC 延迟 {value}');
+    expect(zh.workbenchStudio.jobEvents.delaySamplesSingle).toBe('CDC 延迟 {value} · {count} 次采样');
+    expect(zh.workbenchStudio.jobEvents.delaySamplesRange).toBe('CDC 延迟 {min}–{max} · {count} 次采样');
+    expect(en.workbenchStudio.jobEvents.delaySingle).toBe('CDC delay {value}');
+    expect(en.workbenchStudio.jobEvents.delaySamplesSingle).toBe('CDC delay {value} · {count} samples');
+    expect(en.workbenchStudio.jobEvents.delaySamplesRange).toBe('CDC delay {min}–{max} · {count} samples');
+    expect(JSON.stringify(zh.workbenchStudio.jobEvents)).not.toContain('稳定');
+    expect(JSON.stringify(en.workbenchStudio.jobEvents)).not.toContain('Stable');
+    expect(WARN).toBe('#f59e0b');
+    expect(NEUTRAL).toBe('var(--muted-foreground)');
+    expect(resolveEventTrackTones(samples[0])).toEqual({
+      tone: WARN,
+      headTone: NEUTRAL,
+    });
   });
 
   it('运行中的算子失败事件使用算子异常文案，整任务失败仍使用作业失败文案', () => {

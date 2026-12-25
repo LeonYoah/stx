@@ -109,7 +109,7 @@ function sum(values: (number | undefined)[]) {
 
 export function flowStatusTone(status: string) {
   const key = jobStatusLabelKey(status);
-  if (key === 'failed') {
+  if (key === 'failed' || key === 'savepointFailed') {
     return FAIL;
   }
   if (key === 'failing') {
@@ -118,7 +118,7 @@ export function flowStatusTone(status: string) {
   if (key === 'canceled') {
     return NEUTRAL;
   }
-  if (key === 'finished') {
+  if (key === 'finished' || key === 'savepointDone') {
     return UP;
   }
   return undefined;
@@ -232,10 +232,10 @@ export function JobFlowView({
   )
     ? tJob('groups.stopping')
     : t(`jobEvents.status.${status}`);
-  const failed = status === 'failed';
+  const failed = status === 'failed' || status === 'savepointFailed';
   const canceled = status === 'canceled';
   const live = running && status === 'running';
-  const terminal = failed || canceled || status === 'finished';
+  const terminal = failed || canceled || status === 'finished' || status === 'savepointDone';
   const summary = summarizeFlowMetrics(
     metrics,
     metricIndex,
@@ -269,7 +269,7 @@ export function JobFlowView({
     [data.events, vertices, metricIndex],
   );
   const failures =
-    canceled || status === 'finished'
+    canceled || status === 'finished' || status === 'savepointDone'
       ? new Set<number>()
       : failedVertices(jobDag);
   for (const event of data.events) {
@@ -392,7 +392,12 @@ export function JobFlowView({
         sources.length === 1 ? read : volume(group, true),
         sources.length > 1,
       ),
-      fill: sourceFill(rate, status === 'finished', pressure, target),
+      fill: sourceFill(
+        rate,
+        status === 'finished' || status === 'savepointDone',
+        pressure,
+        target,
+      ),
     };
   });
   const sinkStages = right.map((group, i) => {
@@ -411,7 +416,7 @@ export function JobFlowView({
   const delay = context.delay?.fresh ? context.delay.latest_ms : undefined;
   const glyph = failed
     ? 'failed'
-    : status === 'finished'
+    : status === 'finished' || status === 'savepointDone'
       ? 'done'
       : status === 'canceled'
         ? 'canceled'
@@ -429,7 +434,7 @@ export function JobFlowView({
         branches={branches}
         transform={transform}
         moving={moving}
-        finished={status === 'finished'}
+        finished={status === 'finished' || status === 'savepointDone'}
         failed={failed}
         canceled={canceled}
         unlocatedFailure={unlocatedFailure}

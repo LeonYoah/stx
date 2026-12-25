@@ -46,11 +46,12 @@ export type JobStatusLabelKey =
   | 'cancelRequested'
   | 'cancelling'
   | 'doingSavepoint'
+  | 'savepointDone'
+  | 'savepointFailed'
   | 'scheduled'
   | 'pending'
   | 'other';
 
-export type DelayLevel = 'normal' | 'warning' | 'danger';
 
 export function engineEventLabelKey(eventType: string): EngineEventLabelKey {
   const value = eventType.trim().toUpperCase();
@@ -153,6 +154,12 @@ export function jobStatusLabelKey(value: string): JobStatusLabelKey {
   if (normalized === 'DOING_SAVEPOINT') {
     return 'doingSavepoint';
   }
+  if (normalized === 'SAVEPOINT_DONE') {
+    return 'savepointDone';
+  }
+  if (normalized === 'SAVEPOINT_FAILED') {
+    return 'savepointFailed';
+  }
   if (normalized === 'SCHEDULED') {
     return 'scheduled';
   }
@@ -171,15 +178,6 @@ export function delayMilliseconds(payload: unknown): number | null {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
-export function delayLevel(value: number | null): DelayLevel {
-  if (value === null || value < 5000) {
-    return 'normal';
-  }
-  if (value < 30000) {
-    return 'warning';
-  }
-  return 'danger';
-}
 
 export function checkpointStatusLabelKey(value: string): 'completed' | 'failed' | 'running' | 'other' {
   const normalized = value.trim().toUpperCase();

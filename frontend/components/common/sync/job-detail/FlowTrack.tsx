@@ -43,8 +43,6 @@ import {
 } from '../JobEventTimelineDialog';
 import {useJobEvents} from '../use-job-events';
 import {
-  delayLevel,
-  delayMilliseconds,
   engineEventLabelKey,
   jobStatusLabelKey,
 } from '../event-copy';
@@ -72,6 +70,7 @@ function TrackRow({
   label,
   suffix,
   detail,
+  headTone,
   onSelect,
   onHighlight,
 }: {
@@ -82,6 +81,7 @@ function TrackRow({
   label: string;
   suffix: ReactNode;
   detail?: ReactNode;
+  headTone?: string;
   onSelect?: () => void;
   onHighlight?: (active: boolean) => void;
 }) {
@@ -116,7 +116,7 @@ function TrackRow({
       >
         <span className='relative flex w-8 shrink-0 justify-center'>
           <DotNode lit={lit} tone={tone} chase={moving && lit === RING} />
-          {head && <HeadRing tone={tone} reduceMotion={!moving} />}
+          {head && <HeadRing tone={headTone ?? tone} reduceMotion={!moving} />}
         </span>
         <span
           className={cn(
@@ -145,6 +145,22 @@ function TrackRow({
 interface Linkage {
   targets: Map<number, EventTarget>;
   highlight: (ids: number[]) => void;
+}
+
+export function resolveEventTrackTones(event: SyncEngineEvent) {
+  const family = engineEventFamily(event.event_type);
+  const failed = isFailedFlowEvent(event);
+  const tone = failed
+    ? FAIL
+    : family === 'delay'
+      ? WARN
+      : family === 'schema'
+        ? 'var(--primary)'
+        : UP;
+  return {
+    tone,
+    headTone: family === 'delay' && !failed ? NEUTRAL : tone,
+  };
 }
 function EventRow({
   linkage,
@@ -180,17 +196,7 @@ function EventRow({
     overallFailure
       ? tEvents('eventLabel.jobFailed')
       : tEvents('eventLabel.operatorFailed');
-  const tone = failed
-    ? FAIL
-    : family === 'delay'
-      ? delayLevel(delayMilliseconds(event.payload)) === 'danger'
-        ? FAIL
-        : delayLevel(delayMilliseconds(event.payload)) === 'warning'
-          ? WARN
-          : NEUTRAL
-      : family === 'schema'
-        ? 'var(--primary)'
-        : UP;
+  const {tone, headTone} = resolveEventTrackTones(event);
   const title = group
     ? tEvents('lifecycleGroup', {
         count: row.events.length,
@@ -207,11 +213,11 @@ function EventRow({
             });
           }
           return range.min === range.max
-            ? tEvents('delayStableSingle', {
+            ? tEvents('delaySamplesSingle', {
                 value: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
                 count: range.count,
               })
-            : tEvents('delayStableRange', {
+            : tEvents('delaySamplesRange', {
                 min: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
                 max: `${((range.max ?? 0) / 1000).toFixed(1)}s`,
                 count: range.count,
@@ -232,6 +238,7 @@ function EventRow({
   return (
     <TrackRow
       tone={tone}
+      headTone={headTone}
       lit={failed ? CROSS : group ? PLUS : RING}
       head={head}
       moving={moving && head}
@@ -306,7 +313,7 @@ export function resolveFlowFallback(input: {
 }
 
 export function isJobFailedFlowEvent(event: SyncEngineEvent) {
-  return jobStatusLabelKey(event.job_status ?? '') === 'failed';
+  return ['failed', 'savepointFailed'].includes(jobStatusLabelKey(event.job_status ?? ''));
 }
 
 export function isOperatorFailedFlowEvent(event: SyncEngineEvent) {

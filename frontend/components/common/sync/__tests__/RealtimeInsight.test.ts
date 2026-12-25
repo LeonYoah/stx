@@ -170,6 +170,27 @@ describe('job event timeline helpers', () => {
     ]);
   });
 
+  it('places rounded delays after scheduled or running startup states', () => {
+    const pending = event(1, 'JOB_STATUS', {
+      job_status: 'PENDING',
+      event_time_ms: 100,
+    });
+    const scheduled = event(2, 'JOB_STATUS', {
+      job_status: 'SCHEDULED',
+      event_time_ms: 200,
+    });
+    const delayed = event(3, 'READER_MESSAGE_DELAYED', {
+      event_time_ms: 50,
+      payload: {delay_ms: 1400},
+    });
+
+    expect(orderTimelineEvents([pending, scheduled, delayed]).map((item) => item.id)).toEqual([
+      1,
+      2,
+      3,
+    ]);
+  });
+
   it('summarizes schema changes by table and column', () => {
     expect(
       schemaChangeSummary({

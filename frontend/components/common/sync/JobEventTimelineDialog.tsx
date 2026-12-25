@@ -34,7 +34,6 @@ import {useJobEvents} from './use-job-events';
 import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
 import {getRealtimeEntry} from './sync-studio-utils';
 import {
-  delayLevel,
   delayMilliseconds,
   engineEventLabelKey,
   jobStatusLabelKey,
@@ -73,16 +72,24 @@ function isStartupStatus(event: SyncEngineEvent) {
   );
 }
 
+function startupAnchorTime(events: SyncEngineEvent[]) {
+  const preferred = events.filter(
+    (event) =>
+      isStartupStatus(event) &&
+      ['scheduled', 'running'].includes(jobStatusLabelKey(event.job_status ?? '')),
+  );
+  const candidates = preferred.length ? preferred : events.filter(isStartupStatus);
+  return candidates.reduce<number | null>(
+    (minimum, event) =>
+      minimum === null
+        ? event.event_time_ms
+        : Math.min(minimum, event.event_time_ms),
+    null,
+  );
+}
+
 export function orderTimelineEvents(events: SyncEngineEvent[]) {
-  const startup = events
-    .filter(isStartupStatus)
-    .reduce<number | null>(
-      (minimum, event) =>
-        minimum === null
-          ? event.event_time_ms
-          : Math.min(minimum, event.event_time_ms),
-      null,
-    );
+  const startup = startupAnchorTime(events);
   const delayedBeforeStartup = events
     .filter(
       (event) =>
@@ -102,11 +109,6 @@ export function orderTimelineEvents(events: SyncEngineEvent[]) {
         (corrected.get(b.id) ?? b.event_time_ms) ||
       a.id - b.id,
   );
-}
-
-export function isLowLatencyDelay(event: SyncEngineEvent) {
-  const value = delayMilliseconds(event.payload);
-  return engineEventFamily(event.event_type) === 'delay' && value !== null && value < 5000;
 }
 
 export function delaySampleRange(events: SyncEngineEvent[]) {
@@ -138,7 +140,7 @@ export function lifecycleSummary(
 export function buildTimelineRows(events: SyncEngineEvent[]): TimelineRow[] {
   const rows: TimelineRow[] = [];
   for (const event of events) {
-    if (isLowLatencyDelay(event)) {
+    if (engineEventFamily(event.event_type) === 'delay') {
       const last = rows[rows.length - 1];
       if (last && last.kind === 'delay') {
         last.events.push(event);
@@ -308,12 +310,7 @@ export function DelayGroupDetail({events}: {events: SyncEngineEvent[]}) {
 function eventTone(event: SyncEngineEvent): TimelineEvent['tone'] {
   const family = engineEventFamily(event.event_type);
   if (family === 'delay') {
-    const level = delayLevel(delayMilliseconds(event.payload));
-    return level === 'danger'
-      ? 'danger'
-      : level === 'warning'
-        ? 'warning'
-        : 'neutral';
+    return 'warning';
   }
   if (family !== 'status') {
     return undefined;
@@ -324,12 +321,13 @@ function eventTone(event: SyncEngineEvent): TimelineEvent['tone'] {
   }
   if (
     status === 'FAILED' ||
+    status === 'SAVEPOINT_FAILED' ||
     status === 'CANCELED' ||
     status === 'ERROR'
   ) {
     return 'danger';
   }
-  if (status === 'FINISHED') {
+  if (status === 'FINISHED' || status === 'SAVEPOINT_DONE') {
     return 'success';
   }
   return undefined;
@@ -406,11 +404,11 @@ export function JobEventTimelineContent({
                 value: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
               })
             : range.min === range.max
-              ? t('delayStableSingle', {
+              ? t('delaySamplesSingle', {
                   value: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
                   count: range.count,
                 })
-              : t('delayStableRange', {
+              : t('delaySamplesRange', {
                   min: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
                   max: `${((range.max ?? 0) / 1000).toFixed(1)}s`,
                   count: range.count,
@@ -421,7 +419,7 @@ export function JobEventTimelineContent({
           title,
           meta: t('family.delay'),
           detail: <DelayGroupDetail events={row.events} />,
-          tone: 'neutral',
+          tone: 'warning',
           icon: FAMILY_ICON.delay,
         };
       }

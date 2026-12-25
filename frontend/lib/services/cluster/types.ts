@@ -159,6 +159,9 @@ export type ClusterHealthReasonCode =
 export interface ClusterHealthReason {
   code: ClusterHealthReasonCode | string;
   node?: string;
+  node_id?: number;
+  metrics_port?: number;
+  metrics_path?: string;
   status?: string;
   observed_members?: number;
   expected_members?: number;
@@ -822,6 +825,7 @@ export interface K8sProxyStatus {
 }
 
 export interface DiscoveredK8sWorkloadSummary {
+  config_checks?: import('../discovery/discovery.service').ConfigCheck[];
   kind?: string;
   name?: string;
   replicas?: number;

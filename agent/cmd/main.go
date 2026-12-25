@@ -2189,39 +2189,11 @@ func (a *Agent) handleDiscoverClustersCommand(ctx context.Context, cmd *pb.Comma
 
 	reporter.Report(80, fmt.Sprintf("Found %d process(es)", len(processes)))
 
-	type ProcessInfo struct {
-		PID           int    `json:"pid"`
-		Role          string `json:"role"`
-		InstallDir    string `json:"install_dir"`
-		Version       string `json:"version"`
-		HazelcastPort int    `json:"hazelcast_port"`
-		APIPort       int    `json:"api_port"`
-		ClusterName   string `json:"cluster_name,omitempty"`
-		JavaHome      string `json:"java_home,omitempty"`
-	}
-	type DiscoveryResult struct {
-		Success   bool          `json:"success"`
-		Message   string        `json:"message"`
-		Processes []ProcessInfo `json:"processes"`
-	}
-
-	result := DiscoveryResult{
-		Success:   true,
-		Message:   fmt.Sprintf("Discovered %d SeaTunnel process(es)", len(processes)),
-		Processes: make([]ProcessInfo, 0, len(processes)),
-	}
-	for _, p := range processes {
-		result.Processes = append(result.Processes, ProcessInfo{
-			PID:           p.PID,
-			Role:          p.Role,
-			InstallDir:    p.InstallDir,
-			Version:       p.Version,
-			HazelcastPort: p.HazelcastPort,
-			APIPort:       p.APIPort,
-			ClusterName:   p.ClusterName,
-			JavaHome:      p.JavaHome,
-		})
-	}
+	result := struct {
+		Success   bool                           `json:"success"`
+		Message   string                         `json:"message"`
+		Processes []*discovery.DiscoveredProcess `json:"processes"`
+	}{true, fmt.Sprintf("Discovered %d SeaTunnel process(es)", len(processes)), processes}
 
 	jsonOutput, err := json.Marshal(result)
 	if err != nil {

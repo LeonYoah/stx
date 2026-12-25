@@ -30,6 +30,7 @@ import (
 )
 
 type Handler struct {
+	repairer         NodeRepairer
 	service          *Service
 	executionService *executionapp.Service
 }

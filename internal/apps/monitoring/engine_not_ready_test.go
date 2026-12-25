@@ -36,6 +36,7 @@ func engineNotReadyTestNode() *clusterapp.NodeInfo {
 		IsOnline:      true,
 		ProcessPID:    4321,
 		HazelcastPort: 5801,
+		APIPort:       28080,
 		UpdatedAt:     time.Now().UTC(),
 	}
 }
@@ -70,16 +71,9 @@ func hasReason(reasons []string, want string) bool {
 	return false
 }
 
-// TestEngineNotReadyReasonRequiresUpJVMAndMissingNodeState up==1 + jvm_threads_current 样本 +
-// node_state 完全缺失 → engine_not_ready；缺任一前置条件不触发（裸 up=1 绝不误报）。
-// TestEngineNotReadyReasonRequiresUpJVMAndMissingNodeState: up==1 + a jvm_threads_current sample +
-// entirely missing node_state yields engine_not_ready; missing any precondition prevents it
-// (bare up=1 never false-alarms).
 func TestEngineNotReadyReasonRequiresUpJVMAndMissingNodeState(t *testing.T) {
 	node := engineNotReadyTestNode()
 
-	// 半初始化：up=1 + JVM 指标在 + node_state 缺失 → 触发。
-	// Half-initialized: up=1 + JVM metrics present + node_state missing -> fires.
 	reasons := availabilityNodeOfflineReasons(node, engineNotReadySignals(true, true, false))
 	if !hasReason(reasons, availabilityReasonEngineNotReady) {
 		t.Fatalf("expected engine_not_ready, got %v", reasons)
@@ -103,8 +97,6 @@ func TestEngineNotReadyReasonRequiresUpJVMAndMissingNodeState(t *testing.T) {
 		}
 	}
 
-	// node_state==0（而非缺失）走既有 node_state_down 原因，不重复报 engine_not_ready。
-	// node_state==0 (present but down) still reports node_state_down, not engine_not_ready.
 	signals := engineNotReadySignals(true, true, true)
 	signals.nodeStateDown[availabilitySignalKey(1, "10.0.0.9:5801")] = struct{}{}
 	reasons = availabilityNodeOfflineReasons(node, signals)

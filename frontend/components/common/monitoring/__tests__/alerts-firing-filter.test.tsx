@@ -15,17 +15,18 @@
  * limitations under the License.
  */
 
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
-import {AlertsPanel} from '../alerts/AlertsPanel';
+import {AlertPayload, AlertsPanel} from '../alerts/AlertsPanel';
 
+const mockPush = vi.hoisted(() => vi.fn());
 const mockReplace = vi.hoisted(() => vi.fn());
 let currentSearch = 'status=firing&severity=warning';
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({replace: mockReplace}),
+  useRouter: () => ({replace: mockReplace, push: mockPush}),
   usePathname: () => '/monitoring',
   useSearchParams: () => new URLSearchParams(currentSearch),
 }));
@@ -107,5 +108,36 @@ describe('AlertsPanel firing count vs active filter hint', () => {
         zh.monitoring.emptyFilteredWithFiring.replace('{count}', '1'),
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe('AlertPayload', () => {
+  it('uses the Worker endpoint and links to the affected cluster', () => {
+    const payload = (reason: string) => (
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <AlertPayload
+          text={JSON.stringify({
+            reason,
+            role: 'worker',
+            pod_ip: '192.0.2.23',
+            metrics_port: 5902,
+            metrics_path: '/metrics',
+          })}
+          textClass=''
+          clusterId={8}
+        />
+      </NextIntlClientProvider>
+    );
+    const {rerender} = render(payload('metrics_endpoint_down'));
+    expect(screen.getByText(/curl .*192\.0\.2\.23:5902\/metrics/)).toBeVisible();
+    fireEvent.click(screen.getByText(zh.configCheck.view));
+    expect(mockPush).toHaveBeenCalledWith(
+      '/clusters/8?tab=configs&configFile=seatunnel.yaml&configRole=worker&configPod=192.0.2.23',
+    );
+    rerender(payload('engine_not_ready'));
+    expect(screen.getByText(zh.monitoringCenter.alerts.payloadReasons.engine_not_ready)).toBeVisible();
+    expect(screen.getByText(zh.configCheck.engine)).toBeVisible();
+    rerender(payload('process_stopped,metrics_endpoint_down'));
+    expect(screen.queryByText(/curl /)).toBeNull();
   });
 });

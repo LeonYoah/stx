@@ -184,7 +184,7 @@ export function schemaChangeSummary(payload: Record<string, unknown>): string {
     ? subEvents
         .map((item) => {
           const name = columnOf(item);
-          const type = String(item.eventType ?? '');
+          const type = String(item.eventType ?? '').toUpperCase();
           if (!name) {
             return '';
           }
@@ -200,6 +200,34 @@ export function schemaChangeSummary(payload: Record<string, unknown>): string {
         .join(', ')
     : columnOf(payload);
   return [tableName, columns].filter(Boolean).join(' · ');
+}
+
+export function schemaEventLabelKey(
+  eventType: string,
+  payload: Record<string, unknown>,
+) {
+  const outer = engineEventLabelKey(eventType);
+  if (outer !== 'schemaUpdate' || !Array.isArray(payload.events)) {
+    return outer;
+  }
+  const childKeys = payload.events.map((item) => {
+    if (!item || typeof item !== 'object') {
+      return null;
+    }
+    const childType = (item as Record<string, unknown>).eventType;
+    if (typeof childType !== 'string' || !childType.trim()) {
+      return null;
+    }
+    const key = engineEventLabelKey(childType);
+    return ['schemaAdd', 'schemaDrop', 'schemaUpdate'].includes(key)
+      ? key
+      : null;
+  });
+  if (!childKeys.length || childKeys.some((key) => key === null)) {
+    return outer;
+  }
+  const first = childKeys[0];
+  return childKeys.every((key) => key === first) ? first : outer;
 }
 
 export function EventRawData({event}: {event: SyncEngineEvent}) {
@@ -356,9 +384,10 @@ export function useEventTitle() {
               });
         case 'schema':
           const summary = schemaChangeSummary(payload);
+          const labelKey = schemaEventLabelKey(event.event_type, payload);
           return summary
-            ? `${t(`eventLabel.${engineEventLabelKey(event.event_type)}`)} · ${summary}`
-            : t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
+            ? `${t(`eventLabel.${labelKey}`)} · ${summary}`
+            : t(`eventLabel.${labelKey}`);
         default:
           return t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
       }

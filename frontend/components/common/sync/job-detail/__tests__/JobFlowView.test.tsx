@@ -70,6 +70,7 @@ import {
 import {useJobEvents} from '../../use-job-events';
 import {
   schemaChangeSummary,
+  schemaEventLabelKey,
   buildTimelineRows,
   delaySampleRange,
   orderTimelineEvents,
@@ -1075,7 +1076,7 @@ describe('流转视图状态', () => {
         event(4, 'SCHEMA_CHANGE_ADD_COLUMN', {
           payload: {
             tableIdentifier: {databaseName: 'shop', tableName: 'orders'},
-            ddl: 'ALTER TABLE shop.orders ADD remark VARCHAR(64)',
+            statement: 'ALTER TABLE shop.orders ADD remark VARCHAR(64)',
           },
         }),
         event(5, 'FAILED', {payload: {message: 'source connection lost'}}),
@@ -1252,15 +1253,62 @@ describe('流转视图状态', () => {
     ).toBe(true);
     expect(isOperatorFailedFlowEvent(event(7, 'OPERATOR_FAILED'))).toBe(true);
     expect(isOperatorFailedFlowEvent(event(8, 'LIFECYCLE_FAILED'))).toBe(true);
-    expect(extractSchemaDdl({ddl: 'ALTER TABLE a ADD c INT'})).toBe(
-      'ALTER TABLE a ADD c INT',
-    );
+    expect(
+      extractSchemaDdl({
+        statement: 'ALTER TABLE a ADD c INT',
+        ddl: 'ALTER TABLE a DROP c',
+      }),
+    ).toBe('ALTER TABLE a ADD c INT');
     expect(extractSchemaDdl({ddl: '', sql: 'ALTER TABLE a DROP c'})).toBe(
       'ALTER TABLE a DROP c',
     );
     expect(extractSchemaDdl({ddlSql: 'ALTER TABLE a UPDATE c'})).toBe(
       'ALTER TABLE a UPDATE c',
     );
+    expect(
+      extractSchemaDdl({
+        statement: '',
+        events: [
+          {statement: 'ALTER TABLE a ADD c INT'},
+          {statement: 'ALTER TABLE a ADD c INT'},
+          {ddl: 'ALTER TABLE a DROP c'},
+        ],
+      }),
+    ).toBe('ALTER TABLE a ADD c INT\nALTER TABLE a DROP c');
+  });
+
+  it('按 UPDATE_COLUMNS 子事件解析统一动作标题', () => {
+    expect(
+      schemaEventLabelKey('SCHEMA_CHANGE_UPDATE_COLUMNS', {
+        events: [{eventType: 'SCHEMA_CHANGE_ADD_COLUMN'}],
+      }),
+    ).toBe('schemaAdd');
+    expect(
+      schemaEventLabelKey('SCHEMA_CHANGE_UPDATE_COLUMNS', {
+        events: [{eventType: 'schema_change_drop_column'}],
+      }),
+    ).toBe('schemaDrop');
+    expect(
+      schemaEventLabelKey('SCHEMA_CHANGE_UPDATE_COLUMNS', {
+        events: [
+          {eventType: 'SCHEMA_CHANGE_MODIFY_COLUMN'},
+          {eventType: 'SCHEMA_CHANGE_MODIFY_COLUMN'},
+        ],
+      }),
+    ).toBe('schemaUpdate');
+    expect(
+      schemaEventLabelKey('SCHEMA_CHANGE_UPDATE_COLUMNS', {
+        events: [
+          {eventType: 'SCHEMA_CHANGE_ADD_COLUMN'},
+          {eventType: 'SCHEMA_CHANGE_DROP_COLUMN'},
+        ],
+      }),
+    ).toBe('schemaUpdate');
+    expect(
+      schemaEventLabelKey('SCHEMA_CHANGE_UPDATE_COLUMNS', {
+        events: [{columnName: 'remark'}],
+      }),
+    ).toBe('schemaUpdate');
   });
 
   it('识别 SeaTunnel 状态、算子生命周期和延迟数据', () => {

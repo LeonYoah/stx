@@ -104,6 +104,8 @@ export function engineEventLabelKey(eventType: string): EngineEventLabelKey {
     value === 'SCHEMA_CHANGE_UPDATE_COLUMN' ||
     value === 'UPDATE_COLUMN' ||
     value.endsWith('UPDATE_COLUMNS') ||
+    value.endsWith('MODIFY_COLUMN') ||
+    value.endsWith('MODIFY_COLUMNS') ||
     value.includes('ALTER')
   ) {
     return 'schemaUpdate';

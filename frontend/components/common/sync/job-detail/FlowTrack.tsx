@@ -332,10 +332,39 @@ export function isFailedFlowEvent(event: SyncEngineEvent) {
   );
 }
 
+function nonEmptyText(value: unknown) {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const text = value.trim();
+  return text || undefined;
+}
+
 export function extractSchemaDdl(payload: Record<string, unknown>) {
-  return [payload.ddl, payload.sql, payload.ddlSql].find(
-    (value) => typeof value === 'string' && value.trim(),
-  ) as string | undefined;
+  const topLevel = [
+    payload.statement,
+    payload.ddl,
+    payload.sql,
+    payload.ddlSql,
+  ]
+    .map(nonEmptyText)
+    .find((value): value is string => Boolean(value));
+  if (topLevel) {
+    return topLevel;
+  }
+  if (!Array.isArray(payload.events)) {
+    return undefined;
+  }
+  const statements = payload.events.flatMap((item) => {
+    if (!item || typeof item !== 'object') {
+      return [];
+    }
+    const event = item as Record<string, unknown>;
+    return [event.statement, event.ddl, event.sql, event.ddlSql]
+      .map(nonEmptyText)
+      .filter((value): value is string => Boolean(value));
+  });
+  return [...new Set(statements)].join('\n') || undefined;
 }
 
 export type FlowTrackMode = 'events' | 'operators';

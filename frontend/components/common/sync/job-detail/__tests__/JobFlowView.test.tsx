@@ -997,7 +997,7 @@ describe('流转视图状态', () => {
     ).toEqual({reason: 'empty', canConfigure: false});
   });
 
-  it('底栏降级态提供说明和集群事件通道入口', () => {
+  it('底栏降级态按模式控制说明和配置入口', () => {
     expect(
       resolveFlowFallback({
         eventsSupported: false,
@@ -1005,7 +1005,7 @@ describe('流转视图状态', () => {
         error: null,
         clusterId: 9,
       }),
-    ).toEqual({reason: 'unsupported', canConfigure: true});
+    ).toEqual({reason: 'unsupported', canConfigure: false});
     expect(
       resolveFlowFallback({
         eventsSupported: true,
@@ -1060,10 +1060,71 @@ describe('流转视图状态', () => {
     expect(
       screen.getByText(zh.workbenchStudio.jobDetail.flow.unsupported),
     ).toBeTruthy();
-    expect(screen.getByRole('link')).toHaveAttribute(
-      'href',
-      '/clusters/9?tab=configs',
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('旧集群使用后端提示且不显示配置入口', async () => {
+    getEventChannel.mockResolvedValue({
+      supported: false,
+      enabled: false,
+      message: '引擎事件上报需要 SeaTunnel 2.3.12 或更高版本',
+    });
+    render(
+      wrap(
+        <JobTopology
+          {...topologyProps}
+          flow={{...flow, clusterId: 9}}
+        />,
+      ),
     );
+    expect(
+      await screen.findByText('引擎事件上报需要 SeaTunnel 2.3.12 或更高版本'),
+    ).toBeVisible();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByRole('button', {name: 'Postgres'})).toBeVisible();
+    expect(
+      resolveFlowFallback({
+        eventsSupported: true,
+        channelSupported: false,
+        unsupportedMessage: ' 后端版本提示 ',
+        disabled: false,
+        error: null,
+        clusterId: 9,
+      }),
+    ).toEqual({
+      reason: 'unsupported',
+      canConfigure: false,
+      message: '后端版本提示',
+    });
+    expect(
+      resolveFlowFallback({
+        eventsSupported: true,
+        channelSupported: false,
+        unsupportedMessage: '  ',
+        disabled: false,
+        error: null,
+        clusterId: 9,
+      }),
+    ).toEqual({reason: 'unsupported', canConfigure: false});
+  });
+
+  it('无实时指标时保留流转视图并用短横线表示 Transform 缺值', () => {
+    const {container} = render(
+      wrap(
+        <JobTopology
+          {...topologyProps}
+          metrics={{SourceReceivedCount: 150, SinkWriteCount: 120}}
+          realtimeEnabled={false}
+        />,
+      ),
+    );
+    expect(screen.getByRole('button', {name: 'Postgres'})).toBeVisible();
+    expect(screen.getByRole('button', {name: 'SqlTransform'})).toBeVisible();
+    expect(screen.getByRole('button', {name: 'Jdbc-MultiTableSink'})).toBeVisible();
+    expect(container).not.toHaveTextContent('NaN');
+    expect(
+      screen.getByTestId('job-flow').querySelector('ol'),
+    ).toHaveTextContent('–');
   });
 
   it('事件轨支持生命周期折叠、DDL 展开和失败详情展开', () => {

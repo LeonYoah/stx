@@ -7354,7 +7354,7 @@
       },
       "noTopology": "暂无流程图数据",
       "resizeSplit": "拖动调整流程图与算子列表的高度",
-      "eventsUnsupported": "作业事件需要 SeaTunnel 3.x 集群模式作业。",
+      "eventsUnsupported": "作业事件需要 SeaTunnel 2.3.12 及以上版本的集群模式作业。",
       "meta": {
         "platformJobId": "作业 ID",
         "engineJobId": "引擎作业 ID",

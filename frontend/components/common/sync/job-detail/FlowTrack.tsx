@@ -289,6 +289,7 @@ export type FlowFallbackReason = 'unsupported' | 'disabled' | 'error' | 'empty';
 export function resolveFlowFallback(input: {
   eventsSupported: boolean;
   channelSupported?: boolean;
+  unsupportedMessage?: string;
   disabled: boolean;
   error: string | null;
   clusterId?: number;
@@ -301,14 +302,16 @@ export function resolveFlowFallback(input: {
         : input.error
           ? 'error'
           : 'empty';
+  const message = input.unsupportedMessage?.trim();
   return {
     reason,
     canConfigure:
+      input.eventsSupported &&
+      input.channelSupported !== false &&
+      input.disabled &&
       (input.clusterId ?? 0) > 0 &&
-      !input.error &&
-      (!input.eventsSupported ||
-        input.channelSupported === false ||
-        input.disabled),
+      !input.error,
+    ...(reason === 'unsupported' && message ? {message} : {}),
   };
 }
 
@@ -553,6 +556,7 @@ export function useFlowEvents(
   const fallback = resolveFlowFallback({
     eventsSupported,
     channelSupported: channel?.supported,
+    unsupportedMessage: channel?.message,
     disabled,
     error,
     clusterId,
@@ -653,7 +657,7 @@ export function FlowTrack({
       )}
       {!showEvents && (
         <div className='flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 py-2 text-xs text-muted-foreground'>
-          <span>{t(fallback.reason)}</span>
+          <span>{fallback.message ?? t(fallback.reason)}</span>
           {fallback.canConfigure && (
             <Link
               className='inline-flex items-center gap-1 whitespace-nowrap text-foreground hover:underline'

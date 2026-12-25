@@ -31,6 +31,7 @@ import type {
 } from '@/lib/services/sync';
 import {
   buildTimelineRows,
+  orderTimelineEvents,
   engineEventFamily,
   lifecycleSummary,
   EventRawData,
@@ -360,7 +361,7 @@ function EventTrack({
   jobFailed: boolean;
 }) {
   const rows = useMemo(
-    () => buildTimelineRows(events),
+    () => buildTimelineRows(orderTimelineEvents(events)),
     [events],
   );
   const track = useRef<HTMLDivElement>(null);

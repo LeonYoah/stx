@@ -1307,7 +1307,7 @@ describe('流转视图状态', () => {
     ];
     const ordered = orderTimelineEvents(events);
     expect(ordered[0].event_type).toBe('JOB_STATUS');
-    const rows = buildTimelineRows(events);
+    const rows = buildTimelineRows(ordered);
     expect(rows[0].kind).toBe('event');
     expect(rows[1].kind).toBe('delay');
     expect(rows[1].kind === 'delay' ? rows[1].events : []).toHaveLength(2);

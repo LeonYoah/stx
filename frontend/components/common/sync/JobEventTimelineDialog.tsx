@@ -137,7 +137,7 @@ export function lifecycleSummary(
 
 export function buildTimelineRows(events: SyncEngineEvent[]): TimelineRow[] {
   const rows: TimelineRow[] = [];
-  for (const event of orderTimelineEvents(events)) {
+  for (const event of events) {
     if (isLowLatencyDelay(event)) {
       const last = rows[rows.length - 1];
       if (last && last.kind === 'delay') {
@@ -378,7 +378,7 @@ export function JobEventTimelineContent({
   const locale = useLocale();
   const {events, total, loading, refreshing, error} = useJobEvents(job?.id ?? 0, active, getRealtimeEntry(job).running);
   const eventTitle = useEventTitle();
-  const rows = useMemo(() => buildTimelineRows(events), [events]);
+  const rows = useMemo(() => buildTimelineRows(orderTimelineEvents(events)), [events]);
 
   const timelineEvents = useMemo<TimelineEvent[]>(() => {
     return rows.map((row): TimelineEvent => {

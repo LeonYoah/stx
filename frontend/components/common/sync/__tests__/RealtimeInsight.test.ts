@@ -21,6 +21,7 @@ import {getObservabilityMode, getRealtimeEntry} from '../sync-studio-utils';
 import {
   buildTimelineRows,
   engineEventFamily,
+  orderTimelineEvents,
   schemaChangeSummary,
 } from '../JobEventTimelineDialog';
 import {buildObserveURL} from '@/components/common/cluster/SeaTunnelObserveMenu';
@@ -132,7 +133,7 @@ describe('job event timeline helpers', () => {
     expect(engineEventFamily('SOMETHING_NEW')).toBe('other');
   });
 
-  it('collapses consecutive lifecycle events only', () => {
+  it('collapses consecutive lifecycle events in the caller-provided order', () => {
     const rows = buildTimelineRows([
       event(5, 'JOB_STATUS'),
       event(4, 'LIFECYCLE_READER_OPEN'),
@@ -142,6 +143,31 @@ describe('job event timeline helpers', () => {
     ]);
     expect(rows.map((row) => row.kind)).toEqual(['event', 'lifecycle', 'event', 'lifecycle']);
     expect(rows[1].kind === 'lifecycle' && rows[1].events.length).toBe(2);
+  });
+
+  it('corrects minute-rounded delays only after a startup status', () => {
+    const pending = event(3, 'JOB_STATUS', {
+      job_status: 'PENDING',
+      event_time_ms: 60_000,
+    });
+    const delayed = event(1, 'READER_MESSAGE_DELAYED', {
+      event_time_ms: 0,
+      payload: {delay_ms: 1300},
+    });
+    const schema = event(2, 'SCHEMA_CHANGE_ADD_COLUMN', {
+      event_time_ms: 30_000,
+    });
+
+    expect(orderTimelineEvents([pending, delayed, schema]).map((item) => item.id)).toEqual([
+      2,
+      3,
+      1,
+    ]);
+    expect(buildTimelineRows([pending, delayed, schema]).map((row) => row.kind)).toEqual([
+      'event',
+      'delay',
+      'event',
+    ]);
   });
 
   it('summarizes schema changes by table and column', () => {

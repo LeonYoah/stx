@@ -21,6 +21,7 @@ on:
       - 'internal/apps/selfupgrade/**'
       - 'install/**'
       - 'deploy/docker/**'
+      - 'deploy/helm/**'
       - '.github/docker/**'
       - 'internal/db/**'
       - 'internal/config/**'
@@ -29,8 +30,19 @@ on:
       - 'internal/apps/diagnostics/auto_policy*'
       - 'scripts/ci-upgrade-from-latest.sh'
       - 'scripts/ci-docker-compose-upgrade.sh'
+      - 'scripts/ci-helm-kind-smoke.sh'
+      - 'scripts/resolve-upgrade-baselines.sh'
+      - 'scripts/test-resolve-upgrade-baselines.sh'
+      - 'frontend/e2e/self-upgrade-cross-version.spec.ts'
+      - 'frontend/components/common/self-upgrade/**'
+      - 'frontend/lib/services/self-upgrade/**'
+      - 'frontend/app/(main)/system-upgrade/**'
+      - 'frontend/playwright.config.ts'
+      - 'frontend/scripts/e2e/select-e2e-specs.mjs'
       - 'scripts/lib/upgrade-verify-common.sh'
       - '.github/workflows/upgrade-from-latest.yml'
+      - '.github/workflows/upgrade-nightly.yml'
+      - '.github/workflows/release-on-tag.yml'
   push:
     branches: [main]
   workflow_dispatch:
@@ -63,13 +75,18 @@ on:
         required: false
         type: string
         default: ''
+      run_helm:
+        description: 'Run Helm kind Leg A against the resolved baseline'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   packages: read
 
 concurrency:
-  group: upgrade-from-latest-${{ github.ref }}
+  group: upgrade-from-latest-${{ github.workflow }}-${{ github.ref }}-${{ inputs.from_version }}
   cancel-in-progress: true
 
 jobs:
@@ -81,6 +98,7 @@ jobs:
       from_version: ${{ steps.versions.outputs.from_version }}
       target_version: ${{ steps.versions.outputs.target_version }}
       artifact_name: ${{ steps.versions.outputs.artifact_name }}
+      run_helm: ${{ steps.versions.outputs.run_helm }}
 
     steps:
       - name: Resolve baseline and target versions
@@ -90,6 +108,9 @@ jobs:
           INPUT_FROM: ${{ inputs.from_version }}
           INPUT_TARGET: ${{ inputs.target_version }}
           INPUT_ARTIFACT: ${{ inputs.packages_artifact_name }}
+          INPUT_RUN_HELM: ${{ inputs.run_helm }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           from_tag="$INPUT_FROM"
           if [[ -z "$from_tag" ]]; then
@@ -98,6 +119,8 @@ jobs:
           from_tag="v${from_tag#v}"
           from_ver="${from_tag#v}"
 
+          version_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          [[ "$from_ver" =~ $version_pattern ]] || exit 1
           target_ver="${INPUT_TARGET#v}"
           if [[ -z "$target_ver" ]]; then
             base="${from_ver%%-*}"
@@ -105,15 +128,30 @@ jobs:
             target_ver="${major}.${minor}.$((patch + 1))-ci.${GITHUB_RUN_NUMBER}"
           fi
 
+          [[ "$target_ver" =~ $version_pattern ]] || exit 1
           artifact_name="$INPUT_ARTIFACT"
           if [[ -z "$artifact_name" ]]; then
-            artifact_name="stx-upgrade-ci-assets-${GITHUB_RUN_ID}"
+            artifact_name="stx-upgrade-ci-assets-${GITHUB_RUN_ID}-${from_tag}"
+          fi
+
+          run_helm="${INPUT_RUN_HELM:-false}"
+          if [[ "$run_helm" != true && "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" ]]; then
+            changed_files="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' 2>/dev/null || true)"
+            while IFS= read -r changed_file; do
+              case "$changed_file" in
+                .github/workflows/upgrade-*.yml|.github/workflows/release-on-tag.yml|scripts/resolve-upgrade-baselines.sh|scripts/test-resolve-upgrade-baselines.sh|scripts/ci-helm-kind-smoke.sh)
+                  run_helm=true
+                  break
+                  ;;
+              esac
+            done <<<"$changed_files"
           fi
 
           {
             echo "from_version=${from_tag}"
             echo "target_version=${target_ver}"
             echo "artifact_name=${artifact_name}"
+            echo "run_helm=${run_helm}"
           } >>"$GITHUB_OUTPUT"
           echo "Resolved: FROM=${from_tag} TARGET=${target_ver} ARTIFACT=${artifact_name}"
 
@@ -122,6 +160,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Test baseline selection
+        if: inputs.packages_artifact_name == ''
+        run: bash scripts/test-resolve-upgrade-baselines.sh
 
       - name: Setup Go
         if: inputs.packages_artifact_name == ''
@@ -215,8 +257,280 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: upgrade-from-latest-${{ github.run_number }}
+          name: upgrade-from-latest-${{ github.run_number }}-${{ needs.prepare-assets.outputs.from_version }}
           path: dist/upgrade-ci-artifacts/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  upgrade-web:
+    if: needs.prepare-assets.outputs.from_version != format('v{0}', needs.prepare-assets.outputs.target_version)
+    name: Web UI cross-version upgrade (${{ needs.prepare-assets.outputs.from_version }} -> ${{ needs.prepare-assets.outputs.target_version }})
+    needs: prepare-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download shared upgrade assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.prepare-assets.outputs.artifact_name }}
+          path: dist/releases
+
+      - name: Install baseline without staging the upgrade
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
+          TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+          STOP_AFTER_INSTALL: 'true'
+        run: |
+          ADMIN_PASSWORD="$(openssl rand -hex 20)"
+          echo "::add-mask::$ADMIN_PASSWORD"
+          echo "E2E_PASSWORD=$ADMIN_PASSWORD" >> "$GITHUB_ENV"
+          export ADMIN_PASSWORD
+          bash scripts/ci-upgrade-from-latest.sh \
+            --from "${FROM_VERSION}" \
+            --target "${TARGET_VERSION}" \
+            --releases-dir dist/releases \
+            --offline-exec
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser
+        uses: ./.github/actions/setup-playwright
+
+      - name: Run real browser cross-version upgrade
+        env:
+          E2E_API_MODE: real
+          E2E_EXTERNAL_SERVERS: '1'
+          E2E_FRONTEND_BASE_URL: http://127.0.0.1:17880
+          E2E_BACKEND_BASE_URL: http://127.0.0.1:17800
+          E2E_UPGRADE_CROSS_VERSION: '1'
+          E2E_UPGRADE_OFFLINE_BUNDLE: ${{ steps.baseline.outputs.bundle }}
+          E2E_UPGRADE_RESTART_COMMAND: sudo -n systemctl restart stx
+          E2E_UPGRADE_TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+        working-directory: frontend
+        run: pnpm exec playwright test e2e/self-upgrade-cross-version.spec.ts --retries=0
+
+  upgrade-host-online:
+    if: needs.prepare-assets.outputs.from_version != format('v{0}', needs.prepare-assets.outputs.target_version)
+    name: Online staging with current upgrader (${{ needs.prepare-assets.outputs.from_version }} -> ${{ needs.prepare-assets.outputs.target_version }})
+    needs: prepare-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download shared upgrade assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.prepare-assets.outputs.artifact_name }}
+          path: dist/releases
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build current upgrader at the baseline version for local source support
+        env:
+          FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
+        run: |
+          CGO_ENABLED=0 go build -ldflags "-X github.com/LeonYoah/stx/internal/version.Version=${FROM_VERSION#v}" -o dist/stx-upgrader .
+
+      - name: Start loopback release source
+        env:
+          TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+        run: |
+          dest="dist/release-source/releases/download/v${TARGET_VERSION}"
+          mkdir -p "$dest"
+          name="stx-upgrade-v${TARGET_VERSION}-linux-amd64.tar.gz"
+          cp dist/releases/stx-upgrade-linux-amd64.tar.gz "$dest/$name"
+          (cd "$dest" && sha256sum "$name" > "$name.sha256")
+          stable_version="${TARGET_VERSION%%-*}"
+          printf '{"tag_name":"v%s","html_url":"http://127.0.0.1:18901/releases/tag/v%s"}\n' "$stable_version" "$stable_version" > dist/release-source/releases/latest
+          python3 -m http.server 18901 --bind 127.0.0.1 --directory dist/release-source > dist/release-source.log 2>&1 &
+          echo $! > dist/release-source.pid
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:18901/releases/latest >/dev/null
+
+      - name: Exercise online check, download, restart and execution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
+          TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+          ONLINE_STAGE: 'true'
+          ONLINE_UPGRADER: dist/stx-upgrader
+          STX_SELF_UPGRADE_RELEASE_BASE_URL: http://127.0.0.1:18901
+        run: |
+          bash scripts/ci-upgrade-from-latest.sh \
+            --from "${FROM_VERSION}" \
+            --target "${TARGET_VERSION}" \
+            --releases-dir dist/releases
+
+      - name: Stop loopback release source
+        if: always()
+        run: |
+          if [[ -f dist/release-source.pid ]]; then kill "$(cat dist/release-source.pid)" 2>/dev/null || true; fi
+
+      - name: Upload online upgrade artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-host-online-${{ github.run_number }}-${{ needs.prepare-assets.outputs.from_version }}
+          path: dist/upgrade-ci-artifacts/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  upgrade-helm:
+    name: Upgrade Helm kind Leg A (${{ needs.prepare-assets.outputs.from_version }} -> ${{ needs.prepare-assets.outputs.target_version }})
+    if: ${{ needs.prepare-assets.outputs.run_helm == 'true' }}
+    needs: prepare-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download shared upgrade assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.prepare-assets.outputs.artifact_name }}
+          path: dist/releases
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+
+      - name: Ensure kind and kubectl
+        run: |
+          if ! command -v kind >/dev/null 2>&1; then
+            curl -fsSL https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64 -o /tmp/kind
+            sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+          fi
+          kind version
+          kubectl version --client
+
+      - name: Login to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin || true
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin || true
+
+      - name: Build target images locally
+        env:
+          TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+          TARGET_IMAGE_REGISTRY: local.stx.ci/stx
+          TARGET_IMAGE_TAG: ci-amd64
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          docker buildx build --load --platform linux/amd64 \
+            -f .github/docker/Dockerfile.backend \
+            --build-arg APP_VERSION="$TARGET_VERSION" \
+            --build-arg GIT_COMMIT="$GIT_COMMIT" \
+            --provenance=false \
+            --sbom=false \
+            -t "${TARGET_IMAGE_REGISTRY}/stx-backend:${TARGET_IMAGE_TAG}" .
+          docker buildx build --load --platform linux/amd64 \
+            -f .github/docker/Dockerfile.frontend \
+            --build-arg APP_VERSION="$TARGET_VERSION" \
+            --build-arg GIT_COMMIT="$GIT_COMMIT" \
+            --provenance=false \
+            --sbom=false \
+            -t "${TARGET_IMAGE_REGISTRY}/stx-frontend:${TARGET_IMAGE_TAG}" .
+          docker buildx use default
+
+      - name: Run Helm kind Leg A
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
+          TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+          TARGET_IMAGE_REGISTRY: local.stx.ci/stx
+          TARGET_IMAGE_TAG: ci-amd64
+        run: |
+          bash scripts/ci-helm-kind-smoke.sh \
+            --from-version "${FROM_VERSION}" \
+            --from-oci "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/stx" \
+            --target-version "${TARGET_VERSION}" \
+            --image-registry "${TARGET_IMAGE_REGISTRY}" \
+            --image-tag "${TARGET_IMAGE_TAG}" \
+            --releases-dir dist/releases \
+            --skip-leg-b \
+            --keep-cluster \
+            --collect-dir dist/helm-kind-artifacts
+
+      - name: Set up pnpm for Helm browser check
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - name: Set up Node.js for Helm browser check
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies for Helm browser check
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser for Helm browser check
+        uses: ./.github/actions/setup-playwright
+
+      - name: Validate Helm system upgrade page in a real browser
+        env:
+          E2E_API_MODE: real
+          E2E_EXTERNAL_SERVERS: '1'
+          E2E_FRONTEND_BASE_URL: http://127.0.0.1:30880
+          E2E_BACKEND_BASE_URL: http://127.0.0.1:30880
+          E2E_UPGRADE_CONTAINER_MODE: '1'
+          E2E_UPGRADE_EXPECTED_DEPLOYMENT: kubernetes
+        working-directory: frontend
+        run: |
+          E2E_PASSWORD="$(kubectl -n stx get secret stx-auth -o jsonpath='{.data.admin-password}' | base64 -d)" \
+            pnpm exec playwright test e2e/self-upgrade-cross-version.spec.ts --retries=0
+
+      - name: Delete Helm kind cluster after browser check
+        if: always()
+        run: kind delete cluster --name stx-helm-ci || true
+
+      - name: Upload Helm artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-helm-${{ github.run_number }}-${{ needs.prepare-assets.outputs.from_version }}
+          path: dist/helm-kind-artifacts/**
           if-no-files-found: ignore
           retention-days: 14
 
@@ -256,6 +570,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FROM_VERSION: ${{ needs.prepare-assets.outputs.from_version }}
           TARGET_VERSION: ${{ needs.prepare-assets.outputs.target_version }}
+          ADMIN_PASSWORD: ci-compose-${{ github.run_id }}
+          KEEP_COMPOSE: 'true'
         run: |
           bash scripts/ci-docker-compose-upgrade.sh \
             --from "${FROM_VERSION}" \
@@ -265,11 +581,46 @@ jobs:
             --image-tag "ci-amd64" \
             --collect-dir dist/docker-compose-upgrade-artifacts
 
+      - name: Set up pnpm for Docker Compose browser check
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - name: Set up Node.js for Docker Compose browser check
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies for Docker Compose browser check
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser for Docker Compose browser check
+        uses: ./.github/actions/setup-playwright
+
+      - name: Validate Docker Compose system upgrade page in a real browser
+        env:
+          E2E_API_MODE: real
+          E2E_EXTERNAL_SERVERS: '1'
+          E2E_PASSWORD: ci-compose-${{ github.run_id }}
+          E2E_FRONTEND_BASE_URL: http://127.0.0.1:17880
+          E2E_BACKEND_BASE_URL: http://127.0.0.1:17800
+          E2E_UPGRADE_CONTAINER_MODE: '1'
+          E2E_UPGRADE_EXPECTED_DEPLOYMENT: docker
+        working-directory: frontend
+        run: pnpm exec playwright test e2e/self-upgrade-cross-version.spec.ts --retries=0
+
       - name: Upload Docker Compose upgrade artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: upgrade-docker-compose-${{ github.run_number }}
+          name: upgrade-docker-compose-${{ github.run_number }}-${{ needs.prepare-assets.outputs.from_version }}
           path: dist/docker-compose-upgrade-artifacts/**
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Stop Docker Compose services after browser check
+        if: always()
+        run: docker rm -f stx-backend stx-frontend >/dev/null 2>&1 || true

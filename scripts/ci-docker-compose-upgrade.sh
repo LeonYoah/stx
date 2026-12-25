@@ -33,6 +33,7 @@ TARGET_VERSION="${TARGET_VERSION:-}"
 FROM_IMAGE_REGISTRY="${FROM_IMAGE_REGISTRY:-}"
 TARGET_IMAGE_REGISTRY="${TARGET_IMAGE_REGISTRY:-local.stx.ci/stx}"
 TARGET_IMAGE_TAG="${TARGET_IMAGE_TAG:-ci-amd64}"
+KEEP_COMPOSE="${KEEP_COMPOSE:-false}"
 
 LOG_PREFIX="ci-compose-upgrade"
 WORK_DIR="$(mktemp -d)"
@@ -97,6 +98,7 @@ while [[ $# -gt 0 ]]; do
     --image-tag=*) TARGET_IMAGE_TAG="${1#*=}"; shift ;;
     --collect-dir) COLLECT_DIR="${2:-}"; shift 2 ;;
     --collect-dir=*) COLLECT_DIR="${1#*=}"; shift ;;
+    --keep-compose) KEEP_COMPOSE=true; shift ;;
     -h|--help)
       usage
       exit 0
@@ -167,14 +169,18 @@ collect_and_cleanup() {
 
   stop_ext_agent || true
   stop_webhook_sink || true
-  if [[ -f "$COMPOSE_DIR/docker-compose.sqlite.yml" ]]; then
-    (cd "$COMPOSE_DIR" && docker compose -p "$COMPOSE_PROJECT" -f docker-compose.sqlite.yml down -v --remove-orphans >/dev/null 2>&1) || true
+  if [[ "$KEEP_COMPOSE" != true ]]; then
+    if [[ -f "$COMPOSE_DIR/docker-compose.sqlite.yml" ]]; then
+      (cd "$COMPOSE_DIR" && docker compose -p "$COMPOSE_PROJECT" -f docker-compose.sqlite.yml down -v --remove-orphans >/dev/null 2>&1) || true
+    fi
+    if [[ -f "$COMPOSE_DIR/compose.legacy.yml" ]]; then
+      (cd "$COMPOSE_DIR" && docker compose -p "$COMPOSE_PROJECT" -f compose.legacy.yml down -v --remove-orphans >/dev/null 2>&1) || true
+    fi
+    docker rm -f stx-backend stx-frontend >/dev/null 2>&1 || true
+    rm -rf "$WORK_DIR" 2>/dev/null || true
+  else
+    log "keeping Docker Compose services running for the browser check"
   fi
-  if [[ -f "$COMPOSE_DIR/compose.legacy.yml" ]]; then
-    (cd "$COMPOSE_DIR" && docker compose -p "$COMPOSE_PROJECT" -f compose.legacy.yml down -v --remove-orphans >/dev/null 2>&1) || true
-  fi
-  docker rm -f stx-backend stx-frontend >/dev/null 2>&1 || true
-  rm -rf "$WORK_DIR" 2>/dev/null || true
   exit "$rc"
 }
 trap collect_and_cleanup EXIT

@@ -23,9 +23,6 @@ import (
 	"time"
 )
 
-// BuildClustersFromProcesses 按安装目录把进程发现结果聚合成集群列表（主机「发现集群」用）。
-// BuildClustersFromProcesses groups process discovery results into clusters by install directory
-// (used by host 「发现集群」).
 func BuildClustersFromProcesses(processes []*DiscoveredProcess) []*DiscoveredCluster {
 	byDir := make(map[string]*DiscoveredCluster)
 	order := make([]string, 0)
@@ -69,6 +66,7 @@ func BuildClustersFromProcesses(processes []*DiscoveredProcess) []*DiscoveredClu
 		}
 		c.Nodes = append(c.Nodes, &DiscoveredNode{
 			PID:           p.PID,
+			ConfigChecks:  p.ConfigChecks,
 			Role:          strings.TrimSpace(p.Role),
 			HazelcastPort: p.HazelcastPort,
 			APIPort:       p.APIPort,
@@ -79,29 +77,24 @@ func BuildClustersFromProcesses(processes []*DiscoveredProcess) []*DiscoveredClu
 	out := make([]*DiscoveredCluster, 0, len(order))
 	for _, dir := range order {
 		c := byDir[dir]
-		c.DeploymentMode = inferDeploymentModeFromNodes(c.Nodes)
+		c.DeploymentMode = DeploymentModeFromNodes(c.Nodes)
 		out = append(out, c)
 	}
 	return out
 }
 
-func inferDeploymentModeFromNodes(nodes []*DiscoveredNode) string {
-	hasMaster, hasWorker, hasHybrid := false, false, false
+func DeploymentModeFromNodes(nodes []*DiscoveredNode) string {
+	mode := "hybrid"
 	for _, n := range nodes {
 		if n == nil {
 			continue
 		}
 		switch strings.ToLower(strings.TrimSpace(n.Role)) {
-		case "master":
-			hasMaster = true
-		case "worker":
-			hasWorker = true
+		case "master", "worker":
+			mode = "separated"
 		case "hybrid", "master/worker", "master_worker":
-			hasHybrid = true
+			return "hybrid"
 		}
 	}
-	if hasMaster && hasWorker && !hasHybrid {
-		return "separated"
-	}
-	return "hybrid"
+	return mode
 }

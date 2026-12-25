@@ -43,7 +43,7 @@ const (
 
 func (h *Handler) beginConfigWrite(c *gin.Context, operationID, moduleRef string, risk executionapp.RiskLevel, impact string, payload any) (*executionapp.Execution, bool, error) {
 	metadata := executionapp.MetadataFromGin(c)
-	if h == nil || h.executionService == nil || metadata.ClientType == "web" {
+	if h == nil || h.executionService == nil || (metadata.ClientType == "web" && operationID != "config.cluster.repair") {
 		return nil, false, nil
 	}
 	requestHash, err := executionapp.HashRequest(payload)
@@ -95,6 +95,8 @@ func (h *Handler) writeExistingConfigWrite(c *gin.Context, item *executionapp.Ex
 		c.JSON(http.StatusOK, Response{Data: map[string]string{"message": "config promoted to cluster successfully"}})
 	case "config.push":
 		c.JSON(http.StatusOK, Response{Data: map[string]string{"message": "config pushed to node successfully"}})
+	case "config.cluster.repair":
+		writeRepairResult(c, resultRef == "updated")
 	case "config.cluster.init":
 		c.JSON(http.StatusOK, Response{Data: map[string]string{"message": "cluster configs initialized successfully"}})
 	case "config.cluster.sync-all":

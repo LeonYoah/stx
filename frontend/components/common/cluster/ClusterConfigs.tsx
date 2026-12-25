@@ -76,10 +76,13 @@ import services from '@/lib/services';
 import {normalizeK8sConfigDefaultsPayload} from '@/lib/services/cluster/cluster.service';
 import type {NodeInfo} from '@/lib/services/cluster/types';
 import {formatDateTimeMinuteTz, formatDateTimeTz} from '@/lib/timezone';
+import type {ConfigFocus} from '@/lib/observability-links';
 import {cn} from '@/lib/utils';
 
 interface ClusterConfigsProps {
   clusterId: number;
+  focus?: ConfigFocus;
+  onClearFocus?: () => void;
   deploymentMode: string;
   onConfigChanged?: () => void;
   isKubernetes?: boolean;
@@ -345,6 +348,8 @@ function shouldWarnHazelcastClusterNameChange(
 
 export function ClusterConfigs({
   clusterId,
+  focus,
+  onClearFocus,
   deploymentMode,
   onConfigChanged,
   isKubernetes = false,
@@ -419,9 +424,12 @@ export function ClusterConfigs({
     configs,
     imageDefaults,
   ]);
-  const [selectedConfigType, setSelectedConfigType] = useState<string>(
+  const [manualConfigType, setSelectedConfigType] = useState<string>(
     availableConfigTypes[0] || ConfigType.SEATUNNEL,
   );
+  const selectedConfigType = focus && availableConfigTypes.includes(focus.file)
+    ? focus.file
+    : manualConfigType;
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
@@ -647,6 +655,9 @@ export function ClusterConfigs({
   );
 
   const handleSelectFile = (type: string) => {
+    if (focus && type !== focus.file) {
+      onClearFocus?.();
+    }
     setSelectedConfigType(type);
     setAppDiffMode(false);
     setNodeFilter('all');
@@ -1043,6 +1054,36 @@ export function ClusterConfigs({
     }
   };
 
+  const focusFile = useRef<HTMLButtonElement>(null);
+  const focusRow = useRef<HTMLTableRowElement>(null);
+  const focusNotice = useRef<HTMLParagraphElement>(null);
+  const targetNodes = focus && !isKubernetes && !focus.pod ? nodes.filter((node) =>
+    (focus.nodeId ? node.id === focus.nodeId : Boolean(focus.host && focus.role) && node.host_ip === focus.host) &&
+    (!focus.role || node.role === focus.role),
+  ) : [];
+  const targetNode = targetNodes.length === 1 ? targetNodes[0] : undefined;
+  const targetConfigs = targetNode && selectedConfigType === focus?.file
+    ? nodeConfigs.filter((config) => config.host_id === targetNode.host_id)
+    : [];
+  const targetConfig = targetConfigs.length === 1 ? targetConfigs[0] : undefined;
+  const targetLabel = focus && [
+    focus.pod || targetNode?.host_name || focus.host || (focus.nodeId && `#${focus.nodeId}`),
+    focus.role || targetNode?.role,
+    focus.file,
+  ].filter(Boolean).join(' · ');
+  const fileUnavailable = focus && (!availableConfigTypes.includes(focus.file) ||
+    (!templateConfig && !nodeConfigs.length && !hasSelectedImageDefault));
+
+  useEffect(() => {
+    if (!hasLoaded || !targetLabel) {
+      return;
+    }
+    focusFile.current?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+    const target = focusRow.current ?? focusNotice.current;
+    target?.focus({preventScroll: true});
+    target?.scrollIntoView?.({block: 'center', inline: 'nearest'});
+  }, [hasLoaded, targetLabel, targetConfig?.id]);
+
   const showEmptyState = isK8sAppTemplate
     ? availableConfigTypes.length === 0
     : configs.length === 0;
@@ -1058,6 +1099,13 @@ export function ClusterConfigs({
       className='relative overflow-hidden rounded-(--radius-panel) border border-(--border) bg-card'
     >
       <TableLoadingBar loading={loading && hasLoaded} />
+      {hasLoaded && targetLabel && !targetConfig && (
+        <p ref={focusNotice} tabIndex={-1} className='border-b-[0.5px] border-border/80 px-5 py-3 text-sm [overflow-wrap:anywhere]'>
+          <span className='font-medium'>{targetLabel}</span>{' '}
+          {fileUnavailable ? t('configCheck.fileUnavailable')
+            : isKubernetes ? t('configCheck.checkMount') : t('configCheck.nodeUnavailable')}
+        </p>
+      )}
 
       {loading && !hasLoaded ? (
         <div className='grid min-h-[480px] lg:grid-cols-[256px_minmax(0,1fr)]'>
@@ -1133,8 +1181,8 @@ export function ClusterConfigs({
           )}
         </div>
       ) : (
-        <div className='grid min-h-[520px] lg:grid-cols-[256px_minmax(0,1fr)]'>
-          <aside className='flex flex-col border-b-[0.5px] border-border/80 lg:border-r-[0.5px] lg:border-b-0'>
+        <div className='grid min-h-[520px] grid-cols-1 lg:grid-cols-[256px_minmax(0,1fr)]'>
+          <aside className='flex min-w-0 flex-col border-b-[0.5px] border-border/80 lg:border-r-[0.5px] lg:border-b-0'>
             <div className='flex items-center justify-between gap-2 border-b-[0.5px] border-border/80 px-4 py-3'>
               <span className='text-xs font-semibold text-foreground'>
                 {t('config.title')}
@@ -1216,6 +1264,7 @@ export function ClusterConfigs({
                     key={type}
                     type='button'
                     aria-label={displayName}
+                    ref={focus?.file === type ? focusFile : undefined}
                     onClick={() => handleSelectFile(type)}
                     data-testid={`cluster-configs-file-${type}`}
                     aria-current={active ? 'page' : undefined}
@@ -1673,12 +1722,26 @@ export function ClusterConfigs({
                         </TableRow>
                       ) : (
                         filteredNodeConfigs.map((config) => (
-                          <TableRow key={config.id}>
+                          <TableRow
+                            key={config.id}
+                            ref={config === targetConfig ? focusRow : undefined}
+                            tabIndex={config === targetConfig ? -1 : undefined}
+                            aria-current={config === targetConfig || undefined}
+                            className={config === targetConfig ? 'bg-primary/10' : undefined}
+                          >
                             <TableCell>
                               <div className='flex min-w-0 flex-wrap items-center gap-2'>
                                 <span className='truncate font-medium'>
                                   {config.host_name || `Node ${config.host_id}`}
                                 </span>
+                                {config === targetConfig && (
+                                  <>
+                                    <SoftChip tone='blue'>
+                                      {t('configCheck.diagnosticNode')} · {targetNode?.role}
+                                    </SoftChip>
+                                    <code className='text-xs'>{selectedConfigType}</code>
+                                  </>
+                                )}
                                 {config.host_ip ? (
                                   <span className='font-mono text-xs text-muted-foreground tabular-nums'>
                                     {config.host_ip}

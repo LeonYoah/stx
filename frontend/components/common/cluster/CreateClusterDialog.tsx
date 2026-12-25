@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ConfigChecks, RegistrationHint, type CheckRow} from './ConfigChecks';
 import {useState, useEffect, useRef} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -76,6 +77,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const [k8sForm, setK8sForm] = useState<K8sAdoptFormState>(() => ({
     ...INITIAL_K8S_ADOPT_FORM,
   }));
+  const [k8sChecks, setK8sChecks] = useState<CheckRow[]>([]);
   const [k8sErrors, setK8sErrors] = useState<K8sAdoptFormErrors>({});
 
   const [name, setName] = useState('');
@@ -160,6 +162,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const resetForm = () => {
     setInfraTarget('bare_metal');
     setK8sForm({...INITIAL_K8S_ADOPT_FORM});
+    setK8sChecks([]);
     setK8sErrors({});
     setName('');
     setDescription('');
@@ -648,6 +651,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
         }
         resetForm();
         onSuccess();
+        if (result.data?.id && selectedProcessInfo.length > 0) {
+          router.push(`/clusters/${result.data.id}?tab=configs`);
+        }
       } else {
         toast.error(result.error || t('cluster.createError'));
       }
@@ -684,6 +690,12 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
     return host ? `${host.name} (${host.ip_address})` : `Host ${hostId}`;
   };
 
+  const processChecks = (hostId: number, proc: DiscoveredProcess): CheckRow => ({
+    label: `${getHostName(hostId)} · ${proc.role} · PID ${proc.pid}`,
+    role: proc.role,
+    checks: proc.config_checks,
+  });
+
   const totalDiscoveredProcesses = Array.from(
     discoveredProcessesByHost.values(),
   ).reduce((sum, list) => sum + list.length, 0);
@@ -694,8 +706,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
       <DialogContent
         className='arc-compact w-[min(94vw,860px)]!'
         title={t('cluster.registerCluster')}
+        bodyClassName='flex flex-col'
       >
-        <div className='space-y-4'>
+        <div className='flex min-h-0 flex-col gap-4'>
           <div className='flex flex-wrap items-center justify-between gap-2 border-b-[0.5px] border-border/80 pb-3'>
             <span className='text-xs font-medium text-foreground'>
               {t('cluster.k8s.targetEnvironment')}
@@ -715,7 +728,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
             />
           </div>
 
-          <div className='max-h-[64vh] space-y-5 overflow-y-auto pr-1'>
+          <div className='min-h-0 max-h-[64dvh] space-y-5 overflow-y-auto pr-1 sm:scroll-pt-14'>
             {infraTarget === 'kubernetes' ? (
               <K8sAdoptClusterSection
                 active={open && infraTarget === 'kubernetes'}
@@ -724,6 +737,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                 initialHostId={initialK8sHostId}
                 initialNamespace={initialK8sNamespace}
                 onChange={setK8sForm}
+                onCheckRowsChange={setK8sChecks}
                 onClearError={(field) =>
                   setK8sErrors((prev) => ({...prev, [field]: undefined}))
                 }
@@ -736,11 +750,11 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
             ) : (
               <>
             <section ref={nodesSectionRef} className='space-y-3'>
-              <div className='flex items-center justify-between'>
-                <span className='text-xs font-medium text-foreground'>
-                  {t('discovery.selectHostsToDiscover')}
+              <div className='flex flex-wrap items-center justify-between gap-1'>
+                <span className='text-sm font-medium text-foreground'>
+                  {t('discovery.missedNodesReminderTitle')}
                 </span>
-                {availableHosts.length > 0 && (
+                {availableHosts.length > 1 && (
                   <div className='flex items-center gap-1'>
                     <Button
                       type='button'
@@ -762,12 +776,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                 )}
               </div>
 
-              <Alert
-                tone='info'
-                title={t('discovery.missedNodesReminderTitle')}
-              >
+              <p className='text-sm text-muted-foreground'>
                 {t('discovery.missedNodesReminderDesc')}
-              </Alert>
+              </p>
 
               {formErrors.nodes ? (
                 <Alert tone='danger' title={formErrors.nodes} />
@@ -816,9 +827,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                             aria-label={host.name}
                           />
                           <Server className='h-4 w-4 text-muted-foreground' />
-                          <span className='font-medium'>{host.name}</span>
+                          <span className='min-w-0 font-medium [overflow-wrap:anywhere]'>{host.name}</span>
                           {host.ip_address && (
-                            <span className='font-mono text-sm text-muted-foreground tabular-nums'>
+                            <span className='min-w-0 font-mono text-sm text-muted-foreground tabular-nums [overflow-wrap:anywhere]'>
                               ({host.ip_address})
                             </span>
                           )}
@@ -859,54 +870,58 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
 
               {totalDiscoveredProcesses > 0 && (
                 <div className='space-y-2'>
-                  <div className='flex items-center justify-between'>
-                    <span className='text-xs font-medium text-foreground'>
+                  <div className='flex flex-wrap items-center justify-between gap-1'>
+                    <span className='text-sm font-medium text-foreground'>
                       {t('discovery.discoveredProcesses')}
                     </span>
-                    <div className='flex items-center gap-1'>
-                      <Button
-                        type='button'
-                        variant='ghost'
-                        size='sm'
-                        onClick={selectAllProcesses}
-                      >
-                        {t('discovery.selectAllProcesses')}
-                      </Button>
-                      <Button
-                        type='button'
-                        variant='ghost'
-                        size='sm'
-                        onClick={deselectAllProcesses}
-                      >
-                        {t('discovery.deselectAllProcesses')}
-                      </Button>
-                    </div>
+                    {totalDiscoveredProcesses > 1 && (
+                      <div className='flex items-center gap-1'>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          onClick={selectAllProcesses}
+                        >
+                          {t('discovery.selectAllProcesses')}
+                        </Button>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          onClick={deselectAllProcesses}
+                        >
+                          {t('discovery.deselectAllProcesses')}
+                        </Button>
+                      </div>
+                    )}
                   </div>
-                  <div className='max-h-[250px] overflow-y-auto rounded-md border border-border/80'>
+                  <div className='rounded-md border border-border/80'>
                     {Array.from(discoveredProcessesByHost.entries()).map(
                       ([hostId, processes]) => (
                         <div key={hostId} className='border-b last:border-b-0'>
-                          <div className='sticky top-0 z-10 flex items-center justify-between bg-muted/50 px-3 py-2'>
-                            <div className='flex items-center gap-2'>
-                              <Server className='h-4 w-4 text-muted-foreground' />
-                              <span className='text-sm font-medium'>
+                          <div className='sm:sticky sm:top-0 sm:z-10 flex flex-wrap items-center justify-between gap-1 bg-muted px-3 py-2'>
+                            <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+                              <Server className='h-4 w-4 shrink-0 text-muted-foreground' />
+                              <span className='min-w-0 text-sm font-medium [overflow-wrap:anywhere]'>
                                 {getHostName(hostId)}
                               </span>
                               <span className='text-xs text-muted-foreground tabular-nums'>
                                 ({processes.length} {t('discovery.processes')})
                               </span>
                             </div>
-                            <Button
-                              type='button'
-                              variant='ghost'
-                              size='sm'
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleHostProcesses(hostId);
-                              }}
-                            >
-                              {t('discovery.selectAllOnHost')}
-                            </Button>
+                            {discoveredProcessesByHost.size > 1 && processes.length > 1 && (
+                              <Button
+                                type='button'
+                                variant='ghost'
+                                size='sm'
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleHostProcesses(hostId);
+                                }}
+                              >
+                                {t('discovery.selectAllOnHost')}
+                              </Button>
+                            )}
                           </div>
                           <div className='divide-y-[0.5px] divide-border/80'>
                             {processes.map((proc) => {
@@ -915,7 +930,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                               return (
                                 <div
                                   key={key}
-                                  className={`flex cursor-pointer items-center gap-3 p-3 transition-colors hover:bg-muted/50 ${
+                                  className={`flex cursor-pointer items-start gap-3 p-3 transition-colors hover:bg-muted/50 ${
                                     isSelected ? 'bg-primary/10' : ''
                                   }`}
                                   onClick={() => toggleProcessSelection(key)}
@@ -926,10 +941,10 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                                     onClick={(e) => e.stopPropagation()}
                                     aria-label={`${getHostName(hostId)} PID ${proc.pid}`}
                                   />
-                                  <Cpu className='h-4 w-4 flex-shrink-0 text-muted-foreground' />
+                                  <Cpu className='mt-1 hidden h-4 w-4 shrink-0 text-muted-foreground sm:block' />
                                   <div className='min-w-0 flex-1'>
                                     <div className='flex flex-wrap items-center gap-2'>
-                                      <span className='font-mono font-medium tabular-nums'>
+                                      <span className='whitespace-nowrap font-medium tabular-nums'>
                                         PID: {proc.pid}
                                       </span>
                                       <SoftChip
@@ -949,6 +964,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                                             v{proc.version}
                                           </NeutralChip>
                                         )}
+                                      <ConfigChecks rows={[processChecks(hostId, proc)]} />
                                     </div>
                                     <TruncatedText
                                       text={proc.install_dir}
@@ -957,7 +973,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                                       copyable
                                       className='mt-1 text-xs text-muted-foreground'
                                     />
-                                    <div className='mt-1 flex items-center gap-3 font-mono text-xs text-muted-foreground tabular-nums'>
+                                    <div className='mt-1 flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground tabular-nums'>
                                       {proc.hazelcast_port > 0 && (
                                         <span>
                                           Hazelcast: {proc.hazelcast_port}
@@ -1205,24 +1221,34 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
             )}
           </div>
 
-          <div className='flex items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              onClick={() => handleClose(false)}
-              disabled={loading}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type='button'
-              size='sm'
-              onClick={handleSubmit}
-              loading={loading}
-            >
-              {t('cluster.registerCluster')}
-            </Button>
+          <div className='flex flex-wrap items-center justify-end gap-2 border-t-[0.5px] border-border/80 pt-4'>
+            <RegistrationHint
+              kubernetes={infraTarget === 'kubernetes'}
+              rows={infraTarget === 'kubernetes' ? k8sChecks :
+                Array.from(discoveredProcessesByHost).flatMap(([hostId, processes]) =>
+                  processes.filter(proc => selectedProcesses.has(getProcessKey(hostId, proc)))
+                    .map(proc => processChecks(hostId, proc)),
+                )}
+            />
+            <div className='flex shrink-0 items-center gap-2'>
+              <Button
+                type='button'
+                variant='secondary'
+                size='sm'
+                onClick={() => handleClose(false)}
+                disabled={loading}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type='button'
+                size='sm'
+                onClick={handleSubmit}
+                loading={loading}
+              >
+                {t('cluster.registerCluster')}
+              </Button>
+            </div>
           </div>
         </div>
       </DialogContent>

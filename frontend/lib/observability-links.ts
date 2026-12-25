@@ -195,15 +195,66 @@ export function buildAlertsHref(options?: {
   return `/monitoring?${params.toString()}`;
 }
 
+export interface ConfigFocus {
+  file: string;
+  nodeId?: number;
+  host?: string;
+  role?: string;
+  pod?: string;
+}
+
+export function readConfigFocus(params?: Pick<URLSearchParams, 'get'> | null): ConfigFocus | undefined {
+  const file = params?.get('configFile');
+  if (!params || !file || !/^(seatunnel|hazelcast(?:-master|-worker)?)\.yaml$/.test(file)) {
+    return undefined;
+  }
+  const role = params.get('configRole') || '';
+  const host = params.get('configHost') || '';
+  const pod = params.get('configPod') || '';
+  return {
+    file,
+    nodeId: parsePositiveIntId(params.get('configNode')),
+    role: ['master', 'worker', 'master/worker', 'hybrid'].includes(role) ? role : undefined,
+    host: /^[\w.:-]{1,253}$/.test(host) ? host : undefined,
+    pod: /^[\w.:-]{1,253}$/.test(pod) ? pod : undefined,
+  };
+}
+
+export function clearConfigFocus(params: URLSearchParams) {
+  for (const key of ['configFile', 'configNode', 'configRole', 'configHost', 'configPod']) {
+    params.delete(key);
+  }
+}
+
 export function buildClusterDetailHref(
   clusterId: number | string,
   tab?: 'overview' | 'nodes' | 'configs' | 'runtime' | 'ops',
+  focus?: ConfigFocus,
 ): string {
   const id = parsePositiveIntId(clusterId);
   if (!id) {
     return '/clusters';
   }
-  return tab ? `/clusters/${id}?tab=${tab}` : `/clusters/${id}`;
+  if (!tab) {
+    return `/clusters/${id}`;
+  }
+  const params = new URLSearchParams({tab});
+  if (tab === 'configs' && focus) {
+    params.set('configFile', focus.file);
+    if (focus.nodeId) {
+      params.set('configNode', String(focus.nodeId));
+    }
+    if (focus.role) {
+      params.set('configRole', focus.role);
+    }
+    if (focus.host) {
+      params.set('configHost', focus.host);
+    }
+    if (focus.pod) {
+      params.set('configPod', focus.pod);
+    }
+  }
+  return `/clusters/${id}?${params.toString()}`;
 }
 
 export function buildHostDetailHref(hostId: number | string): string {

@@ -17,10 +17,17 @@
 
 package operation
 
-// configWriteOperationSpecs 登记需要专用正文处理的配置命令。
-// configWriteOperationSpecs registers config commands that require dedicated request-body handling.
 func configWriteOperationSpecs() []OperationSpec {
+	repair := configBodyOperation("config.cluster.repair", []string{"config", "cluster", "repair"},
+		"Back up and enable required switches for one running Standalone node", "POST", "/api/v1/clusters/:id/configs/repair", RiskR2, "启用必需开关可能开放 REST 服务。备份后只写盘，需自行滚动重启。", true,
+		[]InputSpec{
+			{Name: "id", Location: InputPath, Required: true, Description: "Cluster ID"},
+			{Name: "node_id", Location: InputBody, Required: true, Description: "Registered node ID"},
+			{Name: "file", Location: InputBody, Required: true, Description: "hazelcast or seatunnel"},
+		}, "stx config cluster repair 6 --node-id 10 --file hazelcast --confirm")
+	repair.AdminOnly = true
 	return []OperationSpec{
+		repair,
 		configBodyOperation("config.normalize", []string{"config", "normalize"}, "Normalize SeaTunnel configuration content", "POST", "/api/v1/configs/normalize", RiskR0, "", false,
 			[]InputSpec{{Name: "config_type", Location: InputBody, Required: true, Description: "Configuration type"}, {Name: "content", Location: InputBody, Required: true, Description: "Configuration content"}},
 			"stx config normalize --config-type hazelcast-master.yaml --content-file ./hazelcast-master.yaml"),
@@ -55,8 +62,6 @@ func configWriteOperationSpecs() []OperationSpec {
 	}
 }
 
-// configBodyOperation 构造专用配置命令的登记项，并为风险操作补充公共请求头。
-// configBodyOperation builds a dedicated config operation and adds common safety headers for risky writes.
 func configBodyOperation(id string, commandPath []string, summary, method, route string, risk RiskLevel, impact string, usesAgent bool, inputs []InputSpec, example string) OperationSpec {
 	if risk != RiskR0 {
 		inputs = append(inputs,

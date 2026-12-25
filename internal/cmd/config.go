@@ -28,8 +28,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// addConfigWriteCommands 将配置写命令挂到生成的 config 命令树。
-// addConfigWriteCommands attaches config write commands to the generated config command tree.
 func addConfigWriteCommands(root *cobra.Command, storeProvider authStoreProvider) {
 	configCommand := childCommand(root, "config")
 	if configCommand == nil {
@@ -40,7 +38,7 @@ func addConfigWriteCommands(root *cobra.Command, storeProvider authStoreProvider
 	if clusterCommand == nil {
 		panic("generated config cluster command is missing")
 	}
-	clusterCommand.AddCommand(newConfigClusterInitCommand(storeProvider), newConfigClusterSyncAllCommand(storeProvider))
+	clusterCommand.AddCommand(newConfigClusterRepairCommand(storeProvider), newConfigClusterInitCommand(storeProvider), newConfigClusterSyncAllCommand(storeProvider))
 }
 
 func newConfigNormalizeCommand(storeProvider authStoreProvider) *cobra.Command {
@@ -222,8 +220,6 @@ func newConfigClusterSyncAllCommand(storeProvider authStoreProvider) *cobra.Comm
 	return command
 }
 
-// executeConfigWrite 使用公共确认、能力检查和结果格式执行配置写请求。
-// executeConfigWrite executes a config write using shared confirmation, capability checks, and result rendering.
 func executeConfigWrite(command *cobra.Command, storeProvider authStoreProvider, operationID string, options *secureWriteOptions, method, path string, body map[string]any, nextCommand string) error {
 	client, headers, err := prepareSecureWrite(command, storeProvider, operationID, options, configOperationImpact(operationID))
 	if err != nil {
@@ -246,12 +242,26 @@ func configOperationImpact(operationID string) string {
 	return "this operation changes SeaTunnel configuration"
 }
 
-// readConfigContentFile 读取原始配置文本，不解析 HOCON 或 YAML。
-// readConfigContentFile reads raw config text without parsing HOCON or YAML.
 func readConfigContentFile(path string) (string, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return "", clioutput.WrapError(err, clioutput.CodeUsage, "read configuration content file", clioutput.ExitUsage, false)
 	}
 	return string(content), nil
+}
+
+func newConfigClusterRepairCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var nodeID uint
+	var file string
+	command := &cobra.Command{Use: "repair <cluster-id>", Short: "Back up and enable required switches on disk. Review REST access before a manual rolling restart.", Example: "stx config cluster repair 6 --node-id 10 --file hazelcast --confirm", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(command *cobra.Command, args []string) error {
+		if nodeID == 0 || (file != "hazelcast" && file != "seatunnel") {
+			return clioutput.NewError(clioutput.CodeUsage, "--node-id and --file hazelcast|seatunnel are required", clioutput.ExitUsage, false)
+		}
+		return executeConfigWrite(command, storeProvider, "config.cluster.repair", &options, http.MethodPost, "/api/v1/clusters/"+url.PathEscape(args[0])+"/configs/repair", map[string]any{"node_id": nodeID, "file": file}, "")
+	}}
+	addSecureWriteFlags(command, &options)
+	command.Flags().UintVar(&nodeID, "node-id", 0, "Registered node ID")
+	command.Flags().StringVar(&file, "file", "", "Active configuration: hazelcast or seatunnel")
+	return command
 }

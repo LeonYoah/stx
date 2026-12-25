@@ -181,6 +181,11 @@ func EvaluatePreviewSinkCompatibility(clusterVersion string, manifest *PreviewSi
 	return result
 }
 
+func IsParseableVersion(raw string) bool {
+	_, ok := parseSemverTuple(raw)
+	return ok
+}
+
 func parseSemverTuple(raw string) ([3]int, bool) {
 	var out [3]int
 	trimmed := strings.TrimSpace(raw)

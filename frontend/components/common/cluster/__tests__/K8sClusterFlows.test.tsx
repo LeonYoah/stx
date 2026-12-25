@@ -224,6 +224,7 @@ describe('Unified Kubernetes Cluster Flows', () => {
     const candidate = await screen.findByTestId('k8s-discovered-card-0');
     fireEvent.click(candidate);
 
+    expect(await screen.findByText(zh.configCheck.readOnly)).toBeVisible();
     expect(document.getElementById('k8s-adopt-name')).toHaveValue('st-deploy');
     expect(document.getElementById('k8s-adopt-master-svc')).toHaveValue(
       'st-deploy-master',
@@ -981,6 +982,7 @@ describe('Unified Kubernetes Cluster Flows', () => {
 
     const adoptedCard = await screen.findByTestId('k8s-discovered-card-0');
     expect(adoptedCard).toBeDisabled();
+    expect(adoptedCard).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByTestId('k8s-discovered-adopted-0')).toHaveTextContent(
       zh.cluster.k8s.alreadyAdopted.replace('{name}', 'prod-existing'),
     );

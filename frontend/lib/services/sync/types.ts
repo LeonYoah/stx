@@ -50,6 +50,10 @@ export interface TaskBundleRequest {
   conflict: 'skip' | 'rename' | 'overwrite';
 }
 export interface TaskBundleSummary {
+  environment?: string;
+  local_conflicts?: string[];
+  ambiguous?: string[];
+  unset_environment?: string[];
   preflight?: string;
   directories: string[];
   new_tasks: string[];
@@ -184,7 +188,9 @@ export interface SyncTaskVersion {
 
 export interface SyncGlobalVariable {
   env?: string;
-  overrides_global?: boolean;
+  revision?: string;
+  needs_resolution?: boolean;
+  rows?: SyncGlobalVariable[];
   id: number;
   key: string;
   value: string;
@@ -858,6 +864,15 @@ export interface UpdateSyncTaskPermissionsRequest {
 
 export interface PublishSyncTaskRequest {
   comment?: string;
+}
+
+export interface ReplaceSharedVariableRequest {
+  key: string;
+  revision?: string;
+  description: string;
+  value_type: 'string' | 'secret';
+  convert: boolean;
+  values: {env: string; value?: string}[];
 }
 
 export interface CreateSyncGlobalVariableRequest {

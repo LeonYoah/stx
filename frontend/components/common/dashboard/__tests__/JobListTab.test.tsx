@@ -146,7 +146,7 @@ describe('JobListTab', () => {
     cluster.getCluster.mockResolvedValue({
       id: 1,
       name: 'qa',
-      config: {env: 'test'},
+      environment: 'test',
     });
     sync.getTask.mockResolvedValue({
       cluster_id: 1,
@@ -326,7 +326,7 @@ describe('JobListTab', () => {
     cluster.getCluster.mockResolvedValueOnce({
       id: 8,
       name: 'live-west',
-      config: {environment: 'Production'},
+      environment: 'Production',
     });
     sync.getTask.mockResolvedValueOnce({
       cluster_id: 8,

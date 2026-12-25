@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import type {RefObject} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -252,6 +253,7 @@ export function ClusterCard({
                   detailName
                 />
               </motion.span>
+              <EnvironmentBadge environment={cluster.environment} />
               {isDefault ? (
                 <NeutralChip>{t('cluster.defaultBadge')}</NeutralChip>
               ) : null}
@@ -315,7 +317,9 @@ export function ClusterCard({
             <SoftChip tone='blue'>{t('cluster.k8s.appTemplateBadge')}</SoftChip>
           ) : caps.isK8sAppInstance ? (
             <>
-              <SoftChip tone='amber'>{t('cluster.k8s.appInstanceBadge')}</SoftChip>
+              <SoftChip tone='amber'>
+                {t('cluster.k8s.appInstanceBadge')}
+              </SoftChip>
               {cluster.source_job_instance_id ? (
                 <button
                   type='button'
@@ -324,7 +328,9 @@ export function ClusterCard({
                   aria-label={`${t('cluster.k8s.linkedJob')} #${cluster.source_job_instance_id}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    router.push(`/workbench?job=${cluster.source_job_instance_id}`);
+                    router.push(
+                      `/workbench?job=${cluster.source_job_instance_id}`,
+                    );
                   }}
                   className='cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
                 >
@@ -362,7 +368,10 @@ export function ClusterCard({
         onKeyDown={(e) => e.stopPropagation()}
       >
         <div className='flex min-w-0 items-center gap-1.5 text-xs tabular-nums'>
-          <Server className='size-3.5 shrink-0 text-muted-foreground' aria-hidden />
+          <Server
+            className='size-3.5 shrink-0 text-muted-foreground'
+            aria-hidden
+          />
           {caps.hasPersistentNodes ? (
             <>
               <span

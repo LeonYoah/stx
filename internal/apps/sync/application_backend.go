@@ -446,6 +446,7 @@ func (s *Service) submitApplicationTaskInstance(
 		}
 		if eph, regErr := s.appClusterProvider.RegisterEphemeralAppCluster(ctx, &clusterapp.RegisterEphemeralAppClusterRequest{
 			TemplateClusterID:       template.ID,
+			Environment:             template.Environment,
 			SyncJobInstanceID:       instance.ID,
 			ApplicationID:           out.ApplicationID,
 			HostID:                  hostID,

@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 352)
+	require.Len(t, Registry(), 354)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -374,7 +374,7 @@ func TestRegistryContainsDiscoveryOperationAndLegacyExceptions(t *testing.T) {
 	for _, exception := range RouteExceptions() {
 		exceptions[exception.Method+" "+exception.Route] = exception
 	}
-	require.Len(t, RouteExceptions(), 36)
+	require.Len(t, RouteExceptions(), 35)
 	require.Contains(t, exceptions, "GET /api/v1/version")
 	require.Contains(t, exceptions, "POST /api/v1/sync/engine-events/:cluster_id")
 	require.Contains(t, exceptions, "POST /api/v1/auth/login")
@@ -396,7 +396,8 @@ func TestRegistryContainsDiscoveryOperationAndLegacyExceptions(t *testing.T) {
 		require.Contains(t, exceptions, route)
 	}
 	require.Contains(t, exceptions, "POST /api/v1/hosts/:id/discover")
-	require.Contains(t, exceptions, "POST /api/v1/hosts/:id/discover/confirm")
+	require.NotContains(t, exceptions, "POST /api/v1/hosts/:id/discover/confirm")
+	require.Equal(t, "/api/v1/hosts/:id/discover/confirm", byID["host.register-clusters"].Route)
 	for _, route := range []string{
 		"GET /api/v1/agent/install.sh",
 		"GET /api/v1/agent/uninstall.sh",

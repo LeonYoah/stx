@@ -142,7 +142,7 @@ func TestSubmitTaskWritesAuditOnSuccessAndFailure(t *testing.T) {
 	}
 
 	routerOK := newSubmitAuditRouter(handler, userID, "req-submit-ok")
-	body := `{"external_ref":"ds:1001:88"}`
+	body := `{"external_ref":"ds:1001:88","variables":{"REGION":"runtime-hidden-value"}}`
 	reqOK := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/tasks/%d/submit", file.ID), bytes.NewBufferString(body))
 	reqOK.Header.Set("Content-Type", "application/json")
 	reqOK.Header.Set("X-Request-ID", "req-submit-ok")
@@ -161,6 +161,10 @@ func TestSubmitTaskWritesAuditOnSuccessAndFailure(t *testing.T) {
 	}
 	if logs[0].Details["result_status"] != "success" {
 		t.Fatalf("expected success result_status, got %+v", logs[0].Details)
+	}
+	details := fmt.Sprint(logs[0].Details)
+	if !strings.Contains(details, "runtime_parameter_keys") || !strings.Contains(details, "REGION") || strings.Contains(details, "runtime-hidden-value") {
+		t.Fatal("audit must retain runtime parameter names only")
 	}
 	executionID, _ := logs[0].Details["execution_id"].(string)
 	if strings.TrimSpace(executionID) == "" && logs[0].ExecutionID == "" {

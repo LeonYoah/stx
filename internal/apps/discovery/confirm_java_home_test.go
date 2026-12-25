@@ -82,7 +82,7 @@ func TestConfirmDiscoveryAppliesJavaHomes(t *testing.T) {
 	svc.SetClusterMatcher(matcher)
 
 	ids, err := svc.ConfirmDiscovery(context.Background(), &ConfirmDiscoveryRequest{
-		HostID:      9,
+		HostID: 9, Environment: "production",
 		InstallDirs: []string{"/opt/st"},
 		JavaHomes:   map[string]string{"/opt/st": "/opt/custom-jdk"},
 	})
@@ -95,6 +95,10 @@ func TestConfirmDiscoveryAppliesJavaHomes(t *testing.T) {
 	if len(matcher.created) != 1 {
 		t.Fatalf("matcher calls = %d", len(matcher.created))
 	}
+	if matcher.created[0].Environment != "prod" {
+		t.Fatal("missing normalized environment")
+	}
+
 	got := matcher.created[0]
 	if got.JavaHome != "/opt/custom-jdk" {
 		t.Fatalf("cluster.JavaHome = %q", got.JavaHome)

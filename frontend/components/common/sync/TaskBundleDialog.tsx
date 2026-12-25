@@ -17,6 +17,10 @@
 
 'use client';
 
+import {
+  EnvironmentBadge,
+  environmentLabelKey,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/arc/button/button';
@@ -31,11 +35,10 @@ import type {
   TaskBundleRequest,
   TaskBundleSummary,
 } from '@/lib/services/sync/types';
-import {isProduction} from './environment';
 
 type Props = {
   mode: 'import' | 'export';
-  clusters: Pick<ClusterInfo, 'id' | 'name' | 'config'>[];
+  clusters: Pick<ClusterInfo, 'id' | 'name' | 'environment'>[];
   tree: SyncTaskTreeNode[];
   clusterId: string;
   initialId?: number;
@@ -245,9 +248,17 @@ export function TaskBundleDialog({
                         value: String(c.id),
                         label:
                           c.name +
-                          (isProduction(c) ? ` · ${t('production')}` : ''),
+                          ` · ${t(environmentLabelKey(c.environment))}`,
                       }))}
                     />
+                    {target && (
+                      <EnvironmentBadge
+                        environment={
+                          clusters.find((c) => String(c.id) === target)
+                            ?.environment
+                        }
+                      />
+                    )}
                     <Select
                       label={t('bundleFolder')}
                       value={folder}
@@ -308,6 +319,18 @@ export function TaskBundleDialog({
                       </details>
                     ),
                 )}
+              {(
+                ['local_conflicts', 'ambiguous', 'unset_environment'] as const
+              ).map((key) =>
+                summary[key]?.map((name) => (
+                  <p
+                    className='text-amber-600 dark:text-amber-400'
+                    key={key + name}
+                  >
+                    {t(`bundle_${key}`, {name})}
+                  </p>
+                )),
+              )}
               {(['missing', 'missing_secrets'] as const).map(
                 (key) =>
                   summary[key].length > 0 && (

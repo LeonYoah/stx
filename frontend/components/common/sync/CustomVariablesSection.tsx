@@ -40,6 +40,7 @@ import {
 } from '@/components/icons/animated';
 
 export interface CustomVariablesSectionProps {
+  localConflicts?: string[];
   variables: CustomVariableItem[];
   onOpenCreate: () => void;
   onOpenEdit: (item: CustomVariableItem) => void;
@@ -51,6 +52,7 @@ export interface CustomVariablesSectionProps {
 }
 
 export function CustomVariablesSection({
+  localConflicts,
   variables,
   onOpenCreate,
   onOpenEdit,
@@ -135,7 +137,11 @@ export function CustomVariablesSection({
                 key={item.id}
                 className='group relative rounded-lg border border-border/60 bg-background/80 hover:bg-background hover:border-primary/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
               >
-
+                {localConflicts?.includes(item.key.trim()) && (
+                  <p className='text-xs text-amber-600 dark:text-amber-400 [overflow-wrap:anywhere]'>
+                    {t('bundle_local_conflicts', {name: item.key})}
+                  </p>
+                )}
                 <div className='flex items-center justify-between gap-1.5'>
                   <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
                     <Tooltip>

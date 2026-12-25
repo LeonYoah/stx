@@ -17,17 +17,13 @@
 
 import type {ClusterInfo} from '@/lib/services/cluster';
 export function clusterEnvironment(
-  cluster?: Pick<ClusterInfo, 'config'> | null,
+  cluster?: Pick<ClusterInfo, 'environment'> | null,
 ) {
-  const {env, environment} = cluster?.config ?? {};
-  for (const entry of [env, environment]) {
-    if (typeof entry === 'string' && entry.trim()) {
-      return entry.trim().toLowerCase();
-    }
-  }
-  return '';
+  return cluster?.environment?.trim().toLowerCase() ?? '';
 }
-export function isProduction(cluster?: Pick<ClusterInfo, 'config'> | null) {
+export function isProduction(
+  cluster?: Pick<ClusterInfo, 'environment'> | null,
+) {
   return ['prod', 'production', 'prd', '生产', '生产环境'].includes(
     clusterEnvironment(cluster),
   );

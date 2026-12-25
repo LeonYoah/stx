@@ -18,10 +18,14 @@
 package migrator
 
 import (
+	"os"
 	"testing"
 
-	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
 	"github.com/stretchr/testify/require"
+
+	"github.com/LeonYoah/stx/internal/apps/cluster"
+	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
+	"github.com/LeonYoah/stx/internal/db"
 )
 
 type legacyVariable struct {
@@ -53,6 +57,59 @@ func TestVariableEnvironmentMigration(t *testing.T) {
 			require.Equal(t, old.Value, v.Value)
 			require.NoError(t, database.Create(&syncapp.GlobalVariable{Key: v.Key, Env: "prod"}).Error)
 			require.Error(t, database.Create(&syncapp.GlobalVariable{Key: v.Key, Env: "prod"}).Error)
+		})
+	}
+}
+
+func TestEnvironmentBackfillAndPreservation(t *testing.T) {
+	databases := getTestDatabaseDialectors(t)
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("TEST_MYSQL_HOST") != "" && os.Getenv("TEST_POSTGRES_HOST") != "" {
+		require.Contains(t, databases, db.DatabaseTypeMySQL)
+		require.Contains(t, databases, db.DatabaseTypePostgres)
+	}
+	for dialect, database := range databases {
+		t.Run(dialect, func(t *testing.T) {
+			require.NoError(t, database.AutoMigrate(&cluster.Cluster{}, &SchemaFlag{}, &syncapp.GlobalVariable{}))
+			tx := database.Begin()
+			require.NoError(t, tx.Error)
+			defer tx.Rollback()
+			require.NoError(t, tx.Where("name = ?", "cluster_environment_v1").Delete(&SchemaFlag{}).Error)
+			entries := []cluster.Cluster{
+				{Name: "legacy-primary", Config: cluster.ClusterConfig{"env": "test", "environment": " PRD "}},
+				{Name: "legacy-dev", Config: cluster.ClusterConfig{"env": "development"}},
+				{Name: "legacy-test", Config: cluster.ClusterConfig{"environment": "测试"}},
+				{Name: "legacy-other", Config: cluster.ClusterConfig{"env": "staging"}},
+				{Name: "legacy-empty"},
+				{Name: "prior-choice", Environment: "test", Config: cluster.ClusterConfig{"environment": "prod"}},
+			}
+			for i := range entries {
+				require.NoError(t, tx.Create(&entries[i]).Error)
+			}
+			var old []syncapp.GlobalVariable
+			for i, env := range []string{"", "production", "prd", "staging"} {
+				row := syncapp.GlobalVariable{Key: "MIXED_LEGACY_ENV", Env: env, ValueType: "secret", Value: "enc:v1:unchanged-" + env, CreatedBy: uint(i)}
+				require.NoError(t, tx.Create(&row).Error)
+				old = append(old, row)
+			}
+			require.NoError(t, migrateClusterEnvironment(tx))
+			for i, want := range []string{"prod", "dev", "test", "", "", "test"} {
+				var got cluster.Cluster
+				require.NoError(t, tx.First(&got, entries[i].ID).Error)
+				require.Equal(t, want, got.Environment)
+			}
+			require.NoError(t, tx.Model(&entries[0]).UpdateColumn("environment", "").Error)
+			require.NoError(t, migrateClusterEnvironment(tx))
+			var cleared cluster.Cluster
+			require.NoError(t, tx.First(&cleared, entries[0].ID).Error)
+			require.Empty(t, cleared.Environment)
+			require.Equal(t, " PRD ", cleared.Config["environment"])
+			for _, previous := range old {
+				var row syncapp.GlobalVariable
+				require.NoError(t, tx.First(&row, previous.ID).Error)
+				require.Equal(t, previous.Value, row.Value)
+				require.Equal(t, previous.CreatedBy, row.CreatedBy)
+				require.Equal(t, previous.Env, row.Env)
+			}
 		})
 	}
 }

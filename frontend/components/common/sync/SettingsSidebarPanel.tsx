@@ -17,6 +17,10 @@
 
 'use client';
 
+import {
+  EnvironmentBadge,
+  environmentLabelKey,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Collapsible as CollapsiblePrimitive} from 'radix-ui';
@@ -28,6 +32,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Label} from '@/components/ui/label';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {getK8sAppTemplateDefaults} from '@/lib/cluster-capabilities';
@@ -526,6 +531,10 @@ export function SettingsSidebarPanel({
   clusterId,
   clusters,
   detectedVariables,
+  localConflicts,
+  runtimeKeys = [],
+  runtimeParameters = {},
+  setRuntimeParameters,
   customVariableRows,
   onExecutionModeChange,
   onClusterChange,
@@ -554,6 +563,10 @@ export function SettingsSidebarPanel({
   clusterId: string;
   clusters: ClusterInfo[];
   detectedVariables: string[];
+  localConflicts?: string[];
+  runtimeKeys?: string[];
+  runtimeParameters?: Record<string, string>;
+  setRuntimeParameters?: (values: Record<string, string>) => void;
   customVariableRows: VariableRow[];
   onExecutionModeChange: (value: ExecutionMode) => void;
   onClusterChange: (value: string) => void;
@@ -637,8 +650,14 @@ export function SettingsSidebarPanel({
       buildSyncTargetClusterOptions(
         clustersInActiveMode,
         tCluster('defaultBadge'),
-      ),
-    [clustersInActiveMode, tCluster],
+      ).map((opt, i) => ({
+        ...opt,
+        label:
+          opt.label +
+          ' · ' +
+          t(environmentLabelKey(clustersInActiveMode[i].environment)),
+      })),
+    [clustersInActiveMode, tCluster, t],
   );
 
   const activeTargetValue = useMemo(
@@ -769,6 +788,9 @@ export function SettingsSidebarPanel({
               />
             ) : null}
 
+            {selectedCluster && (
+              <EnvironmentBadge environment={selectedCluster.environment} />
+            )}
             {isAppTemplateSelected && onAppOverridesChange ? (
               <CollapsiblePrimitive.Root
                 open={appOverridesOpen}
@@ -874,6 +896,7 @@ export function SettingsSidebarPanel({
 
             <CustomVariablesSection
               embedded
+              localConflicts={localConflicts}
               variables={customVariableRows}
               onOpenCreate={onOpenCreateCustomVariable}
               onOpenEdit={onOpenEditCustomVariable}
@@ -882,6 +905,51 @@ export function SettingsSidebarPanel({
               onCopyValue={onCopyCustomVariableValue}
             />
 
+            {runtimeKeys.length > 0 && setRuntimeParameters && (
+              <details className='space-y-2 border-t pt-2 text-xs'>
+                <summary className='cursor-pointer font-medium'>
+                  {t('runtimeParameters')} (
+                  {
+                    runtimeKeys.filter((key) =>
+                      Object.hasOwn(runtimeParameters, key),
+                    ).length
+                  }
+                  )
+                </summary>
+                <p className='text-muted-foreground'>{t('runtimeHint')}</p>
+                {runtimeKeys.map((key) => (
+                  <div key={key} className='space-y-1 [overflow-wrap:anywhere]'>
+                    <Checkbox
+                      label={key}
+                      checked={Object.hasOwn(runtimeParameters, key)}
+                      onCheckedChange={(enabled) => {
+                        const next = {...runtimeParameters};
+                        if (enabled) {
+                          setRuntimeParameters({...next, [key]: ''});
+                        } else {
+                          delete next[key];
+                          setRuntimeParameters(next);
+                        }
+                      }}
+                    />
+                    {Object.hasOwn(runtimeParameters, key) && (
+                      <Input
+                        type='password'
+                        autoComplete='off'
+                        aria-label={key}
+                        value={runtimeParameters[key]}
+                        onChange={(e) =>
+                          setRuntimeParameters({
+                            ...runtimeParameters,
+                            [key]: e.target.value,
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                ))}
+              </details>
+            )}
             {detectedVariables.length > 0 ? (
               <div
                 className='flex flex-wrap gap-1.5'

@@ -836,6 +836,7 @@ export function ClusterDeployWizard({
           cluster_code: config.clusterCode
             ? config.clusterCode.trim()
             : undefined,
+          environment: config.environment,
           description: config.description || undefined,
           deployment_mode: config.deploymentMode,
           version: config.version,
@@ -859,6 +860,7 @@ export function ClusterDeployWizard({
           clusterId,
           {
             name: config.name,
+            environment: config.environment,
             description: config.description || undefined,
             version: config.version,
             install_dir: config.installDir,
@@ -1234,21 +1236,21 @@ export function ClusterDeployWizard({
     if (infraTarget === 'kubernetes') {
       return (
         k8sForm.name.trim().length > 0 ||
-        k8sForm.description.trim().length > 0
+        Boolean(k8sForm.environment) || k8sForm.description.trim().length > 0
       );
     }
     return (
       config.name.trim().length > 0 ||
-      config.description.trim().length > 0 ||
+      Boolean(config.environment) || config.description.trim().length > 0 ||
       selectedHosts.length > 0 ||
       config.selectedPlugins.length > 0
     );
   }, [
     infraTarget,
     k8sForm.name,
-    k8sForm.description,
+    k8sForm.environment, k8sForm.description,
     config.name,
-    config.description,
+    config.environment, config.description,
     selectedHosts.length,
     config.selectedPlugins.length,
   ]);

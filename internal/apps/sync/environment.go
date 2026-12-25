@@ -25,37 +25,28 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 )
 
 var ErrProductionPublishRequired = errors.New("PRODUCTION_PUBLISH_REQUIRED: publish the current task first and submit without a draft")
 
-func normalizeEnvironment(v string) string { return strings.ToLower(strings.TrimSpace(v)) }
-
-func validEnvironment(v string) bool {
-	return v == "" || utf8.RuneCountInString(v) <= 64 && safeTaskNamePattern.MatchString(v)
+func normalizeEnvironment(v string) string {
+	env, err := environment.Parse(v)
+	if err != nil {
+		return v
+	}
+	return env
 }
-
+func validEnvironment(v string) bool { _, err := environment.Parse(v); return err == nil }
 func clusterEnvironment(c *clusterapp.Cluster) string {
-	if c != nil {
-		for _, key := range []string{"env", "environment"} {
-			if raw, ok := c.Config[key].(string); ok && strings.TrimSpace(raw) != "" {
-				return normalizeEnvironment(raw)
-			}
-		}
+	if c == nil {
+		return ""
 	}
-	return ""
+	return normalizeEnvironment(c.Environment)
 }
-
-func productionEnvironment(env string) bool {
-	switch env {
-	case "prod", "production", "prd", "生产", "生产环境":
-		return true
-	}
-	return false
-}
+func productionEnvironment(env string) bool { return normalizeEnvironment(env) == "prod" }
 
 func (s *Service) targetEnvironment(ctx context.Context, id uint) (string, error) {
 	if id == 0 {
@@ -69,20 +60,6 @@ func (s *Service) targetEnvironment(ctx context.Context, id uint) (string, error
 		return "", clusterapp.ErrClusterNotFound
 	}
 	return clusterEnvironment(c), nil
-}
-
-func (r *Repository) effectiveVariables(ctx context.Context, env string) (map[string]*GlobalVariable, error) {
-	var items []*GlobalVariable
-	if err := r.db.WithContext(ctx).Where("env IN ?", []string{"", env}).Find(&items).Error; err != nil {
-		return nil, err
-	}
-	result := map[string]*GlobalVariable{}
-	for _, v := range items {
-		if v.Env == env || v.Env == "" && result[v.Key] == nil {
-			result[v.Key] = v
-		}
-	}
-	return result, nil
 }
 
 func publishedContentMatches(task, published *Task) bool {
@@ -104,7 +81,7 @@ func (s *Service) requirePublishedProduction(ctx context.Context, current, targe
 	if draft || !publishedContentMatches(current, target) {
 		return ErrProductionPublishRequired
 	}
-	return nil
+	return s.checkProductionLocals(ctx, s.repo, target)
 }
 
 func maskValues(values []string) *strings.Replacer {

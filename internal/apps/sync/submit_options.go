@@ -70,7 +70,7 @@ func parseSubmitOptions(req TaskActionRequest) (*SubmitOptions, error) {
 				continue
 			}
 			if isUnreplacedPlaceholder(value) {
-				return nil, fmt.Errorf("%w: %s=%s", ErrUnreplacedVariable, name, strings.TrimSpace(value))
+				return nil, fmt.Errorf("%w: %s", ErrUnreplacedVariable, name)
 			}
 			opts.Variables[name] = value
 		}

@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {CircleCheck, CircleX, TriangleAlert} from 'lucide-react';
@@ -339,6 +340,10 @@ export function K8sBasicContent({form, patch}: StepProps) {
         />
       </div>
 
+      <EnvironmentPicker
+        value={form.environment}
+        onChange={(environment) => patch({environment})}
+      />
       <Input
         label={t('cluster.descriptionLabel')}
         value={form.description}
@@ -812,6 +817,7 @@ export function buildK8sCreatePayload(form: K8sWizardFormState): Record<string, 
   return {
     name: form.name,
     cluster_code: form.cluster_code,
+    environment: form.environment,
     description: form.description,
     version: form.version,
     host_id: form.host_id,

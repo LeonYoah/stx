@@ -776,6 +776,7 @@ func Serve() {
 			discoveryService.SetClusterMatcher(clusterService)
 			logger.Debug(ctx, "cluster matcher wired into discovery service")
 			discoveryHandler := discovery.NewHandler(discoveryService)
+			discoveryHandler.AuditRepo = auditRepo
 
 			hostRouter.POST("/:id/discover", discoveryHandler.TriggerDiscovery)
 			hostRouter.POST("/:id/discover/confirm", discoveryHandler.ConfirmDiscovery)
@@ -1070,6 +1071,7 @@ func Serve() {
 				{
 					syncGlobalVarRouter.GET("", syncHandler.ListGlobalVariables)
 					syncGlobalVarRouter.POST("", syncHandler.CreateGlobalVariable)
+					syncGlobalVarRouter.POST("/replace", syncHandler.ReplaceSharedVariable)
 					syncGlobalVarRouter.PUT("/:id", syncHandler.UpdateGlobalVariable)
 					syncGlobalVarRouter.DELETE("/:id", syncHandler.DeleteGlobalVariable)
 				}

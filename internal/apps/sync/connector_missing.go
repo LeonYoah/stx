@@ -226,6 +226,12 @@ func connectorNameTokens(name string) map[string]struct{} {
 
 func syncErrorCode(err error) string {
 	switch {
+	case errors.Is(err, ErrProductionLocalVariable):
+		return "PRODUCTION_LOCAL_VARIABLE_CONFLICT"
+	case errors.Is(err, ErrVariableMode):
+		return "SHARED_VARIABLE_MODE_CONFLICT"
+	case errors.Is(err, ErrVariableChanged):
+		return "SHARED_VARIABLE_CHANGED"
 	case errors.Is(err, ErrProductionPublishRequired):
 		return "PRODUCTION_PUBLISH_REQUIRED"
 	case errors.Is(err, ErrGlobalVariablePermissionDenied):

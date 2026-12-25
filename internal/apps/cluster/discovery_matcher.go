@@ -109,6 +109,7 @@ func (s *Service) CreateClusterFromDiscovery(ctx context.Context, hostID uint, d
 	}
 
 	created, err := s.create(ctx, &CreateClusterRequest{
+		Environment:    dc.Environment,
 		Name:           name,
 		DeploymentMode: mode,
 		Version:        strings.TrimSpace(dc.Version),

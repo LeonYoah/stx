@@ -269,6 +269,7 @@ describe('CustomVariablesSection', () => {
     render(
       <CustomVariablesSection
         variables={items}
+        localConflicts={['TABLE_NAME']}
         onOpenCreate={vi.fn()}
         onOpenEdit={onOpenEdit}
         onDelete={onDelete}
@@ -277,6 +278,8 @@ describe('CustomVariablesSection', () => {
       />,
     );
 
+    expect(screen.getAllByText(/bundle_local_conflicts/)).toHaveLength(1);
+    expect(screen.getByText(/bundle_local_conflicts/).textContent).toContain('TABLE_NAME');
     expect(screen.getByText('{{TABLE_NAME}}')).toBeDefined();
     expect(screen.getByText('ods_orders')).toBeDefined();
     expect(screen.getByText('stringTypeBadge')).toBeDefined();

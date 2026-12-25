@@ -27,16 +27,18 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/apps/javaruntime"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
-	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
@@ -247,6 +249,12 @@ type PrecheckNodeResponse struct {
 	Data     *PrecheckResult `json:"data"`
 }
 
+func (h *Handler) recordClusterEnvironment(c *gin.Context, action string, cluster *Cluster) {
+	if cluster != nil && h.auditRepo != nil {
+		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), action, "cluster", audit.UintID(cluster.ID), cluster.Name, audit.AuditDetails{"environment": cluster.Environment})
+	}
+}
+
 // @Tags clusters
 // @Accept json
 // @Produce json
@@ -268,7 +276,7 @@ func (h *Handler) CreateCluster(c *gin.Context) {
 	}
 
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"create", "cluster", audit.UintID(cluster.ID), cluster.Name, audit.AuditDetails{"trigger": "manual"})
+		"create", "cluster", audit.UintID(cluster.ID), cluster.Name, audit.AuditDetails{"trigger": "manual", "environment": cluster.Environment})
 	logger.InfoF(c.Request.Context(), "[Cluster] 创建集群成功: %s (mode: %s)", cluster.Name, cluster.DeploymentMode)
 	c.JSON(http.StatusOK, CreateClusterResponse{Data: cluster.ToClusterInfo()})
 }
@@ -457,7 +465,7 @@ func (h *Handler) UpdateCluster(c *gin.Context) {
 	}
 
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"update", "cluster", audit.UintID(cluster.ID), cluster.Name, audit.AuditDetails{"trigger": "manual"})
+		"update", "cluster", audit.UintID(cluster.ID), cluster.Name, audit.AuditDetails{"trigger": "manual", "environment": cluster.Environment})
 	logger.InfoF(c.Request.Context(), "[Cluster] 更新集群成功: %s", cluster.Name)
 	c.JSON(http.StatusOK, UpdateClusterResponse{Data: cluster.ToClusterInfo()})
 }
@@ -1184,7 +1192,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 	case errors.Is(err, ErrClusterNameDuplicate):
 		return http.StatusConflict
 	case errors.Is(err, ErrClusterNameEmpty),
-		errors.Is(err, ErrInvalidDeploymentMode),
+		errors.Is(err, environment.ErrInvalid), errors.Is(err, ErrInvalidDeploymentMode),
 		errors.Is(err, ErrInvalidClusterScope),
 		errors.Is(err, ErrInvalidNodeRole):
 		return http.StatusBadRequest

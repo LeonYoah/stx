@@ -32,30 +32,32 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type K8sAppTemplateRequest struct {
-	Name            string `json:"name" binding:"required"`
-	ClusterCode     string `json:"cluster_code"`
-	Description     string `json:"description"`
-	Version         string `json:"version"`
-	HostID          uint   `json:"host_id" binding:"required"`
-	Namespace       string `json:"namespace" binding:"required"`
-	AccessMode      string `json:"access_mode"`
-	ExternalBaseURL string `json:"external_base_url"`
-	STXCallbackURL  string `json:"stx_callback_url"`
+	Environment     *string `json:"environment"`
+	Name            string  `json:"name" binding:"required"`
+	ClusterCode     string  `json:"cluster_code"`
+	Description     string  `json:"description"`
+	Version         string  `json:"version"`
+	HostID          uint    `json:"host_id" binding:"required"`
+	Namespace       string  `json:"namespace" binding:"required"`
+	AccessMode      string  `json:"access_mode"`
+	ExternalBaseURL string  `json:"external_base_url"`
+	STXCallbackURL  string  `json:"stx_callback_url"`
 
 	Image             string   `json:"image" binding:"required"`
 	ImagePullPolicy   string   `json:"image_pull_policy"`
@@ -404,6 +406,14 @@ func (s *Service) verifyK8sAppTemplateServiceAccount(ctx context.Context, appMgr
 }
 
 func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppTemplateRequest) (*K8sAppTemplateResult, error) {
+	var env string
+	if req.Environment != nil {
+		value, err := environment.Parse(*req.Environment)
+		if err != nil {
+			return nil, err
+		}
+		env = value
+	}
 	if s.k8sManager == nil {
 		return nil, errors.New("cluster: k8s dependencies not configured")
 	}
@@ -465,6 +475,7 @@ func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppT
 
 	cluster := &Cluster{
 		Name:           strings.TrimSpace(req.Name),
+		Environment:    env,
 		ClusterCode:    code,
 		Description:    strings.TrimSpace(req.Description),
 		Version:        cfg.Version,
@@ -546,6 +557,12 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 	}
 	if err := validateAppEventCallbackURL(req.EnableEventChannel, req.STXCallbackURL); err != nil {
 		return nil, err
+	}
+	if req.Environment != nil {
+		existing.Environment, err = environment.Parse(*req.Environment)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if req.Name != "" && req.Name != existing.Name {
 		if dup, dupErr := s.repo.GetByName(ctx, req.Name); dupErr == nil && dup != nil && dup.ID != existing.ID {
@@ -1169,6 +1186,7 @@ func (s *Service) DeleteManagedAppTemplateConfigMap(ctx context.Context, c *Clus
 }
 
 type RegisterEphemeralAppClusterRequest struct {
+	Environment             string
 	TemplateClusterID       uint
 	SyncJobInstanceID       uint
 	ApplicationID           string
@@ -1211,6 +1229,7 @@ func (s *Service) RegisterEphemeralAppCluster(ctx context.Context, req *Register
 	jobID := req.SyncJobInstanceID
 	hostID := req.HostID
 	row := &Cluster{
+		Environment:         req.Environment,
 		Name:                meta.ApplicationID,
 		ClusterCode:         SanitizeClusterCode(meta.ApplicationID, 0),
 		Description:         fmt.Sprintf("Kubernetes Application instance for job #%d", req.SyncJobInstanceID),
@@ -1738,6 +1757,7 @@ func (h *Handler) CreateK8sApplicationTemplateHandler(c *gin.Context) {
 		return
 	}
 	if result != nil {
+		h.recordClusterEnvironment(c, "create", result.Cluster)
 		result.Cluster = maskClusterEntityConfigForResponse(result.Cluster)
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
@@ -1767,6 +1787,7 @@ func (h *Handler) UpdateK8sApplicationTemplateHandler(c *gin.Context) {
 		return
 	}
 	if result != nil {
+		h.recordClusterEnvironment(c, "update", result.Cluster)
 		result.Cluster = maskClusterEntityConfigForResponse(result.Cluster)
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})

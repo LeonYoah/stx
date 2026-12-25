@@ -147,10 +147,10 @@ describe('studio job confirmation', () => {
       status: 'published',
       current_version: 3,
     };
-    const target = {id: 55, name: 'Warehouse', config: {env: 'test'}};
+    const target = {id: 55, name: 'Warehouse', environment: 'test'};
 
-    async function renderRun() {
-      getTask.mockResolvedValue(task);
+    async function renderRun(content = task.content) {
+      getTask.mockResolvedValue({...task, content});
       submitTask.mockResolvedValue({id: 28, task_id: 11, status: 'running'});
       await renderStudio('failed', 'en');
       const toolbar = screen.getByRole('group', {
@@ -161,15 +161,44 @@ describe('studio job confirmation', () => {
       )!;
     }
 
+    it(
+      'sends only explicitly selected parameters once and keeps them out of the draft',
+      {timeout: 15000},
+      async () => {
+        getCluster.mockResolvedValue(target);
+        const run = await renderRun(
+          'env {region="{{REGION}}" date="{{yyyyMMdd}}"}',
+        );
+        fireEvent.click(
+          screen.getByRole('button', {name: en.workbenchStudio.expandRightSidebar}),
+        );
+        fireEvent.click(screen.getByText(/Runtime Parameters/));
+        expect(screen.queryByRole('checkbox', {name: 'yyyyMMdd'})).toBeNull();
+        fireEvent.click(screen.getByRole('checkbox', {name: 'REGION'}));
+        const field = document.querySelector<HTMLInputElement>(
+          'input[type="password"][aria-label="REGION"]',
+        )!;
+        fireEvent.change(field, {target: {value: 'one-run'}});
+        fireEvent.click(run);
+        await waitFor(() => expect(submitTask).toHaveBeenCalledTimes(1));
+        const payload = submitTask.mock.calls[0][1];
+        expect(payload.variables).toEqual({REGION: 'one-run'});
+        expect(JSON.stringify(payload.draft)).not.toContain('one-run');
+        expect(
+          screen.getByRole('checkbox', {name: 'REGION'}),
+        ).not.toBeChecked();
+      },
+    );
+
     it.each([
-      ['off page', [], {env: 'prod'}],
-      ['stale page', [target], {env: ' ', environment: ' PrD '}],
+      ['off page', [], 'prod'],
+      ['stale page', [target], ' PrD '],
     ] as const)(
       'confirms the actual production cluster when %s',
       {timeout: 15_000},
-      async (_, clusters, config) => {
+      async (_, clusters, environment) => {
         getClusters.mockResolvedValue({clusters});
-        getCluster.mockResolvedValue({...target, name: 'Live', config});
+        getCluster.mockResolvedValue({...target, name: 'Live', environment});
         const run = await renderRun();
         fireEvent.click(run);
         const dialog = await screen.findByRole('alertdialog');
@@ -218,6 +247,21 @@ describe('studio job confirmation', () => {
         expect(submitTask).toHaveBeenCalledWith(11, {
           draft: expect.objectContaining({cluster_id: 55}),
         });
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      },
+    );
+
+    it(
+      'uses a cleared environment even with stale production config',
+      {timeout: 15000},
+      async () => {
+        getCluster.mockResolvedValue({
+          ...target,
+          environment: '',
+          config: {env: 'prod'},
+        });
+        fireEvent.click(await renderRun());
+        await waitFor(() => expect(submitTask).toHaveBeenCalledTimes(1));
         expect(screen.queryByRole('alertdialog')).toBeNull();
       },
     );

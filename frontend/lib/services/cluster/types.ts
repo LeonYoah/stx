@@ -83,6 +83,7 @@ export interface NodeOverrides {
 }
 
 export interface ClusterInfo {
+  environment?: string;
   id: number;
   name: string;
   cluster_code?: string;
@@ -488,6 +489,7 @@ export interface OperationResult {
 }
 
 export interface CreateClusterRequest {
+  environment?: string;
   name: string;
   cluster_code?: string;
   description?: string;
@@ -508,6 +510,7 @@ export interface CreateClusterRequest {
 }
 
 export interface UpdateClusterRequest {
+  environment?: string;
   name?: string;
   description?: string;
   version?: string;
@@ -902,6 +905,7 @@ export interface K8sAppConfigMapEntry {
 }
 
 export interface K8sAppTemplateRequest {
+  environment?: string;
   name: string;
   cluster_code?: string;
   description?: string;

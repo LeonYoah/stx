@@ -30,7 +30,7 @@ import (
 const bundleRoute = "/api/v1/sync/bundles/"
 
 func newSyncBundleCommand(provider authStoreProvider) *cobra.Command {
-	root := &cobra.Command{Use: "bundle", Short: "Move sync tasks without global variable values"}
+	root := &cobra.Command{Use: "bundle", Short: "Move sync tasks without shared variable values"}
 	root.PersistentFlags().Bool("json", false, "Use JSON output")
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if enabled, _ := cmd.Flags().GetBool("json"); enabled && cmd.Flag("output") != nil {

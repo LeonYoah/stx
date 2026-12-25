@@ -180,7 +180,7 @@ import {GlobalVariablesSidebarPanel} from './GlobalVariablesSidebarPanel';
 import {
   CustomVariableDialog,
 } from './CustomVariableDialog';
-import type {CreateSyncGlobalVariableRequest} from '@/lib/services/sync';
+import type {ReplaceSharedVariableRequest} from '@/lib/services/sync';
 
 const JobTopology = dynamic(() => import('@/components/common/sync/job-detail/JobTopology'), {
   ssr: false,
@@ -480,31 +480,29 @@ export function DataSyncStudio() {
   );
 
   const [versions, setVersions] = useState<SyncTaskVersion[]>([]);
-  const [globalVariables, setGlobalVariables] = useState<SyncGlobalVariable[]>(
+  const [allVariables, setGlobalVariables] = useState<SyncGlobalVariable[]>(
     [],
   );
   const allGlobalVariablesRef = useRef<SyncGlobalVariable[]>([]);
   const [versionTotal, setVersionTotal] = useState(0);
-  const [globalVariableTotal, setGlobalVariableTotal] = useState(0);
+
   const [versionPage, setVersionPage] = useState(1);
   const [envFilter, setEnvFilter] = useState('*');
-  const [variableEnvs, setVariableEnvs] = useState<string[]>([]);
-  const environments = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          [
-            'dev',
-            'test',
-            'staging',
-            'prod',
-            ...clusters.map(clusterEnvironment),
-            ...variableEnvs,
-          ].filter(Boolean),
-        ),
-      ),
-    [clusters, variableEnvs],
-  );
+  const globalVariables = useMemo(() => {
+    const grouped = new Map<string, SyncGlobalVariable[]>();
+    for (const row of allVariables) {
+      const group = grouped.get(row.key) ?? [];
+      group.push(row);
+      grouped.set(row.key, group);
+    }
+    return Array.from(grouped.values())
+      .filter(
+        (rows) =>
+          envFilter === '*' ||
+          rows.some((row) => (row.env || '@') === envFilter),
+      )
+      .map((rows) => ({...rows[0], rows}));
+  }, [allVariables, envFilter]);
   const variableLoadId = useRef(0);
   const [globalVariablePage, setGlobalVariablePage] = useState(1);
   const [rightSidebarTab, setRightSidebarTab] =
@@ -934,6 +932,22 @@ export function DataSyncStudio() {
   const [customVariableRows, setCustomVariableRows] = useState<VariableRow[]>(
     [],
   );
+  const [runtimeParameters, setRuntimeParameters] = useState<
+    Record<string, string>
+  >({});
+  useEffect(() => {
+    setRuntimeParameters({});
+  }, [editor.id, editor.clusterId]);
+  const localConflicts = customVariableRows
+    .filter((row) =>
+      allVariables.some((v) => v.env && v.key === row.key.trim()),
+    )
+    .map((row) => row.key.trim());
+  const warnLocalConflicts = () => {
+    for (const name of localConflicts) {
+      toast.warning(t('bundle_local_conflicts', {name}));
+    }
+  };
   const [customVariableDialogOpen, setCustomVariableDialogOpen] =
     useState(false);
   const [editingCustomVariable, setEditingCustomVariable] =
@@ -1899,32 +1913,28 @@ export function DataSyncStudio() {
   const loadGlobalVariables = useCallback(async () => {
     const request = ++variableLoadId.current;
     try {
-      const [data, allData] = await Promise.all([
-        services.sync.listGlobalVariables({
-          current: globalVariablePage,
-          ...(envFilter === '*'
-            ? {}
-            : {env: envFilter === '@' ? '' : envFilter}),
-          size: 8,
-        }),
-        services.sync.listGlobalVariables({
-          current: 1,
+      const rows: SyncGlobalVariable[] = [];
+      for (let current = 1; ; current++) {
+        const data = await services.sync.listGlobalVariables({
+          current,
           size: 1000,
-        }),
-      ]);
-      if (request !== variableLoadId.current) {
-        return;
+        });
+        if (request !== variableLoadId.current) {
+          return;
+        }
+        rows.push(...(data.items ?? []));
+        if (!data.items?.length || rows.length >= data.total || !data.total) {
+          break;
+        }
       }
-      setVariableEnvs((allData.items ?? []).map((v) => v.env ?? ''));
-      setGlobalVariables(data.items || []);
-      setGlobalVariableTotal(data.total || 0);
-      allGlobalVariablesRef.current = allData.items || [];
+      setGlobalVariables(rows);
+      allGlobalVariablesRef.current = rows;
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : t('loadGlobalVariablesFailed'),
       );
     }
-  }, [globalVariablePage, envFilter, t]);
+  }, [t]);
 
   const workspaceBootedRef = useRef(false);
   useEffect(() => {
@@ -2528,9 +2538,12 @@ export function DataSyncStudio() {
             varCtx,
             customVariableRowsRef.current,
             allGlobalVariablesRef.current.filter(
-              (variable) => !variable.env || variable.env === suggestionEnv.current,
+              (variable) =>
+                !variable.needs_resolution &&
+                (!variable.env || variable.env === suggestionEnv.current),
             ),
             position,
+            t,
           );
           return {suggestions};
         }
@@ -2868,7 +2881,7 @@ export function DataSyncStudio() {
         },
       },
     );
-  }, []);
+  }, [t]);
 
   const handleEditorBeforeMount = useCallback(
     (monaco: typeof Monaco) => {
@@ -3834,6 +3847,7 @@ export function DataSyncStudio() {
   };
 
   const handleOpenPublishDialog = () => {
+    warnLocalConflicts();
     if (editor.id && !editor.canEdit) {
       toast.error(t('readOnlySaveTooltip'));
       return;
@@ -4325,6 +4339,7 @@ export function DataSyncStudio() {
       toast.error(t('waitForActiveRun'));
       return;
     }
+    warnLocalConflicts();
     const actionLabel = recovery
       ? t('recoverActionLabel')
       : t('runActionLabel');
@@ -4385,6 +4400,16 @@ export function DataSyncStudio() {
         }
         draft = undefined;
       }
+      const parameters = Object.fromEntries(
+        Object.entries(runtimeParameters).filter(
+          ([key]) =>
+            detectedVariables.includes(key) &&
+            !isReservedBuiltinVariableKey(key),
+        ),
+      );
+      if (!recovery) {
+        setRuntimeParameters({});
+      }
       const job = recovery
         ? await services.sync.recoverJob(
             recovery.sourceJobId,
@@ -4392,6 +4417,7 @@ export function DataSyncStudio() {
           )
         : await services.sync.submitTask(actionContext.taskId, {
             draft,
+            ...(Object.keys(parameters).length ? {variables: parameters} : {}),
           });
       await loadJobs(actionContext.taskId);
       retainJob(job);
@@ -4794,7 +4820,7 @@ export function DataSyncStudio() {
 
   const handleSaveGlobalVariable = async (
     item: SyncGlobalVariable | null,
-    payload: CreateSyncGlobalVariableRequest,
+    payload: ReplaceSharedVariableRequest,
   ) => {
     try {
       if (isReservedBuiltinVariableKey(payload.key)) {
@@ -4802,13 +4828,8 @@ export function DataSyncStudio() {
           t('reservedBuiltinVariableKey', {key: `{{${payload.key.trim()}}}`}),
         );
       }
-      if (item) {
-        await services.sync.updateGlobalVariable(item.id, payload);
-        toast.success(t('globalVariableUpdated'));
-      } else {
-        await services.sync.createGlobalVariable(payload);
-        toast.success(t('globalVariableCreated'));
-      }
+      await services.sync.replaceSharedVariable(payload);
+      toast.success(t(item ? 'globalVariableUpdated' : 'globalVariableCreated'));
       setGlobalVariableDialogOpen(false);
       setEditingGlobalVariable(null);
       await loadGlobalVariables();
@@ -4851,9 +4872,8 @@ export function DataSyncStudio() {
         setEditingGlobalVariable(null);
         setGlobalVariableDialogOpen(false);
       }
-      if (globalVariables.length === 1 && globalVariablePage > 1) {
+      if (globalVariables.length === (globalVariablePage - 1) * 8 + 1 && globalVariablePage > 1) {
         setGlobalVariablePage((current) => Math.max(1, current - 1));
-        return;
       }
       await loadGlobalVariables();
     } catch (error) {
@@ -6058,6 +6078,12 @@ export function DataSyncStudio() {
               clusterId={editor.clusterId}
               clusters={clusters}
               detectedVariables={detectedVariables}
+              localConflicts={localConflicts}
+              runtimeKeys={detectedVariables.filter(
+                (key) => !isReservedBuiltinVariableKey(key),
+              )}
+              runtimeParameters={runtimeParameters}
+              setRuntimeParameters={setRuntimeParameters}
               customVariableRows={customVariableRows}
               onExecutionModeChange={handleExecutionModeChange}
               onClusterChange={(value) => {
@@ -6143,13 +6169,12 @@ export function DataSyncStudio() {
           ) : (
             <GlobalVariablesSidebarPanel
               envFilter={envFilter}
-              environments={environments}
               onEnvChange={(env) => {
                 setEnvFilter(env);
                 setGlobalVariablePage(1);
               }}
               variables={globalVariables}
-              total={globalVariableTotal}
+              total={globalVariables.length}
               page={globalVariablePage}
               pageSize={8}
               isAdmin={currentUser?.is_admin ?? false}
@@ -6472,7 +6497,6 @@ export function DataSyncStudio() {
       </div>
 
       <GlobalVariableDialog
-        environments={environments}
         open={globalVariableDialogOpen}
         onOpenChange={(open) => {
           setGlobalVariableDialogOpen(open);

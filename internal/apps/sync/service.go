@@ -307,38 +307,6 @@ func (s *Service) ListGlobalVariables(ctx context.Context) ([]*GlobalVariable, e
 	return items, err
 }
 
-func (s *Service) ListGlobalVariablesPaginated(ctx context.Context, page, size int, env ...string) ([]*GlobalVariable, int64, error) {
-	items, total, err := s.repo.ListGlobalVariablesPaginated(ctx, page, size, env...)
-	if err != nil {
-		return nil, 0, err
-	}
-	var keys []string
-	for _, v := range items {
-		if v.Env != "" {
-			keys = append(keys, v.Key)
-		}
-	}
-	globals := map[string]bool{}
-	if len(keys) > 0 {
-		var matches []GlobalVariable
-		if err := s.repo.db.WithContext(ctx).Select("key").Where(map[string]any{"env": "", "key": keys}).Find(&matches).Error; err != nil {
-			return nil, 0, err
-		}
-		for _, v := range matches {
-			globals[v.Key] = true
-		}
-	}
-	masked := make([]*GlobalVariable, len(items))
-	for i, item := range items {
-		masked[i] = item.MaskSecret()
-		masked[i].OverridesGlobal = item.Env != "" && globals[item.Key]
-	}
-	if err := s.decorateGlobalVariableCreatorNames(ctx, masked); err != nil {
-		return nil, 0, err
-	}
-	return masked, total, nil
-}
-
 func validateGlobalSecretVariableInput(ctx context.Context, value string) error {
 	if !strings.HasPrefix(value, secretbox.EncryptedPrefix) {
 		return nil
@@ -371,6 +339,9 @@ func (s *Service) createGlobalVariable(ctx context.Context, req *CreateGlobalVar
 	valueType := normalizeGlobalVariableType(req.ValueType)
 	value := req.Value
 	if valueType == GlobalVariableTypeSecret {
+		if strings.TrimSpace(value) == "" || value == maskedSecretValue {
+			return nil, ErrGlobalVariableValueInvalid
+		}
 		if err := validateGlobalSecretVariableInput(ctx, value); err != nil {
 			return nil, err
 		}
@@ -404,25 +375,7 @@ func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVar
 	return s.CreateGlobalVariableForActor(ctx, executionapp.Actor{UserID: uint64(createdBy)}, req)
 }
 
-func (s *Service) CreateGlobalVariableForActor(ctx context.Context, actor executionapp.Actor, req *CreateGlobalVariableRequest) (*GlobalVariable, error) {
-	key, err := normalizeGlobalVariableKey(req.Key)
-	if err != nil {
-		return nil, err
-	}
-	env := normalizeEnvironment(req.Env)
-	if !validEnvironment(env) {
-		return nil, ErrGlobalVariableValueInvalid
-	}
-	if err := s.authorizeGlobalVariableTarget(ctx, actor, key, env); err != nil {
-		return nil, err
-	}
-	copyReq := *req
-	copyReq.Key = key
-	copyReq.Env = env
-	return s.createGlobalVariable(ctx, &copyReq, uint(actor.UserID))
-}
-
-func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *UpdateGlobalVariableRequest) (*GlobalVariable, error) {
+func (s *Service) updateGlobalVariable(ctx context.Context, id uint, req *UpdateGlobalVariableRequest) (*GlobalVariable, error) {
 	item, err := s.repo.GetGlobalVariableByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -449,7 +402,8 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 		return nil, err
 	}
 
-	if item.ValueType == GlobalVariableTypeSecret && req.ValueType != "" && normalizeGlobalVariableType(req.ValueType) != GlobalVariableTypeSecret && (strings.TrimSpace(req.Value) == "" || strings.TrimSpace(req.Value) == "******") {
+	wasSecret := item.ValueType == GlobalVariableTypeSecret
+	if wasSecret && req.ValueType != "" && normalizeGlobalVariableType(req.ValueType) != GlobalVariableTypeSecret && (strings.TrimSpace(req.Value) == "" || strings.TrimSpace(req.Value) == "******") {
 		return nil, ErrGlobalVariableValueInvalid
 	}
 	if req.ValueType != "" {
@@ -461,16 +415,18 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 	}
 	trimmed := strings.TrimSpace(req.Value)
 	if item.ValueType == GlobalVariableTypeSecret {
-		plain := previousPlain
-		if trimmed != "" && trimmed != "******" {
-			if err := validateGlobalSecretVariableInput(ctx, req.Value); err != nil {
+		if !wasSecret || (trimmed != "" && trimmed != maskedSecretValue) {
+			plain := previousPlain
+			if trimmed != "" && trimmed != "******" {
+				if err := validateGlobalSecretVariableInput(ctx, req.Value); err != nil {
+					return nil, err
+				}
+				plain = req.Value
+			}
+			item.Value, err = secretbox.Encrypt(plain)
+			if err != nil {
 				return nil, err
 			}
-			plain = req.Value
-		}
-		item.Value, err = secretbox.Encrypt(plain)
-		if err != nil {
-			return nil, err
 		}
 	} else if req.keepValue || trimmed == "******" {
 		item.Value = previousPlain
@@ -493,71 +449,6 @@ func (s *Service) UpdateGlobalVariable(ctx context.Context, id uint, req *Update
 		return nil, err
 	}
 	return masked, nil
-}
-
-func (s *Service) DeleteGlobalVariable(ctx context.Context, id uint) error {
-	return s.repo.DeleteGlobalVariable(ctx, id)
-}
-
-func (s *Service) UpdateGlobalVariableForActor(ctx context.Context, actor executionapp.Actor, id uint, req *UpdateGlobalVariableRequest) (*GlobalVariable, error) {
-	item, err := s.repo.GetGlobalVariableByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if !canManageGlobalVariable(actor, item) {
-		return nil, ErrGlobalVariablePermissionDenied
-	}
-	key := item.Key
-	if req.Key != "" {
-		key, err = normalizeGlobalVariableKey(req.Key)
-		if err != nil {
-			return nil, err
-		}
-	}
-	env := item.Env
-	if req.Env != nil {
-		env = normalizeEnvironment(*req.Env)
-		if !validEnvironment(env) {
-			return nil, ErrGlobalVariableValueInvalid
-		}
-	}
-	if err := s.authorizeGlobalVariableTarget(ctx, actor, key, env); err != nil {
-		return nil, err
-	}
-	return s.UpdateGlobalVariable(ctx, id, req)
-}
-
-func (s *Service) DeleteGlobalVariableForActor(ctx context.Context, actor executionapp.Actor, id uint) error {
-	item, err := s.repo.GetGlobalVariableByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !canManageGlobalVariable(actor, item) {
-		return ErrGlobalVariablePermissionDenied
-	}
-	return s.repo.DeleteGlobalVariable(ctx, id)
-}
-
-func (s *Service) authorizeGlobalVariableTarget(ctx context.Context, actor executionapp.Actor, key, env string) error {
-	if !productionEnvironment(env) {
-		return nil
-	}
-	if _, err := s.repo.GetGlobalVariableByKey(ctx, key, env); err == nil {
-		return nil
-	} else if !errors.Is(err, ErrGlobalVariableNotFound) {
-		return err
-	}
-	global, err := s.repo.GetGlobalVariableByKey(ctx, key, "")
-	if errors.Is(err, ErrGlobalVariableNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !canManageGlobalVariable(actor, global) {
-		return ErrGlobalVariablePermissionDenied
-	}
-	return nil
 }
 
 func canManageGlobalVariable(actor executionapp.Actor, item *GlobalVariable) bool {
@@ -654,6 +545,9 @@ func (s *Service) CreateTask(ctx context.Context, req *CreateTaskRequest, create
 		SortOrder:      req.SortOrder,
 		CurrentVersion: 0,
 		CreatedBy:      createdBy,
+	}
+	if err := s.checkScheduleLocals(ctx, task); err != nil {
+		return nil, err
 	}
 	if err := s.repo.CreateTask(ctx, task); err != nil {
 		return nil, err
@@ -975,6 +869,9 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 	task.JobName = jobName
 	task.SortOrder = req.SortOrder
 	task.Definition = definition
+	if err := s.checkScheduleLocals(ctx, task); err != nil {
+		return nil, err
+	}
 	if err := validateTaskDefinition(task.Definition); err != nil {
 		return nil, err
 	}
@@ -1148,6 +1045,9 @@ func (s *Service) PublishTaskForActor(ctx context.Context, actor executionapp.Ac
 		}
 		if !task.CanUserEdit(uint(actor.UserID), actor.IsAdmin) {
 			return ErrTaskReadOnly
+		}
+		if err := s.checkProductionLocals(ctx, tx, task); err != nil {
+			return err
 		}
 		version = taskSnapshot(task, comment, createdBy)
 		if err := tx.CreateTaskVersion(ctx, version); err != nil {
@@ -2280,6 +2180,9 @@ func (s *Service) RecoverJobWithOptions(ctx context.Context, sourceJobID uint, c
 			return nil, ErrProductionPublishRequired
 		}
 		task = published
+		if err := s.checkProductionLocals(ctx, s.repo, task); err != nil {
+			return nil, err
+		}
 	}
 	if draft != nil && task.CurrentVersion == 0 {
 		return nil, ErrTaskNotPublished
@@ -3892,7 +3795,7 @@ func (s *Service) resolveTemplate(ctx context.Context, task *Task, content strin
 	}
 	replaced, undefinedVars := replaceTemplateVariablesWithTrack(content, variables, runtime)
 	if len(undefinedVars) > 0 {
-		return "", fmt.Errorf("%w: {{%s}} (未在任务自定义变量或全局变量中配置)", ErrUndefinedTemplateVariable, strings.Join(undefinedVars, "}}, {{"))
+		return "", fmt.Errorf("%w: {{%s}} (%s)", ErrUndefinedTemplateVariable, strings.Join(undefinedVars, "}}, {{"), locale.Pick(ctx, "未在任务局部变量或共享变量中配置", "not defined in task local or shared variables"))
 	}
 	return replaced, nil
 }
@@ -3938,7 +3841,7 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.repo.effectiveVariables(ctx, env)
+	items, err := s.repo.variableGroups(ctx, refs...)
 	if err != nil {
 		return nil, err
 	}
@@ -3948,8 +3851,28 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 			refs = append(refs, key)
 		}
 	}
+	locals := extractDefinitionVariables(task.Definition, "custom_variables")
 	for _, ref := range refs {
-		item := items[ref]
+		if runtime != nil {
+			if _, ok := runtime.VariableOverrides[ref]; ok {
+				continue
+			}
+		}
+		if _, ok := locals[ref]; ok {
+			continue
+		}
+		group := items[ref]
+		item := group.resolve(env)
+		if group != nil && item == nil {
+			reason := locale.Pick(ctx, "共享变量缺少目标环境的值", "shared variable has no value for the target environment")
+			if env == "" {
+				reason = locale.Pick(ctx, "请先设置集群所属环境", "set the cluster environment first")
+			}
+			if group.ambiguous {
+				reason = locale.Pick(ctx, "请先在共享变量中处理旧配置冲突", "resolve the legacy conflict in Shared Variables first")
+			}
+			return nil, fmt.Errorf("%w: {{%s}} %s", ErrUndefinedTemplateVariable, ref, strings.TrimSpace(reason+" "+env))
+		}
 		if item == nil || strings.TrimSpace(item.Key) == "" {
 			continue
 		}
@@ -3967,10 +3890,7 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 		}
 		result[strings.TrimSpace(item.Key)] = value
 	}
-	if len(private) > 0 {
-		task.runtimeMask = maskValues(private)
-	}
-	for key, value := range extractDefinitionVariables(task.Definition, "custom_variables") {
+	for key, value := range locals {
 		result[key] = value
 	}
 	if runtime != nil {
@@ -3980,7 +3900,12 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 				continue
 			}
 			result[name] = value
+			task.runtimeVariables = true
+			private = append(private, value)
 		}
+	}
+	if len(private) > 0 {
+		task.runtimeMask = maskValues(private)
 	}
 	if err := validateVariableKeyConflicts(result); err != nil {
 		return nil, err
@@ -3993,6 +3918,9 @@ func extractDefinitionVariables(definition JSONMap, keys ...string) map[string]s
 	for _, key := range keys {
 		value := definition[key]
 		mapped, ok := value.(map[string]interface{})
+		if v, isJSON := value.(JSONMap); isJSON {
+			mapped, ok = v, true
+		}
 		if !ok {
 			continue
 		}

@@ -2882,7 +2882,6 @@ var routeExceptions = []RouteException{
 	{Method: "GET", Route: "/api/v1/oauth/login", Mode: ModeServerOnly, Reason: "OAuth 浏览器跳转入口，不适合作为 CLI 命令"},
 	{Method: "GET", Route: "/api/v1/oauth/providers", Mode: ModeServerOnly, Reason: "OAuth 登录页能力查询，不适合作为 CLI 命令"},
 	{Method: "POST", Route: "/api/v1/hosts/:id/discover", Mode: ModeServerOnly, Reason: "主机「发现集群」由控制台驱动；CLI 使用 host 进程发现与 cluster create"},
-	{Method: "POST", Route: "/api/v1/hosts/:id/discover/confirm", Mode: ModeServerOnly, Reason: "主机「发现集群」确认导入由控制台驱动；CLI 使用 cluster create"},
 	{Method: "DELETE", Route: "/api/v1/clusters/:id/plugins/:name", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},
 	{Method: "POST", Route: "/api/v1/clusters/:id/runtime-storage/imap/cleanup", Mode: ModeServerOnly, Reason: "运行时存储清理可能影响集群，首版 CLI 不提供"},
 	{Method: "DELETE", Route: "/api/v1/diagnostics/auto-policies/:id", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},

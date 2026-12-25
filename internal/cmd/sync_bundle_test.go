@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -68,6 +69,7 @@ func TestSyncVariableEnvironmentCLI(t *testing.T) {
 		op, method, path, env string
 		args                  []string
 	}{
+		{"list", http.MethodGet, "", "common", []string{"--env", "common"}},
 		{"list", http.MethodGet, "", "prod", []string{"--env", "prod"}},
 		{"create", http.MethodPost, "", "test", []string{"--key", "HOST", "--value", "example", "--env", "test", "--confirm"}},
 		{"update", http.MethodPut, "/3", "", []string{"3", "--env=", "--confirm"}},
@@ -111,6 +113,49 @@ func TestSyncVariableEnvironmentCLI(t *testing.T) {
 			if tc.op == "list" {
 				require.Contains(t, stdout, "alice")
 			}
+		})
+	}
+}
+
+func TestSharedAndClusterEnvironmentCLI(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "values.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{"key":"HOST","value_type":"string","values":[{"env":"prod","value":"endpoint"}]}`), 0600))
+	for _, tc := range []struct {
+		op, path, key string
+		value         any
+		args          []string
+	}{
+		{"sync.variable.replace", "/api/v1/sync/global-variables/replace", "key", "HOST", []string{"sync", "variable", "replace", "--request-file", file, "--confirm"}},
+		{"host.register-clusters", "/api/v1/hosts/8/discover/confirm", "environment", "test", []string{"host", "register-clusters", "8", "--environment", "test", "--install-dir", "/opt/seatunnel", "--confirm"}},
+		{"cluster.update", "/api/v1/clusters/9", "environment", "", []string{"cluster", "update", "9", "--environment=", "--confirm"}},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			called := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/capabilities" {
+					writeSyncCapabilities(t, w, tc.op, "R1")
+					return
+				}
+				var body map[string]any
+				if r.URL.Path != tc.path || json.NewDecoder(r.Body).Decode(&body) != nil || body[tc.key] != tc.value {
+					t.Error("unexpected path or request body")
+					return
+				}
+				called = true
+				_, _ = w.Write([]byte(`{"data":{"id":1}}`))
+			}))
+			defer server.Close()
+			store := newExecutionTestStore(t, server.URL, "token")
+			run := runSyncCommand
+			switch tc.args[0] {
+			case "cluster":
+				run = runClusterCommand
+			case "host":
+				run = runHostWriteCommand
+			}
+			_, stderr, code := run(t, store, tc.args...)
+			require.Zero(t, code, stderr)
+			require.True(t, called)
 		})
 	}
 }

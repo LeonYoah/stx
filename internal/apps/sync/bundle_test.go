@@ -32,22 +32,27 @@ import (
 func TestEnvironmentResolutionAndProductionSubmit(t *testing.T) {
 	ctx := context.Background()
 	s, engine, file := newOutcomeTestService(t, nil)
-	s.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{1: {ID: 1, Config: clusterapp.ClusterConfig{"env": "PROD"}}, 2: {ID: 2, Config: clusterapp.ClusterConfig{"environment": "test"}}, 3: {ID: 3}}})
-	for env, value := range map[string]string{"": "fallback", "prod": "production-value", "dev": "different"} {
+	s.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{1: {ID: 1, Environment: "prod"}, 2: {ID: 2, Environment: "test"}, 3: {ID: 3}}})
+	for env, value := range map[string]string{"prod": "production-value", "dev": "different"} {
 		v, err := s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "HOST", Value: value, Env: env, ValueType: "secret"}, 1)
 		require.NoError(t, err)
 		require.Equal(t, "******", v.Value)
 	}
-	for id, want := range map[uint]string{1: "production-value", 2: "fallback", 3: "fallback", 0: "fallback"} {
+	for id, want := range map[uint]string{1: "production-value", 2: "", 3: "", 0: ""} {
 		v, err := s.resolveTaskContent(ctx, &Task{ClusterID: id, Content: "{{HOST}}"}, nil)
+		if want == "" {
+			require.ErrorIs(t, err, ErrUndefinedTemplateVariable)
+			require.ErrorContains(t, err, "HOST")
+			continue
+		}
 		require.NoError(t, err)
 		require.Equal(t, want, v)
 	}
 	vars, n, err := s.ListGlobalVariablesPaginated(ctx, 1, 20, "prod")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
-	require.True(t, vars[0].OverridesGlobal)
-	_, err = s.UpdateGlobalVariable(ctx, vars[0].ID, &UpdateGlobalVariableRequest{Key: "HOST", ValueType: "string", Value: "******"})
+	require.False(t, vars[0].NeedsResolution)
+	_, err = s.UpdateGlobalVariableForActor(ctx, executionapp.Actor{UserID: 1}, vars[0].ID, &UpdateGlobalVariableRequest{Key: "HOST", ValueType: "string", Value: "******"})
 	require.Error(t, err)
 	task, err := s.repo.GetTaskByID(ctx, file.ID)
 	require.NoError(t, err)
@@ -82,7 +87,7 @@ func TestTaskBundlePermissionsRedactionAndConflicts(t *testing.T) {
 	s := newTestSyncService(t)
 	db := s.repo.db
 	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
-	target := &clusterapp.Cluster{Name: "destination", Version: "2.3.13", Config: clusterapp.ClusterConfig{"env": "test"}}
+	target := &clusterapp.Cluster{Name: "destination", Version: "2.3.13", Environment: "test"}
 	require.NoError(t, db.Create(target).Error)
 	actor := executionapp.Actor{UserID: 1}
 	other := executionapp.Actor{UserID: 2}

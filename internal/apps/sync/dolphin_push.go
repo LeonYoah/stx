@@ -230,6 +230,9 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkProductionLocals(ctx, s.repo, published); err != nil {
+		return nil, err
+	}
 	task = published
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if binding != nil {

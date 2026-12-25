@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -52,8 +53,9 @@ func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 func (h *Handler) SetAuditRepository(repo *audit.Repository) { h.auditRepo = repo }
 
 type TaskResponse struct {
-	ErrorMsg string `json:"error_msg"`
-	Data     *Task  `json:"data"`
+	ErrorCode string `json:"error_code,omitempty"`
+	ErrorMsg  string `json:"error_msg"`
+	Data      *Task  `json:"data"`
 }
 type TaskListResponse struct {
 	ErrorMsg string        `json:"error_msg"`
@@ -64,8 +66,9 @@ type TaskTreeResponse struct {
 	Data     *TaskTreeData `json:"data"`
 }
 type TaskVersionResponse struct {
-	ErrorMsg string       `json:"error_msg"`
-	Data     *TaskVersion `json:"data"`
+	ErrorCode string       `json:"error_code,omitempty"`
+	ErrorMsg  string       `json:"error_msg"`
+	Data      *TaskVersion `json:"data"`
 }
 type TaskPermissionsResponse struct {
 	ErrorMsg string           `json:"error_msg"`
@@ -148,7 +151,7 @@ func (h *Handler) CreateTask(c *gin.Context) {
 	actor := currentExecutionActor(c)
 	task, err := h.service.CreateTask(c.Request.Context(), &req, getCurrentUserID(c))
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	task.DecoratePermissions(uint(actor.UserID), actor.IsAdmin)
@@ -200,7 +203,7 @@ func (h *Handler) GetTask(c *gin.Context) {
 	}
 	task, err := h.service.GetTaskForActor(c.Request.Context(), currentExecutionActor(c), id)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	response := sanitizeTaskForResponse(task)
@@ -268,8 +271,8 @@ func (h *Handler) UpdateTaskPermissions(c *gin.Context) {
 }
 
 func (h *Handler) ListGlobalVariables(c *gin.Context) {
-	page := parsePositiveInt(c.Query("current"), 1)
-	size := parsePositiveInt(c.Query("size"), 20)
+	page := parsePositiveInt(c.Query("current"), parsePositiveInt(c.Query("page"), 1))
+	size := parsePositiveInt(c.Query("size"), parsePositiveInt(c.Query("page_size"), 20))
 	var filter []string
 	if env, ok := c.GetQuery("env"); ok {
 		filter = []string{env}
@@ -293,6 +296,7 @@ func (h *Handler) CreateGlobalVariable(c *gin.Context) {
 		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
+	h.auditVariable(c, "create", item.Key, item.ID, []string{item.Env}, false)
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
 }
 
@@ -300,7 +304,7 @@ func (h *Handler) UpdateGlobalVariable(c *gin.Context) {
 	actor := currentExecutionActor(c)
 	id, ok := parseUintParam(c, "id")
 	if !ok {
-		c.JSON(http.StatusBadRequest, GlobalVariableResponse{ErrorMsg: "invalid global variable id"})
+		c.JSON(http.StatusBadRequest, GlobalVariableResponse{ErrorMsg: "invalid shared variable id"})
 		return
 	}
 	var req struct {
@@ -328,6 +332,7 @@ func (h *Handler) UpdateGlobalVariable(c *gin.Context) {
 		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
+	h.auditVariable(c, "update", item.Key, item.ID, []string{item.Env}, false)
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
 }
 
@@ -335,13 +340,14 @@ func (h *Handler) DeleteGlobalVariable(c *gin.Context) {
 	actor := currentExecutionActor(c)
 	id, ok := parseUintParam(c, "id")
 	if !ok {
-		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: "invalid global variable id"})
+		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: "invalid shared variable id"})
 		return
 	}
 	if err := h.service.DeleteGlobalVariableForActor(c.Request.Context(), actor, id); err != nil {
 		c.JSON(h.getStatusCodeForError(err), BasicResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
+	h.auditVariable(c, "delete", "", id, nil, false)
 	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"deleted": true}})
 }
 
@@ -358,7 +364,7 @@ func (h *Handler) UpdateTask(c *gin.Context) {
 	}
 	task, err := h.service.UpdateTaskForActor(c.Request.Context(), currentExecutionActor(c), id, &req)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
@@ -395,7 +401,7 @@ func (h *Handler) PublishTask(c *gin.Context) {
 	}
 	_, version, err := h.service.PublishTaskForActor(c.Request.Context(), currentExecutionActor(c), id, req.Comment, getCurrentUserID(c))
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), TaskVersionResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), TaskVersionResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
@@ -436,7 +442,7 @@ func (h *Handler) RollbackTaskVersion(c *gin.Context) {
 	}
 	task, err := h.service.RollbackTaskVersionForActor(c.Request.Context(), currentExecutionActor(c), id, versionID)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, TaskResponse{Data: sanitizeTaskForResponse(task)})
@@ -574,6 +580,14 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 	details := audit.AuditDetails{
 		"operation_id": "sync.task.submit",
 		"request_id":   execReq.RequestID,
+	}
+	if len(opts.Variables) > 0 {
+		keys := make([]string, 0, len(opts.Variables))
+		for key := range opts.Variables {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		details["runtime_parameter_keys"] = keys
 	}
 	if strings.TrimSpace(req.ExternalRef) != "" {
 		details["external_ref"] = strings.TrimSpace(req.ExternalRef)
@@ -1115,7 +1129,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrJobCleanupPermissionDenied), errors.Is(err, ErrTaskReadOnly), errors.Is(err, ErrTaskPermissionDenied), errors.Is(err, ErrEventChannelPermissionDenied), errors.Is(err, ErrGlobalVariablePermissionDenied), errors.Is(err, ErrCuratedTemplatePermissionDenied), errors.Is(err, ErrCuratedTemplateBuiltinReadonly):
 		return http.StatusForbidden
-	case errors.Is(err, ErrProductionPublishRequired):
+	case errors.Is(err, ErrVariableMode), errors.Is(err, ErrVariableChanged), errors.Is(err, ErrProductionLocalVariable), errors.Is(err, ErrProductionPublishRequired):
 		return http.StatusConflict
 	case errors.Is(err, ErrTaskNameRequired), errors.Is(err, ErrTaskNameInvalid), errors.Is(err, ErrTaskParentCycle), errors.Is(err, ErrRootFileNotAllowed), errors.Is(err, ErrInvalidTaskMode), errors.Is(err, ErrInvalidTaskStatus), errors.Is(err, ErrInvalidRunType), errors.Is(err, ErrInvalidPreviewMode), errors.Is(err, ErrTaskDefinitionEmpty), errors.Is(err, ErrPreviewHTTPSinkEmpty), errors.Is(err, ErrPreviewUnsupportedForCluster), errors.Is(err, ErrTaskNotPublished), errors.Is(err, ErrInvalidNodeType), errors.Is(err, ErrParentTaskNotFolder), errors.Is(err, ErrFolderContentUnsupported), errors.Is(err, ErrTaskNotFile), errors.Is(err, ErrInvalidContentFormat), errors.Is(err, ErrRecoverSourceRequired), errors.Is(err, ErrLocalClusterRequired), errors.Is(err, ErrLocalSavepointUnsupported), errors.Is(err, ErrPreviewPayloadInvalid), errors.Is(err, ErrGlobalVariableKeyRequired), errors.Is(err, ErrGlobalVariableKeyInvalid), errors.Is(err, ErrGlobalVariableValueInvalid), errors.Is(err, ErrReservedBuiltinVariableKey), errors.Is(err, ErrExecutionTargetClusterMismatch), errors.Is(err, ErrMaskedSecretCannotBeRestored), errors.Is(err, ErrInvalidTaskCollaborator), errors.Is(err, ErrInvalidTaskAccessLevel), errors.Is(err, ErrCuratedTemplateNameRequired), errors.Is(err, ErrCuratedTemplateContentRequired), errors.Is(err, ErrCuratedTemplateSectionInvalid), errors.Is(err, ErrCuratedBuiltinIDRequired), errors.Is(err, ErrUnreplacedVariable), errors.Is(err, ErrUndefinedTemplateVariable), errors.Is(err, ErrInvalidScheduleTime), errors.Is(err, ErrSchedulerConnectionInvalid), errors.Is(err, ErrDolphinPushInvalid), errors.Is(err, ErrDolphinCycle), errors.Is(err, ErrScheduleLockedByDolphin), errors.Is(err, ErrDolphinNodeMissing), errors.Is(err, ErrDolphinUnsupportedVersion), errors.Is(err, ErrEventChannelUnsupportedInfra), errors.Is(err, ErrEventChannelVersionUnsupported), errors.Is(err, ErrEventChannelExternalURLMissing), errors.Is(err, ErrEventChannelSecretMissing), errors.Is(err, ErrEventChannelCallbackLoopback), errors.Is(err, ErrEventChannelCallbackNotApplicable), errors.Is(err, ErrInvalidTaskTimeout), errors.Is(err, ErrInvalidJobListQuery), errors.Is(err, ErrInvalidJobDeleteRequest), errors.Is(err, ErrInvalidJobCleanupRequest), errors.Is(err, ErrEphemeralClusterTargetForbidden), errors.Is(err, ErrApplicationSavepointUnavailable), errors.Is(err, ErrInvalidRestoreMode), errors.Is(err, ErrApplicationSavepointRestoreUnsupported):
 		return http.StatusBadRequest
@@ -1209,4 +1223,32 @@ func syncExecutionRequest(c *gin.Context, value any) ExecutionRequest {
 		RequestHash:    requestHash,
 		ClientType:     metadata.ClientType,
 	}
+}
+
+func (h *Handler) auditVariable(c *gin.Context, action, key string, id uint, envs []string, convert bool) {
+	if h.auditRepo == nil {
+		return
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), action, "sync_shared_variable", audit.UintID(id), key, audit.AuditDetails{"environments": envs, "convert": convert})
+}
+func (h *Handler) ReplaceSharedVariable(c *gin.Context) {
+	var req ReplaceSharedVariableRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	if err := h.service.ReplaceSharedVariable(c.Request.Context(), currentExecutionActor(c), req); err != nil {
+		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorMsg: err.Error(), ErrorCode: syncErrorCode(err)})
+		return
+	}
+	envs := []string{}
+	for _, field := range req.Values {
+		envs = append(envs, normalizeEnvironment(field.Env))
+	}
+	action := "update"
+	if req.Revision == "" {
+		action = "create"
+	}
+	h.auditVariable(c, action, req.Key, 0, envs, req.Convert)
+	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"key": req.Key, "environments": envs}})
 }

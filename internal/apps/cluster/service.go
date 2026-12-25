@@ -32,17 +32,19 @@ import (
 	"sync"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	appconfig "github.com/LeonYoah/stx/internal/apps/config"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	"github.com/LeonYoah/stx/internal/apps/javaruntime"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/processidentity"
 	"github.com/LeonYoah/stx/internal/seatunnel"
-	"gopkg.in/yaml.v3"
 )
 
 type HealthStatus string
@@ -324,6 +326,10 @@ func (s *Service) Create(ctx context.Context, req *CreateClusterRequest) (*Clust
 }
 
 func (s *Service) create(ctx context.Context, req *CreateClusterRequest, fromHostDiscovery bool) (*Cluster, error) {
+	env, envErr := environment.Parse(req.Environment)
+	if envErr != nil {
+		return nil, envErr
+	}
 	if req.Name == "" {
 		return nil, ErrClusterNameEmpty
 	}
@@ -416,6 +422,7 @@ func (s *Service) create(ctx context.Context, req *CreateClusterRequest, fromHos
 	}
 
 	cluster := &Cluster{
+		Environment:    env,
 		Name:           req.Name,
 		ClusterCode:    clusterCode,
 		Description:    req.Description,
@@ -704,6 +711,12 @@ func (s *Service) Update(ctx context.Context, id uint, req *UpdateClusterRequest
 		cluster.Name = *req.Name
 	}
 
+	if req.Environment != nil {
+		cluster.Environment, err = environment.Parse(*req.Environment)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if req.Description != nil {
 		cluster.Description = *req.Description
 	}

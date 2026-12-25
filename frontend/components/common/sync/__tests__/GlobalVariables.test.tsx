@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// 全局变量组件单元测试
-// Unit tests for global variables components
 
 import React from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
@@ -25,24 +23,22 @@ import {GlobalVariableDialog} from '../GlobalVariableDialog';
 import {GlobalVariablesSidebarPanel} from '../GlobalVariablesSidebarPanel';
 import {SyncGlobalVariable} from '@/lib/services/sync/types';
 
-// Radix Popper 依赖 ResizeObserver，jsdom 未提供 / Radix Popper needs ResizeObserver, which jsdom lacks
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
-// Mock next-intl
 vi.mock('next-intl', () => ({
-  useTranslations: () => (key: string, params?: Record<string, string | number>) => {
-    if (params) {
-      return `${key}:${JSON.stringify(params)}`;
-    }
-    return key;
-  },
+  useTranslations:
+    () => (key: string, params?: Record<string, string | number>) => {
+      if (params) {
+        return `${key}:${JSON.stringify(params)}`;
+      }
+      return key;
+    },
 }));
 
-// Mock toast
 vi.mock('@/lib/toast', () => ({
   toast: {
     success: vi.fn(),
@@ -125,6 +121,45 @@ describe('GlobalVariableDialog', () => {
     expect(input.value).toBe('');
   });
 
+  it('retains unchanged secret values when editing environments together', async () => {
+    const onSave = vi.fn();
+    const row: SyncGlobalVariable = {
+      id: 1,
+      key: 'PASS',
+      env: 'dev',
+      value: '******',
+      value_type: 'secret',
+      revision: '1',
+      created_by: 1,
+      description: '',
+      created_at: '',
+      updated_at: '',
+    };
+    const variable = {...row, rows: [row, {...row, id: 2, env: 'prod'}]};
+    render(
+      <GlobalVariableDialog
+        open
+        onOpenChange={vi.fn()}
+        variable={variable}
+        onSave={onSave}
+      />,
+    );
+    const inputs = screen.getAllByPlaceholderText('secretValueEditPlaceholder');
+    expect(inputs).toHaveLength(2);
+    fireEvent.change(inputs[0], {target: {value: 'changed'}});
+    fireEvent.click(screen.getByText('save'));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        variable,
+        expect.objectContaining({
+          revision: '1',
+          convert: false,
+          values: [{env: 'dev', value: 'changed'}, {env: 'prod'}],
+        }),
+      ),
+    );
+  });
+
   it('submits form with correct payload on save', async () => {
     const handleSave = vi.fn().mockResolvedValue(undefined);
     const handleOpenChange = vi.fn();
@@ -150,7 +185,8 @@ describe('GlobalVariableDialog', () => {
     await waitFor(() => {
       expect(handleSave).toHaveBeenCalledWith(null, {
         key: 'API_KEY',
-        value: 'xyz-token-789',
+        values: [{env: '', value: 'xyz-token-789'}],
+        convert: false,
         value_type: 'string',
         description: '',
       });
@@ -184,6 +220,39 @@ describe('GlobalVariablesSidebarPanel', () => {
     },
   ];
 
+  it('defaults to cancellation and deletes only after confirmation', async () => {
+    const remove = vi.fn();
+    render(
+      <GlobalVariablesSidebarPanel
+        variables={mockVariables}
+        currentUserId={1}
+        total={2}
+        page={1}
+        pageSize={8}
+        onPageChange={vi.fn()}
+        onOpenCreate={vi.fn()}
+        onOpenEdit={vi.fn()}
+        onDelete={remove}
+        onCopyValue={vi.fn()}
+        onCopyReference={vi.fn()}
+      />,
+    );
+    const openDelete = async () => {
+      const buttons = await screen.findAllByRole('button', {name: 'moreActions'});
+      fireEvent.keyDown(buttons[0], {key: 'Enter'});
+      fireEvent.click(await screen.findByRole('menuitem', {name: 'delete'}));
+      return screen.findByRole('alertdialog');
+    };
+    expect(await openDelete()).toHaveTextContent('JDBC_URL');
+    const cancel = screen.getByRole('button', {name: 'cancel'});
+    await waitFor(() => expect(cancel).toHaveFocus());
+    fireEvent.click(cancel);
+    expect(remove).not.toHaveBeenCalled();
+    await openDelete();
+    fireEvent.click(screen.getByRole('button', {name: 'deleteSharedAction'}));
+    expect(remove).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
   it('renders variables and distinguishes between plain text and secret masking', () => {
     render(
       <GlobalVariablesSidebarPanel
@@ -200,12 +269,10 @@ describe('GlobalVariablesSidebarPanel', () => {
       />,
     );
 
-    // Plain text variable shows value
     expect(screen.getByText('{{JDBC_URL}}')).toBeDefined();
     expect(screen.getByText('jdbc:mysql://localhost:3306/db')).toBeDefined();
     expect(screen.getByText('stringTypeBadge')).toBeDefined();
 
-    // Secret variable shows masked bullets and badge
     expect(screen.getByText('{{DB_PASS}}')).toBeDefined();
     expect(screen.getByText('••••••••')).toBeDefined();
     expect(screen.getByText('secretMaskedBadge')).toBeDefined();
@@ -283,8 +350,6 @@ describe('GlobalVariablesSidebarPanel', () => {
     expect(onCopyReference).toHaveBeenCalledWith('JDBC_URL');
   });
 
-  // 测试切换至内置时间变量 Tab 并渲染时间变量列表
-  // Test switching to built-in time variables tab and rendering time variables list
   it('switches to time tab and displays built-in time variables', () => {
     const onCopyReference = vi.fn();
     render(
@@ -302,25 +367,17 @@ describe('GlobalVariablesSidebarPanel', () => {
       />,
     );
 
-    // 点击时间 Tab 切换
-    // Click Time Tab to switch
     const timeTabButton = screen.getByText('filterTime');
     fireEvent.click(timeTabButton);
 
-    // 验证内置时间变量展示
-    // Verify built-in time variable is shown
     expect(screen.getByText('{{system.biz.curdate}}')).toBeDefined();
     expect(screen.getByText('builtinSystemBizCurdateDesc')).toBeDefined();
 
-    // 点击复制语法
-    // Click to copy syntax
     const timeRefButton = screen.getByText('{{system.biz.curdate}}');
     fireEvent.click(timeRefButton);
     expect(onCopyReference).toHaveBeenCalledWith('system.biz.curdate');
   });
 
-  // 测试时间变量按关键字检索过滤
-  // Test searching and filtering time variables by query
   it('filters built-in time variables by search query', () => {
     render(
       <GlobalVariablesSidebarPanel
@@ -338,12 +395,8 @@ describe('GlobalVariablesSidebarPanel', () => {
       />,
     );
 
-    // 默认直接打开时间 Tab
-    // Directly opens time Tab by defaultTab prop
     expect(screen.getByText('{{system.biz.curdate}}')).toBeDefined();
 
-    // 搜索特定表达式
-    // Search specific expression
     const timeSearchInput = screen.getByPlaceholderText('searchTimeVariables');
     fireEvent.change(timeSearchInput, {target: {value: 'month_first_day'}});
 
@@ -351,4 +404,3 @@ describe('GlobalVariablesSidebarPanel', () => {
     expect(screen.queryByText('{{system.biz.curdate}}')).toBeNull();
   });
 });
-

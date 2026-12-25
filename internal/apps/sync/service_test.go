@@ -1101,7 +1101,7 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected task content to contain real password, got:\n%s", resolved)
 	}
 
-	updated, err := service.UpdateGlobalVariable(ctx, created.ID, &UpdateGlobalVariableRequest{
+	updated, err := service.UpdateGlobalVariableForActor(ctx, executionapp.Actor{UserID: 1}, created.ID, &UpdateGlobalVariableRequest{
 		Key:         "db_password",
 		Value:       "",
 		ValueType:   GlobalVariableTypeSecret,
@@ -1124,7 +1124,7 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected retained original password, got:\n%s", resolvedAfterEmptyUpdate)
 	}
 
-	_, err = service.UpdateGlobalVariable(ctx, created.ID, &UpdateGlobalVariableRequest{
+	_, err = service.UpdateGlobalVariableForActor(ctx, executionapp.Actor{UserID: 1}, created.ID, &UpdateGlobalVariableRequest{
 		Key:       "db_password",
 		Value:     "BrandNewPassword456#",
 		ValueType: GlobalVariableTypeSecret,
@@ -1224,7 +1224,7 @@ func TestGlobalVariableProductionTargetPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create missing production variable failed: %v", err)
 	}
-	if created.Env != "production" {
+	if created.Env != "prod" {
 		t.Fatalf("expected production environment, got %q", created.Env)
 	}
 
@@ -1241,7 +1241,7 @@ func TestGlobalVariableProductionTargetPermissions(t *testing.T) {
 	}
 
 	prod, err := service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{
-		Key:   "PROD_DEFAULT",
+		Key:   "PROD_ONLY",
 		Value: "production-value",
 		Env:   "production",
 	})
@@ -1252,7 +1252,7 @@ func TestGlobalVariableProductionTargetPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create production variable without default failed: %v", err)
 	}
-	if _, err := service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{Key: "OWNED_PROD", Value: "later-default"}); err != nil {
+	if _, err := service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{Key: "OWNED_PROD", Value: "later-default"}); !errors.Is(err, ErrGlobalVariablePermissionDenied) {
 		t.Fatalf("create later global default failed: %v", err)
 	}
 	ownedUpdated, err := service.UpdateGlobalVariableForActor(ctx, other, ownedProd.ID, &UpdateGlobalVariableRequest{Value: "owned-production-updated"})
@@ -1320,8 +1320,8 @@ func TestGlobalVariableProductionTargetPermissions(t *testing.T) {
 		t.Fatalf("expected source owner check to deny another user, got %v", err)
 	}
 	_, err = service.UpdateGlobalVariableForActor(ctx, other, move.ID, &UpdateGlobalVariableRequest{Key: "PROD_DEFAULT", Env: stringPtr("production")})
-	if !errors.Is(err, ErrGlobalVariableKeyDuplicate) {
-		t.Fatalf("expected same-environment duplicate to remain a conflict, got %v", err)
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected target permission denial, got %v", err)
 	}
 	_, err = service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{Key: "MOVE_DEFAULT", Value: "move-default"})
 	if err != nil {
@@ -1370,7 +1370,8 @@ func TestGlobalVariableProductionTargetPermissions(t *testing.T) {
 		t.Fatalf("denied rename changed source variable: %#v", storedRename)
 	}
 
-	unowned, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "UNOWNED", Value: "value"}, 0)
+	unowned := &GlobalVariable{Key: "UNOWNED", Value: "value"}
+	err = service.repo.CreateGlobalVariable(ctx, unowned)
 	if err != nil {
 		t.Fatalf("create unowned variable failed: %v", err)
 	}

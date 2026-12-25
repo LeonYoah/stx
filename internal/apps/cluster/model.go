@@ -138,6 +138,7 @@ func (o *NodeOverrides) Scan(value interface{}) error {
 }
 
 type Cluster struct {
+	Environment         string         `json:"environment" gorm:"size:32;not null;default:'';index"`
 	ID                  uint           `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name                string         `json:"name" gorm:"size:100;uniqueIndex;not null"`
 	ClusterCode         string         `json:"cluster_code" gorm:"column:cluster_code;size:64;index"`
@@ -230,6 +231,7 @@ type ClusterFilter struct {
 }
 
 type ClusterInfo struct {
+	Environment         string         `json:"environment"`
 	ID                  uint           `json:"id"`
 	Name                string         `json:"name"`
 	ClusterCode         string         `json:"cluster_code"`
@@ -265,6 +267,7 @@ func (c *Cluster) ToClusterInfo() *ClusterInfo {
 		cfg = normalizeK8sAppTemplateConfigMap(c)
 	}
 	return &ClusterInfo{
+		Environment:         c.Environment,
 		ID:                  c.ID,
 		Name:                c.Name,
 		ClusterCode:         c.EffectiveClusterCode(),
@@ -375,6 +378,7 @@ func (c *Cluster) K8sSessionConfig() *k8s.SessionConfig {
 }
 
 type CreateClusterRequest struct {
+	Environment    string                    `json:"environment"`
 	Name           string                    `json:"name" binding:"required,max=100"`
 	ClusterCode    string                    `json:"cluster_code,omitempty"`
 	Description    string                    `json:"description"`
@@ -397,6 +401,7 @@ type CreateNodeFromDiscovery struct {
 }
 
 type UpdateClusterRequest struct {
+	Environment *string        `json:"environment"`
 	Name        *string        `json:"name"`
 	Description *string        `json:"description"`
 	Version     *string        `json:"version"`

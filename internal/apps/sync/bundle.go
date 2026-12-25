@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
@@ -57,16 +58,17 @@ type TaskBundle struct {
 }
 
 type BundleEntry struct {
-	Path          string        `json:"path"`
-	Name          string        `json:"name"`
-	Description   string        `json:"description,omitempty"`
-	NodeType      TaskNodeType  `json:"node_type"`
-	Mode          TaskMode      `json:"mode,omitempty"`
-	ContentFormat ContentFormat `json:"content_format,omitempty"`
-	Content       string        `json:"content,omitempty"`
-	JobName       string        `json:"job_name,omitempty"`
-	Definition    JSONMap       `json:"definition,omitempty"`
-	References    []string      `json:"references,omitempty"`
+	Path          string                `json:"path"`
+	Name          string                `json:"name"`
+	Description   string                `json:"description,omitempty"`
+	NodeType      TaskNodeType          `json:"node_type"`
+	Mode          TaskMode              `json:"mode,omitempty"`
+	ContentFormat ContentFormat         `json:"content_format,omitempty"`
+	Content       string                `json:"content,omitempty"`
+	JobName       string                `json:"job_name,omitempty"`
+	Definition    JSONMap               `json:"definition,omitempty"`
+	References    []string              `json:"references,omitempty"`
+	SourceIssues  *BundleVariableIssues `json:"source_issues,omitempty"`
 }
 
 type BundleVariable struct {
@@ -120,6 +122,24 @@ func portableValue(value any, inSink bool, scrub *strings.Replacer) any {
 					out[k] = "******"
 					continue
 				}
+			}
+			if key == "custom_variables" || key == "custom_variable_types" {
+				types := extractDefinitionVariables(v, "custom_variable_types")
+				fields := map[string]any{}
+				for name, text := range extractDefinitionVariables(JSONMap{k: x}, k) {
+					if scrub.Replace(name) != name {
+						continue
+					}
+					if key == "custom_variable_types" {
+						fields[name] = normalizeGlobalVariableType(text)
+					} else if (normalizeGlobalVariableType(types[name]) == GlobalVariableTypeSecret || audit.IsSensitiveKey(name)) && !audit.IsVariablePlaceholder(text) {
+						fields[name] = maskedSecretValue
+					} else {
+						fields[name] = portableValue(text, sink, scrub)
+					}
+				}
+				out[k] = fields
+				continue
 			}
 			if cleaned := portableValue(x, sink, scrub); cleaned != nil {
 				out[k] = cleaned
@@ -272,6 +292,27 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 	if err != nil {
 		return nil, err
 	}
+	groups := groupVariables(items)
+	clusterIDs := map[uint]bool{}
+	for _, id := range ids {
+		if cid := byID[id].ClusterID; cid != 0 {
+			clusterIDs[cid] = true
+		}
+	}
+	environments := map[uint]string{}
+	if len(clusterIDs) > 0 {
+		var targets []clusterapp.Cluster
+		var selectedIDs []uint
+		for id := range clusterIDs {
+			selectedIDs = append(selectedIDs, id)
+		}
+		if err := s.repo.db.WithContext(ctx).Select("id", "environment").Where("id IN ?", selectedIDs).Find(&targets).Error; err != nil {
+			return nil, err
+		}
+		for _, target := range targets {
+			environments[target.ID] = clusterEnvironment(&target)
+		}
+	}
 	b := &TaskBundle{SchemaVersion: 1, SourceVersion: version.Version, ExportedAt: time.Now().UTC(), ValuesOmitted: true, Entries: []BundleEntry{}, Variables: []BundleVariable{}}
 	paths := map[uint]string{}
 	var add func(uint, int) error
@@ -305,6 +346,13 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			e.Content = scrub.Replace(audit.RedactText(t.Content.String()))
 			e.Definition = portableValue(map[string]any(t.Definition), false, scrub).(map[string]any)
 			e.References = staticReferences(e)
+			issues := BundleVariableIssues{LocalConflicts: localConflicts(e.Definition, groups)}
+			for _, ref := range e.References {
+				issues.checkReference(ref, environments[t.ClusterID], vars[ref].Type, groups[ref])
+			}
+			if len(issues.Missing)+len(issues.MissingSecrets)+len(issues.LocalConflicts) > 0 {
+				e.SourceIssues = &issues
+			}
 		}
 		b.Entries = append(b.Entries, e)
 		if len(b.Entries) > bundleMaxItems {

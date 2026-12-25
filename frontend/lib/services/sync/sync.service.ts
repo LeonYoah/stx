@@ -26,6 +26,7 @@ import type {
   TaskBundleRequest,
   TaskBundleSummary,
   CreateSyncGlobalVariableRequest,
+  ReplaceSharedVariableRequest,
   CreateSyncTaskRequest,
   PreviewSyncTaskRequest,
   PublishSyncTaskRequest,
@@ -204,6 +205,13 @@ export class SyncService extends BaseService {
     size?: number;
   }): Promise<SyncGlobalVariableListData> {
     return this.get<SyncGlobalVariableListData>('/global-variables', params);
+  }
+
+  static async replaceSharedVariable(request: ReplaceSharedVariableRequest) {
+    return this.post<{key: string; environments: string[]}>(
+      '/global-variables/replace',
+      request,
+    );
   }
 
   static async createGlobalVariable(

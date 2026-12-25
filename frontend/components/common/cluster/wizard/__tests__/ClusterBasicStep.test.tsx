@@ -44,7 +44,9 @@ vi.mock('@/components/arc/select/select', () => ({
   }) => (
     <label>
       <span>{label}</span>
-      <span data-testid='select-display-value'>{displayValue ?? value}</span>
+      <span data-testid={`${dataTestId}-display-value`}>
+        {displayValue ?? value}
+      </span>
       <select
         data-testid={dataTestId}
         value={value}
@@ -103,13 +105,24 @@ describe('ClusterBasicStep version selection', () => {
 
     expect(values).toEqual(['3.1.0', '2.3.12', '2.3.11']);
     expect(labels[0]).toBe('3.1.0 · cluster.wizard.localReady');
-    expect(screen.getByTestId('select-display-value')).toHaveTextContent(
+    expect(screen.getByTestId('cluster-wizard-version-select-display-value')).toHaveTextContent(
       '3.1.0',
     );
     expect(screen.getByText('cluster.wizard.localReady')).toBeInTheDocument();
     expect(screen.queryByText('installer.recommended')).not.toBeInTheDocument();
     expect(document.getElementById('installDir')).not.toBeInTheDocument();
 
+    const env = screen.getByLabelText(
+      /clusterEnvironment/,
+    ) as HTMLSelectElement;
+    expect(Array.from(env.options).map((option) => option.value)).toEqual([
+      'none',
+      'dev',
+      'test',
+      'prod',
+    ]);
+    fireEvent.change(env, {target: {value: 'prod'}});
+    expect(updateConfig).toHaveBeenCalledWith({environment: 'prod'});
     fireEvent.change(select, {target: {value: '2.3.12'}});
     expect(updateConfig).toHaveBeenCalledWith({version: '2.3.12'});
   });

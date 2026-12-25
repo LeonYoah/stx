@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {withAppBasePath} from '@/lib/app-path';
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
@@ -248,6 +249,7 @@ export function K8sAppTemplateDialog({
   const [name, setName] = useState('');
   const [clusterCode, setClusterCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
+  const [environment, setEnvironment] = useState('');
   const [description, setDescription] = useState('');
   const [hostId, setHostId] = useState<number>(0);
   const [namespace, setNamespace] = useState('seatunnel');
@@ -345,6 +347,7 @@ export function K8sAppTemplateDialog({
       JSON.stringify({
         name,
         clusterCode,
+        environment,
         description,
         namespace,
         image,
@@ -396,6 +399,7 @@ export function K8sAppTemplateDialog({
       checkpointDirectory,
       checkpointPvc,
       clusterCode,
+      environment,
       description,
       enableEventChannel,
       enableHazelcastRestV1,
@@ -615,6 +619,7 @@ export function K8sAppTemplateDialog({
       setName(initName);
       setClusterCode(initCode);
       setCodeTouched(true);
+      setEnvironment(template.environment || '');
       setDescription(initDesc);
       setHostId(template.k8s_host_id || 0);
       setNamespace(initNs);
@@ -666,6 +671,7 @@ export function K8sAppTemplateDialog({
       initialSnapshotRef.current = JSON.stringify({
         name: initName,
         clusterCode: initCode,
+        environment: template.environment || '',
         description: initDesc,
         namespace: initNs,
         image: initImg,
@@ -718,6 +724,7 @@ export function K8sAppTemplateDialog({
     setName('');
     setClusterCode('');
     setCodeTouched(false);
+    setEnvironment('');
     setDescription('');
     setHostId(0);
     setNamespace('seatunnel');
@@ -769,6 +776,7 @@ export function K8sAppTemplateDialog({
     initialSnapshotRef.current = JSON.stringify({
       name: '',
       clusterCode: '',
+      environment: '',
       description: '',
       namespace: 'seatunnel',
       image: '',
@@ -1297,6 +1305,9 @@ export function K8sAppTemplateDialog({
     return {
       name: name.trim(),
       cluster_code: clusterCode.trim() || undefined,
+      ...(!template || environment !== (template.environment || '')
+        ? {environment}
+        : {}),
       description: description.trim() || undefined,
       host_id: hostId,
       namespace: namespace.trim() || 'default',
@@ -1576,6 +1587,10 @@ export function K8sAppTemplateDialog({
 
               {step === 1 ? (
                 <div className='space-y-4' data-testid='k8s-app-step-1'>
+                  <EnvironmentPicker
+                    value={environment}
+                    onChange={setEnvironment}
+                  />
                   <section className='space-y-3 border-b-[0.5px] border-border/80 pb-4'>
                     <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
                       <Input

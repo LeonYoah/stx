@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import React from 'react';
 import {useTranslations} from 'next-intl';
 import {Input} from '@/components/arc/input/input';
@@ -102,7 +103,9 @@ export function ClusterBasicStep({
                 value={config.clusterCode}
                 onChange={(e) => {
                   setCodeTouched(true);
-                  updateConfig({clusterCode: e.target.value.toLowerCase().trim()});
+                  updateConfig({
+                    clusterCode: e.target.value.toLowerCase().trim(),
+                  });
                 }}
                 placeholder={t('cluster.clusterCodePlaceholder')}
                 className='font-mono text-xs'
@@ -127,6 +130,10 @@ export function ClusterBasicStep({
             </div>
           </div>
 
+          <EnvironmentPicker
+            value={config.environment}
+            onChange={(environment) => updateConfig({environment})}
+          />
           <Input
             id='cluster-desc'
             label={t('cluster.descriptionLabel')}

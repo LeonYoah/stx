@@ -122,7 +122,7 @@ func syncOperationSpecs() []OperationSpec {
 	}
 
 	variablePaginationInputs := []InputSpec{
-		{Name: "env", Location: InputQuery, Description: "Filter by cluster environment"},
+		{Name: "env", Location: InputQuery, Description: "Filter shared values by dev, test, prod or common"},
 		{Name: "page", Location: InputQuery, Required: false, Description: "Page number starting from 1"},
 		{Name: "page_size", Location: InputQuery, Required: false, Description: "Number of items per page"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Search keyword for variable key or remark"},
@@ -199,10 +199,11 @@ func syncOperationSpecs() []OperationSpec {
 	)
 
 	specs = append(specs,
-		syncOp("sync.variable.list", []string{"sync", "variable", "list"}, "List global sync variables", "GET", "/api/v1/sync/global-variables", RiskR0, "", variablePaginationInputs, "stx sync variable list", true, false),
-		syncOp("sync.variable.create", []string{"sync", "variable", "create"}, "Create a global sync variable", "POST", "/api/v1/sync/global-variables", RiskR1, "创建全局变量，供所有同步任务引用。", syncWriteInputs(false, nil), "stx sync variable create --confirm", false, false),
-		syncOp("sync.variable.update", []string{"sync", "variable", "update"}, "Update a global sync variable", "PUT", "/api/v1/sync/global-variables/:id", RiskR1, "更新全局变量值，会影响后续引用该变量的任务运行。", syncWriteInputs(false, variableIDInput), "stx sync variable update 1 --confirm", false, false),
-		syncOp("sync.variable.delete", nil, "Delete a global sync variable", "DELETE", "/api/v1/sync/global-variables/:id", RiskR1, "删除全局变量，引用该变量的任务可能解析失败。", syncWriteInputs(false, variableIDInput), "", false, false),
+		syncOp("sync.variable.list", []string{"sync", "variable", "list"}, "List shared variables", "GET", "/api/v1/sync/global-variables", RiskR0, "", variablePaginationInputs, "stx sync variable list", true, false),
+		syncOp("sync.variable.replace", []string{"sync", "variable", "replace"}, "Replace shared variable values atomically", "POST", "/api/v1/sync/global-variables/replace", RiskR1, "保存共享变量，转换配置方式会替换原值。", syncWriteInputs(false, nil), "stx sync variable replace --request-file values.json --confirm", false, false),
+		syncOp("sync.variable.create", []string{"sync", "variable", "create"}, "Create a shared variable", "POST", "/api/v1/sync/global-variables", RiskR1, "创建共享变量，供所有同步任务引用。", syncWriteInputs(false, nil), "stx sync variable create --confirm", false, false),
+		syncOp("sync.variable.update", []string{"sync", "variable", "update"}, "Update a shared variable", "PUT", "/api/v1/sync/global-variables/:id", RiskR1, "更新共享变量值，会影响后续引用该变量的任务运行。", syncWriteInputs(false, variableIDInput), "stx sync variable update 1 --confirm", false, false),
+		syncOp("sync.variable.delete", nil, "Delete a shared variable", "DELETE", "/api/v1/sync/global-variables/:id", RiskR1, "删除共享变量，引用该变量的任务可能解析失败。", syncWriteInputs(false, variableIDInput), "", false, false),
 	)
 
 	connectionIDInput := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Scheduler connection ID"}}

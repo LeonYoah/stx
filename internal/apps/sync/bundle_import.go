@@ -47,17 +47,50 @@ type BundleImport struct {
 	Confirm   bool        `json:"confirm,omitempty"`
 }
 
+type BundleVariableIssues struct {
+	UnsetEnvironment []string `json:"unset_environment,omitempty"`
+	LocalConflicts   []string `json:"local_conflicts,omitempty"`
+	Ambiguous        []string `json:"ambiguous,omitempty"`
+	Missing          []string `json:"missing"`
+	MissingSecrets   []string `json:"missing_secrets"`
+}
+
 type BundleSummary struct {
+	BundleVariableIssues
+	Environment    string   `json:"environment"`
 	Directories    []string `json:"directories"`
 	NewTasks       []string `json:"new_tasks"`
 	Conflicts      []string `json:"conflicts"`
-	Missing        []string `json:"missing"`
-	MissingSecrets []string `json:"missing_secrets"`
 	DirectoryCount int      `json:"directory_count"`
 	Created        int      `json:"created"`
 	Overwritten    int      `json:"overwritten"`
 	Skipped        int      `json:"skipped"`
 	Preflight      string   `json:"preflight,omitempty"`
+}
+
+func (issues *BundleVariableIssues) checkReference(ref, env, declaredType string, group *variableGroup) {
+	value := group.resolve(env)
+	if value != nil && value.ValueType == GlobalVariableTypeSecret {
+		if _, err := secretbox.Decrypt(value.Value); err == nil {
+			return
+		}
+	}
+	secret := declaredType == GlobalVariableTypeSecret
+	if group != nil {
+		if group.ambiguous {
+			issues.Ambiguous = append(issues.Ambiguous, ref)
+		} else if group.byEnvironment && env == "" {
+			issues.UnsetEnvironment = append(issues.UnsetEnvironment, ref)
+		}
+		for _, row := range group.rows {
+			secret = secret || row.ValueType == GlobalVariableTypeSecret
+		}
+	}
+	if secret {
+		issues.MissingSecrets = append(issues.MissingSecrets, ref)
+	} else if value == nil {
+		issues.Missing = append(issues.Missing, ref)
+	}
 }
 
 type bundleWrite struct{ task, parent *Task }
@@ -106,7 +139,7 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 	if err := query().Omit("content").Order("id").Find(&existing).Error; err != nil {
 		return nil, err
 	}
-	available, err := NewRepository(database).effectiveVariables(ctx, clusterEnvironment(&c))
+	available, err := NewRepository(database).variableGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +175,8 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 	folders := map[string]*Task{".": root}
 	entries := append([]BundleEntry(nil), req.Bundle.Entries...)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
-	summary := &BundleSummary{Directories: []string{}, NewTasks: []string{}, Conflicts: []string{}, Missing: []string{}, MissingSecrets: []string{}}
+	conflicts := map[string]bool{}
+	summary := &BundleSummary{Environment: clusterEnvironment(&c), Directories: []string{}, NewTasks: []string{}, Conflicts: []string{}, BundleVariableIssues: BundleVariableIssues{Missing: []string{}, MissingSecrets: []string{}}}
 	var writes []bundleWrite
 	seen := map[string]bool{}
 	mac := hmac.New(sha256.New, []byte(config.Config.App.SessionSecret))
@@ -232,24 +266,18 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 				summary.NewTasks = append(summary.NewTasks, path.Join(path.Dir(e.Path), e.Name))
 				summary.Created++
 			}
+			for _, key := range localConflicts(task.Definition, available) {
+				if !conflicts[key] {
+					summary.LocalConflicts = append(summary.LocalConflicts, key)
+					conflicts[key] = true
+				}
+			}
 			for _, ref := range e.References {
 				if seen[ref] {
 					continue
 				}
 				seen[ref] = true
-				v := available[ref]
-				secret := types[ref] == GlobalVariableTypeSecret
-				if v != nil && v.ValueType == GlobalVariableTypeSecret {
-					if _, err := secretbox.Decrypt(v.Value); err == nil {
-						continue
-					}
-					secret = true
-				}
-				if secret {
-					summary.MissingSecrets = append(summary.MissingSecrets, ref)
-				} else if v == nil {
-					summary.Missing = append(summary.Missing, ref)
-				}
+				summary.checkReference(ref, summary.Environment, types[ref], available[ref])
 			}
 		}
 		occupied[key] = task

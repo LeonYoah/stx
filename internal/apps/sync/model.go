@@ -443,7 +443,8 @@ type GlobalVariable struct {
 	ID              uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	Key             string    `json:"key" gorm:"size:120;not null;uniqueIndex:uidx_sync_variable_key_env,priority:1"`
 	Env             string    `json:"env" gorm:"size:64;not null;default:'';uniqueIndex:uidx_sync_variable_key_env,priority:2"`
-	OverridesGlobal bool      `json:"overrides_global" gorm:"-"`
+	Revision        string    `json:"revision,omitempty" gorm:"-"`
+	NeedsResolution bool      `json:"needs_resolution,omitempty" gorm:"-"`
 	Value           string    `json:"value" gorm:"type:text"`
 	ValueType       string    `json:"value_type" gorm:"size:32;not null;default:'string'"`
 	Description     string    `json:"description" gorm:"type:text"`

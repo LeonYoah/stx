@@ -34,10 +34,26 @@ func addHostWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 	}
 	hostCommand.AddCommand(
 		newHostCreateCommand(storeProvider),
+		newHostRegisterClustersCommand(storeProvider),
 		newHostUpdateCommand(storeProvider),
 		newHostTestK8sCommand(storeProvider),
 		newHostInspectKubeconfigCommand(storeProvider),
 	)
+}
+
+func newHostRegisterClustersCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var environment string
+	var dirs []string
+	command := &cobra.Command{Use: "register-clusters <host-id>", Short: "Register discovered clusters by installation directory", Example: "stx host register-clusters 10 --install-dir /opt/seatunnel --environment test --confirm", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(command *cobra.Command, args []string) error {
+		body := map[string]any{"install_dirs": dirs, "environment": environment}
+		return executeHostWrite(command, storeProvider, "host.register-clusters", &options, http.MethodPost, "/api/v1/hosts/"+url.PathEscape(args[0])+"/discover/confirm", body, "stx cluster list")
+	}}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringArrayVar(&dirs, "install-dir", nil, "Discovered cluster installation directory (repeatable)")
+	_ = command.MarkFlagRequired("install-dir")
+	command.Flags().StringVar(&environment, "environment", "", "Cluster environment (dev, test, prod or empty)")
+	return command
 }
 
 func newHostCreateCommand(storeProvider authStoreProvider) *cobra.Command {

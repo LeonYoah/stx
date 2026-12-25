@@ -108,6 +108,9 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 		return fmt.Errorf("auto migrate schema flags failed: %w", err)
 	}
 
+	if err := migrateClusterEnvironment(database.WithContext(ctx)); err != nil {
+		return fmt.Errorf("migrate cluster environment: %w", err)
+	}
 	if err := migrateSQLiteUnixTimes(database.WithContext(ctx), models); err != nil {
 		return fmt.Errorf("migrate SQLite Unix timestamps failed: %w", err)
 	}

@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {buildClusterDetailHref, clearConfigFocus, readConfigFocus} from '@/lib/observability-links';
 import {withAppBasePath} from '@/lib/app-path';
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
@@ -1795,6 +1796,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         title={cluster.name}
         badge={
           <div className='flex flex-wrap items-center gap-1.5'>
+            <EnvironmentBadge environment={cluster.environment} />
             <ClusterStatusChip
               cluster={{
                 infra_type: cluster.infra_type,

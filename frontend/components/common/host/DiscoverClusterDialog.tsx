@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {ConfigChecks, RegistrationHint} from '../cluster/ConfigChecks';
 import Link from 'next/link';
 import { useState, useCallback } from 'react';
@@ -54,6 +55,7 @@ export function DiscoverClusterDialog({
   onSuccess,
 }: DiscoverClusterDialogProps) {
   const t = useTranslations();
+  const [environment, setEnvironment] = useState('');
   const [state, setState] = useState<DiscoveryState>('idle');
   const [registered, setRegistered] = useState<number[]>([]);
   const [result, setResult] = useState<DiscoveryResult | null>(null);
@@ -111,6 +113,7 @@ export function DiscoverClusterDialog({
       });
       const response = await confirmDiscovery(hostId, {
         install_dirs: Array.from(selectedDirs),
+        environment,
         java_homes: Object.keys(homes).length > 0 ? homes : undefined,
       });
 
@@ -129,9 +132,10 @@ export function DiscoverClusterDialog({
       );
       setState('error');
     }
-  }, [hostId, selectedDirs, javaHomes, t, onSuccess]);
+  }, [hostId, selectedDirs, javaHomes, environment, t, onSuccess]);
 
   const resetState = () => {
+    setEnvironment('');
     setState('idle');
     setResult(null);
     setError(null);
@@ -281,6 +285,7 @@ export function DiscoverClusterDialog({
 
           {state === 'discovered' && result && (
             <div className="space-y-4">
+              <EnvironmentPicker value={environment} onChange={setEnvironment} />
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <p className="text-sm text-muted-foreground">
                   {t('discovery.foundClusters', {

@@ -125,6 +125,7 @@ export interface DeployStepItem {
 export interface ClusterDeployConfig {
   name: string;
   clusterCode: string;
+  environment?: string;
   description: string;
   deploymentMode: DeploymentMode;
   version: string;
@@ -145,6 +146,7 @@ export interface ClusterDeployConfig {
 export const defaultClusterDeployConfig: ClusterDeployConfig = {
   name: '',
   clusterCode: '',
+  environment: '',
   description: '',
   deploymentMode: DeploymentMode.SEPARATED,
   version: '',
@@ -187,6 +189,7 @@ export interface K8sWizardFormState {
   namespace: string;
   name: string;
   cluster_code: string;
+  environment?: string;
   description: string;
   image: string;
   version: string;
@@ -245,6 +248,7 @@ export const INITIAL_K8S_WIZARD_FORM: K8sWizardFormState = {
   namespace: 'default',
   name: '',
   cluster_code: '',
+  environment: '',
   description: '',
   image: '',
   version: '',

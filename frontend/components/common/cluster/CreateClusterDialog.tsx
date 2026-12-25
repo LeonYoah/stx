@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {ConfigChecks, RegistrationHint, type CheckRow} from './ConfigChecks';
 import {useState, useEffect, useRef} from 'react';
 import {useRouter} from 'next/navigation';
@@ -81,6 +82,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const [k8sErrors, setK8sErrors] = useState<K8sAdoptFormErrors>({});
 
   const [name, setName] = useState('');
+  const [environment, setEnvironment] = useState('');
   const [description, setDescription] = useState('');
   const [deploymentMode, setDeploymentMode] = useState<DeploymentMode>(DeploymentMode.HYBRID);
   const [version, setVersion] = useState('');
@@ -108,7 +110,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const nameInputRef = useRef<HTMLInputElement>(null);
   const versionInputRef = useRef<HTMLInputElement>(null);
 
-  const dirty =
+  const dirty = Boolean(environment) || (
     infraTarget === 'kubernetes'
       ? k8sForm.name.trim().length > 0 ||
         k8sForm.description.trim().length > 0 ||
@@ -121,7 +123,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
         description.trim().length > 0 ||
         version.trim().length > 0 ||
         selectedHostIds.size > 0 ||
-        selectedProcesses.size > 0;
+        selectedProcesses.size > 0);
   useBeforeUnload(open && dirty);
 
   useEffect(() => {
@@ -165,6 +167,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
     setK8sChecks([]);
     setK8sErrors({});
     setName('');
+    setEnvironment('');
     setDescription('');
     setDeploymentMode(DeploymentMode.HYBRID);
     setVersion('');
@@ -445,6 +448,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
         const isHybridAdopt = k8sForm.deployment_mode === 'hybrid';
         const payload: Record<string, unknown> = {
           name: k8sForm.name.trim(),
+          environment,
           description: k8sForm.description.trim() || undefined,
           host_id: k8sForm.host_id,
           namespace: k8sForm.namespace.trim(),
@@ -613,6 +617,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
 
       const data: CreateClusterRequest = {
         name: name.trim(),
+        environment,
         description: description.trim() || undefined,
         deployment_mode: deploymentMode,
         version: version.trim() || undefined,
@@ -729,6 +734,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
           </div>
 
           <div className='min-h-0 max-h-[64dvh] space-y-5 overflow-y-auto pr-1 sm:scroll-pt-14'>
+            <EnvironmentPicker value={environment} onChange={setEnvironment} />
             {infraTarget === 'kubernetes' ? (
               <K8sAdoptClusterSection
                 active={open && infraTarget === 'kubernetes'}

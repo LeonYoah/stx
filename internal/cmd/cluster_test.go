@@ -49,7 +49,7 @@ func TestClusterCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 			t.Fatalf("读取创建集群请求失败: %v", err)
 		}
-		if body["name"] != "cli-cluster" || body["deployment_mode"] != "hybrid" || body["version"] != "2.3.13" {
+		if body["environment"] != "prod" || body["name"] != "cli-cluster" || body["deployment_mode"] != "hybrid" || body["version"] != "2.3.13" {
 			t.Fatalf("创建集群正文错误: %#v", body)
 		}
 		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 9, "name": "cli-cluster"}})
@@ -58,7 +58,7 @@ func TestClusterCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 
 	store := newExecutionTestStore(t, server.URL, "test-token")
 	stdout, stderr, exitCode := runClusterCommand(t, store,
-		"cluster", "create", "--name", "cli-cluster", "--deployment-mode", "hybrid", "--version", "2.3.13",
+		"cluster", "create", "--environment", "prod", "--name", "cli-cluster", "--deployment-mode", "hybrid", "--version", "2.3.13",
 		"--confirm", "--idempotency-key", "cluster-create-key")
 	if exitCode != int(clioutput.ExitSuccess) {
 		t.Fatalf("创建集群命令失败: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
@@ -125,7 +125,7 @@ func TestClusterWriteRequiresConfirmBeforeNetworkRequest(t *testing.T) {
 	defer server.Close()
 	store := newExecutionTestStore(t, server.URL, "test-token")
 	_, stderr, exitCode := runClusterCommand(t, store,
-		"cluster", "create", "--name", "cli-cluster", "--deployment-mode", "hybrid", "--version", "2.3.13")
+		"cluster", "create", "--environment", "prod", "--name", "cli-cluster", "--deployment-mode", "hybrid", "--version", "2.3.13")
 	if exitCode != int(clioutput.ExitConflict) || calls != 0 {
 		t.Fatalf("缺少确认时仍发起请求: code=%d calls=%d stderr=%s", exitCode, calls, stderr)
 	}

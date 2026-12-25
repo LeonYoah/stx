@@ -65,6 +65,9 @@ it('invalidates a previous preflight immediately when the destination changes', 
     new_tasks: ['d/load'],
     conflicts: [],
     missing: ['HOST'],
+    local_conflicts: ['LOCAL'],
+    ambiguous: ['OLD'],
+    unset_environment: ['HOST'],
     missing_secrets: ['PASSWORD'],
     preflight: 'first',
   };
@@ -79,7 +82,7 @@ it('invalidates a previous preflight immediately when the destination changes', 
   const onImported = vi.fn();
   const clusters = [
     {id: 1, name: 'QA', config: {}},
-    {id: 2, name: 'West', config: {env: 'prod'}},
+    {id: 2, name: 'West', environment: 'prod'},
   ];
   render(
     <TaskBundleDialog
@@ -99,6 +102,12 @@ it('invalidates a previous preflight immediately when the destination changes', 
     target: {files: [{size: 2, text: async () => '{}'}]},
   });
   await screen.findByText('bundle_missing_secrets');
+  for (const key of [
+    'bundle_ambiguous',
+    'bundle_local_conflicts',
+    'bundle_unset_environment',
+  ])
+    {expect(screen.getByText(key)).toBeTruthy();}
   expect(button.disabled).toBe(false);
   fireEvent.change(screen.getByLabelText('bundleCluster'), {
     target: {value: '2'},

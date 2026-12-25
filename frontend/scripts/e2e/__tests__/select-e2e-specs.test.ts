@@ -115,6 +115,13 @@ describe('select-e2e-specs', () => {
     });
   });
 
+  it('leaves cross-version self-upgrade to the isolated Linux job', () => {
+    const spec = 'e2e/self-upgrade-cross-version.spec.ts';
+    expect(smokeExcludedSpecs.has(spec)).toBe(true);
+    expect(allSpecs).not.toContain(spec);
+    expect(selectSpecs([`frontend/${spec}`]).specs).not.toContain(spec);
+  });
+
   it('passes orphan guard on disk and rejects unregistered .spec.ts files', () => {
     expect(findOrphanSpecs()).toEqual([]);
     expect(() => assertNoOrphanSpecs()).not.toThrow();

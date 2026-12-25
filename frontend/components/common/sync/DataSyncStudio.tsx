@@ -282,6 +282,8 @@ import {
   fromVariableRows,
   fromVariableTypes,
   getDisplayJobLifecycleStatus,
+  getJobActionState,
+  isForceStoppable,
   getExecutionMode,
   getObservabilityMode,
   getTaskTimeoutMinutes,
@@ -1226,11 +1228,14 @@ export function DataSyncStudio() {
   }, [previewDatasetName, previewDatasets]);
   const activeJobs = useMemo(
     () =>
-      jobs.filter((job) =>
-        isJobLifecycleActive(getDisplayJobLifecycleStatus(job)),
-      ),
-    [jobs],
+      jobs.filter((job) => job.task_id === editor.id && isForceStoppable(job)),
+    [jobs, editor.id],
   );
+  const activeJob = activeJobs.find((job) => job.cancel_overdue) ?? activeJobs[0];
+  const currentTask = useRef(editor.id);
+  useEffect(() => {
+    currentTask.current = editor.id;
+  }, [editor.id]);
   const hasActivePreview = activeJobs.some((job) => job.run_type === 'preview');
   const hasActiveRun = activeJobs.some(
     (job) =>
@@ -1304,7 +1309,13 @@ export function DataSyncStudio() {
     }
     targets.forEach(retainJob);
     void jobBulk.run('forceStop', targets).then((outcome) => {
-      void loadJobs(editor.id || null);
+      for (const job of outcome.stopped ?? []) {
+        retainJob(job);
+        setJobs((prev) => prev.map((row) => row.id === job.id ? job : row));
+      }
+      if (currentTask.current === editor.id) {
+        void loadJobs(editor.id || null);
+      }
       setJobTableSelection(new Set());
       if (targets.length === 1) {
         if (outcome.ok > 0) {
@@ -2038,7 +2049,7 @@ export function DataSyncStudio() {
             current.map((job) => freshById.get(job.id) || job),
           );
           const hasNewlyTerminal = refreshed.some(
-            (job) => !isJobLifecycleActive(getDisplayJobLifecycleStatus(job)),
+            (job) => !isForceStoppable(job),
           );
           setRetainedJobs((prev) => {
             let changed = false;
@@ -4194,6 +4205,28 @@ export function DataSyncStudio() {
     await requestAnalysisCancellation(analysis);
   };
 
+  const showBlockingJob = async (error: unknown, taskId: number) => {
+    const {status, message} = toObject(error);
+    if (status !== 409 || typeof message !== 'string' || !/task already has an active job/i.test(message)) {
+      return false;
+    }
+    const jobId = Number(/job #(\d+)/i.exec(message)?.[1]);
+    const matches = (job: SyncJobSummary) =>
+      job.task_id === taskId && job.run_type !== 'preview' && isForceStoppable(job);
+    const job = Number.isSafeInteger(jobId) && jobId > 0
+      ? await services.sync.getJob(jobId).catch(() => null)
+      : await services.sync.listJobs({task_id: taskId, current: 1, size: 50})
+          .then(({items}) => items.find(matches)).catch(() => null);
+    if (currentTask.current !== taskId || !job || !matches(job) || (jobId > 0 && job.id !== jobId)) {
+      return false;
+    }
+    setJobs((prev) => [job, ...prev.filter((row) => row.id !== job.id)]);
+    setSelectedJobId(job.id);
+    setBottomConsoleTab('jobs');
+    toast.warning(t('waitForActiveRun'));
+    return true;
+  };
+
   const handlePreview = async () => {
     if (previewUnsupportedByCluster) {
       toast.warning(t('previewUnsupportedAppTemplate'));
@@ -4269,6 +4302,9 @@ export function DataSyncStudio() {
       setBottomConsoleTab('preview');
       toast.success(t('previewSubmitted'));
     } catch (error) {
+      if (await showBlockingJob(error, editor.id)) {
+        return;
+      }
       setActionError(
         formatSyncUserFacingError(error, t('previewFailed'), t, {preview: true}),
       );
@@ -4371,7 +4407,9 @@ export function DataSyncStudio() {
         toast.success(recovery ? t('recoverSubmitted') : t('runSubmitted'));
       }
     } catch (error) {
-      setActionError(formatSyncUserFacingError(error, t('runFailed'), t));
+      if (!(await showBlockingJob(error, actionContext.taskId))) {
+        setActionError(formatSyncUserFacingError(error, t('runFailed'), t));
+      }
     } finally {
       endPendingAction(pendingKind);
     }
@@ -6190,6 +6228,18 @@ export function DataSyncStudio() {
               </div>
 
               <div className='flex shrink-0 items-center gap-1.5'>
+                {activeJob ? (
+                  <div className='flex items-center gap-1' data-testid='studio-active-job'>
+                    <Button size='sm' variant='ghost' onClick={() => openJobDetail(activeJob)}>
+                      {tJob('viewActiveJob', {id: activeJob.id})}
+                    </Button>
+                    {getJobActionState(activeJob, jobTableActor).canForceStop ? (
+                      <Button size='sm' variant='ghost' className='text-destructive' disabled={Boolean(jobBulk.running)} onClick={() => handleJobTableAction('forceStop', activeJob)}>
+                        {tJob('forceStop')}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {!isConsoleMaximized ? (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -6917,6 +6967,7 @@ export function DataSyncStudio() {
             handleJobTableAction('recover', detailJob);
           }
         }}
+        onForceStop={(job) => handleJobTableAction('forceStop', job)}
         onCancel={(jobId) =>
           setPendingJobAction({scope: 'single', action: 'stop', jobId})
         }

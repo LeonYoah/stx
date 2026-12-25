@@ -179,7 +179,7 @@ export function ExpandableTextPanel({
   );
 
   const chromeClassName = cn(
-    'flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] font-mono',
+    'flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] font-mono',
     tone === 'dark'
       ? 'border-zinc-800/80 bg-zinc-900/70 text-zinc-400'
       : 'border-border/60 bg-muted/30 text-muted-foreground',
@@ -202,7 +202,7 @@ export function ExpandableTextPanel({
   );
 
   const actionButtons = (hasContent || toolbarExtra) && (
-    <div className='flex items-center gap-1.5 shrink-0'>
+    <div className='ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5'>
       {toolbarExtra}
       {showExpand && hasContent ? (
         <Button

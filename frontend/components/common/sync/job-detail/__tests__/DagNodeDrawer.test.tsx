@@ -52,6 +52,20 @@ const wrap = (node: ReactNode) => (
 );
 
 describe('DagNodeDrawer', () => {
+  it.each([
+    ['SOURCE', 'arrow-right-from-line', 'text-blue-700'],
+    ['Transform', 'shuffle', 'text-purple-700'],
+    ['sink', 'arrow-right-to-line', 'text-cyan-800'],
+    ['other', 'box', 'text-muted-foreground'],
+  ])('keeps the %s role icon static in the drawer', (type, icon, tint) => {
+    const vertex = {...sourceVertex(), type};
+    render(wrap(<DagNodeDrawer vertex={vertex} mode='plan' full={false} onToggleFull={vi.fn()} onClose={vi.fn()} />));
+    const svg = screen.getByTestId('dag-node-drawer').querySelector('svg');
+    expect(svg).toHaveClass(`lucide-${icon}`);
+    expect(svg?.closest('[data-icon-hover]')).toBeNull();
+    expect(screen.getByText(type)).toHaveClass(tint);
+  });
+
   it('keeps the picked table and search text when polling replaces the vertex object', () => {
     const props = {mode: 'plan' as const, full: false, onToggleFull: vi.fn(), onClose: vi.fn()};
     const {rerender} = render(wrap(<DagNodeDrawer vertex={sourceVertex()} {...props} />));

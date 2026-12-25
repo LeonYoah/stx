@@ -163,6 +163,7 @@ export function OperatorList({
             <TableRow
               key={row.vertex.vertexId}
               ref={virtualizer.measureElement}
+              data-icon-hover=''
               data-index={virtualRow.index}
               className={cn('cursor-pointer', selected && 'bg-primary/5')}
               onClick={() => onSelectVertex(selected ? null : row.vertex.vertexId)}
@@ -181,7 +182,7 @@ export function OperatorList({
               </TableCell>
               <TableCell className='whitespace-nowrap px-2 py-1.5'>
                 <span className='inline-flex items-center gap-1 uppercase text-muted-foreground'>
-                  <OperatorIcon type={row.vertex.type} className='size-3.5' />
+                  <OperatorIcon type={row.vertex.type} animated />
                   {row.vertex.type}
                 </span>
               </TableCell>

@@ -19,3 +19,4 @@ export * from './base';
 export * from './navigation';
 export * from './actions';
 export * from './workbench';
+export * from './operators';

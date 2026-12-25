@@ -7850,7 +7850,7 @@
     "step3Execute": "3. Deploy upgrade",
     "step4Verify": "4. Verify ready",
     "selectedFile": "Selected package",
-    "dropHint": "Drop .tar.gz / .tgz / .zip release packages here, or click to browse",
+    "dropHint": "Drop .tar.gz / .tgz release packages here, or click to browse",
     "devToolsTitle": "Developer test simulators (Mock Mode)",
     "historyCard": "Upgrade History",
     "historyEmpty": "No upgrade history records yet",

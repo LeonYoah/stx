@@ -291,11 +291,14 @@ func newSelfUpgradeImportCommand(storeProvider authStoreProvider, server, namesp
 	command := &cobra.Command{
 		Use:   "import <file>",
 		Short: "Import an offline STX upgrade package",
-		Long: `Upload a locally built or downloaded offline upgrade package (.tar.gz, .tgz, or .zip)
+		Long: `Upload a locally built or downloaded offline upgrade package (.tar.gz or .tgz)
 into the STX self-upgrade staging directory. The file is streamed to the server, so
-packages up to the server limit are not buffered in CLI memory.
+packages up to the server limit are not buffered in CLI memory. Only .tar.gz and .tgz are accepted.
+For a v1.6.x server bootstrapping to v1.8+, run stx self-upgrade check --force-latest <target> first,
+then import the package and do not restart STX Server before executing the staged upgrade.
 
-导入离线升级包（.tar.gz、.tgz 或 .zip）到本机自升级预置目录；文件流式上传，不会在 CLI 内存中缓冲整个包。`,
+导入离线升级包（.tar.gz 或 .tgz）到本机自升级预置目录；文件流式上传，不会在 CLI 内存中缓冲整个包。
+v1.6.x 自举升级到 v1.8+ 时，先执行 stx self-upgrade check --force-latest <target>，再导入升级包，执行升级前不要重启 STX Server。`,
 		Example: `  stx self-upgrade import ./stx-upgrade-1.4.1.tar.gz --confirm`,
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {

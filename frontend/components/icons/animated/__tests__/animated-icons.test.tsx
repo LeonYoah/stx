@@ -32,6 +32,9 @@ const requiredExports = [
   'AnimatedServerIcon',
   'AnimatedSlidersHorizontalIcon',
   'AnimatedArrowUpRightIcon',
+  'AnimatedArrowRightFromLineIcon',
+  'AnimatedShuffleIcon',
+  'AnimatedArrowRightToLineIcon',
   'AnimatedLogOutIcon',
 ];
 
@@ -80,8 +83,24 @@ describe('animated icon contract', () => {
     }
   });
 
+  it('guards every interactive operator trigger and removes the obsolete bug motion', () => {
+    expect(motionCss).not.toContain('.bugBody');
+    for (const part of ['operatorArrow', 'shuffleUp', 'shuffleDown']) {
+      const triggers = motionCss.split('\n').filter((line) => line.startsWith(':global(') && line.includes(`.${part}`));
+      expect(triggers.join(' ')).toContain(":is(button, a, [role='menuitem'], [data-icon-hover])");
+      expect(triggers.join(' ')).toContain(':is(:hover, :focus-visible)');
+      expect(triggers.join(' ')).toContain('[data-highlighted]');
+      for (const trigger of triggers) {
+        expect(trigger).toContain(":not(:disabled):not([aria-disabled='true']):not([data-disabled])");
+      }
+    }
+  });
+
   it('keeps frame-constrained icon movement within 1.5 svg units', () => {
     const constrainedBlocks = [
+      /\.operatorArrow[^{}]*\{[^}]*transform:\s*translateX\((-?\d+(?:\.\d+)?)px\)/,
+      /\.shuffleUp[^{}]*\{[^}]*transform:\s*translateY\((-?\d+(?:\.\d+)?)px\)/,
+      /\.shuffleDown[^{}]*\{[^}]*transform:\s*translateY\((-?\d+(?:\.\d+)?)px\)/,
       /\.terminalPrompt[^{}]*\{[^}]*transform:\s*translateX\((-?\d+(?:\.\d+)?)px\)/,
       /\.panelBottomArrow[^{}]*\{[^}]*transform:\s*translateY\((-?\d+(?:\.\d+)?)px\)/,
       /\.panelNudgeLeft[^{}]*\{[^}]*transform:\s*translateX\((-?\d+(?:\.\d+)?)px\)/,
@@ -99,6 +118,7 @@ describe('animated icon contract', () => {
   it('suppresses icon motion when reduced motion is requested', () => {
     expect(motionCss).toContain('@media (prefers-reduced-motion: reduce)');
     expect(motionCss).toContain('transition: none !important');
+    expect(motionCss).toContain('transform: none !important');
     expect(motionCss).toContain('animation: none !important');
   });
 });

@@ -17,43 +17,82 @@
 
 'use client';
 
-import {ArrowDownToLine, Cpu, Database} from 'lucide-react';
+import {ArrowRightFromLine, ArrowRightToLine, Box, Shuffle} from 'lucide-react';
+import {
+  AnimatedArrowRightFromLineIcon,
+  AnimatedArrowRightToLineIcon,
+  AnimatedShuffleIcon,
+} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
+import type {DagTheme} from './dag-model';
 
-/**
- * 算子类型的统一配色（沿用原 DAG 预览）：Source 绿、Sink 靛、Transform 琥珀。
- * Shared operator type palette (kept from the former DAG preview): source emerald, sink indigo, transform amber.
- */
-export function operatorBadgeTone(type: string): string {
-  switch (type) {
+function operatorStyle(type: string) {
+  switch (type.trim().toLowerCase()) {
     case 'source':
-      return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
+      return {
+        icon: ArrowRightFromLine,
+        animatedIcon: AnimatedArrowRightFromLineIcon,
+        tint: 'text-blue-600 dark:text-blue-400',
+        badge:
+          'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+        light: 'var(--color-blue-600)',
+        dark: 'var(--color-blue-400)',
+      };
+    case 'transform':
+      return {
+        icon: Shuffle,
+        animatedIcon: AnimatedShuffleIcon,
+        tint: 'text-purple-600 dark:text-purple-400',
+        badge:
+          'border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300',
+        light: 'var(--color-purple-600)',
+        dark: 'var(--color-purple-400)',
+      };
     case 'sink':
-      return 'border-indigo-500/30 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300';
+      return {
+        icon: ArrowRightToLine,
+        animatedIcon: AnimatedArrowRightToLineIcon,
+        tint: 'text-cyan-700 dark:text-cyan-400',
+        badge:
+          'border-cyan-500/30 bg-cyan-500/10 text-cyan-800 dark:text-cyan-300',
+        light: 'var(--color-cyan-700)',
+        dark: 'var(--color-cyan-400)',
+      };
     default:
-      return 'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300';
+      return {
+        icon: Box,
+        animatedIcon: Box,
+        tint: 'text-muted-foreground',
+        badge: 'border-border bg-muted text-muted-foreground',
+        light: 'var(--muted-foreground)',
+        dark: 'var(--muted-foreground)',
+      };
   }
 }
 
-/** 小地图与左侧色条用的类型色。/ Type color for the minimap and the left accent bar. */
-export function operatorAccent(type: string): string {
-  switch (type) {
-    case 'source':
-      return '#10b981';
-    case 'sink':
-      return '#6366f1';
-    default:
-      return '#f59e0b';
-  }
+export function operatorBadgeTone(type: string) {
+  return operatorStyle(type).badge;
 }
 
-export function OperatorIcon({type, className}: {type: string; className?: string}) {
-  switch (type) {
-    case 'source':
-      return <Database className={cn('size-3.5 text-emerald-600 dark:text-emerald-400', className)} />;
-    case 'sink':
-      return <ArrowDownToLine className={cn('size-3.5 text-indigo-600 dark:text-indigo-400', className)} />;
-    default:
-      return <Cpu className={cn('size-3.5 text-amber-600 dark:text-amber-400', className)} />;
-  }
+export function operatorAccent(type: string, theme: DagTheme = 'light') {
+  return operatorStyle(type)[theme];
+}
+
+export function OperatorIcon({
+  type,
+  className,
+  animated = false,
+}: {
+  type: string;
+  className?: string;
+  animated?: boolean;
+}) {
+  const style = operatorStyle(type);
+  const Icon = animated ? style.animatedIcon : style.icon;
+  return (
+    <Icon
+      aria-hidden
+      className={cn('size-3.5 shrink-0', style.tint, className)}
+    />
+  );
 }

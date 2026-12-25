@@ -25,7 +25,7 @@ import type {
   SyncRestoreMode,
 } from '@/lib/services/sync';
 import {buildRecoverRequest, restoreModeRestriction} from './job-recovery';
-import {submitSpecExecutionMode} from '../sync-studio-utils';
+import {isForceStoppable, submitSpecExecutionMode} from '../sync-studio-utils';
 
 export type JobBulkAction =
   | 'stop'
@@ -64,14 +64,6 @@ export interface JobBulkSelectionSummary {
 }
 
 const STOPPABLE: SyncJobStatus[] = ['pending', 'running', 'doing_savepoint'];
-const FORCE_STOPPABLE: SyncJobStatus[] = [
-  'pending',
-  'running',
-  'cancel_requested',
-  'cancelling',
-  'doing_savepoint',
-  'failing',
-];
 const DELETABLE: SyncJobStatus[] = [
   'success',
   'savepoint_done',
@@ -149,7 +141,7 @@ export function getJobBulkSkipReason(
   if (action === 'stop' && !STOPPABLE.includes(job.status)) {
     return 'ineligible_status';
   }
-  if (action === 'forceStop' && !FORCE_STOPPABLE.includes(job.status)) {
+  if (action === 'forceStop' && !isForceStoppable(job)) {
     return 'ineligible_status';
   }
   if (action === 'delete' && !DELETABLE.includes(job.status)) {
@@ -195,6 +187,7 @@ export interface JobBulkResult {
   skipReasons: Partial<Record<JobBulkSkipReason, number>>;
   failures: {id: number; message: string}[];
   deletedIds?: number[];
+  stopped?: SyncJobSummary[];
 }
 
 export function useJobBulkActions(onDone?: () => void) {
@@ -249,7 +242,10 @@ export function useJobBulkActions(onDone?: () => void) {
                 stop_with_savepoint: true,
               });
             } else if (action === 'forceStop') {
-              await services.sync.forceStopJob(job.id);
+              const stopped = await services.sync.forceStopJob(job.id);
+              if (stopped) {
+                (outcome.stopped ??= []).push(stopped);
+              }
             } else {
               await services.sync.recoverJob(
                 job.id,

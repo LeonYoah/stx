@@ -432,11 +432,19 @@
   transform: translateX(2.6px) scale(1.12);
 }
 
-:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .bugBody,
-:global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):focus-visible) .bugBody,
-:global(a:not([aria-disabled='true']):not([data-disabled]):hover) .bugBody,
-:global([data-icon-hover]:not([aria-disabled='true']):not([data-disabled]):hover) .bugBody {
-  transform: translateX(-1.4px) rotate(-6deg);
+:global(:is(button, a, [role='menuitem'], [data-icon-hover]):not(:disabled):not([aria-disabled='true']):not([data-disabled]):is(:hover, :focus-visible)) .operatorArrow,
+:global([role='menuitem']:not(:disabled):not([aria-disabled='true']):not([data-disabled])[data-highlighted]) .operatorArrow {
+  transform: translateX(1.25px);
+}
+
+:global(:is(button, a, [role='menuitem'], [data-icon-hover]):not(:disabled):not([aria-disabled='true']):not([data-disabled]):is(:hover, :focus-visible)) .shuffleUp,
+:global([role='menuitem']:not(:disabled):not([aria-disabled='true']):not([data-disabled])[data-highlighted]) .shuffleUp {
+  transform: translateY(-0.8px);
+}
+
+:global(:is(button, a, [role='menuitem'], [data-icon-hover]):not(:disabled):not([aria-disabled='true']):not([data-disabled]):is(:hover, :focus-visible)) .shuffleDown,
+:global([role='menuitem']:not(:disabled):not([aria-disabled='true']):not([data-disabled])[data-highlighted]) .shuffleDown {
+  transform: translateY(0.8px);
 }
 
 :global(button:not(:disabled):not([aria-disabled='true']):not([data-disabled]):hover) .layerTop,

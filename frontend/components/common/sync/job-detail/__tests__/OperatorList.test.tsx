@@ -21,6 +21,8 @@ import {afterEach, describe, expect, it} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import {buildMetricIndex, type DagVertex, type MetricIndex} from '../dag-model';
 import {OperatorList} from '../OperatorList';
+import {operatorAccent, operatorBadgeTone} from '../operator-style';
+import motion from '@/components/icons/animated/motion.module.css';
 
 const originalOffsetHeight = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -94,6 +96,34 @@ function renderList(
 }
 
 describe('OperatorList', () => {
+  it('uses the same operator palette for interactive rows, badges and both minimap themes', () => {
+    mockLayoutMetrics();
+    const roles = [
+      ['SOURCE', 'blue', '600', motion.operatorArrow],
+      ['Transform', 'purple', '600', motion.shuffleUp],
+      [' sink ', 'cyan', '700', motion.operatorArrow],
+    ];
+    const list = vertices(4).map((vertex, i) => ({...vertex, type: roles[i]?.[0] ?? 'other'}));
+    const {container} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <OperatorList vertices={list} mode='plan' selectedVertexId={null} onSelectVertex={() => {}} />
+      </NextIntlClientProvider>,
+    );
+    const rows = container.querySelectorAll('tbody tr[data-icon-hover]');
+    expect(rows).toHaveLength(4);
+    roles.forEach(([type, color, shade, part], i) => {
+      const svg = rows[i].querySelector('svg');
+      expect(svg).toHaveClass(motion.svg, `text-${color}-${shade}`, `dark:text-${color}-400`);
+      expect(svg?.querySelector(`.${part}`)).toBeTruthy();
+      expect(operatorBadgeTone(type)).toContain(`bg-${color}-`);
+      expect(operatorAccent(type, 'light')).toBe(`var(--color-${color}-${shade})`);
+      expect(operatorAccent(type, 'dark')).toBe(`var(--color-${color}-400)`);
+    });
+    expect(rows[3].querySelector('svg')).toHaveClass('lucide-box', 'text-muted-foreground');
+    expect(operatorBadgeTone('other')).toContain('text-muted-foreground');
+    expect(operatorAccent('other')).toBe('var(--muted-foreground)');
+  });
+
   it('virtualizes large operator lists', () => {
     mockLayoutMetrics();
     const {container} = renderList(500);

@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {FileCode2, Waypoints} from 'lucide-react';
 import {
@@ -30,26 +30,29 @@ import {Skeleton} from '@/components/ui/skeleton';
 import {Timeline, type TimelineEvent} from '@/components/arc/timeline/timeline';
 import {ExpandableTextPanel, TableLoadingBar} from '@/components/common/layout';
 import {formatDateTimeTz, resolveDisplayTimezone} from '@/lib/timezone';
-import services from '@/lib/services';
+import {useJobEvents} from './use-job-events';
 import type {SyncEngineEvent, SyncJobInstance} from '@/lib/services/sync';
 import {getRealtimeEntry} from './sync-studio-utils';
-import {engineEventLabelKey, jobStatusLabelKey} from './event-copy';
-
-const TIMELINE_POLL_MS = 10000;
+import {
+  delayMilliseconds,
+  engineEventLabelKey,
+  jobStatusLabelKey,
+} from './event-copy';
 
 export type EngineEventFamily = 'status' | 'schema' | 'delay' | 'lifecycle' | 'other';
 
 export function engineEventFamily(eventType: string): EngineEventFamily {
-  if (eventType === 'JOB_STATUS') {
+  const normalized = eventType.trim().toUpperCase();
+  if (normalized === 'JOB_STATUS') {
     return 'status';
   }
-  if (eventType.startsWith('SCHEMA_CHANGE_')) {
+  if (normalized.startsWith('SCHEMA_CHANGE_')) {
     return 'schema';
   }
-  if (eventType === 'READER_MESSAGE_DELAYED') {
+  if (normalized === 'READER_MESSAGE_DELAYED') {
     return 'delay';
   }
-  if (eventType.startsWith('LIFECYCLE_')) {
+  if (normalized.startsWith('LIFECYCLE_')) {
     return 'lifecycle';
   }
   return 'other';
@@ -57,11 +60,95 @@ export function engineEventFamily(eventType: string): EngineEventFamily {
 
 export type TimelineRow =
   | {kind: 'event'; event: SyncEngineEvent}
-  | {kind: 'lifecycle'; events: SyncEngineEvent[]};
+  | {kind: 'lifecycle'; events: SyncEngineEvent[]}
+  | {kind: 'delay'; events: SyncEngineEvent[]};
+
+function isStartupStatus(event: SyncEngineEvent) {
+  return (
+    engineEventFamily(event.event_type) === 'status' &&
+    ['pending', 'scheduled', 'running'].includes(
+      jobStatusLabelKey(event.job_status ?? ''),
+    )
+  );
+}
+
+function startupAnchorTime(events: SyncEngineEvent[]) {
+  const preferred = events.filter(
+    (event) =>
+      isStartupStatus(event) &&
+      ['scheduled', 'running'].includes(jobStatusLabelKey(event.job_status ?? '')),
+  );
+  const candidates = preferred.length ? preferred : events.filter(isStartupStatus);
+  return candidates.reduce<number | null>(
+    (minimum, event) =>
+      minimum === null
+        ? event.event_time_ms
+        : Math.min(minimum, event.event_time_ms),
+    null,
+  );
+}
+
+export function orderTimelineEvents(events: SyncEngineEvent[]) {
+  const startup = startupAnchorTime(events);
+  const delayedBeforeStartup = events
+    .filter(
+      (event) =>
+        engineEventFamily(event.event_type) === 'delay' &&
+        startup !== null &&
+        event.event_time_ms < startup,
+    )
+    .sort(
+      (a, b) => a.event_time_ms - b.event_time_ms || a.id - b.id,
+    );
+  const corrected = new Map(
+    delayedBeforeStartup.map((event, index) => [event.id, startup! + index + 1]),
+  );
+  return [...events].sort(
+    (a, b) =>
+      (corrected.get(a.id) ?? a.event_time_ms) -
+        (corrected.get(b.id) ?? b.event_time_ms) ||
+      a.id - b.id,
+  );
+}
+
+export function delaySampleRange(events: SyncEngineEvent[]) {
+  const values = events
+    .map((event) => delayMilliseconds(event.payload))
+    .filter((value): value is number => value !== null);
+  return {
+    min: values.length ? Math.min(...values) : null,
+    max: values.length ? Math.max(...values) : null,
+    count: values.length,
+  };
+}
+
+export function lifecycleSummary(
+  events: SyncEngineEvent[],
+  label: (eventType: string) => string,
+) {
+  const counts = new Map<string, number>();
+  for (const event of events) {
+    const text = label(event.event_type);
+    counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
+  const parts = [...counts].map(([text, count]) => `${text} ×${count}`);
+  return parts.length > 3
+    ? `${parts.slice(0, 2).join(' · ')} · +${parts.length - 2} 类`
+    : parts.join(' · ');
+}
 
 export function buildTimelineRows(events: SyncEngineEvent[]): TimelineRow[] {
   const rows: TimelineRow[] = [];
   for (const event of events) {
+    if (engineEventFamily(event.event_type) === 'delay') {
+      const last = rows[rows.length - 1];
+      if (last && last.kind === 'delay') {
+        last.events.push(event);
+      } else {
+        rows.push({kind: 'delay', events: [event]});
+      }
+      continue;
+    }
     if (engineEventFamily(event.event_type) === 'lifecycle') {
       const last = rows[rows.length - 1];
       if (last && last.kind === 'lifecycle') {
@@ -97,7 +184,7 @@ export function schemaChangeSummary(payload: Record<string, unknown>): string {
     ? subEvents
         .map((item) => {
           const name = columnOf(item);
-          const type = String(item.eventType ?? '');
+          const type = String(item.eventType ?? '').toUpperCase();
           if (!name) {
             return '';
           }
@@ -115,7 +202,44 @@ export function schemaChangeSummary(payload: Record<string, unknown>): string {
   return [tableName, columns].filter(Boolean).join(' · ');
 }
 
-function EventRawData({event}: {event: SyncEngineEvent}) {
+export function schemaEventLabelKey(
+  eventType: string,
+  payload: Record<string, unknown>,
+) {
+  const outer = engineEventLabelKey(eventType);
+  if (outer !== 'schemaUpdate' || !Array.isArray(payload.events)) {
+    return outer;
+  }
+  const childKeys = payload.events.map((item) => {
+    if (!item || typeof item !== 'object') {
+      return null;
+    }
+    const childType = (item as Record<string, unknown>).eventType;
+    if (typeof childType !== 'string' || !childType.trim()) {
+      return null;
+    }
+    const key = engineEventLabelKey(childType);
+    return ['schemaAdd', 'schemaDrop', 'schemaUpdate'].includes(key)
+      ? key
+      : null;
+  });
+  if (!childKeys.length || childKeys.some((key) => key === null)) {
+    return outer;
+  }
+  const first = childKeys[0];
+  return childKeys.every((key) => key === first) ? first : outer;
+}
+
+export function EventRawData({event}: {event: SyncEngineEvent}) {
+  const t = useTranslations('workbenchStudio.jobEvents');
+  const payload = event.payload;
+  if (!payload || typeof payload !== 'object' || Object.keys(payload).length === 0) {
+    return (
+      <p className='mt-1.5 text-[11px] text-muted-foreground'>
+        {t('noDetails')}
+      </p>
+    );
+  }
   const content = JSON.stringify(
     {
       id: event.id,
@@ -129,7 +253,15 @@ function EventRawData({event}: {event: SyncEngineEvent}) {
     null,
     2,
   );
-  return <ExpandableTextPanel content={content} height={240} className='mt-1.5' />;
+  return (
+    <ExpandableTextPanel
+      content={content}
+      height={240}
+      tone='plain'
+      showToolbar
+      className='mt-1.5 flex min-w-0 flex-col shadow-none'
+    />
+  );
 }
 
 function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
@@ -139,7 +271,7 @@ function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
     <li>
       <button
         type='button'
-        className='flex w-full flex-wrap items-center gap-2 py-0.5 text-left font-mono text-[11px] text-muted-foreground hover:text-foreground'
+        className='flex w-full flex-wrap items-center gap-2 py-0.5 text-left font-mono text-[11px] tabular-nums text-muted-foreground hover:text-foreground'
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
@@ -153,25 +285,77 @@ function LifecycleSubRow({event}: {event: SyncEngineEvent}) {
   );
 }
 
-function LifecycleGroupDetail({events}: {events: SyncEngineEvent[]}) {
+export function LifecycleGroupDetail({events}: {events: SyncEngineEvent[]}) {
+  const t = useTranslations('workbenchStudio.jobEvents');
+  const summary = lifecycleSummary(events, (eventType) =>
+    t(`eventLabel.${engineEventLabelKey(eventType)}`),
+  );
+  const first = events[0]?.event_time_ms;
+  const last = events.at(-1)?.event_time_ms;
   return (
-    <ul className='space-y-0.5'>
-      {events.map((event) => (
-        <LifecycleSubRow key={event.id} event={event} />
-      ))}
+    <div className='space-y-1.5'>
+      <div className='flex min-w-0 items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground'>
+        <span className='min-w-0 truncate'>{summary}</span>
+        {first != null && last != null ? (
+          <time className='shrink-0 tabular-nums'>
+            {formatDateTimeTz(first)}
+            {first !== last ? ` – ${formatDateTimeTz(last)}` : ''}
+          </time>
+        ) : null}
+      </div>
+      <ul className='space-y-0.5'>
+        {events.map((event) => (
+          <LifecycleSubRow key={event.id} event={event} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function DelayGroupDetail({events}: {events: SyncEngineEvent[]}) {
+  const t = useTranslations('workbenchStudio.jobEvents');
+  return (
+    <ul className='space-y-0.5 text-[11px] tabular-nums text-muted-foreground'>
+      {events.map((event) => {
+        const value = delayMilliseconds(event.payload);
+        return (
+          <li className='flex items-center justify-between gap-2' key={event.id}>
+            <time className='tabular-nums' title={formatDateTimeTz(event.event_time_ms)}>
+              {formatDateTimeTz(event.event_time_ms)}
+            </time>
+            <span className='tabular-nums'>
+              {value === null
+                ? t('delayUnavailable')
+                : `${(value / 1000).toFixed(1)}s`}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 function eventTone(event: SyncEngineEvent): TimelineEvent['tone'] {
-  if (engineEventFamily(event.event_type) !== 'status') {
+  const family = engineEventFamily(event.event_type);
+  if (family === 'delay') {
+    return 'warning';
+  }
+  if (family !== 'status') {
     return undefined;
   }
   const status = (event.job_status ?? '').toUpperCase();
-  if (status === 'FAILED' || status === 'CANCELED' || status === 'ERROR') {
+  if (status === 'FAILING') {
+    return 'warning';
+  }
+  if (
+    status === 'FAILED' ||
+    status === 'SAVEPOINT_FAILED' ||
+    status === 'CANCELED' ||
+    status === 'ERROR'
+  ) {
     return 'danger';
   }
-  if (status === 'FINISHED') {
+  if (status === 'FINISHED' || status === 'SAVEPOINT_DONE') {
     return 'success';
   }
   return undefined;
@@ -185,6 +369,31 @@ const FAMILY_ICON: Record<EngineEventFamily, React.ReactNode> = {
   other: <Waypoints className='size-3.5' aria-hidden />,
 };
 
+export function useEventTitle() {
+  const t = useTranslations('workbenchStudio.jobEvents');
+  return useCallback((event: SyncEngineEvent): string => {
+      const payload = (event.payload ?? {}) as Record<string, unknown>;
+      switch (engineEventFamily(event.event_type)) {
+        case 'status':
+          return t(`status.${jobStatusLabelKey(event.job_status || '')}`);
+        case 'delay':
+          return delayMilliseconds(payload) === null
+            ? t('delayUnavailable')
+            : t('delayValue', {
+                value: `${(delayMilliseconds(payload)! / 1000).toFixed(1)}s`,
+              });
+        case 'schema':
+          const summary = schemaChangeSummary(payload);
+          const labelKey = schemaEventLabelKey(event.event_type, payload);
+          return summary
+            ? `${t(`eventLabel.${labelKey}`)} · ${summary}`
+            : t(`eventLabel.${labelKey}`);
+        default:
+          return t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
+      }
+    }, [t]);
+}
+
 export function JobEventTimelineContent({
   job,
   active,
@@ -194,82 +403,53 @@ export function JobEventTimelineContent({
 }) {
   const t = useTranslations('workbenchStudio.jobEvents');
   const locale = useLocale();
-  const [events, setEvents] = useState<SyncEngineEvent[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const loadedRef = useRef(false);
-  const jobId = job?.id ?? 0;
-  const running = getRealtimeEntry(job).running;
-
-  useEffect(() => {
-    if (!active || !jobId) {
-      return;
-    }
-    let disposed = false;
-    loadedRef.current = false;
-    setLoading(true);
-    const load = async () => {
-      if (loadedRef.current) {
-        setRefreshing(true);
-      }
-      try {
-        const result = await services.sync.listJobEvents(jobId, {page_size: 200});
-        if (!disposed) {
-          setEvents(result.events);
-          setTotal(result.total);
-          setError(null);
-        }
-      } catch (err) {
-        if (!disposed) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        if (!disposed) {
-          loadedRef.current = true;
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    };
-    void load();
-    const timer = running ? window.setInterval(() => void load(), TIMELINE_POLL_MS) : null;
-    return () => {
-      disposed = true;
-      if (timer !== null) {
-        window.clearInterval(timer);
-      }
-    };
-  }, [active, jobId, running]);
-
-  const rows = useMemo(() => buildTimelineRows(events), [events]);
+  const {events, total, loading, refreshing, error} = useJobEvents(job?.id ?? 0, active, getRealtimeEntry(job).running);
+  const eventTitle = useEventTitle();
+  const rows = useMemo(() => buildTimelineRows(orderTimelineEvents(events)), [events]);
 
   const timelineEvents = useMemo<TimelineEvent[]>(() => {
-    const eventTitle = (event: SyncEngineEvent): string => {
-      const payload = (event.payload ?? {}) as Record<string, unknown>;
-      switch (engineEventFamily(event.event_type)) {
-        case 'status':
-          return t(`status.${jobStatusLabelKey(event.job_status || '')}`);
-        case 'delay':
-          return t('delayValue', {value: `${(Number(payload.delay_ms ?? 0) / 1000).toFixed(1)}s`});
-        case 'schema':
-          const summary = schemaChangeSummary(payload);
-          return summary ? `${t(`eventLabel.${engineEventLabelKey(event.event_type)}`)} · ${summary}` : t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
-        default:
-          return t(`eventLabel.${engineEventLabelKey(event.event_type)}`);
-      }
-    };
     return rows.map((row): TimelineEvent => {
       if (row.kind === 'lifecycle') {
         const last = row.events[row.events.length - 1];
         return {
           id: `lifecycle-${last.id}`,
           at: last.event_time_ms,
-          title: t('lifecycleGroup', {count: row.events.length}),
+          title: t('lifecycleGroup', {
+            count: row.events.length,
+            summary: lifecycleSummary(row.events, (eventType) =>
+              t(`eventLabel.${engineEventLabelKey(eventType)}`),
+            ),
+          }),
           meta: t('family.lifecycle'),
           detail: <LifecycleGroupDetail events={row.events} />,
           icon: FAMILY_ICON.lifecycle,
+        };
+      }
+      if (row.kind === 'delay') {
+        const range = delaySampleRange(row.events);
+        const title =
+          range.count === 1
+            ? t('delaySingle', {
+                value: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
+              })
+            : range.min === range.max
+              ? t('delaySamplesSingle', {
+                  value: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
+                  count: range.count,
+                })
+              : t('delaySamplesRange', {
+                  min: `${((range.min ?? 0) / 1000).toFixed(1)}s`,
+                  max: `${((range.max ?? 0) / 1000).toFixed(1)}s`,
+                  count: range.count,
+                });
+        return {
+          id: `delay-${row.events.at(-1)?.id ?? row.events[0].id}`,
+          at: row.events.at(-1)?.event_time_ms ?? row.events[0].event_time_ms,
+          title,
+          meta: t('family.delay'),
+          detail: <DelayGroupDetail events={row.events} />,
+          tone: 'warning',
+          icon: FAMILY_ICON.delay,
         };
       }
       const family = engineEventFamily(row.event.event_type);
@@ -283,7 +463,7 @@ export function JobEventTimelineContent({
         icon: FAMILY_ICON[family],
       };
     });
-  }, [rows, t]);
+  }, [rows, t, eventTitle]);
 
   return (
     <div className='flex h-full min-h-0 flex-col'>

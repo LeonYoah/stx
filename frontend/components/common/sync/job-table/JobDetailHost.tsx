@@ -137,6 +137,8 @@ export function JobDetailHost({
             onAction('recover', liveJob);
           }
         }}
+        onForceStop={(job) => onAction('forceStop', job)}
+        showOpenInWorkbench
         onCancel={() => {
           if (liveJob) {
             onAction('stop', liveJob);

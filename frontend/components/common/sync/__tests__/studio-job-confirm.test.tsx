@@ -28,11 +28,15 @@ import en from '@/lib/i18n/locales/en.json';
 import zh from '@/lib/i18n/locales/zh.json';
 import {DataSyncStudio} from '../DataSyncStudio';
 
-const {cancelJob, recoverJob, listJobs} = vi.hoisted(() => ({
-  cancelJob: vi.fn(),
-  recoverJob: vi.fn(),
-  listJobs: vi.fn(),
-}));
+const {cancelJob, recoverJob, listJobs, forceStopJob, submitTask} = vi.hoisted(
+  () => ({
+    forceStopJob: vi.fn(),
+    submitTask: vi.fn(),
+    cancelJob: vi.fn(),
+    recoverJob: vi.fn(),
+    listJobs: vi.fn(),
+  }),
+);
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({}),
@@ -59,6 +63,8 @@ vi.mock('@/lib/services', () => {
         getJobSparklines: async () => null,
         getJob: async () => (await listJobs()).items[0],
         listJobs,
+        forceStopJob,
+        submitTask,
         cancelJob,
         recoverJob,
       },
@@ -66,17 +72,24 @@ vi.mock('@/lib/services', () => {
   };
 });
 
-async function renderStudio(status: 'running' | 'failed', locale: 'en' | 'zh') {
+async function renderStudio(
+  status: 'running' | 'failed' | 'cancelling' | 'cancel_requested',
+  locale: 'en' | 'zh',
+  allowed = true,
+) {
   const messages = locale === 'en' ? en : zh;
   const items = [26, 27].map((id) => ({
     id,
     task_id: 11,
+    can_force_stop: allowed,
+    cancel_overdue: status === 'cancelling',
     run_type: 'run',
     platform_job_id: String(id),
     status,
     submit_spec: {checkpoint_enabled: true, engine_version: '3.0.0'},
     created_by: 1,
     created_at: '2026-11-14T10:00:00Z',
+    updated_at: '2026-11-14T10:00:00Z',
   }));
   listJobs.mockResolvedValue({items, total: items.length});
   cancelJob.mockResolvedValue(items[0]);
@@ -91,7 +104,7 @@ async function renderStudio(status: 'running' | 'failed', locale: 'en' | 'zh') {
     {},
     {timeout: 5_000},
   );
-  return {row: within(row), messages};
+  return {row: within(row), messages, items};
 }
 
 describe('studio job confirmation', () => {
@@ -105,6 +118,79 @@ describe('studio job confirmation', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each(['cancelling', 'cancel_requested', 'running'] as const)(
+    'requires confirmation and refreshes %s after a force stop',
+    {timeout: 15000},
+    async (status) => {
+      const {items} = await renderStudio(status, 'zh');
+      const active = within(await screen.findByTestId('studio-active-job'));
+      expect(active.getByRole('button', {name: '强制停止'})).toBeEnabled();
+      fireEvent.click(active.getByText('查看作业 #26'));
+      const detail = within(await screen.findByTestId('sync-job-detail'));
+      fireEvent.click(detail.getByRole('button', {name: '强制停止'}));
+      const dialog = await screen.findByTestId('studio-job-force-stop-confirm');
+      expect(dialog).toHaveTextContent(zh.jobTable.confirm.forceStopDesc);
+      expect(forceStopJob).not.toHaveBeenCalled();
+      const stopped = {
+        ...items[0],
+        status: 'canceled',
+        cancel_overdue: false,
+        updated_at: '2026-11-14T10:05:00Z',
+      };
+      forceStopJob.mockResolvedValue(stopped);
+      listJobs.mockResolvedValue({items: [stopped], total: 1});
+      fireEvent.click(
+        within(dialog).getByRole('button', {
+          name: zh.jobTable.confirm.forceStopConfirm,
+        }),
+      );
+      await waitFor(() => expect(forceStopJob).toHaveBeenCalledWith(26));
+      await waitFor(() =>
+        expect(screen.queryByTestId('studio-active-job')).toBeNull(),
+      );
+      expect(detail.queryByText('强制停止')).toBeNull();
+    },
+  );
+  it('hides force stop if the server denies permission', async () => {
+    await renderStudio('cancelling', 'zh', false);
+    const active = within(await screen.findByTestId('studio-active-job'));
+    expect(active.queryByText('强制停止')).toBeNull();
+    fireEvent.click(active.getByText('查看作业 #26'));
+    expect(
+      within(await screen.findByTestId('sync-job-detail')).queryByText(
+        '强制停止',
+      ),
+    ).toBeNull();
+  });
+  it('reveals a verified active job after a submission conflict', async () => {
+    const {items} = await renderStudio('failed', 'zh');
+    submitTask.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'sync: task already has an active job: job #26 (cancelling) is still active',
+        ),
+        {status: 409},
+      ),
+    );
+    listJobs.mockResolvedValue({
+      items: [{...items[0], status: 'cancelling'}],
+      total: 1,
+    });
+    const toolbar = within(
+      screen.getByRole('group', {name: zh.workbenchStudio.toolbarActions}),
+    );
+    fireEvent.click(
+      toolbar.getByRole('button', {name: zh.workbenchStudio.run}),
+    );
+    const active = within(await screen.findByTestId('studio-active-job'));
+    expect(submitTask).toHaveBeenCalledOnce();
+    expect(active.getByText('查看作业 #26')).toBeVisible();
+    fireEvent.click(active.getByText('强制停止'));
+    const confirm = await screen.findByTestId('studio-job-force-stop-confirm');
+    await waitFor(() => expect(confirm).toBeVisible());
+    expect(forceStopJob).not.toHaveBeenCalled();
+  });
 
   it.each([
     ['row', 'stop', 'zh'],

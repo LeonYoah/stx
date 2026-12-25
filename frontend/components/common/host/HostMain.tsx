@@ -17,6 +17,7 @@
 
 'use client';
 
+import {HostEnvironmentFilter, ProductionHosts} from './HostEnvironment';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -97,6 +98,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
       initialFilters: {
         name: '',
         hostType: ALL_VALUE,
+        environment: ALL_VALUE,
         status: ALL_VALUE,
       },
       defaultPageSize: DEFAULT_PAGE_SIZE,
@@ -123,6 +125,9 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     useState<PendingDetailAction | null>(null);
   const [guideHost, setGuideHost] = useState<HostInfo | null>(null);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const selectedHosts = useRef(
+    new Map<number, Pick<HostInfo, 'id' | 'name' | 'environment'>>(),
+  );
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchResult, setBatchResult] = useState<{
@@ -158,6 +163,12 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         current: page,
         size: pageSize,
         name: filters.name || undefined,
+        environment:
+          filters.environment === ALL_VALUE
+            ? undefined
+            : filters.environment === 'none'
+              ? ''
+              : filters.environment,
         host_type:
           filters.hostType !== ALL_VALUE
             ? (filters.hostType as HostType)
@@ -173,6 +184,9 @@ export function HostMain({initialHostId = null}: HostMainProps) {
       }
       if (result.success && result.data) {
         const nextHosts = result.data.hosts || [];
+        for (const {id, name, environment} of nextHosts) {
+          selectedHosts.current.set(id, {id, name, environment});
+        }
         setHosts(nextHosts);
         setTotal(result.data.total || 0);
         setError(null);
@@ -456,6 +470,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
 
   const filtersActive =
     Boolean(filters.name) ||
+    filters.environment !== ALL_VALUE ||
     filters.hostType !== ALL_VALUE ||
     filters.status !== ALL_VALUE;
 
@@ -595,6 +610,12 @@ export function HostMain({initialHostId = null}: HostMainProps) {
               {value: HostType.DOCKER, label: t('host.types.docker')},
               {value: HostType.KUBERNETES, label: t('host.types.kubernetes')},
             ]}
+          />
+        </div>
+        <div className={cn(layout.filterCtrl, layout.filterWmd)}>
+          <HostEnvironmentFilter
+            value={filters.environment}
+            onChange={(environment) => patchFilters({environment})}
           />
         </div>
         {filtersActive ? (
@@ -761,6 +782,11 @@ export function HostMain({initialHostId = null}: HostMainProps) {
               {t('host.batchDeleteConfirmTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
+              <ProductionHosts
+                hosts={Array.from(selectedIds).flatMap(
+                  (id) => selectedHosts.current.get(id) ?? [],
+                )}
+              />
               {t('host.batchDeleteConfirmDesc', {count: selectedIds.size})}
             </AlertDialogDescription>
           </AlertDialogHeader>

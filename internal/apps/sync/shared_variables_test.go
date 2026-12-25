@@ -27,6 +27,7 @@ import (
 
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	hostapp "github.com/LeonYoah/stx/internal/apps/host"
 	dbapp "github.com/LeonYoah/stx/internal/db"
 )
 
@@ -121,7 +122,10 @@ func TestSharedVariableLegacyConflictsAndBundle(t *testing.T) {
 	ctx := context.Background()
 	actor := executionapp.Actor{UserID: 1}
 	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
-	target := &clusterapp.Cluster{Name: "unassigned", Config: clusterapp.ClusterConfig{"env": "prod"}}
+	require.NoError(t, db.AutoMigrate(&hostapp.Host{}))
+	host := &hostapp.Host{Name: "production-host", Environment: "prod"}
+	require.NoError(t, db.Create(host).Error)
+	target := &clusterapp.Cluster{K8sHostID: &host.ID, Name: "unassigned", Config: clusterapp.ClusterConfig{"env": "prod"}}
 	require.NoError(t, db.Create(target).Error)
 	for k, envs := range map[string][]string{"MIXED": {"", "prod"}, "OLD": {"staging"}, "DUPE": {"production", "prd"}, "EXACT": {"prod"}, "BUSINESS": {"test"}} {
 		for _, e := range envs {
@@ -207,7 +211,10 @@ func TestSharedVariableLegacyResolutionRequiresExplicitAdminChoice(t *testing.T)
 func TestProductionLocalConflictOnPublishedSnapshot(t *testing.T) {
 	s, engine, file := newOutcomeTestService(t, nil)
 	ctx := context.Background()
-	target := &clusterapp.Cluster{ID: 1, Environment: "test"}
+	require.NoError(t, s.repo.db.AutoMigrate(&hostapp.Host{}))
+	host := &hostapp.Host{Name: "mixed-host", Environment: "prod"}
+	require.NoError(t, s.repo.db.Create(host).Error)
+	target := &clusterapp.Cluster{ID: 1, K8sHostID: &host.ID, Environment: "test"}
 	s.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{1: target}})
 	_, err := s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "REGION", Env: "test", Value: "qa"}, 1)
 	require.NoError(t, err)
@@ -218,6 +225,10 @@ func TestProductionLocalConflictOnPublishedSnapshot(t *testing.T) {
 	require.NoError(t, s.repo.UpdateTask(ctx, task))
 	task, _, err = s.PublishTask(ctx, task.ID, "qa", 1)
 	require.NoError(t, err)
+	resolved, err := s.resolveTaskContent(ctx, &Task{ClusterID: 1, Content: "{{REGION}}"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "qa", resolved)
+	require.NoError(t, s.repo.db.Model(host).Update("environment", "test").Error)
 	target.Environment = "prod"
 	_, _, err = s.PublishTask(ctx, task.ID, "prod", 1)
 	require.ErrorIs(t, err, ErrProductionLocalVariable)

@@ -17,6 +17,11 @@
 
 'use client';
 
+import {
+  HostEnvironmentSummary,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
+import {EnvironmentBadge, EnvironmentPicker} from '../ClusterEnvironment';
 import React from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -32,6 +37,8 @@ import {DeploymentMode, NodeRole} from '@/lib/services/cluster/types';
 import {HostWithRole} from './types';
 
 interface ClusterHostsStepProps {
+  environment?: string;
+  onEnvironmentChange: (environment: string) => void;
 
   hostsWithRole: HostWithRole[];
 
@@ -47,6 +54,8 @@ interface ClusterHostsStepProps {
 }
 
 export function ClusterHostsStep({
+  environment,
+  onEnvironmentChange,
   hostsWithRole,
   loadingHosts,
   deploymentMode,
@@ -56,6 +65,8 @@ export function ClusterHostsStep({
 }: ClusterHostsStepProps) {
   const t = useTranslations();
   const router = useRouter();
+  const hostFilter = useHostFilter();
+  const visible = hostsWithRole.filter((item) => hostFilter.matches(item.host));
 
   const masterCount = selectedHosts.filter((h) =>
     h.roles.includes(NodeRole.MASTER),
@@ -109,6 +120,17 @@ export function ClusterHostsStep({
       </div>
 
       <div className='flex-1 min-h-0 overflow-y-auto pr-4 mt-3'>
+        <div className='mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2'>
+          {hostFilter.control}
+          <EnvironmentPicker
+            value={environment}
+            onChange={onEnvironmentChange}
+          />
+        </div>
+        <HostEnvironmentSummary
+          hosts={selectedHosts.map((item) => item.host)}
+          environment={environment}
+        />
         {loadingHosts ? (
           <Skeleton lines={5} label={t('cluster.wizard.loadingHosts')} />
         ) : hostsWithRole.length === 0 ? (
@@ -130,7 +152,8 @@ export function ClusterHostsStep({
           />
         ) : (
           <div className='divide-y-[0.5px] divide-border/80 border-[0.5px] border-border/80 rounded-md'>
-            {hostsWithRole.map((item) => {
+            {visible.length ? null : hostFilter.empty}
+            {visible.map((item) => {
               const memoryGb = (
                 (item.host.total_memory || 0) /
                 1024 /
@@ -161,7 +184,8 @@ export function ClusterHostsStep({
 
                   <div className='flex-1 min-w-0 flex items-center justify-between gap-4'>
                     <div className='min-w-0'>
-                      <div className='flex items-center gap-2'>
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <EnvironmentBadge environment={item.host.environment} />
                         <span className='text-sm font-semibold truncate'>
                           {item.host.name}
                         </span>

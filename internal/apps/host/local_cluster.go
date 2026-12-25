@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 )
 
@@ -47,6 +48,7 @@ type LocalClusterInfo struct {
 	TargetNamespaces []string `json:"target_namespaces"`
 	HostID           uint     `json:"host_id,omitempty"`
 	HostName         string   `json:"host_name,omitempty"`
+	Environment      string   `json:"environment"`
 	Dismissed        bool     `json:"dismissed"`
 }
 
@@ -110,11 +112,20 @@ func (s *Service) LocalClusterInfo(ctx context.Context) (*LocalClusterInfo, erro
 	if existing != nil {
 		info.HostID = existing.ID
 		info.HostName = existing.Name
+		info.Environment = existing.Environment
 	}
 	return info, nil
 }
 
 func (s *Service) EnsureLocalCluster(ctx context.Context, explicit bool) (*Host, error) {
+	return s.ensureLocalCluster(ctx, explicit, "")
+}
+
+func (s *Service) ensureLocalCluster(ctx context.Context, explicit bool, rawEnv string) (*Host, error) {
+	env, err := environment.Parse(rawEnv)
+	if err != nil {
+		return nil, err
+	}
 	runtime := detectLocalRuntime()
 	if explicit {
 		if err := clearLocalClusterDismissedMarker(); err != nil {
@@ -151,6 +162,7 @@ func (s *Service) EnsureLocalCluster(ctx context.Context, explicit bool) (*Host,
 	}
 	host := &Host{
 		Name:          name,
+		Environment:   env,
 		HostType:      HostTypeKubernetes,
 		Status:        HostStatusPending,
 		K8sAuthMode:   string(k8s.AuthModeInCluster),

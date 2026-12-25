@@ -17,6 +17,8 @@
 
 'use client';
 
+import {EnvironmentBadge} from '../cluster/ClusterEnvironment';
+import {ProductionHosts} from './HostEnvironment';
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
@@ -224,6 +226,7 @@ export function HostTable({
                   className={layout.name}
                   detailName
                 />
+                <EnvironmentBadge environment={host.environment} />
               </div>
               {host.description ? (
                 <TruncatedText text={host.description} className={layout.sub} />
@@ -406,6 +409,7 @@ export function HostTable({
           <AlertDialogHeader>
             <AlertDialogTitle>{t('host.deleteHost')}</AlertDialogTitle>
             <AlertDialogDescription>
+              <ProductionHosts hosts={deleteTarget ? [deleteTarget] : []} />
               {t('host.deleteConfirm', {name: deleteTarget?.name || ''})}
             </AlertDialogDescription>
           </AlertDialogHeader>

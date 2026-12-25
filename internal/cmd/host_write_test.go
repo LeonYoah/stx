@@ -47,7 +47,7 @@ func TestHostCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if body["name"] != "cli-host" || body["host_type"] != "bare_metal" || body["ip_address"] != "192.0.2.20" || body["ssh_port"] != float64(2222) {
+		if body["environment"] != "prod" || body["name"] != "cli-host" || body["host_type"] != "bare_metal" || body["ip_address"] != "192.0.2.20" || body["ssh_port"] != float64(2222) {
 			t.Fatalf("创建主机正文错误: %#v", body)
 		}
 		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 11, "name": "cli-host"}})
@@ -55,7 +55,7 @@ func TestHostCreateSendsBodyAndSafetyHeaders(t *testing.T) {
 	defer server.Close()
 
 	store := newExecutionTestStore(t, server.URL, "test-token")
-	stdout, stderr, exitCode := runHostWriteCommand(t, store, "host", "create", "--name", "cli-host", "--host-type", "bare_metal", "--ip-address", "192.0.2.20", "--ssh-port", "2222", "--confirm", "--idempotency-key", "host-create-key")
+	stdout, stderr, exitCode := runHostWriteCommand(t, store, "host", "create", "--name", "cli-host", "--environment", "prod", "--host-type", "bare_metal", "--ip-address", "192.0.2.20", "--ssh-port", "2222", "--confirm", "--idempotency-key", "host-create-key")
 	if exitCode != int(clioutput.ExitSuccess) || !bytes.Contains([]byte(stdout), []byte(`"operation_id":"host.create"`)) {
 		t.Fatalf("创建主机命令失败: code=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
@@ -140,7 +140,7 @@ func TestHostTestK8sAndInspectKubeconfigCommands(t *testing.T) {
 
 func TestHostUpdateAcceptsCompleteRequestFile(t *testing.T) {
 	requestFile := filepath.Join(t.TempDir(), "host-update.json")
-	if err := os.WriteFile(requestFile, []byte(`{"description":"from-file","ssh_port":2200}`), 0o600); err != nil {
+	if err := os.WriteFile(requestFile, []byte(`{"description":"from-file","ssh_port":2200,"environment":"prod"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -152,7 +152,7 @@ func TestHostUpdateAcceptsCompleteRequestFile(t *testing.T) {
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if request.Method != http.MethodPut || request.URL.Path != "/api/v1/hosts/10" || body["description"] != "from-file" || body["ssh_port"] != float64(2200) {
+		if request.Method != http.MethodPut || request.URL.Path != "/api/v1/hosts/10" || body["environment"] != "" || body["description"] != "from-file" || body["ssh_port"] != float64(2200) {
 			t.Fatalf("更新主机请求错误: method=%s path=%s body=%#v", request.Method, request.URL.Path, body)
 		}
 		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 10, "description": "from-file"}})
@@ -160,7 +160,7 @@ func TestHostUpdateAcceptsCompleteRequestFile(t *testing.T) {
 	defer server.Close()
 
 	store := newExecutionTestStore(t, server.URL, "test-token")
-	_, stderr, exitCode := runHostWriteCommand(t, store, "host", "update", "10", "--request-file", requestFile, "--confirm")
+	_, stderr, exitCode := runHostWriteCommand(t, store, "host", "update", "10", "--request-file", requestFile, "--environment=", "--confirm")
 	if exitCode != int(clioutput.ExitSuccess) {
 		t.Fatalf("更新主机命令失败: code=%d stderr=%s", exitCode, stderr)
 	}
@@ -171,7 +171,7 @@ func TestHostWriteRequiresConfirmationBeforeNetwork(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }))
 	defer server.Close()
 	store := newExecutionTestStore(t, server.URL, "test-token")
-	_, stderr, exitCode := runHostWriteCommand(t, store, "host", "create", "--name", "cli-host", "--ip-address", "192.0.2.20")
+	_, stderr, exitCode := runHostWriteCommand(t, store, "host", "create", "--name", "cli-host", "--environment", "prod", "--ip-address", "192.0.2.20")
 	if exitCode != int(clioutput.ExitConflict) || calls != 0 {
 		t.Fatalf("缺少确认时仍发起请求: code=%d calls=%d stderr=%s", exitCode, calls, stderr)
 	}
@@ -197,6 +197,10 @@ func TestHostK8sLocalCommands(t *testing.T) {
 		}
 		if request.Method == http.MethodPost && request.URL.Path == "/api/v1/hosts/k8s/local" {
 			sawPost = true
+			var input map[string]any
+			if err := json.NewDecoder(request.Body).Decode(&input); err != nil || input["environment"] != "test" {
+				t.Errorf("register environment %v %v", input, err)
+			}
 			if request.Header.Get("X-STX-Confirm") != "true" {
 				t.Fatalf("register must carry X-STX-Confirm header: %#v", request.Header)
 			}
@@ -215,7 +219,7 @@ func TestHostK8sLocalCommands(t *testing.T) {
 	if code != int(clioutput.ExitConflict) {
 		t.Fatalf("register without --confirm must require confirmation: code=%d stderr=%s", code, stderr)
 	}
-	if _, stderr, code = runHostWriteCommand(t, store, "host", "k8s", "local", "register", "--confirm"); code != int(clioutput.ExitSuccess) {
+	if _, stderr, code = runHostWriteCommand(t, store, "host", "k8s", "local", "register", "--environment", "test", "--confirm"); code != int(clioutput.ExitSuccess) {
 		t.Fatalf("host k8s local register failed: code=%d stderr=%s", code, stderr)
 	}
 	if !sawGet || !sawPost {
@@ -242,5 +246,37 @@ func writeHostCapabilities(t *testing.T, writer http.ResponseWriter, operationID
 		"operations": []map[string]any{{"operation_id": operationID, "revision": 1, "allowed": true, "mode": "normal", "risk": "R1"}},
 	}}); err != nil {
 		t.Fatalf("写入主机能力响应失败: %v", err)
+	}
+}
+
+func TestHostEnvironmentFlags(t *testing.T) {
+	for _, args := range [][]string{{"host", "list"}, {"host", "list", "--environment="}, {"host", "list", "--environment=dev"}, {"host", "update", "4", "--environment=", "--confirm"}, {"host", "update", "4", "--description=x", "--confirm"}} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/capabilities" {
+				writeHostCapabilities(t, w, "host."+args[1])
+				return
+			}
+			if args[1] == "list" {
+				if r.URL.Query().Has("environment") != (len(args) > 2) || (len(args) > 2 && "--environment="+r.URL.Query().Get("environment") != args[2]) {
+					t.Errorf("unexpected query %s for %v", r.URL, args)
+				}
+			} else {
+				var input map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+					t.Error(err)
+				}
+				val, ok := input["environment"]
+				if ok != (args[3] == "--environment=") || (ok && val != "") {
+					t.Errorf("unexpected body %v", input)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"environment": "dev"}})
+		}))
+		store := newExecutionTestStore(t, server.URL, "test-token")
+		stdout, stderr, code := runHostWriteCommand(t, store, args...)
+		server.Close()
+		if code != 0 || !bytes.Contains([]byte(stdout), []byte(`"environment":"dev"`)) {
+			t.Fatalf("%v %d %s %s", args, code, stdout, stderr)
+		}
 	}
 }

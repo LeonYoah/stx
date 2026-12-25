@@ -66,16 +66,17 @@ const (
 )
 
 type FleetNode struct {
-	HostID      uint
-	HostName    string
-	IPAddress   string
-	AgentID     string
-	Version     string
-	OS          string
-	Arch        string
-	Online      bool
-	ConnectedAt time.Time
-	InstallDirs []string
+	HostEnvironment string
+	HostID          uint
+	HostName        string
+	IPAddress       string
+	AgentID         string
+	Version         string
+	OS              string
+	Arch            string
+	Online          bool
+	ConnectedAt     time.Time
+	InstallDirs     []string
 }
 
 type AgentFleet interface {
@@ -103,12 +104,13 @@ type AgentNodeUpgrade struct {
 }
 
 type AgentVersionInfo struct {
-	HostID    uint   `json:"host_id"`
-	HostName  string `json:"host_name"`
-	IPAddress string `json:"ip_address,omitempty"`
-	Version   string `json:"version"`
-	Online    bool   `json:"online"`
-	UpToDate  bool   `json:"up_to_date"`
+	HostEnvironment string `json:"host_environment"`
+	HostID          uint   `json:"host_id"`
+	HostName        string `json:"host_name"`
+	IPAddress       string `json:"ip_address,omitempty"`
+	Version         string `json:"version"`
+	Online          bool   `json:"online"`
+	UpToDate        bool   `json:"up_to_date"`
 }
 
 type RolloutOptions struct {
@@ -195,7 +197,7 @@ func (s *Service) agentVersions(ctx context.Context, cpVersion string) ([]AgentV
 		if !up {
 			outdated++
 		}
-		out = append(out, AgentVersionInfo{HostID: n.HostID, HostName: n.HostName, IPAddress: n.IPAddress, Version: n.Version, Online: n.Online, UpToDate: up})
+		out = append(out, AgentVersionInfo{HostEnvironment: n.HostEnvironment, HostID: n.HostID, HostName: n.HostName, IPAddress: n.IPAddress, Version: n.Version, Online: n.Online, UpToDate: up})
 	}
 	return out, outdated
 }

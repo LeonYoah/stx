@@ -26,6 +26,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -49,6 +50,7 @@ type ListHostsRequest struct {
 	Size        int         `json:"size" form:"size" binding:"min=1,max=100"`
 	Name        string      `json:"name" form:"name"`
 	HostType    HostType    `json:"host_type" form:"host_type"`
+	Environment *string     `json:"environment" form:"environment"`
 	IPAddress   string      `json:"ip_address" form:"ip_address"`
 	Status      HostStatus  `json:"status" form:"status"`
 	AgentStatus AgentStatus `json:"agent_status" form:"agent_status"`
@@ -117,7 +119,7 @@ func (h *Handler) CreateHost(c *gin.Context) {
 	}
 
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"create", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.create"))
+		"create", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.create", host.Environment))
 	logger.InfoF(c.Request.Context(), "[Host] 创建主机成功: %s (type: %s)", host.Name, host.HostType)
 	c.JSON(http.StatusOK, CreateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }
@@ -125,6 +127,7 @@ func (h *Handler) CreateHost(c *gin.Context) {
 // @Tags hosts
 // @Param request query ListHostsRequest true "查询参数"
 // @Produce json
+// @Param environment query string false "主机环境，空值筛选未设置，省略则不限"
 // @Success 200 {object} ListHostsResponse
 // @Router /api/v1/hosts [get]
 func (h *Handler) ListHosts(c *gin.Context) {
@@ -137,6 +140,7 @@ func (h *Handler) ListHosts(c *gin.Context) {
 	filter := &HostFilter{
 		Name:        req.Name,
 		HostType:    req.HostType,
+		Environment: req.Environment,
 		IPAddress:   req.IPAddress,
 		Status:      req.Status,
 		AgentStatus: req.AgentStatus,
@@ -147,7 +151,7 @@ func (h *Handler) ListHosts(c *gin.Context) {
 
 	hosts, total, err := h.service.ListWithInfo(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ListHostsResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), ListHostsResponse{ErrorMsg: err.Error()})
 		return
 	}
 
@@ -212,14 +216,14 @@ func (h *Handler) UpdateHost(c *gin.Context) {
 	}
 
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"update", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.update"))
+		"update", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.update", host.Environment))
 	logger.InfoF(c.Request.Context(), "[Host] 更新主机成功: %s", host.Name)
 	c.JSON(http.StatusOK, UpdateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }
 
-func hostWriteAuditDetails(operationID string) audit.AuditDetails {
+func hostWriteAuditDetails(operationID, env string) audit.AuditDetails {
 	return audit.AuditDetails{
-		"trigger": "manual", "operation_id": operationID,
+		"trigger": "manual", "operation_id": operationID, "environment": env,
 		"risk_level": "R1", "result_status": "succeeded",
 	}
 }
@@ -278,7 +282,7 @@ func (h *Handler) DeleteHost(c *gin.Context) {
 	resultRef := hostModuleRef(hostID)
 	h.finishDeleteWrite(c, item, resultRef, nil)
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"delete", "host", audit.UintID(uint(hostID)), host.Name, audit.AuditDetails{"trigger": "manual"})
+		"delete", "host", audit.UintID(uint(hostID)), host.Name, audit.AuditDetails{"trigger": "manual", "environment": host.Environment})
 	logger.InfoF(c.Request.Context(), "[Host] 删除主机成功: %s", host.Name)
 	c.JSON(http.StatusOK, DeleteHostResponse{})
 }
@@ -368,6 +372,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 	case errors.Is(err, ErrHostIPInvalid),
 		errors.Is(err, ErrHostNameEmpty),
 		errors.Is(err, ErrHostTypeInvalid),
+		errors.Is(err, environment.ErrInvalid),
 		errors.Is(err, ErrDockerAPIURLInvalid),
 		errors.Is(err, ErrK8sAPIURLInvalid),
 		errors.Is(err, ErrK8sCredentialsRequired),

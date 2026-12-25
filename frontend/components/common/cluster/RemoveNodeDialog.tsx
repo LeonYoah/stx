@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ProductionNodes} from '@/components/common/host/HostEnvironment';
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
@@ -183,6 +184,7 @@ export function RemoveNodeDialog({
         className='arc-compact w-[min(92vw,760px)]! sm:max-w-none!'
       >
         <div className='space-y-4'>
+          <ProductionNodes nodes={node ? [node] : []} />
           <TableLoadingBar loading={loading && Boolean(plan)} />
 
           <div className='max-h-[60vh] overflow-y-auto'>

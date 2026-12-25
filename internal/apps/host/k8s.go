@@ -536,17 +536,26 @@ func (h *Handler) GetLocalCluster(c *gin.Context) {
 // @Success 200 {object} CreateHostResponse
 // @Router /api/v1/hosts/k8s/local [post]
 func (h *Handler) RegisterLocalCluster(c *gin.Context) {
-	host, err := h.service.EnsureLocalCluster(c.Request.Context(), true)
+	var req struct {
+		Environment string `json:"environment"`
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, CreateHostResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+			return
+		}
+	}
+	host, err := h.service.ensureLocalCluster(c.Request.Context(), true, req.Environment)
 	if err != nil {
 		if errors.Is(err, ErrLocalClusterUnavailable) {
 			c.JSON(http.StatusBadRequest, CreateHostResponse{ErrorMsg: err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, CreateHostResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), CreateHostResponse{ErrorMsg: err.Error()})
 		return
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"create", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.k8s-local-register"))
+		"create", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.k8s-local-register", host.Environment))
 	logger.InfoF(c.Request.Context(), "[Host] 登记本集群主机成功: %s (type: %s)", host.Name, host.HostType)
 	c.JSON(http.StatusOK, CreateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }

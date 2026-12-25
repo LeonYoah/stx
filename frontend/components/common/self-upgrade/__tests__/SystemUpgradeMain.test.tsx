@@ -391,7 +391,18 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
         overall_status: 'up_to_date',
         update_available: false,
         stage: {status: 'idle', progress: 0, assets: [], cancellable: false},
-        docker_compose_upgrade_cmd: 'docker compose pull && docker compose up -d',
+        agents: [
+          {
+            host_id: 81,
+            host_name: 'prod-81',
+            host_environment: 'prod',
+            online: true,
+            version: '0.1.0',
+            up_to_date: false,
+          },
+        ],
+        docker_compose_upgrade_cmd:
+          'docker compose pull && docker compose up -d',
       }),
     );
 
@@ -409,6 +420,13 @@ describe('SystemUpgradeMain container modes and standalone Agent rollout', () =>
     fireEvent.click(rolloutBtn);
     expect(selfUpgrade.rolloutAgents).not.toHaveBeenCalled();
 
+    const opened = screen.getByTestId('self-upgrade-rollout-confirm');
+    expect(within(opened).getByRole('alert').textContent).toContain(
+      'prod-81 (#81)',
+    );
+    fireEvent.click(within(opened).getByText('confirmCancel'));
+    expect(selfUpgrade.rolloutAgents).not.toHaveBeenCalled();
+    fireEvent.click(rolloutBtn);
     const dialog = screen.getByTestId('self-upgrade-rollout-confirm');
     fireEvent.click(
       within(dialog).getByTestId('self-upgrade-rollout-confirm-apply'),

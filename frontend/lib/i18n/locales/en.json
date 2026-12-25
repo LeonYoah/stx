@@ -6444,6 +6444,12 @@
   },
   "workbenchStudio": {
     "variableEnv": "Environment",
+    "hostEnvironment": "Host environment",
+    "allHostEnvironments": "All environments",
+    "productionHosts": "Production hosts: {hosts}. Check the targets before continuing.",
+    "mixedEnvironments": "These hosts differ from the cluster environment: {hosts}. Tasks use the cluster environment.",
+    "prodSkipTLS": "TLS verification is off on a production host. Enable it to verify the Kubernetes API server identity.",
+    "noHostsInEnvironment": "No hosts available in this environment",
     "clusterEnvironment": "Cluster environment",
     "developmentEnv": "Development",
     "testEnv": "Test",

@@ -17,6 +17,10 @@
 
 'use client';
 
+import {
+  ProductionNodes,
+  ClusterProductionHosts,
+} from '@/components/common/host/HostEnvironment';
 import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {buildClusterDetailHref, clearConfigFocus, readConfigFocus} from '@/lib/observability-links';
 import {withAppBasePath} from '@/lib/app-path';
@@ -2349,6 +2353,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
 
       {clusterCaps.supportsUpgradeImage ? (
         <K8sUpgradeImageDialog
+          productionHosts={cluster.production_hosts}
           open={k8sUpgradeOpen}
           onOpenChange={setK8sUpgradeOpen}
           clusterId={clusterId}
@@ -2383,6 +2388,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       )}
 
       <AddNodeDialog
+        clusterEnvironment={cluster.environment}
         open={isAddNodeDialogOpen}
         onOpenChange={(next) => {
           setIsAddNodeDialogOpen(next);
@@ -2420,6 +2426,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         cancelLabel={t('common.cancel')}
         onConfirm={handleDelete}
       >
+        <ClusterProductionHosts hosts={cluster.production_hosts} />
         <ClusterDeleteConfirmBody
           cluster={cluster}
           forceDelete={forceDelete}
@@ -2503,7 +2510,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               ? t('cluster.stop')
               : t('cluster.restart')
         }
-        confirmVariant={confirmBatchOp === 'stop' ? 'danger' : 'primary'}
+        confirmVariant={confirmBatchOp !== 'start' ? 'danger' : 'primary'}
         onConfirm={() => {
           const op = confirmBatchOp;
           setConfirmBatchOp(null);
@@ -2515,7 +2522,13 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             void handleBatchRestart();
           }
         }}
-      />
+      >
+        {confirmBatchOp !== 'start' ? (
+          <ProductionNodes
+            nodes={nodes.filter((n) => selectedNodeIds.has(n.id))}
+          />
+        ) : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={!!confirmNodeOp}
@@ -2565,7 +2578,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               ? t('cluster.stop')
               : t('cluster.restart')
         }
-        confirmVariant={confirmNodeOp?.op === 'stop' ? 'danger' : 'primary'}
+        confirmVariant={confirmNodeOp?.op !== 'start' ? 'danger' : 'primary'}
         onConfirm={() => {
           if (!confirmNodeOp) {
             return;
@@ -2580,7 +2593,11 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             void handleNodeRestart(node);
           }
         }}
-      />
+      >
+        {confirmNodeOp && confirmNodeOp.op !== 'start' ? (
+          <ProductionNodes nodes={[confirmNodeOp.node]} />
+        ) : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={imapCleanupOpen}

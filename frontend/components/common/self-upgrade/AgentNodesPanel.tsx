@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ProductionNodes} from '@/components/common/host/HostEnvironment';
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {ShieldCheck} from 'lucide-react';
@@ -305,6 +306,7 @@ export function AgentVersionsPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>{t('syncCompanionTitle')}</AlertDialogTitle>
             <AlertDialogDescription>{t('syncCompanionDesc')}</AlertDialogDescription>
+            <ProductionNodes nodes={agents.filter((a) => a.online)} />
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('confirmCancel')}</AlertDialogCancel>
@@ -326,6 +328,7 @@ export function AgentVersionsPanel({
               })}
             </AlertDialogTitle>
             <AlertDialogDescription>
+              <ProductionNodes nodes={agents.filter((a) => !a.up_to_date)} />
               {t('rolloutConfirmDesc', {
                 online: onlineOutdated,
                 offline: offlineOutdated,

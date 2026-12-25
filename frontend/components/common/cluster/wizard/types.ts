@@ -185,6 +185,7 @@ export const defaultClusterDeployConfig: ClusterDeployConfig = {
 };
 
 export interface K8sWizardFormState {
+  environmentManual?: boolean;
   host_id: number;
   namespace: string;
   name: string;

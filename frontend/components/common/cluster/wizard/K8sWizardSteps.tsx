@@ -17,6 +17,10 @@
 
 'use client';
 
+import {
+  HostEnvironmentSummary,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
@@ -136,6 +140,7 @@ export function k8sVersionCapabilities(version: string): SeaTunnelVersionCapabil
 export function K8sBasicContent({form, patch}: StepProps) {
   const t = useTranslations();
   const [codeTouched, setCodeTouched] = useState(Boolean(form.cluster_code));
+  const hostFilter = useHostFilter();
   const [hosts, setHosts] = useState<HostInfo[]>([]);
   const [hostsLoading, setHostsLoading] = useState(false);
   const [hostError, setHostError] = useState<string | null>(null);
@@ -171,6 +176,9 @@ export function K8sBasicContent({form, patch}: StepProps) {
     const nextAccessMode = host.k8s_access_mode || 'in_cluster';
     patch({
       host_id: host.id,
+      environment: form.environmentManual
+        ? form.environment
+        : host.environment || '',
       namespace: host.k8s_namespace?.trim() || 'default',
       service_account: host.k8s_default_service_account?.trim() || '',
       access_mode: nextAccessMode,
@@ -239,8 +247,9 @@ export function K8sBasicContent({form, patch}: StepProps) {
         </div>
       </div>
 
-      <div className='grid grid-cols-2 gap-4'>
-        <div className='space-y-1.5'>
+      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+        <div className='min-w-0 space-y-1.5'>
+          {hostFilter.control}
           <Select
             label={t('cluster.k8s.targetHost')}
             value={form.host_id ? String(form.host_id) : ''}
@@ -249,16 +258,23 @@ export function K8sBasicContent({form, patch}: StepProps) {
               if (chosen) {
                 applyHostDefaults(chosen);
               } else {
-                patch({host_id: Number(value)});
+                patch({
+                  host_id: Number(value),
+                  environment: form.environmentManual ? form.environment : '',
+                });
               }
             }}
             disabled={hostsLoading}
             placeholder={t('cluster.k8s.selectHost')}
-            options={hosts.map((host) => ({
-              value: String(host.id),
-              label: `${host.name}${host.k8s_namespace ? ` (${host.k8s_namespace})` : ''}`,
-            }))}
+            {...hostFilter.select(hosts, form.host_id, (h) =>
+              h.k8s_namespace ? `${h.name} (${h.k8s_namespace})` : h.name,
+            )}
             data-testid='k8s-host-select'
+          />
+          <HostEnvironmentSummary
+            hosts={hosts.filter((h) => h.id === form.host_id)}
+            environment={form.environment}
+            badge
           />
           {hostError ? (
             <div className='flex items-center gap-2'>
@@ -342,7 +358,9 @@ export function K8sBasicContent({form, patch}: StepProps) {
 
       <EnvironmentPicker
         value={form.environment}
-        onChange={(environment) => patch({environment})}
+        onChange={(environment) =>
+          patch({environment, environmentManual: true})
+        }
       />
       <Input
         label={t('cluster.descriptionLabel')}

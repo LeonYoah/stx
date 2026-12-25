@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"gorm.io/gorm"
 )
 
@@ -174,6 +175,13 @@ func (r *Repository) List(ctx context.Context, filter *HostFilter, heartbeatTime
 	if filter != nil {
 		if filter.Name != "" {
 			query = query.Where("LOWER(name) LIKE LOWER(?)", "%"+filter.Name+"%")
+		}
+		if filter.Environment != nil {
+			env, err := environment.Parse(*filter.Environment)
+			if err != nil {
+				return nil, 0, err
+			}
+			query = query.Where("environment = ?", env)
 		}
 		if filter.HostType != "" {
 			query = query.Where("host_type = ?", filter.HostType)

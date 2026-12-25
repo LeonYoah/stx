@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -654,6 +655,7 @@ export function K8sNodesPanel({
       {scaleOpen ? (
         <Dialog open onOpenChange={() => setScaleOpen(false)}>
           <DialogContent title={t('cluster.k8s.adjustReplicas')} className='arc-compact w-[min(94vw,480px)]!'>
+            <ClusterProductionHosts hosts={cluster?.production_hosts} />
             <div className='space-y-3'>
               {isHybrid && hasHybridWorkload ? (
                 <div className='space-y-1'>
@@ -677,7 +679,7 @@ export function K8sNodesPanel({
             </div>
             <div className='mt-4 flex justify-end gap-2'>
               <Button size='sm' variant='secondary' onClick={() => setScaleOpen(false)}>{t('common.cancel')}</Button>
-              <Button size='sm' disabled={operating} onClick={() => void submitScale()} data-testid='k8s-scale-submit'>{t('common.confirm')}</Button>
+              <Button size='sm' disabled={operating} onClick={() => void submitScale()} data-testid='k8s-scale-submit'>{t('cluster.k8s.adjustReplicas')}</Button>
             </div>
           </DialogContent>
         </Dialog>
@@ -686,6 +688,7 @@ export function K8sNodesPanel({
       {restartOpen ? (
         <Dialog open onOpenChange={() => setRestartOpen(false)}>
           <DialogContent title={t('cluster.k8s.rolloutRestart')} className='arc-compact w-[min(94vw,440px)]!'>
+            <ClusterProductionHosts hosts={cluster?.production_hosts} />
             <div className='space-y-3'>
               <SegmentedControl
                 label={t('cluster.k8s.podRole')}
@@ -702,7 +705,7 @@ export function K8sNodesPanel({
             </div>
             <div className='mt-4 flex justify-end gap-2'>
               <Button size='sm' variant='secondary' onClick={() => setRestartOpen(false)}>{t('common.cancel')}</Button>
-              <Button size='sm' disabled={operating} onClick={() => void doRestart()} data-testid='k8s-rollout-submit'>{t('common.confirm')}</Button>
+              <Button size='sm' disabled={operating} onClick={() => void doRestart()} data-testid='k8s-rollout-submit'>{t('cluster.k8s.rolloutRestart')}</Button>
             </div>
           </DialogContent>
         </Dialog>
@@ -715,8 +718,14 @@ export function K8sNodesPanel({
             if (!open) {setDeletePodConfirm(null);}
           }}
           title={t('cluster.k8s.recreatePod')}
-          description={t('cluster.k8s.recreatePodConfirm', {name: deletePodConfirm})}
-          confirmLabel={t('common.confirm')}
+          description={
+            <>
+              {t('cluster.k8s.recreatePodConfirm', {name: deletePodConfirm})}
+              <ClusterProductionHosts hosts={cluster?.production_hosts} />
+            </>
+          }
+          confirmVariant='danger'
+          confirmLabel={t('cluster.k8s.recreatePod')}
           cancelLabel={t('common.cancel')}
           onConfirm={() => void doDeletePod(deletePodConfirm)}
         />

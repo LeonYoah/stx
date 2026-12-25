@@ -17,6 +17,8 @@
 
 'use client';
 
+import {EnvironmentPicker} from '../cluster/ClusterEnvironment';
+import {ProductionTLSWarning} from './HostEnvironment';
 import {Fragment, useEffect, useState} from 'react';
 import {motion, useReducedMotion} from 'motion/react';
 import {useTranslations} from 'next-intl';
@@ -57,6 +59,7 @@ const INITIAL_FORM_DATA: CreateHostRequest = {
   name: '',
   host_type: HostType.BARE_METAL,
   description: '',
+  environment: '',
   ip_address: '',
   ssh_port: 22,
   docker_api_url: '',
@@ -75,6 +78,7 @@ const INITIAL_FORM_DATA: CreateHostRequest = {
 type CreateFieldErrorKey =
   | 'name'
   | 'ip_address'
+  | 'docker_api_url'
   | 'k8s_kubeconfig'
   | 'k8s_api_url'
   | 'k8s_token';
@@ -154,7 +158,9 @@ export function CreateHostDialog({
   const handleRegisterLocal = async () => {
     setRegisteringLocal(true);
     try {
-      const result = await services.host.registerLocalClusterSafe();
+      const result = await services.host.registerLocalClusterSafe(
+        formData.environment,
+      );
       if (result.success && result.data) {
         toast.success(t('host.localClusterRegisterSuccess'));
         onSuccess(result.data);
@@ -217,6 +223,12 @@ export function CreateHostDialog({
       }
     }
 
+    if (
+      formData.host_type === HostType.DOCKER &&
+      !formData.docker_api_url?.trim()
+    ) {
+      errors.docker_api_url = t('host.errors.dockerUrlRequired');
+    }
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -259,14 +271,31 @@ export function CreateHostDialog({
     setLoading(true);
     try {
       const payload: CreateHostRequest = {
-        ...formData,
         name: formData.name.trim(),
-        ip_address: formData.ip_address?.trim(),
+        host_type: formData.host_type,
+        description: formData.description,
+        environment: formData.environment,
+        ...(formData.host_type === HostType.DOCKER
+          ? {
+              docker_api_url: formData.docker_api_url?.trim(),
+              docker_tls_enabled: formData.docker_tls_enabled,
+              docker_cert_path: formData.docker_tls_enabled
+                ? formData.docker_cert_path?.trim()
+                : undefined,
+            }
+          : {
+              ip_address: formData.ip_address?.trim(),
+              ssh_port: formData.ssh_port,
+            }),
       };
       const result = await services.host.createHostSafe(payload);
       if (result.success && result.data) {
         const created = result.data;
         onSuccess(created);
+        if (created.host_type === HostType.DOCKER) {
+          handleClose();
+          return;
+        }
         setCreatedHost(created);
         setStep(2);
       } else {
@@ -295,6 +324,7 @@ export function CreateHostDialog({
           ? {
               name: formData.name.trim(),
               host_type: HostType.KUBERNETES,
+              environment: formData.environment,
               description: formData.description?.trim() || '',
               k8s_auth_mode: 'kubeconfig',
               k8s_access_mode: k8sAccessMode,
@@ -308,6 +338,7 @@ export function CreateHostDialog({
           : {
               name: formData.name.trim(),
               host_type: HostType.KUBERNETES,
+              environment: formData.environment,
               description: formData.description?.trim() || '',
               k8s_auth_mode: 'token',
               k8s_access_mode: k8sAccessMode,
@@ -441,6 +472,7 @@ export function CreateHostDialog({
               onValueChange={(value) => {
                 if (
                   value === HostType.BARE_METAL ||
+                  value === HostType.DOCKER ||
                   value === HostType.KUBERNETES
                 ) {
                   setFormData((prev) => ({...prev, host_type: value}));
@@ -452,6 +484,11 @@ export function CreateHostDialog({
                   value: HostType.BARE_METAL,
                   label: t('host.types.bareMetal'),
                   testId: 'host-type-bare-metal',
+                },
+                {
+                  value: HostType.DOCKER,
+                  label: t('host.types.docker'),
+                  testId: 'host-type-docker',
                 },
                 {
                   value: HostType.KUBERNETES,
@@ -514,14 +551,14 @@ export function CreateHostDialog({
                 );
               })}
             </nav>
-          ) : (
+          ) : formData.host_type !== HostType.DOCKER ? (
             <Badge variant='outline' className='font-mono text-[11px] tabular-nums'>
               {t('host.k8sGuide.stepCounter', {
                 current: step,
                 total: 2,
               })}
             </Badge>
-          )}
+          ) : null}
         </div>
 
         {isK8sWizard ? (
@@ -542,8 +579,10 @@ export function CreateHostDialog({
                   ease: [0.22, 1, 0.36, 1],
                 }}
               >
+              <ProductionTLSWarning environment={formData.environment} skip={k8sAuthMode === 'token' && formData.k8s_insecure_skip_tls} />
               {step === 1 ? (
                 <div className='space-y-5' data-testid='k8s-step-1'>
+                  <EnvironmentPicker host value={formData.environment} onChange={(environment) => setFormData({...formData, environment})} />
                   {localCluster?.available && !localCluster.host_id ? (
                     <div
                       className='rounded-[var(--radius-control)] border border-border/80 bg-muted/30 px-4 py-3 dark:bg-muted/20'
@@ -959,17 +998,50 @@ export function CreateHostDialog({
                     }}
                     placeholder={t('host.namePlaceholder')}
                   />
-                  <Input
-                    id='ip_address'
-                    label={`${t('host.ipAddress')} *`}
-                    value={formData.ip_address}
-                    error={fieldErrors.ip_address}
-                    onChange={(e) => {
-                      setFormData({...formData, ip_address: e.target.value});
-                      clearFieldError('ip_address');
-                    }}
-                    placeholder='192.168.1.100'
+                  <EnvironmentPicker
+                    host
+                    value={formData.environment}
+                    onChange={(environment) => setFormData({...formData, environment})}
                   />
+                  {formData.host_type === HostType.DOCKER ? (
+                    <>
+                      <Input
+                        id='docker_api_url'
+                        label={`${t('host.dockerApiUrl')} *`}
+                        description={t('host.dockerApiUrlHint')}
+                        value={formData.docker_api_url || ''}
+                        error={fieldErrors.docker_api_url}
+                        onChange={(e) => {
+                          setFormData({...formData, docker_api_url: e.target.value});
+                          clearFieldError('docker_api_url');
+                        }}
+                      />
+                      <Checkbox
+                        label={t('host.tlsEnabled')}
+                        checked={Boolean(formData.docker_tls_enabled)}
+                        onCheckedChange={(checked) => setFormData({...formData, docker_tls_enabled: checked === true})}
+                      />
+                      {formData.docker_tls_enabled ? (
+                        <Input
+                          label={t('host.certPath')}
+                          value={formData.docker_cert_path || ''}
+                          onChange={(e) => setFormData({...formData, docker_cert_path: e.target.value})}
+                        />
+                      ) : null}
+                    </>
+                  ) : (
+                    <Input
+                      id='ip_address'
+                      label={`${t('host.ipAddress')} *`}
+                      value={formData.ip_address}
+                      error={fieldErrors.ip_address}
+                      onChange={(e) => {
+                        setFormData({...formData, ip_address: e.target.value});
+                        clearFieldError('ip_address');
+                      }}
+                      placeholder='192.168.1.100'
+                    />
+                  )}
 
                   <div className='border-t-[0.5px] border-border/80 pt-3'>
                     <button
@@ -1035,7 +1107,9 @@ export function CreateHostDialog({
                 >
                   {loading
                     ? t('common.creating')
-                    : t('host.installGuide.nextStepAgent')}
+                    : formData.host_type === HostType.DOCKER
+                      ? t('host.createHost')
+                      : t('host.installGuide.nextStepAgent')}
                 </Button>
               </div>
             ) : null}

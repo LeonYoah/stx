@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ProductionNodes} from '@/components/common/host/HostEnvironment';
 import {useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {FlaskConical, ShieldCheck, TriangleAlert} from 'lucide-react';
@@ -141,6 +142,9 @@ export function ExecuteActions({
           <AlertDialogHeader>
             <AlertDialogTitle>{t('confirmTitle', {version})}</AlertDialogTitle>
             <AlertDialogDescription>{t('confirmDesc')}</AlertDialogDescription>
+            {processes.includes('agents') ? (
+              <ProductionNodes nodes={agents ?? []} />
+            ) : null}
           </AlertDialogHeader>
 
           <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t-[0.5px] border-border/80 pt-3 text-sm'>

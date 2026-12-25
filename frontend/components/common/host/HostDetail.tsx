@@ -17,6 +17,11 @@
 
 'use client';
 
+import {
+  EnvironmentBadge,
+  EnvironmentPicker,
+} from '../cluster/ClusterEnvironment';
+import {ProductionTLSWarning} from './HostEnvironment';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
@@ -133,6 +138,7 @@ function buildEditForm(host: HostInfo | null): UpdateHostRequest {
   }
   return {
     name: host.name,
+    environment: host.environment || '',
     description: host.description || '',
     ip_address: host.ip_address || '',
     docker_api_url: host.docker_api_url || '',
@@ -451,6 +457,9 @@ export function HostDetail({
         }
       }
 
+      if (formData.environment !== (host.environment || '')) {
+        payload.environment = formData.environment;
+      }
       const result = await services.host.updateHostSafe(host.id, payload);
       if (result.success) {
         const nextHost = result.data;
@@ -516,6 +525,21 @@ export function HostDetail({
                     placeholder={t('host.namePlaceholder')}
                   />
 
+                  <EnvironmentPicker
+                    host
+                    value={formData.environment}
+                    onChange={(environment) =>
+                      setFormData({...formData, environment})
+                    }
+                  />
+                  <ProductionTLSWarning
+                    environment={formData.environment}
+                    skip={
+                      host.host_type === HostType.KUBERNETES &&
+                      formData.k8s_auth_mode === 'token' &&
+                      formData.k8s_insecure_skip_tls
+                    }
+                  />
                   <div className='space-y-1.5'>
                     <Label htmlFor='edit-description'>
                       {t('host.descriptionLabel')}
@@ -841,6 +865,7 @@ export function HostDetail({
                       `host.types.${host.host_type === HostType.BARE_METAL ? 'bareMetal' : host.host_type}`,
                     )}
                   </Badge>
+                  <EnvironmentBadge environment={host.environment} />
                   {host.host_type === HostType.KUBERNETES &&
                   host.k8s_permission_mode === 'insufficient' ? (
                     <Badge variant='destructive' className='text-[11px]'>
@@ -848,6 +873,13 @@ export function HostDetail({
                     </Badge>
                   ) : null}
                 </div>
+                <ProductionTLSWarning
+                  environment={host.environment}
+                  skip={
+                    host.host_type === HostType.KUBERNETES &&
+                    host.k8s_insecure_skip_tls
+                  }
+                />
                 <p className='text-xs text-muted-foreground'>
                   {host.description || t('host.noDescription')}
                 </p>

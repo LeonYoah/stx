@@ -739,6 +739,7 @@ var registry = append([]OperationSpec{
 			{Name: "size", Location: InputQuery, Required: false, Description: "Page size from 1 to 100"},
 			{Name: "name", Location: InputQuery, Required: false, Description: "Host name filter"},
 			{Name: "host_type", Location: InputQuery, Required: false, Description: "Host type filter"},
+			{Name: "environment", Location: InputQuery, Description: "Filter hosts by dev, test, prod or --environment= for unset only"},
 			{Name: "ip_address", Location: InputQuery, Required: false, Description: "IP address filter"},
 			{Name: "status", Location: InputQuery, Required: false, Description: "Host status filter"},
 			{Name: "agent_status", Location: InputQuery, Required: false, Description: "Agent status filter"},
@@ -749,7 +750,7 @@ var registry = append([]OperationSpec{
   "api_version": "v1",
   "operation_id": "host.list",
   "request_id": "req_example",
-  "data": {"total":1,"hosts":[{"id":1,"name":"node-1"}]},
+  "data": {"total":1,"hosts":[{"id":1,"name":"node-1","environment":"prod"}]},
   "result_meta": {"complete": true}
 }`,
 	},

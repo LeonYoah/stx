@@ -17,6 +17,10 @@
 
 'use client';
 
+import {
+  HostEnvironmentSummary,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {withAppBasePath} from '@/lib/app-path';
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
@@ -86,6 +90,7 @@ import {
   supportsSeatunnelEventChannel,
 } from '@/lib/seatunnel-version';
 import services from '@/lib/services';
+import {loadSelectableHosts} from './host-selection';
 import type {
   ClusterInfo,
   K8sAppConfigSourceMode,
@@ -249,7 +254,8 @@ export function K8sAppTemplateDialog({
   const [name, setName] = useState('');
   const [clusterCode, setClusterCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
-  const [environment, setEnvironment] = useState('');
+  const [manualEnvironment, setEnvironment] = useState<string>();
+  const hostFilter = useHostFilter();
   const [description, setDescription] = useState('');
   const [hostId, setHostId] = useState<number>(0);
   const [namespace, setNamespace] = useState('seatunnel');
@@ -339,6 +345,9 @@ export function K8sAppTemplateDialog({
     () => k8sHosts.find((h) => h.id === hostId) ?? null,
     [hostId, k8sHosts],
   );
+  const environment =
+    manualEnvironment ??
+    (template ? template.environment || '' : selectedHost?.environment || '');
   const effectiveAccessMode: 'in_cluster' | 'external' =
     selectedHost?.k8s_access_mode === 'external' ? 'external' : 'in_cluster';
 
@@ -724,7 +733,7 @@ export function K8sAppTemplateDialog({
     setName('');
     setClusterCode('');
     setCodeTouched(false);
-    setEnvironment('');
+    setEnvironment(undefined);
     setDescription('');
     setHostId(0);
     setNamespace('seatunnel');
@@ -843,7 +852,7 @@ export function K8sAppTemplateDialog({
 
   const refreshK8sHosts = useCallback(
     async (forceReselect = false) => {
-      const res = await services.host.getHostsSafe({current: 1, size: 100});
+      const res = await loadSelectableHosts();
       if (!res.success || !res.data) {
         return;
       }
@@ -885,7 +894,7 @@ export function K8sAppTemplateDialog({
       return;
     }
     let cancelled = false;
-    void services.host.getHostsSafe({current: 1, size: 100}).then((res) => {
+    void loadSelectableHosts().then((res) => {
       if (cancelled || !res.success || !res.data) {
         return;
       }
@@ -1621,6 +1630,7 @@ export function K8sAppTemplateDialog({
 
                     <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
                       <div className='space-y-1'>
+                        {!isEdit ? hostFilter.control : null}
                         <Select
                           label={t('cluster.k8s.targetHost')}
                           value={hostId ? String(hostId) : ''}
@@ -1634,10 +1644,16 @@ export function K8sAppTemplateDialog({
                             }
                           }}
                           placeholder={t('cluster.k8s.selectHost')}
-                          options={k8sHosts.map((h) => ({
-                            value: String(h.id),
-                            label: `${h.name}${h.k8s_namespace ? ` (${h.k8s_namespace})` : ''}`,
-                          }))}
+                          {...hostFilter.select(k8sHosts, hostId, (h) =>
+                            h.k8s_namespace
+                              ? `${h.name} (${h.k8s_namespace})`
+                              : h.name,
+                          )}
+                        />
+                        <HostEnvironmentSummary
+                          hosts={selectedHost ? [selectedHost] : []}
+                          environment={environment}
+                          badge
                         />
                         {k8sHosts.length === 0 ? (
                           <p className='text-xs text-destructive'>

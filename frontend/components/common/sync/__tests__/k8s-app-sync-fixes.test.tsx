@@ -351,7 +351,7 @@ describe('K8s Application Sync Studio fixes', () => {
     expect(
       screen.getByLabelText(zh.workbenchStudio.targetAppTemplate),
     ).toHaveValue(
-      `ui-e2e-app · seatunnel-app · v2.3.13 · ${zh.cluster.defaultBadge}`,
+      `ui-e2e-app · seatunnel-app · v2.3.13 · ${zh.cluster.defaultBadge} · ${zh.workbenchStudio.unsetEnv}`,
     );
     expect(
       screen.getByLabelText(zh.workbenchStudio.targetAppTemplate),

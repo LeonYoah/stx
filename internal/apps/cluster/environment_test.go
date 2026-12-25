@@ -57,3 +57,28 @@ func TestClusterEnvironmentLifecycle(t *testing.T) {
 	_, err = svc.Update(ctx, target.ID, &UpdateClusterRequest{Environment: &bad})
 	require.ErrorIs(t, err, environment.ErrInvalid)
 }
+
+func TestClusterEnvironmentIndependentOfHost(t *testing.T) {
+	database, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	provider := NewMockHostProvider()
+	provider.AddHost(&HostInfo{ID: 12, Name: "production-machine", Environment: "prod"})
+	service := NewService(NewRepository(database), provider, nil)
+	id := uint(12)
+	c := &Cluster{Name: "dev-cluster", Environment: "dev", DeploymentMode: DeploymentModeHybrid, Version: "2.3.13", K8sHostID: &id}
+	require.NoError(t, database.Create(c).Error)
+	ctx := context.Background()
+	detail, err := service.GetWithInfo(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "dev", detail.Environment)
+	require.Equal(t, []ProductionHost{{ID: 12, Name: "production-machine"}}, detail.ProductionHosts)
+	list, _, err := service.ListWithInfo(ctx, &ClusterFilter{})
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, detail.ProductionHosts, list[0].ProductionHosts)
+	provider.AddHost(&HostInfo{ID: 12, Environment: "test"})
+	detail, err = service.GetWithInfo(ctx, c.ID)
+	require.NoError(t, err)
+	require.Empty(t, detail.ProductionHosts)
+	require.Equal(t, "dev", detail.Environment)
+}

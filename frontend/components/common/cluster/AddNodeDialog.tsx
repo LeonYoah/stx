@@ -17,6 +17,11 @@
 
 'use client';
 
+import {
+  HostEnvironmentSummary,
+  ProductionHosts,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
@@ -24,6 +29,7 @@ import {Loader2} from 'lucide-react';
 import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 
 import services from '@/lib/services';
+import {loadSelectableHosts} from './host-selection';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -54,6 +60,7 @@ interface AddNodeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   clusterId: number;
+  clusterEnvironment?: string;
   deploymentMode: DeploymentMode;
 
   clusterConfig?: ClusterConfig;
@@ -82,6 +89,8 @@ export function AddNodeDialog({
   open,
   onOpenChange,
   clusterId,
+  clusterEnvironment,
+  existingNodes = [],
   deploymentMode,
   onSuccess,
 }: AddNodeDialogProps) {
@@ -90,6 +99,7 @@ export function AddNodeDialog({
   const isHybrid = deploymentMode === DeploymentMode.HYBRID;
 
   const [step, setStep] = useState<WizardStep>('host');
+  const hostFilter = useHostFilter();
   const [hosts, setHosts] = useState<HostInfo[]>([]);
   const [loadingHosts, setLoadingHosts] = useState(false);
   const [hostId, setHostId] = useState('');
@@ -116,6 +126,7 @@ export function AddNodeDialog({
   const resetState = () => {
     setStep('host');
     setHostId('');
+    hostFilter.reset();
     setRole('');
     setPlan(null);
     setPlanLoading(false);
@@ -141,9 +152,7 @@ export function AddNodeDialog({
     let cancelled = false;
     const loadHosts = async () => {
       setLoadingHosts(true);
-      const result = await services.host.getHostsSafe({
-        current: 1,
-        size: 100,
+      const result = await loadSelectableHosts({
         agent_status: AgentStatus.INSTALLED,
       });
       if (cancelled) {
@@ -316,11 +325,6 @@ export function AddNodeDialog({
     </ol>
   );
 
-  const hostOptions = hosts.map((host) => ({
-    value: host.id.toString(),
-    label: host.ip_address ? `${host.name} (${host.ip_address})` : host.name,
-  }));
-
   const renderHostStep = () => (
     <div className='space-y-4'>
       <div className='space-y-2'>
@@ -334,6 +338,7 @@ export function AddNodeDialog({
             data-testid='add-node-host-hint'
           />
         </div>
+        {hostFilter.control}
         {loadingHosts ? (
           <div className='flex h-9 items-center gap-2 text-sm text-muted-foreground'>
             <Loader2 className='h-4 w-4 animate-spin' />
@@ -349,9 +354,16 @@ export function AddNodeDialog({
             value={hostId}
             onValueChange={setHostId}
             placeholder={t('cluster.selectHostPlaceholder')}
-            options={hostOptions}
+            {...hostFilter.select(hosts, Number(hostId), (host) =>
+              host.ip_address ? `${host.name} (${host.ip_address})` : host.name,
+            )}
           />
         )}
+        <HostEnvironmentSummary
+          hosts={hosts.filter((h) => h.id === Number(hostId))}
+          environment={clusterEnvironment}
+          badge
+        />
       </div>
 
       <div className='space-y-2'>
@@ -426,6 +438,26 @@ export function AddNodeDialog({
       </section>
     );
   };
+
+  const affectedHostIds = new Set([
+    Number(hostId),
+    ...(plan?.requires_restart_ack
+      ? plan.loopback_nodes.map((n) => n.host_id)
+      : []),
+    ...(rollingRestart && plan?.rolling_restart?.available
+      ? plan.rolling_restart.nodes.map((n) => n.host_id)
+      : []),
+  ]);
+  const affectedHosts = [
+    ...hosts.filter((h) => affectedHostIds.has(h.id)),
+    ...existingNodes
+      .filter((n) => affectedHostIds.has(n.host_id))
+      .map((n) => ({
+        id: n.host_id,
+        name: n.host_name,
+        environment: n.host_environment,
+      })),
+  ];
 
   const renderPlanStep = () =>
     plan && (
@@ -549,6 +581,7 @@ export function AddNodeDialog({
             }
           />
           {renderRollingRestart()}
+          <ProductionHosts hosts={affectedHosts} />
         </div>
       </div>
     );

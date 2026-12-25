@@ -314,7 +314,9 @@ jobs:
           TEST_MYSQL_USER: root
           TEST_MYSQL_PASSWORD: root
           TEST_MYSQL_DB: stx_test
-        run: go test ./... -count=1
+        run: |
+          STX_TEST_FRESH_HOST_SCHEMA=1 go test ./internal/db/migrator -run '^TestHostEnvironmentUpgrade$' -count=1 -v
+          go test ./... -count=1
 
   agent-test:
     name: Agent Tests

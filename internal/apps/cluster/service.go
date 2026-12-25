@@ -59,6 +59,7 @@ type HostInfo struct {
 	ID                       uint
 	Name                     string
 	HostType                 string
+	Environment              string
 	IPAddress                string
 	AgentID                  string
 	AgentStatus              string
@@ -129,17 +130,18 @@ type ClusterStatusInfo struct {
 }
 
 type NodeStatusInfo struct {
-	NodeID        uint       `json:"node_id"`
-	HostID        uint       `json:"host_id"`
-	HostName      string     `json:"host_name"`
-	HostIP        string     `json:"host_ip"`
-	Role          NodeRole   `json:"role"`
-	Status        NodeStatus `json:"status"`
-	IsOnline      bool       `json:"is_online"`
-	ProcessPID    int        `json:"process_pid"`
-	MemberCount   *int       `json:"member_count,omitempty"`
-	WaitingReason string     `json:"waiting_reason,omitempty"`
-	Restarts      int32      `json:"restarts,omitempty"`
+	NodeID          uint       `json:"node_id"`
+	HostID          uint       `json:"host_id"`
+	HostName        string     `json:"host_name"`
+	HostEnvironment string     `json:"host_environment"`
+	HostIP          string     `json:"host_ip"`
+	Role            NodeRole   `json:"role"`
+	Status          NodeStatus `json:"status"`
+	IsOnline        bool       `json:"is_online"`
+	ProcessPID      int        `json:"process_pid"`
+	MemberCount     *int       `json:"member_count,omitempty"`
+	WaitingReason   string     `json:"waiting_reason,omitempty"`
+	Restarts        int32      `json:"restarts,omitempty"`
 }
 
 type OperationType string
@@ -637,9 +639,7 @@ func (s *Service) ListWithInfoAndWarnings(ctx context.Context, filter *ClusterFi
 
 	allHostIDs := make([]uint, 0)
 	for _, c := range clusters {
-		for _, node := range c.Nodes {
-			allHostIDs = append(allHostIDs, node.HostID)
-		}
+		allHostIDs = append(allHostIDs, clusterHostIDs(c)...)
 	}
 	hostMap := s.resolveHostMap(ctx, allHostIDs)
 
@@ -673,12 +673,19 @@ func (s *Service) GetWithInfo(ctx context.Context, id uint) (*ClusterInfo, error
 	return s.clusterInfoWithStatus(ctx, c), nil
 }
 
-func (s *Service) clusterInfoWithStatus(ctx context.Context, c *Cluster) *ClusterInfo {
-	hostIDs := make([]uint, 0, len(c.Nodes))
+func clusterHostIDs(c *Cluster) []uint {
+	hostIDs := make([]uint, 0, len(c.Nodes)+1)
+	if c.K8sHostID != nil {
+		hostIDs = append(hostIDs, *c.K8sHostID)
+	}
 	for _, node := range c.Nodes {
 		hostIDs = append(hostIDs, node.HostID)
 	}
-	return s.clusterInfoWithLoadedCluster(ctx, c, s.resolveHostMap(ctx, hostIDs))
+	return hostIDs
+}
+
+func (s *Service) clusterInfoWithStatus(ctx context.Context, c *Cluster) *ClusterInfo {
+	return s.clusterInfoWithLoadedCluster(ctx, c, s.resolveHostMap(ctx, clusterHostIDs(c)))
 }
 
 func (s *Service) clusterInfoWithLoadedCluster(ctx context.Context, c *Cluster, hostMap map[uint]*HostInfo) *ClusterInfo {
@@ -688,6 +695,13 @@ func (s *Service) clusterInfoWithLoadedCluster(ctx context.Context, c *Cluster, 
 		}
 	}
 	info := c.ToClusterInfo()
+	seen := map[uint]bool{}
+	for _, id := range clusterHostIDs(c) {
+		if host := hostMap[id]; host != nil && host.Environment == "prod" && !seen[id] {
+			info.ProductionHosts = append(info.ProductionHosts, ProductionHost{ID: id, Name: host.Name})
+			seen[id] = true
+		}
+	}
 	status := s.buildClusterStatus(ctx, c, hostMap)
 	info.Status = status.Status
 	if c.IsKubernetes() {
@@ -1525,6 +1539,7 @@ func (s *Service) GetNodes(ctx context.Context, clusterID uint) ([]*NodeInfo, er
 		if s.hostProvider != nil {
 			if hostInfo, ok := hostMap[node.HostID]; ok && hostInfo != nil {
 				nodeInfo.HostName = hostInfo.Name
+				nodeInfo.HostEnvironment = hostInfo.Environment
 				nodeInfo.HostIP = hostInfo.IPAddress
 				nodeInfo.IsOnline = hostInfo.IsOnline(s.heartbeatTimeout)
 				if !nodeInfo.IsOnline {
@@ -2066,6 +2081,7 @@ func (s *Service) buildClusterStatus(ctx context.Context, cluster *Cluster, host
 		if s.hostProvider != nil {
 			if hostInfo, ok := hostMap[node.HostID]; ok && hostInfo != nil {
 				nodeStatus.HostName = hostInfo.Name
+				nodeStatus.HostEnvironment = hostInfo.Environment
 				nodeStatus.HostIP = hostInfo.IPAddress
 				nodeStatus.IsOnline = hostInfo.IsOnline(s.heartbeatTimeout)
 				if !nodeStatus.IsOnline {
@@ -3230,6 +3246,7 @@ func (s *Service) GetClusterNodesWithAgentInfo(ctx context.Context, clusterID ui
 			hostInfo, err := s.hostProvider.GetHostByID(ctx, node.HostID)
 			if err == nil {
 				nodeInfo.HostName = hostInfo.Name
+				nodeInfo.HostEnvironment = hostInfo.Environment
 				nodeInfo.HostIP = hostInfo.IPAddress
 				nodeInfo.IsOnline = hostInfo.IsOnline(s.heartbeatTimeout)
 				if !nodeInfo.IsOnline {

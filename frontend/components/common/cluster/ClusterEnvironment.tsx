@@ -35,14 +35,16 @@ export function environmentLabelKey(environment?: string) {
 export function EnvironmentPicker({
   value,
   onChange,
+  host = false,
 }: {
+  host?: boolean;
   value?: string;
   onChange: (value: string) => void;
 }) {
   const t = useTranslations('workbenchStudio');
   return (
     <Select
-      label={t('clusterEnvironment')}
+      label={host ? t('hostEnvironment') : t('clusterEnvironment')}
       options={['', ...variableEnvironments].map((env) => ({
         value: env || 'none',
         label: t(environmentLabelKey(env)),

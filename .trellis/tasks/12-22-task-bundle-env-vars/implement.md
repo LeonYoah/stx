@@ -14,6 +14,10 @@ stx sync bundle import -f tasks.json --cluster 2 --parent 9 --conflict rename --
 stx sync bundle import -f tasks.json --cluster 2 --parent 9 --conflict rename --confirm --json
 stx cluster update 2 --environment prod --confirm
 stx cluster update 2 --environment= --confirm
+stx host create --name node-1 --ip-address 192.0.2.4 --environment dev --confirm
+stx host list --environment prod
+stx host list --environment=
+stx host update 10 --environment= --confirm
 stx host register-clusters 10 --install-dir /opt/seatunnel --environment test --confirm
 stx sync variable list --env prod
 stx sync variable list --env common
@@ -23,6 +27,12 @@ stx sync variable update 3 --env test --confirm
 ```
 
 冲突默认 `skip`。`rename` 自动追加数字，`overwrite` 需要编辑权限和明确确认。文件路径最多 64 层，目录计入 1000 项，变量声明上限为 1000。禁止将原始密钥放入任务脚本。导出会隐藏可识别的敏感字面量，导入后应检查占位符、外部采集地址与变量，再手动发布。
+
+## 主机环境
+
+主机表新增 `environment` 列，旧记录保持未设置。物理机、Docker、Kubernetes 共用开发、测试、生产和未设置四种取值。`GET /api/v1/hosts?environment=` 只查未设置，省略参数返回所有环境。`PUT /api/v1/hosts/10` 传 `{"environment":""}` 可清空，省略该字段保留原值。
+
+仅在新建集群且所选主机的非空环境完全一致时自动预填。混选或包含未设置主机时撤销自动值，保留手动选择。混部提示允许继续，主机修改与扩容不改变集群环境。任务变量解析、任务包检查和发布保护只使用集群环境。删除主机、重启节点和升级 Agent 前核对提示中的生产主机名称和编号。
 
 ## HTTP 接口
 

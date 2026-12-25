@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
 import {
   useCallback,
   useEffect,
@@ -1507,6 +1508,9 @@ export function ClusterMain() {
         dialogTestId='cluster-batch-delete-dialog'
         onConfirm={() => void runBatchDelete()}
       >
+        <ClusterProductionHosts
+          hosts={selectedClusters.flatMap((c) => c.production_hosts ?? [])}
+        />
         {batchHasOptionalForce ? (
           <div className='space-y-2.5'>
             <Checkbox
@@ -1629,6 +1633,7 @@ export function ClusterMain() {
 
       {upgradingK8sCluster ? (
         <K8sUpgradeImageDialog
+          productionHosts={upgradingK8sCluster.production_hosts}
           open
           onOpenChange={(open) => {
             if (!open) {

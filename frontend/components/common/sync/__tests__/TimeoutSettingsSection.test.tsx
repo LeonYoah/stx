@@ -18,6 +18,7 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import en from '@/lib/i18n/locales/en.json';
 import zh from '@/lib/i18n/locales/zh.json';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {SettingsSidebarPanel} from '../SettingsSidebarPanel';
@@ -25,10 +26,14 @@ import {SettingsSidebarPanel} from '../SettingsSidebarPanel';
 function renderPanel(props: {
   submitTimeoutMinutes?: string;
   stopTimeoutMinutes?: string;
+  locale?: 'zh' | 'en';
 }) {
   const onTaskTimeoutChange = vi.fn();
   render(
-    <NextIntlClientProvider locale='zh' messages={zh}>
+    <NextIntlClientProvider
+      locale={props.locale ?? 'zh'}
+      messages={props.locale === 'en' ? en : zh}
+    >
       <TooltipProvider>
         <SettingsSidebarPanel
           executionMode='cluster'
@@ -71,7 +76,8 @@ describe('TimeoutSettingsSection', () => {
     expect(
       task.compareDocumentPosition(runtime) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getAllByText('任务变量')).toHaveLength(1);
+    expect(screen.getAllByText('任务局部变量')).toHaveLength(1);
+    expect(screen.queryByText('任务变量')).toBeNull();
     expect(screen.queryByText('自定义变量')).toBeNull();
     expect(
       screen.queryByRole('tab', {name: zh.workbenchStudio.curatedTemplates}),
@@ -79,6 +85,11 @@ describe('TimeoutSettingsSection', () => {
     expect(
       screen.queryByTestId('sync-templates-section-trigger'),
     ).toBeNull();
+  });
+
+  it('renders the English task local variables heading once', () => {
+    renderPanel({locale: 'en'});
+    expect(screen.getAllByText('Task Local Variables')).toHaveLength(1);
   });
 
   it('defaults to collapsed with a default summary', async () => {

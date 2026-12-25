@@ -80,7 +80,7 @@ func k8sOperationSpecs() []OperationSpec {
 			"POST", "/api/v1/hosts/k8s/local", RiskR1,
 			"登记本集群会创建一条 kubernetes 主机登记记录（in_cluster 认证），仅在 STX 运行于 Pod 内时可用。",
 			"stx host k8s local register --confirm",
-			[]InputSpec{},
+			[]InputSpec{{Name: "environment", Location: InputBody, Description: "Initial host environment: dev, test or prod"}},
 		),
 		k8sReadOperation(
 			"host.agent-endpoint.get", []string{"host", "agent-endpoint", "get"}, "Inspect external HTTP and gRPC endpoints resolved across K8s, Docker, and host deployments",

@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {isBareMetalInfra} from '@/lib/infra';
@@ -97,6 +98,7 @@ interface ClusterPluginStatus {
 }
 
 interface PendingRestartCluster {
+  production_hosts?: ClusterInfo['production_hosts'];
   id: number;
   name: string;
 }
@@ -558,6 +560,7 @@ export function InstallPluginDialog({
           setPendingRestartCluster({
             id: targetCluster.id,
             name: targetCluster.name,
+            production_hosts: targetCluster.production_hosts,
           });
         } else {
           toast.info(
@@ -1227,6 +1230,9 @@ export function InstallPluginDialog({
               {t('plugin.restartClusterAfterInstallTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
+              <ClusterProductionHosts
+                hosts={pendingRestartCluster?.production_hosts}
+              />
               {pendingRestartCluster
                 ? t('plugin.restartClusterAfterInstallPrompt', {
                     cluster: pendingRestartCluster.name,

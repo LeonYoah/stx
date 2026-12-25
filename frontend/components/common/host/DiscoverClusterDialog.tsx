@@ -17,6 +17,7 @@
 
 'use client';
 
+import {HostEnvironmentSummary} from '@/components/common/host/HostEnvironment';
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {ConfigChecks, RegistrationHint} from '../cluster/ConfigChecks';
 import Link from 'next/link';
@@ -42,6 +43,7 @@ interface DiscoverClusterDialogProps {
   onOpenChange: (open: boolean) => void;
   hostId: number;
   hostName: string;
+  hostEnvironment?: string;
   onSuccess?: (clusterIds: number[]) => void;
 }
 
@@ -52,10 +54,12 @@ export function DiscoverClusterDialog({
   onOpenChange,
   hostId,
   hostName,
+  hostEnvironment,
   onSuccess,
 }: DiscoverClusterDialogProps) {
   const t = useTranslations();
-  const [environment, setEnvironment] = useState('');
+  const [manualEnvironment, setEnvironment] = useState<string>();
+  const environment = manualEnvironment ?? hostEnvironment ?? '';
   const [state, setState] = useState<DiscoveryState>('idle');
   const [registered, setRegistered] = useState<number[]>([]);
   const [result, setResult] = useState<DiscoveryResult | null>(null);
@@ -135,7 +139,7 @@ export function DiscoverClusterDialog({
   }, [hostId, selectedDirs, javaHomes, environment, t, onSuccess]);
 
   const resetState = () => {
-    setEnvironment('');
+    setEnvironment(undefined);
     setState('idle');
     setResult(null);
     setError(null);
@@ -285,6 +289,11 @@ export function DiscoverClusterDialog({
 
           {state === 'discovered' && result && (
             <div className="space-y-4">
+              <HostEnvironmentSummary
+                hosts={[{id: hostId, name: hostName, environment: hostEnvironment}]}
+                environment={environment}
+                badge
+              />
               <EnvironmentPicker value={environment} onChange={setEnvironment} />
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <p className="text-sm text-muted-foreground">

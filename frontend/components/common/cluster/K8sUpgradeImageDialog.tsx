@@ -24,6 +24,8 @@ import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Input} from '@/components/arc/input/input';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
 import {toast} from '@/lib/toast';
+import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
+import type {ClusterInfo} from '@/lib/services/cluster/types';
 import services from '@/lib/services';
 
 interface K8sUpgradeImageDialogProps {
@@ -31,21 +33,16 @@ interface K8sUpgradeImageDialogProps {
   onOpenChange: (open: boolean) => void;
   clusterId: number;
   currentImage: string;
+  productionHosts?: ClusterInfo['production_hosts'];
   onUpgraded?: () => void;
 }
 
-/**
- * K8s 集群统一升级入口：遵循不可变镜像原则，滚动升级 Master/Worker 与 STX Java Proxy
- * 至新镜像 Tag——K8s 集群不存在"二进制分发"概念，升级即换镜像。
- * Unified upgrade entry for K8s clusters: following the immutable-image principle,
- * rolls Master/Worker and the STX Java Proxy to a new image tag — there is no binary
- * distribution concept on K8s, upgrading means swapping the image.
- */
 export function K8sUpgradeImageDialog({
   open,
   onOpenChange,
   clusterId,
   currentImage,
+  productionHosts,
   onUpgraded,
 }: K8sUpgradeImageDialogProps) {
   const t = useTranslations();
@@ -76,6 +73,7 @@ export function K8sUpgradeImageDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title={t('cluster.k8s.upgradeImage')} className='arc-compact w-[min(94vw,520px)]!' data-testid='k8s-upgrade-image-dialog'>
         <div className='space-y-3'>
+          <ClusterProductionHosts hosts={productionHosts} />
           <Input label={t('cluster.k8s.upgradeCurrentImage')} value={currentImage || '-'} readOnly disabled />
           <div className='space-y-1'>
             <span className='text-xs font-medium text-foreground'>{t('cluster.k8s.upgradeTargetImage')}</span>
@@ -85,8 +83,6 @@ export function K8sUpgradeImageDialog({
               initialImage={currentImage}
               onChange={(next) => {
                 setTarget(next.image);
-                // 识别出版本时随升级同步 cluster.Version。
-                // The resolved version syncs cluster.Version alongside the upgrade.
                 setTargetVersion(next.seatunnelVersion);
               }}
             />
@@ -104,7 +100,7 @@ export function K8sUpgradeImageDialog({
             onClick={() => void submit()}
             data-testid='k8s-upgrade-submit'
           >
-            {t('common.confirm')}
+            {t('cluster.k8s.upgradeImage')}
           </Button>
         </div>
       </DialogContent>

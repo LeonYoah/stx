@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ProductionTLSWarning} from './HostEnvironment';
 import {useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Check} from 'lucide-react';
@@ -307,6 +308,10 @@ export function RotateK8sCredentialDialog({
                   invalidateProbe();
                 }}
                 label={t('host.k8sInsecureSkipTLS')}
+              />
+              <ProductionTLSWarning
+                environment={host.environment}
+                skip={skipTls}
               />
               {!skipTls ? (
                 <div className='space-y-1.5'>

@@ -17,6 +17,10 @@
 
 'use client';
 
+import {
+  HostEnvironmentSummary,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
 import {ConfigChecks, type CheckRow} from './ConfigChecks';
 
 import {useCallback, useEffect, useRef, useState} from 'react';
@@ -41,6 +45,7 @@ import {cn} from '@/lib/utils';
 export type {DiscoveredK8sCluster} from '@/lib/services/cluster/types';
 
 export interface K8sAdoptFormState {
+  hostEnvironment?: string;
   host_id: number;
   namespace: string;
   name: string;
@@ -110,6 +115,7 @@ export interface K8sAdoptFormErrors {
 }
 
 interface K8sAdoptClusterSectionProps {
+  environment?: string;
   active: boolean;
   form: K8sAdoptFormState;
   errors: K8sAdoptFormErrors;
@@ -150,6 +156,7 @@ function candidateKey(item: DiscoveredK8sCluster, idx: number): string {
 }
 
 export function K8sAdoptClusterSection({
+  environment,
   active,
   form,
   errors,
@@ -162,6 +169,7 @@ export function K8sAdoptClusterSection({
 }: K8sAdoptClusterSectionProps) {
   const t = useTranslations();
   const [loadingHosts, setLoadingHosts] = useState(false);
+  const hostFilter = useHostFilter();
   const [k8sHosts, setK8sHosts] = useState<HostInfo[]>([]);
   const [namespaces, setNamespaces] = useState<string[]>([]);
   const [configMaps, setConfigMaps] = useState<string[]>([]);
@@ -221,11 +229,15 @@ export function K8sAdoptClusterSection({
             if (matched) {
               const nextAccessMode: K8sAccessMode =
                 matched.k8s_access_mode || 'in_cluster';
-              if (prev.access_mode === nextAccessMode) {
+              if (
+                prev.access_mode === nextAccessMode &&
+                prev.hostEnvironment === matched.environment
+              ) {
                 return prev;
               }
               return {
                 ...prev,
+                hostEnvironment: matched.environment,
                 access_mode: nextAccessMode,
               };
             }
@@ -233,6 +245,7 @@ export function K8sAdoptClusterSection({
             return {
               ...prev,
               host_id: first.id,
+              hostEnvironment: first.environment,
               namespace: first.k8s_namespace?.trim() || prev.namespace || 'default',
               access_mode: first.k8s_access_mode || 'in_cluster',
             };
@@ -437,6 +450,12 @@ export function K8sAdoptClusterSection({
     <div className='space-y-5' data-testid='k8s-adopt-section'>
       <section className='space-y-3'>
         <div className='space-y-1.5'>
+          {hostFilter.control}
+          <HostEnvironmentSummary
+            hosts={k8sHosts.filter((h) => h.id === form.host_id)}
+            environment={environment}
+            badge
+          />
           <div
             className='grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end'
             data-testid='k8s-adopt-scan-row'
@@ -446,10 +465,9 @@ export function K8sAdoptClusterSection({
               label={`${t('cluster.k8s.host')} *`}
               value={form.host_id ? String(form.host_id) : ''}
               placeholder={t('common.pleaseSelect')}
-              options={k8sHosts.map((h) => ({
-                value: String(h.id),
-                label: h.k8s_api_url ? `${h.name} (${h.k8s_api_url})` : h.name,
-              }))}
+              {...hostFilter.select(k8sHosts, form.host_id, (h) =>
+                h.k8s_api_url ? `${h.name} (${h.k8s_api_url})` : h.name,
+              )}
               onValueChange={(v) => {
                 const id = Number(v) || 0;
                 const picked = k8sHosts.find((h) => h.id === id);
@@ -458,6 +476,7 @@ export function K8sAdoptClusterSection({
                 onChange((prev) => ({
                   ...prev,
                   host_id: id,
+                  hostEnvironment: picked?.environment,
                   namespace: picked?.k8s_namespace?.trim() || prev.namespace || 'default',
                   access_mode: picked?.k8s_access_mode || 'in_cluster',
                   master_service_type: '',

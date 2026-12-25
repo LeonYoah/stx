@@ -83,6 +83,7 @@ export interface NodeOverrides {
 }
 
 export interface ClusterInfo {
+  production_hosts?: {id: number; name: string}[];
   environment?: string;
   id: number;
   name: string;
@@ -118,6 +119,7 @@ export interface NodeInfo {
   cluster_id: number;
   host_id: number;
   host_name: string;
+  host_environment?: string;
   host_ip: string;
   role: NodeRole;
   install_dir: string;
@@ -139,6 +141,7 @@ export interface NodeStatusInfo {
   node_id: number;
   host_id: number;
   host_name: string;
+  host_environment?: string;
   host_ip: string;
   role: NodeRole;
   status: NodeStatus;

@@ -17,6 +17,10 @@
 
 'use client';
 
+import {
+  inferredEnvironment,
+  ProductionHosts,
+} from '@/components/common/host/HostEnvironment';
 import React, {useState, useCallback, useEffect, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
@@ -34,6 +38,7 @@ import {ChevronLeft, ChevronRight, PlayCircle} from 'lucide-react';
 import {AnimatedLayersIcon as Layers, AnimatedXIcon as X} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
+import {loadSelectableHosts} from './host-selection';
 import {usePackages} from '@/hooks/use-installer';
 import {
   buildSeatunnelInstallDir,
@@ -120,10 +125,25 @@ export function ClusterDeployWizard({
   useEffect(() => {
     prevStepRef.current = currentStepIndex;
   }, [currentStepIndex]);
-  const [config, setConfig] = useState<ClusterDeployConfig>(
+  const [manualEnvironment, setManualEnvironment] = useState<string>();
+  const [productionDeploy, setProductionDeploy] = useState<
+    'initial' | 'retry' | null
+  >(null);
+  const [rawConfig, setConfig] = useState<ClusterDeployConfig>(
     defaultClusterDeployConfig,
   );
   const [hostsWithRole, setHostsWithRole] = useState<HostWithRole[]>([]);
+  const config = useMemo(
+    () => ({
+      ...rawConfig,
+      environment:
+        manualEnvironment ??
+        inferredEnvironment(
+          hostsWithRole.filter((h) => h.selected).map((h) => h.host),
+        ),
+    }),
+    [manualEnvironment, rawConfig, hostsWithRole],
+  );
   const [loadingHosts, setLoadingHosts] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [deployProgress, setDeployProgress] = useState(0);
@@ -133,6 +153,7 @@ export function ClusterDeployWizard({
   const [deployError, setDeployError] = useState<string | null>(null);
   const [deployWarnings, setDeployWarnings] = useState<string[]>([]);
   const [createdClusterId, setCreatedClusterId] = useState<number | null>(null);
+  const savedEnvironment = useRef<string | undefined>(undefined);
   const completedInstallKeysRef = useRef<Set<string>>(new Set());
 
   const [deployCancelOpen, setDeployCancelOpen] = useState(false);
@@ -184,7 +205,7 @@ export function ClusterDeployWizard({
   const loadHosts = useCallback(async () => {
     setLoadingHosts(true);
     try {
-      const result = await services.host.getHostsSafe({current: 1, size: 100});
+      const result = await loadSelectableHosts();
       if (result.success && result.data) {
         const availableHosts = (result.data.hosts || []).filter(
           (h) =>
@@ -516,6 +537,9 @@ export function ClusterDeployWizard({
 
   const updateConfig = useCallback(
     (updates: Partial<ClusterDeployConfig>) => {
+      if (updates.environment !== undefined) {
+        setManualEnvironment(updates.environment);
+      }
       if (updates.version !== undefined) {
         versionUserTouchedRef.current = true;
       }
@@ -855,18 +879,25 @@ export function ClusterDeployWizard({
 
         clusterId = clusterResult.data.id;
         setCreatedClusterId(clusterId);
+        savedEnvironment.current = config.environment;
+        setManualEnvironment(config.environment);
       } else {
         const updateResult = await services.cluster.updateClusterSafe(
           clusterId,
           {
             name: config.name,
-            environment: config.environment,
+            ...(config.environment !== savedEnvironment.current
+              ? {environment: config.environment}
+              : {}),
             description: config.description || undefined,
             version: config.version,
             install_dir: config.installDir,
             config: clusterConfig,
           },
         );
+        if (updateResult.success) {
+          savedEnvironment.current = config.environment;
+        }
         if (!updateResult.success) {
           updateStep(
             'create_cluster',
@@ -1211,6 +1242,9 @@ export function ClusterDeployWizard({
     wizardSteps.length,
   ]);
 
+  const productionHosts = selectedHosts
+    .map((item) => item.host)
+    .filter((host) => host.environment === 'prod');
   const handleNext = useCallback(() => {
     if (currentStep.id === 'plugins') {
       setCurrentStepIndex(currentStepIndex + 1);
@@ -1273,6 +1307,8 @@ export function ClusterDeployWizard({
     versionUserTouchedRef.current = false;
     setCurrentStepIndex(0);
     setConfig(defaultClusterDeployConfig);
+    setManualEnvironment(undefined);
+    setProductionDeploy(null);
     setHostsWithRole([]);
     setDeployStatus('idle');
     setDeployProgress(0);
@@ -1483,6 +1519,8 @@ export function ClusterDeployWizard({
       case 'hosts':
         return (
           <ClusterHostsStep
+            environment={config.environment}
+            onEnvironmentChange={setManualEnvironment}
             hostsWithRole={hostsWithRole}
             loadingHosts={loadingHosts}
             deploymentMode={config.deploymentMode}
@@ -1537,7 +1575,11 @@ export function ClusterDeployWizard({
             deployWarnings={deployWarnings}
             deploySteps={deploySteps}
             deploying={deploying}
-            onRetry={handleDeploy}
+            onRetry={() =>
+              productionHosts.length
+                ? setProductionDeploy('retry')
+                : void handleDeploy()
+            }
             onBackToPlugins={() => {
               setDeployStatus('idle');
               setDeployProgress(0);
@@ -1684,6 +1726,13 @@ export function ClusterDeployWizard({
                           if (!canProceed() || deploying) {
                             return;
                           }
+                          if (
+                            currentStep.id === 'plugins' &&
+                            productionHosts.length
+                          ) {
+                            setProductionDeploy('initial');
+                            return;
+                          }
                           handleNext();
                         }}
                         aria-disabled={!canProceed() || deploying ? 'true' : undefined}
@@ -1713,6 +1762,27 @@ export function ClusterDeployWizard({
       </DialogContent>
     </Dialog>
 
+    <ConfirmDialog
+      open={productionDeploy !== null}
+      onOpenChange={(open) => {
+        if (!open) {
+          setProductionDeploy(null);
+        }
+      }}
+      title={t('cluster.wizard.startDeploy')}
+      description={<ProductionHosts hosts={productionHosts} />}
+      cancelLabel={t('common.cancel')}
+      confirmLabel={t('cluster.wizard.startDeploy')}
+      confirmVariant='danger'
+      onConfirm={() => {
+        setProductionDeploy(null);
+        if (productionDeploy === 'initial') {
+          handleNext();
+        } else if (productionDeploy === 'retry') {
+          void handleDeploy();
+        }
+      }}
+    />
     <ConfirmDialog
       open={deployCancelOpen}
       onOpenChange={setDeployCancelOpen}

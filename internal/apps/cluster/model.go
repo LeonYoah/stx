@@ -230,28 +230,34 @@ type ClusterFilter struct {
 	PageSize       int            `json:"page_size"`
 }
 
+type ProductionHost struct {
+	ID   uint   `json:"id"`
+	Name string `json:"name"`
+}
+
 type ClusterInfo struct {
-	Environment         string         `json:"environment"`
-	ID                  uint           `json:"id"`
-	Name                string         `json:"name"`
-	ClusterCode         string         `json:"cluster_code"`
-	Description         string         `json:"description"`
-	DeploymentMode      DeploymentMode `json:"deployment_mode"`
-	Version             string         `json:"version"`
-	Status              ClusterStatus  `json:"status"`
-	InstallDir          string         `json:"install_dir"`
-	Config              ClusterConfig  `json:"config"`
-	ConfigError         string         `json:"config_error,omitempty"`
-	InfraType           string         `json:"infra_type"`
-	K8sHostID           *uint          `json:"k8s_host_id,omitempty"`
-	AutoRegistered      bool           `json:"auto_registered,omitempty"`
-	ParentClusterID     *uint          `json:"parent_cluster_id,omitempty"`
-	SourceJobInstanceID *uint          `json:"source_job_instance_id,omitempty"`
-	NodeCount           int            `json:"node_count"`
-	OnlineNodes         int            `json:"online_nodes"`
-	HealthStatus        string         `json:"health_status"`
-	CreatedAt           time.Time      `json:"created_at"`
-	UpdatedAt           time.Time      `json:"updated_at"`
+	ProductionHosts     []ProductionHost `json:"production_hosts,omitempty"`
+	Environment         string           `json:"environment"`
+	ID                  uint             `json:"id"`
+	Name                string           `json:"name"`
+	ClusterCode         string           `json:"cluster_code"`
+	Description         string           `json:"description"`
+	DeploymentMode      DeploymentMode   `json:"deployment_mode"`
+	Version             string           `json:"version"`
+	Status              ClusterStatus    `json:"status"`
+	InstallDir          string           `json:"install_dir"`
+	Config              ClusterConfig    `json:"config"`
+	ConfigError         string           `json:"config_error,omitempty"`
+	InfraType           string           `json:"infra_type"`
+	K8sHostID           *uint            `json:"k8s_host_id,omitempty"`
+	AutoRegistered      bool             `json:"auto_registered,omitempty"`
+	ParentClusterID     *uint            `json:"parent_cluster_id,omitempty"`
+	SourceJobInstanceID *uint            `json:"source_job_instance_id,omitempty"`
+	NodeCount           int              `json:"node_count"`
+	OnlineNodes         int              `json:"online_nodes"`
+	HealthStatus        string           `json:"health_status"`
+	CreatedAt           time.Time        `json:"created_at"`
+	UpdatedAt           time.Time        `json:"updated_at"`
 }
 
 func (c *ClusterInfo) Capabilities() infra.Capabilities {
@@ -448,24 +454,25 @@ type UpdateNodeRequest struct {
 }
 
 type NodeInfo struct {
-	ID            uint          `json:"id"`
-	ClusterID     uint          `json:"cluster_id"`
-	HostID        uint          `json:"host_id"`
-	HostName      string        `json:"host_name"`
-	HostIP        string        `json:"host_ip"`
-	Role          NodeRole      `json:"role"`
-	InstallDir    string        `json:"install_dir"`
-	HazelcastPort int           `json:"hazelcast_port"`
-	APIPort       int           `json:"api_port"`
-	WorkerPort    int           `json:"worker_port"`
-	Overrides     NodeOverrides `json:"overrides"`
-	Status        NodeStatus    `json:"status"`
-	IsOnline      bool          `json:"is_online"`
-	ProcessPID    int           `json:"process_pid"`
-	JavaHome      string        `json:"java_home"`
-	MasterState   string        `json:"master_state,omitempty"`
-	CreatedAt     time.Time     `json:"created_at"`
-	UpdatedAt     time.Time     `json:"updated_at"`
+	ID              uint          `json:"id"`
+	ClusterID       uint          `json:"cluster_id"`
+	HostID          uint          `json:"host_id"`
+	HostName        string        `json:"host_name"`
+	HostEnvironment string        `json:"host_environment"`
+	HostIP          string        `json:"host_ip"`
+	Role            NodeRole      `json:"role"`
+	InstallDir      string        `json:"install_dir"`
+	HazelcastPort   int           `json:"hazelcast_port"`
+	APIPort         int           `json:"api_port"`
+	WorkerPort      int           `json:"worker_port"`
+	Overrides       NodeOverrides `json:"overrides"`
+	Status          NodeStatus    `json:"status"`
+	IsOnline        bool          `json:"is_online"`
+	ProcessPID      int           `json:"process_pid"`
+	JavaHome        string        `json:"java_home"`
+	MasterState     string        `json:"master_state,omitempty"`
+	CreatedAt       time.Time     `json:"created_at"`
+	UpdatedAt       time.Time     `json:"updated_at"`
 }
 
 const (

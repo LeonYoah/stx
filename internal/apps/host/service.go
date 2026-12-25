@@ -27,6 +27,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
 	"go.uber.org/zap"
@@ -124,7 +125,12 @@ func (s *Service) Create(ctx context.Context, req *CreateHostRequest) (*Host, er
 		return nil, ErrHostTypeInvalid
 	}
 
+	env, err := environment.Parse(req.Environment)
+	if err != nil {
+		return nil, err
+	}
 	host := &Host{
+		Environment: env,
 		Name:        req.Name,
 		HostType:    hostType,
 		Description: req.Description,
@@ -322,6 +328,12 @@ func (s *Service) Update(ctx context.Context, id uint, req *UpdateHostRequest) (
 		host.Name = *req.Name
 	}
 
+	if req.Environment != nil {
+		host.Environment, err = environment.Parse(*req.Environment)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if req.Description != nil {
 		host.Description = *req.Description
 	}
@@ -846,6 +858,7 @@ func (s *Service) toClusterHostInfo(host *Host) *cluster.HostInfo {
 		ID:                       host.ID,
 		Name:                     host.Name,
 		HostType:                 string(host.HostType),
+		Environment:              host.Environment,
 		IPAddress:                host.IPAddress,
 		AgentID:                  host.AgentID,
 		AgentStatus:              string(host.AgentStatus),

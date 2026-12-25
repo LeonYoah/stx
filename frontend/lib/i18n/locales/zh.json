@@ -6444,6 +6444,12 @@
   },
   "workbenchStudio": {
     "variableEnv": "环境",
+    "hostEnvironment": "主机环境",
+    "allHostEnvironments": "全部环境",
+    "productionHosts": "生产主机：{hosts}。请核对目标后再继续。",
+    "mixedEnvironments": "集群环境与以下主机不一致：{hosts}。任务将使用集群环境。",
+    "prodSkipTLS": "生产主机已跳过 TLS 证书校验，无法验证 Kubernetes API 服务器身份。建议启用校验。",
+    "noHostsInEnvironment": "此环境没有可选主机",
     "clusterEnvironment": "所属环境",
     "developmentEnv": "开发",
     "testEnv": "测试",

@@ -3229,6 +3229,19 @@ export function isJobDeletable(job: SyncJobSummary): boolean {
   return DELETABLE_JOB_STATUSES.includes(job.status);
 }
 
+const FORCE_STOPPABLE: SyncJobStatus[] = [
+  'pending',
+  'running',
+  'cancel_requested',
+  'cancelling',
+  'doing_savepoint',
+  'failing',
+];
+
+export function isForceStoppable(job: SyncJobSummary) {
+  return FORCE_STOPPABLE.includes(job.status);
+}
+
 export function getJobActionState(
   job: SyncJobSummary,
   ctx: {
@@ -3276,7 +3289,7 @@ export function getJobActionState(
     canStop: permittedStop,
     showDelete: isJobDeletable(job),
     canDelete: permittedDelete,
-    showForceStop: showStop,
+    showForceStop: isForceStoppable(job),
     canForceStop: job.can_force_stop ?? permittedDelete,
   };
 }

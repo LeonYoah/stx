@@ -25,6 +25,7 @@
 .marker[data-tone] { background: var(--surface); }
 .marker[data-tone="success"] { background: color-mix(in oklab, var(--success) 12%, var(--surface)); color: var(--success); }
 .marker[data-tone="danger"] { background: color-mix(in oklab, var(--danger) 12%, var(--surface)); color: var(--danger); }
+.marker[data-tone="warning"] { background: color-mix(in oklab, var(--warning) 12%, var(--surface)); color: var(--warning); }
 .marker svg { width: 14px; height: 14px; stroke-width: 2; }
 /* The line runs from just under this marker to just above the next one and draws downward from its top. */
 .segment { position: absolute; top: calc(var(--marker-top) + var(--marker) + var(--line-gap)); bottom: calc(var(--line-gap) - var(--marker-top)); left: calc(var(--marker) / 2 - .5px); width: 1px; background: var(--border-strong); transform-origin: 50% 0; }

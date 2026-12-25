@@ -23,6 +23,7 @@ import (
 	"errors"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -177,7 +178,7 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 	if actor.UserID == 0 && !actor.IsAdmin {
 		return nil, ErrTaskPermissionDenied
 	}
-	if sel.All == (len(sel.IDs) > 0) || len(sel.IDs) > bundleMaxItems {
+	if sel.All == (len(sel.IDs) > 0) || len(sel.IDs) > bundleMaxItems || slices.Contains(sel.IDs, 0) {
 		return nil, errInvalidBundle
 	}
 	tasks, err := s.repo.ListAllTaskMetadata(ctx)
@@ -186,6 +187,13 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 	}
 	byID := map[uint]*Task{}
 	folders := map[uint]*Task{}
+	rootFiles, folder := rootFileGroup(tasks)
+	if len(rootFiles) > 0 {
+		folders[folder.ID] = folder
+		for _, file := range rootFiles {
+			file.ParentID = &folder.ID
+		}
+	}
 	for _, t := range tasks {
 		if t.NodeType == TaskNodeTypeFolder {
 			folders[t.ID] = t
@@ -249,6 +257,9 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 		for _, f := range files {
 			if !f.CanUserView(uint(actor.UserID), actor.IsAdmin) {
 				return nil, ErrTaskPermissionDenied
+			}
+			if f.ParentID == nil {
+				f.ParentID = byID[f.ID].ParentID
 			}
 			byID[f.ID] = f
 		}

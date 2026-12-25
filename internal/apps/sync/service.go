@@ -4007,7 +4007,7 @@ func extractDefinitionVariables(definition JSONMap, keys ...string) map[string]s
 	return result
 }
 
-func (s *Service) ensureRootFilesNestedLoaded(ctx context.Context, tasks []*Task) ([]*Task, error) {
+func rootFileGroup(tasks []*Task) ([]*Task, *Task) {
 	rootFiles := make([]*Task, 0)
 	var targetFolder *Task
 	for _, task := range tasks {
@@ -4021,23 +4021,28 @@ func (s *Service) ensureRootFilesNestedLoaded(ctx context.Context, tasks []*Task
 			rootFiles = append(rootFiles, task)
 		}
 	}
+	if len(rootFiles) > 0 && targetFolder == nil {
+		targetFolder = &Task{
+			NodeType:      TaskNodeTypeFolder,
+			Name:          "workspace",
+			ContentFormat: ContentFormatHOCON,
+			Status:        TaskStatusDraft,
+		}
+	}
+	return rootFiles, targetFolder
+}
+
+func (s *Service) ensureRootFilesNestedLoaded(ctx context.Context, tasks []*Task) ([]*Task, error) {
+	rootFiles, folder := rootFileGroup(tasks)
 	if len(rootFiles) == 0 {
 		return tasks, nil
 	}
-	var createdFolder *Task
+	createFolder := folder.ID == 0
 	err := s.repo.Transaction(ctx, func(tx *Repository) error {
-		folder := targetFolder
-		if folder == nil {
-			folder = &Task{
-				NodeType:      TaskNodeTypeFolder,
-				Name:          "workspace",
-				ContentFormat: ContentFormatHOCON,
-				Status:        TaskStatusDraft,
-			}
+		if createFolder {
 			if err := tx.CreateTask(ctx, folder); err != nil {
 				return err
 			}
-			createdFolder = folder
 		}
 		fileIDs := make([]uint, 0, len(rootFiles))
 		for _, file := range rootFiles {
@@ -4055,8 +4060,8 @@ func (s *Service) ensureRootFilesNestedLoaded(ctx context.Context, tasks []*Task
 	if err != nil {
 		return nil, err
 	}
-	if createdFolder != nil {
-		tasks = append([]*Task{createdFolder}, tasks...)
+	if createFolder {
+		tasks = append([]*Task{folder}, tasks...)
 	}
 	return tasks, nil
 }

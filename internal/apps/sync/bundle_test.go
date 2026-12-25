@@ -20,6 +20,7 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -160,6 +161,91 @@ func TestTaskBundlePermissionsRedactionAndConflicts(t *testing.T) {
 	require.ErrorIs(t, b.validate(), errBundleLimit)
 	b.Entries = make([]BundleEntry, 1001)
 	require.ErrorIs(t, b.validate(), errBundleLimit)
+}
+
+func TestTaskBundleLegacyRootFileRoundTripBeforeTreeLoad(t *testing.T) {
+	ctx := context.Background()
+	source := newTestSyncService(t)
+	legacy := &Task{Name: "legacy_job", NodeType: TaskNodeTypeFile, Mode: TaskModeBatch, ContentFormat: ContentFormatHOCON, Content: "env { parallelism = 2 }", CreatedBy: 3}
+	require.NoError(t, source.repo.CreateTask(ctx, legacy))
+	require.Nil(t, legacy.ParentID)
+	actor := executionapp.Actor{UserID: 3}
+	bundle, err := source.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{legacy.ID}})
+	require.NoError(t, err)
+	original, err := source.repo.ListAllTasks(ctx)
+	require.NoError(t, err)
+	require.Len(t, original, 1)
+	require.Nil(t, original[0].ParentID)
+
+	dest := newAuditAttributionFixture(t)
+	require.NoError(t, dest.db.AutoMigrate(&clusterapp.Cluster{}))
+	target := &clusterapp.Cluster{Name: "QA", Version: "2.3.13"}
+	require.NoError(t, dest.db.WithContext(ctx).Create(target).Error)
+	router := dest.newCLIRouter("")
+	router.POST("/bundles/preflight", dest.handler.PreflightBundle)
+	router.POST("/bundles/import", dest.handler.ImportBundle)
+	post := func(action string, req BundleImport) BundleSummary {
+		t.Helper()
+		body, err := json.Marshal(req)
+		require.NoError(t, err)
+		res := doJSONRequest(router, http.MethodPost, "/bundles/"+action, string(body), action, "")
+		require.Equalf(t, http.StatusOK, res.Code, "%s", res.Body.String())
+		var response struct {
+			Data BundleSummary `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &response))
+		return response.Data
+	}
+	req := BundleImport{Bundle: bundle, ClusterID: target.ID, Conflict: "skip"}
+	plan := post("preflight", req)
+	require.Len(t, bundle.Entries, 2)
+	require.Equal(t, TaskNodeTypeFolder, bundle.Entries[0].NodeType)
+	require.Equal(t, "workspace", bundle.Entries[0].Path)
+	require.Equal(t, TaskNodeTypeFile, bundle.Entries[1].NodeType)
+	require.Equal(t, "workspace/legacy_job", bundle.Entries[1].Path)
+	require.Equal(t, legacy.Content.String(), bundle.Entries[1].Content)
+	require.Equal(t, []string{"workspace"}, plan.Directories)
+	require.Equal(t, []string{"workspace/legacy_job"}, plan.NewTasks)
+	require.Empty(t, plan.Conflicts)
+	req.Confirm, req.Preflight = true, plan.Preflight
+	done := post("import", req)
+	require.Equal(t, 1, done.DirectoryCount)
+	require.Equal(t, 1, done.Created)
+	require.Zero(t, done.Skipped)
+	tasks, err := dest.service.repo.ListAllTasks(ctx)
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	require.Nil(t, tasks[0].ParentID)
+	require.Equal(t, TaskNodeTypeFolder, tasks[0].NodeType)
+	require.Equal(t, "workspace", tasks[0].Name)
+	require.Equal(t, &tasks[0].ID, tasks[1].ParentID)
+	require.Equal(t, TaskNodeTypeFile, tasks[1].NodeType)
+	require.Equal(t, legacy.Name, tasks[1].Name)
+	require.Equal(t, legacy.Content, tasks[1].Content)
+	require.Equal(t, target.ID, tasks[1].ClusterID)
+	require.Equal(t, TaskStatusDraft, tasks[1].Status)
+
+	_, err = source.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{0}})
+	require.ErrorIs(t, err, errInvalidBundle)
+	bundle.Entries = bundle.Entries[1:]
+	bundle.Entries[0].Path = legacy.Name
+	_, err = dest.service.ImportBundle(ctx, actor, BundleImport{Bundle: bundle, ClusterID: target.ID, Conflict: "skip"}, false)
+	require.ErrorIs(t, err, ErrRootFileNotAllowed)
+}
+
+func TestTaskBundleLegacyRootFileUsesExistingFolder(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	folder := &Task{Name: "warehouse", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	file := &Task{Name: "legacy_job", NodeType: TaskNodeTypeFile, Content: "env {}", CreatedBy: 1}
+	require.NoError(t, s.repo.CreateTask(ctx, folder))
+	require.NoError(t, s.repo.CreateTask(ctx, file))
+	for _, sel := range []BundleSelection{{All: true}, {IDs: []uint{folder.ID}}} {
+		bundle, err := s.ExportBundle(ctx, executionapp.Actor{UserID: 1}, sel)
+		require.NoError(t, err)
+		require.Len(t, bundle.Entries, 2)
+		require.Equal(t, "warehouse/legacy_job", bundle.Entries[1].Path)
+	}
 }
 
 func TestTaskBundleVisibleTreeAndNewDestination(t *testing.T) {

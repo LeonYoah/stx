@@ -32,6 +32,8 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 func TestWaitJobForActorInstantWakeupCleanupAndNoWatch(t *testing.T) {
@@ -233,6 +235,53 @@ func TestAcquireClusterReconcileLeaseConcurrentContention(t *testing.T) {
 	}
 	if winnerCount != 1 {
 		t.Fatalf("expected exactly 1 lease winner under contention, got %d", winnerCount)
+	}
+}
+
+type recordingGormLogger struct {
+	mu       gosync.Mutex
+	errCount int
+}
+
+func (l *recordingGormLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
+func (l *recordingGormLogger) Info(context.Context, string, ...any)            {}
+func (l *recordingGormLogger) Warn(context.Context, string, ...any)            {}
+func (l *recordingGormLogger) Error(context.Context, string, ...any) {
+	l.mu.Lock()
+	l.errCount++
+	l.mu.Unlock()
+}
+func (l *recordingGormLogger) Trace(_ context.Context, _ time.Time, _ func() (string, int64), err error) {
+	if err != nil {
+		l.mu.Lock()
+		l.errCount++
+		l.mu.Unlock()
+	}
+}
+
+func TestAcquireClusterReconcileLeaseConflictLogsNoGormError(t *testing.T) {
+	service := newTestSyncService(t)
+	recLogger := &recordingGormLogger{}
+	repo := NewRepository(service.repo.db.Session(&gorm.Session{Logger: recLogger}))
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	okA, err := repo.AcquireClusterReconcileLease(ctx, 88, "owner-a", 30*time.Second, now)
+	if err != nil || !okA {
+		t.Fatalf("owner-a acquire = (%v, %v), want (true, nil)", okA, err)
+	}
+
+	okB, err := repo.AcquireClusterReconcileLease(ctx, 88, "owner-b", 30*time.Second, now.Add(2*time.Second))
+	if err != nil || okB {
+		t.Fatalf("owner-b acquire while held = (%v, %v), want (false, nil)", okB, err)
+	}
+
+	recLogger.mu.Lock()
+	errCount := recLogger.errCount
+	recLogger.mu.Unlock()
+	if errCount != 0 {
+		t.Fatalf("expected 0 GORM error logs on expected lease conflict, got %d", errCount)
 	}
 }
 

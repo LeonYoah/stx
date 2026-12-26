@@ -423,7 +423,10 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 		if _, err := resolveNewWorkflowTenant(ctx, client, req.TenantCode); err != nil {
 			return nil, err
 		}
-		result.Message = "create a one-node SHELL workflow"
+		result.Message = locale.Pick(ctx,
+			"预演通过：将新建单节点 SHELL 工作流",
+			"Dry run passed: will create a one-node SHELL workflow",
+		)
 		return result, nil
 	}
 	tenantCode, err := resolveNewWorkflowTenant(ctx, client, req.TenantCode)
@@ -539,7 +542,10 @@ func (s *Service) pushReuseWorkflow(ctx context.Context, actor executionapp.Acto
 		return nil, err
 	}
 	if req.DryRun {
-		result.Message = "add a SHELL node and selected edges"
+		result.Message = locale.Pick(ctx,
+			"预演通过：将向已有工作流追加 SHELL 节点及所选连线",
+			"Dry run passed: will add a SHELL node and selected edges to the workflow",
+		)
 		return result, nil
 	}
 
@@ -639,7 +645,10 @@ func (s *Service) pushUpdateNode(ctx context.Context, actor executionapp.Actor, 
 		return nil, err
 	}
 	if req.DryRun {
-		result.Message = "overwrite the bound SHELL node without changing edges"
+		result.Message = locale.Pick(ctx,
+			"预演通过：将覆盖已绑定 SHELL 节点并保留现有连线",
+			"Dry run passed: will overwrite the bound SHELL node and keep existing edges",
+		)
 		return result, nil
 	}
 

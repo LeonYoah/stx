@@ -27,6 +27,7 @@ import (
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const defaultReconcileLeaseTTL = 30 * time.Second
@@ -98,13 +99,14 @@ func (r *Repository) AcquireClusterReconcileLease(ctx context.Context, clusterID
 		LeaseUntil: untilUTC,
 		UpdatedAt:  nowUTC,
 	}
-	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
-		if isDuplicateKeyError(err) {
+	insertResult := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(row)
+	if insertResult.Error != nil {
+		if isDuplicateKeyError(insertResult.Error) {
 			return false, nil
 		}
-		return false, err
+		return false, insertResult.Error
 	}
-	return true, nil
+	return insertResult.RowsAffected > 0, nil
 }
 
 func (s *Service) reconcileOwner() string {

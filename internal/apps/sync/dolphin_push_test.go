@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 )
 
 func TestPushDolphinReuseDetectsCycleAndSkipsWrite(t *testing.T) {
@@ -980,4 +981,79 @@ func TestPushDolphinNewWorkflowTenantResolution(t *testing.T) {
 			t.Fatalf("tenantCode = %q, want default", createdTenant)
 		}
 	})
+}
+
+func TestPushDolphinDryRunMessagesLocalized(t *testing.T) {
+	server, _ := newDolphinFakeServer(t, dolphinFakeProcess)
+	service, task, connID := newPushServiceWithDolphin(t, server, "3.1.9", SchedulerAPIStyleAuto)
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+	zhCtx := locale.WithLocale(context.Background(), locale.ZH)
+	enCtx := locale.WithLocale(context.Background(), locale.EN)
+
+	newZH, err := service.PushDolphin(zhCtx, actor, task.ID, &DolphinPushRequest{
+		Mode: "new", ConnectionID: connID, ProjectCode: 7, WorkflowName: "orders", DryRun: true,
+	})
+	if err != nil {
+		t.Fatalf("new zh dry-run: %v", err)
+	}
+	if newZH.Message != "预演通过：将新建单节点 SHELL 工作流" {
+		t.Fatalf("new zh message = %q", newZH.Message)
+	}
+
+	newEN, err := service.PushDolphin(enCtx, actor, task.ID, &DolphinPushRequest{
+		Mode: "new", ConnectionID: connID, ProjectCode: 7, WorkflowName: "orders", DryRun: true,
+	})
+	if err != nil {
+		t.Fatalf("new en dry-run: %v", err)
+	}
+	if newEN.Message != "Dry run passed: will create a one-node SHELL workflow" {
+		t.Fatalf("new en message = %q", newEN.Message)
+	}
+
+	reuseZH, err := service.PushDolphin(zhCtx, actor, task.ID, &DolphinPushRequest{
+		Mode: "reuse", ConnectionID: connID, ProjectCode: 7, WorkflowCode: 9, DryRun: true,
+	})
+	if err != nil {
+		t.Fatalf("reuse zh dry-run: %v", err)
+	}
+	if reuseZH.Message != "预演通过：将向已有工作流追加 SHELL 节点及所选连线" {
+		t.Fatalf("reuse zh message = %q", reuseZH.Message)
+	}
+
+	reuseEN, err := service.PushDolphin(enCtx, actor, task.ID, &DolphinPushRequest{
+		Mode: "reuse", ConnectionID: connID, ProjectCode: 7, WorkflowCode: 9, DryRun: true,
+	})
+	if err != nil {
+		t.Fatalf("reuse en dry-run: %v", err)
+	}
+	if reuseEN.Message != "Dry run passed: will add a SHELL node and selected edges to the workflow" {
+		t.Fatalf("reuse en message = %q", reuseEN.Message)
+	}
+
+	if err := service.repo.SaveSchedulerBinding(context.Background(), &TaskSchedulerBinding{
+		TaskID: task.ID, Kind: SchedulerKindDolphin, ConnectionID: connID, ProjectCode: 7, WorkflowCode: 9, TaskCode: 88,
+	}); err != nil {
+		t.Fatalf("save binding: %v", err)
+	}
+
+	updateZH, err := service.PushDolphin(zhCtx, actor, task.ID, &DolphinPushRequest{
+		Mode: "update", ConnectionID: connID, DryRun: true,
+	})
+	if err != nil {
+		t.Fatalf("update zh dry-run: %v", err)
+	}
+	if updateZH.Message != "预演通过：将覆盖已绑定 SHELL 节点并保留现有连线" {
+		t.Fatalf("update zh message = %q", updateZH.Message)
+	}
+
+	updateEN, err := service.PushDolphin(enCtx, actor, task.ID, &DolphinPushRequest{
+		Mode: "update", ConnectionID: connID, DryRun: true,
+	})
+	if err != nil {
+		t.Fatalf("update en dry-run: %v", err)
+	}
+	if updateEN.Message != "Dry run passed: will overwrite the bound SHELL node and keep existing edges" {
+		t.Fatalf("update en message = %q", updateEN.Message)
+	}
 }

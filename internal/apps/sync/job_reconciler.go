@@ -134,6 +134,9 @@ func (s *Service) reconcileYoungApplicationJobs(ctx context.Context) error {
 	}
 	for clusterID, items := range appGrouped {
 		cid := clusterID
+		if !s.tryAcquireClusterReconcileLease(ctx, cid) {
+			continue
+		}
 		batch := items
 		s.reconcile.tryDispatch(ctx, cid, func(ctx context.Context) error {
 			return s.reconcileApplicationClusterJobs(ctx, cid, batch)
@@ -225,8 +228,23 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 			s.reconcile.finish(directEndpointReconcileKey, err, reconcileInterval(), reconcileMaxBackoff())
 		})
 	}
+	leased := map[uint]bool{}
+	hasClusterLease := func(clusterID uint) bool {
+		if clusterID == 0 {
+			return true
+		}
+		if ok, checked := leased[clusterID]; checked {
+			return ok
+		}
+		ok := s.tryAcquireClusterReconcileLease(ctx, clusterID)
+		leased[clusterID] = ok
+		return ok
+	}
 	for clusterID, items := range appGrouped {
 		cid := clusterID
+		if !hasClusterLease(cid) {
+			continue
+		}
 		batch := items
 		s.reconcile.tryDispatch(ctx, cid, func(ctx context.Context) error {
 			return s.reconcileApplicationClusterJobs(ctx, cid, batch)
@@ -237,6 +255,9 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	channels := s.eventChannelSnapshot(ctx)
 	discovery := s.externalDiscoveryClusters(ctx)
 	for clusterID, items := range grouped {
+		if !hasClusterLease(clusterID) {
+			continue
+		}
 		discover := discovery[clusterID]
 		forceDiscovery := discover && s.externalDiscoveryDue(clusterID, now)
 		s.reconcile.tryDispatch(ctx, clusterID, func(ctx context.Context) error {
@@ -254,6 +275,9 @@ func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	}
 	for clusterID := range discovery {
 		if _, ok := grouped[clusterID]; ok || !s.externalDiscoveryDue(clusterID, now) {
+			continue
+		}
+		if !hasClusterLease(clusterID) {
 			continue
 		}
 		s.reconcile.tryDispatch(ctx, clusterID, func(ctx context.Context) error {

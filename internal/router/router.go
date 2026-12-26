@@ -1136,6 +1136,7 @@ func Serve() {
 					syncJobRouter.GET("/sparklines", syncHandler.GetJobSparklines)
 					syncJobRouter.POST("/batch-delete", syncHandler.DeleteJobs)
 					syncJobRouter.GET("/:id", syncHandler.GetJob)
+					syncJobRouter.GET("/:id/wait", syncHandler.WaitJob)
 					syncJobRouter.GET("/:id/preview", syncHandler.GetPreviewSnapshot)
 					syncJobRouter.GET("/:id/checkpoint", syncHandler.GetJobCheckpointSnapshot)
 					syncJobRouter.GET("/:id/logs", syncHandler.GetJobLogs)

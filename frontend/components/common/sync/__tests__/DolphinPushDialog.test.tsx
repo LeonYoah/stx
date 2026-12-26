@@ -273,7 +273,14 @@ describe('DolphinPushDialog', () => {
       name: 'wf_orders',
       version: 2,
       release_state: 'ONLINE',
-      tasks: [{code: 300, name: 'orders', raw_script: 'stx sync task submit 2 --wait'}],
+      tasks: [
+        {
+          code: 300,
+          name: 'orders',
+          raw_script:
+            'exec stx sync task submit 2 --wait --log-mode on-failure --confirm',
+        },
+      ],
       relations: [],
       schedules: [],
     });
@@ -290,7 +297,8 @@ describe('DolphinPushDialog', () => {
         workflow_name: 'wf_orders',
       },
       script: {
-        script: 'stx sync task submit 2 --close-job --wait',
+        script:
+          'exec stx sync task submit 2 --wait --log-mode on-failure --confirm',
         env_notes: '',
         worker_group: 'default',
         environment: '',

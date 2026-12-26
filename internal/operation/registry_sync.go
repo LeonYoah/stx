@@ -72,6 +72,13 @@ func syncOperationSpecs() []OperationSpec {
 		{Name: "metric", Location: InputQuery, Required: false, Description: "write (default) or read"},
 	}
 
+	jobWaitInputs := []InputSpec{
+		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
+		{Name: "timeout", Location: InputQuery, Required: false, Description: "Server long-poll wait timeout in seconds (default 25, max 30)"},
+		{Name: "since_status", Location: InputQuery, Required: false, Description: "Last observed job status"},
+		{Name: "since_updated_at", Location: InputQuery, Required: false, Description: "Last observed job updated_at timestamp"},
+	}
+
 	jobLogsInputs := []InputSpec{
 		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
 		{Name: "tail_lines", Flag: "tail-lines", Aliases: []string{"tail_lines"}, Location: InputQuery, Required: false, Description: "Tail line count for Kubernetes pods (default 2000, max 10000)"},
@@ -175,6 +182,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.job.list", []string{"sync", "job", "list"}, "List SeaTunnel job instances", "GET", "/api/v1/sync/jobs", RiskR0, "", jobPaginationInputs, "stx sync job list --status_group failed --cluster_id 1 --with_live 1", true, false),
 		syncOp("sync.job.sparklines", []string{"sync", "job", "sparklines"}, "Get recent read/write rate sparklines for many SeaTunnel jobs in one call", "GET", "/api/v1/sync/jobs/sparklines", RiskR0, "", jobSparklineInputs, "stx sync job sparklines --ids 1,2,3 --range 1h", true, false),
 		syncOp("sync.job.get", []string{"sync", "job", "get"}, "Get one SeaTunnel job instance", "GET", "/api/v1/sync/jobs/:id", RiskR0, "", jobIDInput, "stx sync job get 1", true, false),
+		syncWaitOp("sync.job.wait", nil, "Long-poll wait for a SeaTunnel job status change or terminal state", "/api/v1/sync/jobs/:id/wait", jobWaitInputs, "stx sync job get 1"),
 		syncOp("sync.job.logs", []string{"sync", "job", "logs"}, "Get SeaTunnel job execution logs", "GET", "/api/v1/sync/jobs/:id/logs", RiskR0, "", jobLogsInputs, "stx sync job logs 1 --offset 0 --limit-bytes 65536", true, false),
 		syncDownloadOp("sync.job.logs.download", []string{"sync", "job", "logs-download"}, "Download full SeaTunnel job or pod logs", "/api/v1/sync/jobs/:id/logs/download", jobLogsDownloadInputs, "stx sync job logs-download 1 --role master --file ./stx-job-1-master.log"),
 		syncOp("sync.job.events", []string{"sync", "job", "events"}, "List engine events (status, schema change, CDC delay) of a SeaTunnel job", "GET", "/api/v1/sync/jobs/:id/events", RiskR0, "", jobEventInputs, "stx sync job events 1 --types JOB_STATUS", true, false),
@@ -288,6 +296,32 @@ func syncOp(id string, commandPath []string, summary, method, route string, risk
   "operation_id": %q,
   "request_id": "req_example",
   "data": {},
+  "result_meta": {"complete": true}
+}`, id),
+	}
+}
+
+func syncWaitOp(id string, commandPath []string, summary, route string, inputs []InputSpec, example string) OperationSpec {
+	return OperationSpec{
+		ID:           id,
+		CommandPath:  commandPath,
+		Summary:      summary,
+		GeneratedCLI: false,
+		Method:       "GET",
+		Route:        route,
+		Mode:         ModeWatch,
+		AuthRequired: true,
+		Risk:         RiskR0,
+		Revision:     1,
+		Async:        true,
+		SupportsPick: true,
+		Input:        inputs,
+		Example:      example,
+		OutputExample: fmt.Sprintf(`{
+  "api_version": "v1",
+  "operation_id": %q,
+  "request_id": "req_example",
+  "data": {"id": 1, "status": "success"},
   "result_meta": {"complete": true}
 }`, id),
 	}

@@ -162,6 +162,8 @@ func TestWaitSyncJobAdvancesLogOffsetAndAvoidsDuplicates(t *testing.T) {
 			_ = json.NewEncoder(writer).Encode(map[string]any{
 				"data": map[string]any{"id": 99, "task_id": 42, "status": "running", "sync_state": "ok"},
 			})
+		case "/api/v1/sync/jobs/99/wait":
+			http.NotFound(writer, request)
 		case "/api/v1/sync/jobs/99":
 			mu.Lock()
 			jobPolls++
@@ -300,6 +302,8 @@ func TestSyncTaskPreviewWaitTreatsTruncatedCancelAsSuccess(t *testing.T) {
 				_ = json.NewEncoder(writer).Encode(map[string]any{
 					"data": map[string]any{"id": 61, "task_id": 7, "run_type": "preview", "status": "running"},
 				})
+			case "/api/v1/sync/jobs/61/wait":
+				http.NotFound(writer, request)
 			case "/api/v1/sync/jobs/61":
 				_ = json.NewEncoder(writer).Encode(map[string]any{
 					"data": map[string]any{

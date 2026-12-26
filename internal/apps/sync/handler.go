@@ -19,6 +19,7 @@ package sync
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -605,6 +606,10 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 		details["error"] = err.Error()
 		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 			"submit", "sync_task", strconv.FormatUint(uint64(id), 10), "", details)
+		var rateErr *SubmitRateLimitedError
+		if errors.As(err, &rateErr) {
+			c.Header("Retry-After", strconv.Itoa(rateErr.RetryAfterSeconds()))
+		}
 		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
@@ -798,6 +803,45 @@ func (h *Handler) GetJob(c *gin.Context) {
 			c.Status(http.StatusNotModified)
 			return
 		}
+	}
+	c.JSON(http.StatusOK, JobResponse{Data: sanitized})
+}
+
+// @Summary 长轮询等待作业状态变更或进入终态
+// @Tags Sync
+// @Produce json
+// @Param id path int true "作业 ID"
+// @Param timeout query string false "本次长轮询等待时长（秒或 Go duration，默认 25s，上限 30s）"
+// @Param since_status query string false "客户端上次观察到的作业状态"
+// @Param since_updated_at query string false "客户端上次观察到的更新时间（RFC3339 或 Unix 时间戳）"
+// @Success 200 {object} JobResponse
+// @Failure 400 {object} JobResponse
+// @Failure 403 {object} JobResponse
+// @Failure 404 {object} JobResponse
+// @Router /api/v1/sync/jobs/{id}/wait [get]
+func (h *Handler) WaitJob(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: "invalid job id"})
+		return
+	}
+	opts := JobWaitOptions{
+		Timeout:        parseWaitTimeoutQuery(c.Query("timeout")),
+		SinceStatus:    strings.TrimSpace(c.Query("since_status")),
+		SinceUpdatedAt: strings.TrimSpace(c.Query("since_updated_at")),
+	}
+	job, err := h.service.WaitJobForActor(c.Request.Context(), currentExecutionActor(c), id, opts)
+	if err != nil {
+		if errors.Is(err, context.Canceled) && c.Request.Context().Err() != nil {
+			c.Status(http.StatusRequestTimeout)
+			return
+		}
+		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorMsg: err.Error()})
+		return
+	}
+	sanitized := sanitizeJobForResponse(job)
+	if etag := computeJobETag(sanitized); etag != "" {
+		c.Header("ETag", etag)
 	}
 	c.JSON(http.StatusOK, JobResponse{Data: sanitized})
 }
@@ -1174,6 +1218,8 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrConnectorMissing), errors.Is(err, ErrConnectorInitFailed), errors.Is(err, ErrPreviewSinkIncompatible), errors.Is(err, ErrRestoreCheckpointNotFound):
 		return http.StatusConflict
+	case errors.Is(err, ErrSubmitRateLimited):
+		return http.StatusTooManyRequests
 	default:
 		return http.StatusInternalServerError
 	}

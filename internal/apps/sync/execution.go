@@ -214,8 +214,6 @@ func (s *Service) SubmitTaskWithExecution(ctx context.Context, id, createdBy uin
 	return s.SubmitTaskWithExecutionOptions(ctx, id, createdBy, &SubmitOptions{Draft: draft}, request)
 }
 
-// SubmitTaskWithExecutionOptions 先尝试按 external_ref 接管，未命中再创建公共执行记录并提交。
-// SubmitTaskWithExecutionOptions attaches by external_ref when possible, otherwise creates a shared execution and submits.
 func (s *Service) SubmitTaskWithExecutionOptions(ctx context.Context, id, createdBy uint, opts *SubmitOptions, request ExecutionRequest) (*JobInstance, error) {
 	if err := s.enforceSchedulerScope(ctx, id, 0); err != nil {
 		return nil, err
@@ -225,9 +223,9 @@ func (s *Service) SubmitTaskWithExecutionOptions(ctx context.Context, id, create
 	} else if attached != nil {
 		return attached, nil
 	}
-	// 接管等待（上面）仍可被调用方取消；进入提交后与请求解绑，保证引擎收到的提交一定落库并绑定执行记录。
-	// The attach wait above stays cancellable; once submitting, detach from the request so a submit the engine may
-	// have received is always persisted and bound to its execution record.
+	if err := s.checkClusterSubmitRateLimit(ctx, id, opts); err != nil {
+		return nil, err
+	}
 	ctx = context.WithoutCancel(ctx)
 	return s.runWithExecution(ctx, createdBy, "sync.task.submit", executionapp.RiskLevelR1, request, func(runCtx context.Context) (*JobInstance, error) {
 		return s.submitNewTask(runCtx, id, createdBy, opts)

@@ -840,7 +840,7 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 			}
 
 			var data syncJobWaitResult
-			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/submit", taskID), body, headers, &data)
+			requestID, err := submitTaskWithRateLimitRetry(command, client, operationID, taskID, body, headers, &data)
 			if err != nil {
 				return handleSecureWriteError(command, operationID, err)
 			}

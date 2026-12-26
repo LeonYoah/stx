@@ -105,6 +105,13 @@ type Service struct {
 	appFastReconcile    appFastReconcileTracker
 	activeJobs          activeJobSnapshotState
 	jobStatusCache      jobStatusCache
+	jobBroadcasterMu    gosync.RWMutex
+	jobBroadcaster      JobStatusBroadcaster
+	reconcileOwnerOnce  gosync.Once
+	reconcileOwnerID    string
+	reconcileLeaseNow   func() time.Time
+	reconcileLeaseTTL   time.Duration
+	submitLimiter       clusterSubmitRateLimiter
 	appJobFailureHookMu gosync.RWMutex
 	appJobFailureHook   AppJobFailureHook
 	resultPreviewMu     gosync.Mutex
@@ -199,7 +206,12 @@ const (
 )
 
 func NewService(repo *Repository) *Service {
-	svc := &Service{repo: repo, jobIDGenerator: NewJobIDGenerator()}
+	svc := &Service{
+		repo:             repo,
+		jobIDGenerator:   NewJobIDGenerator(),
+		jobBroadcaster:   NewInMemoryJobBroadcaster(),
+		reconcileOwnerID: newReconcileOwnerID(),
+	}
 	if repo != nil {
 		repo.SetOnJobMutated(svc.notifyJobStateChanged)
 	}
@@ -211,6 +223,9 @@ func (s *Service) notifyJobStateChanged(jobID uint) {
 		return
 	}
 	s.jobStatusCache.invalidate(jobID)
+	if broadcaster := s.jobStatusBroadcaster(); broadcaster != nil {
+		broadcaster.Publish(jobID)
+	}
 }
 
 func (s *Service) SetDolphinHTTPClient(client *http.Client) {

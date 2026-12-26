@@ -60,13 +60,12 @@ type Response struct {
 	Data      json.RawMessage `json:"data"`
 }
 
-// APIError 保存服务端错误的 HTTP 状态和请求编号。
-// APIError stores the HTTP status and request ID returned by the server.
 type APIError struct {
 	StatusCode int
 	ErrorCode  string
 	Message    string
 	RequestID  string
+	RetryAfter string
 	Data       json.RawMessage
 }
 
@@ -227,7 +226,7 @@ func (c *Client) Download(ctx context.Context, path string, destination io.Write
 		if message == "" {
 			message = http.StatusText(response.StatusCode)
 		}
-		return requestID, classifyHTTPError(response.StatusCode, envelope.ErrorCode, message, requestID, envelope.Data)
+		return requestID, classifyHTTPError(response.StatusCode, envelope.ErrorCode, message, requestID, response.Header.Get("Retry-After"), envelope.Data)
 	}
 	if _, err := io.Copy(destination, response.Body); err != nil {
 		return requestID, clioutput.WrapError(err, clioutput.CodeFileTransfer, "download source package", clioutput.ExitFileTransfer, true)
@@ -314,7 +313,7 @@ func (c *Client) requestReader(ctx context.Context, method, path string, body io
 		if message == "" {
 			message = http.StatusText(response.StatusCode)
 		}
-		return requestID, classifyHTTPError(response.StatusCode, envelope.ErrorCode, message, requestID, envelope.Data)
+		return requestID, classifyHTTPError(response.StatusCode, envelope.ErrorCode, message, requestID, response.Header.Get("Retry-After"), envelope.Data)
 	}
 	if result != nil {
 		payload := trimmedContent
@@ -585,8 +584,8 @@ func (c *Client) endpoint(path string) string {
 	return server + path
 }
 
-func classifyHTTPError(status int, errorCode, message, requestID string, data json.RawMessage) *clioutput.CLIError {
-	cause := &APIError{StatusCode: status, ErrorCode: errorCode, Message: message, RequestID: requestID, Data: data}
+func classifyHTTPError(status int, errorCode, message, requestID, retryAfter string, data json.RawMessage) *clioutput.CLIError {
+	cause := &APIError{StatusCode: status, ErrorCode: errorCode, Message: message, RequestID: requestID, RetryAfter: strings.TrimSpace(retryAfter), Data: data}
 	switch status {
 	case http.StatusUnauthorized:
 		return &clioutput.CLIError{Code: clioutput.CodeAuthentication, Message: message, ExitCode: clioutput.ExitAuthentication, RequestID: requestID, Cause: cause}
@@ -596,6 +595,8 @@ func classifyHTTPError(status int, errorCode, message, requestID string, data js
 		return &clioutput.CLIError{Code: clioutput.CodeNotFound, Message: message, ExitCode: clioutput.ExitNotFound, RequestID: requestID, Cause: cause}
 	case http.StatusConflict, http.StatusPreconditionRequired:
 		return &clioutput.CLIError{Code: clioutput.CodeConflict, Message: message, ExitCode: clioutput.ExitConflict, RequestID: requestID, Cause: cause}
+	case http.StatusTooManyRequests:
+		return &clioutput.CLIError{Code: clioutput.CodeServer, Message: message, ExitCode: clioutput.ExitServer, Retryable: true, RequestID: requestID, Cause: cause}
 	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 		return &clioutput.CLIError{Code: clioutput.CodeTimeout, Message: message, ExitCode: clioutput.ExitTimeout, Retryable: true, RequestID: requestID, Cause: cause}
 	default:

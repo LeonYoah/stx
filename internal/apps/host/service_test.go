@@ -21,10 +21,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
+	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
 	"github.com/leanovate/gopter"
@@ -1405,5 +1409,62 @@ users:
 	}
 	if updated.K8sAccessMode != "in_cluster" {
 		t.Fatalf("updated K8sAccessMode=%q, want in_cluster", updated.K8sAccessMode)
+	}
+}
+
+func TestUpdateK8sVersionAfterProbe_PersistsLongVersionAndLogsFailure(t *testing.T) {
+	secretbox.SetSecret("test-secret-k8s-version")
+	t.Cleanup(func() { secretbox.SetSecret("") })
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+	repo := NewRepository(db)
+	svc := NewService(repo, cluster.NewRepository(db), nil)
+	ctx := context.Background()
+
+	created, err := svc.Create(ctx, &CreateHostRequest{
+		Name:         "k8s-long-version-host",
+		HostType:     HostTypeKubernetes,
+		K8sAuthMode:  "token",
+		K8sAPIURL:    "https://10.0.0.99:6443",
+		K8sNamespace: "default",
+		K8sToken:     "tok",
+	})
+	if err != nil {
+		t.Fatalf("create k8s host: %v", err)
+	}
+
+	longVersion := "v1.31.4-eks-a1b2c3d-build.20261226"
+	expiry := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	svc.updateK8sVersionAfterProbe(ctx, created.ID, longVersion, "minimal", &expiry)
+
+	stored, err := svc.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("get persisted host: %v", err)
+	}
+	if stored.K8sVersion != longVersion || stored.Status != HostStatusConnected || stored.K8sPermissionMode != "minimal" {
+		t.Fatalf("unexpected persisted host metadata: version=%q status=%q mode=%q", stored.K8sVersion, stored.Status, stored.K8sPermissionMode)
+	}
+
+	logPath := filepath.Join(t.TempDir(), "host-warn.log")
+	if err := logger.InitWithOptions(logger.Options{
+		Level:    "warn",
+		Format:   "json",
+		Output:   "file",
+		FilePath: logPath,
+	}); err != nil {
+		t.Fatalf("init test logger: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = logger.InitWithOptions(logger.Options{Level: "info", Format: "console", Output: "stdout"})
+	})
+
+	svc.updateK8sVersionAfterProbe(ctx, 999999, longVersion, "minimal", nil)
+	_ = logger.Sync()
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	if !strings.Contains(string(raw), "update k8s probe metadata for host 999999 failed") {
+		t.Fatalf("expected warning log for failed probe update, got: %s", string(raw))
 	}
 }

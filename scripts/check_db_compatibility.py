@@ -26,7 +26,7 @@ Checks Go source files for:
 import os
 import re
 import sys
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 # 根目录定位 / Locate root directory
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -224,13 +224,33 @@ GORM_JSON_TYPE_RE = re.compile(r'\btype:json\b', re.IGNORECASE)
 GORM_COLUMN_RE = re.compile(r'\bcolumn:([A-Za-z0-9_]+)')
 STRUCT_FIELD_RE = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\s+')
 STRING_LITERAL_RE = re.compile(r'"([^"]*)"|`([^`]*)`')
-DISTINCT_CALL_RE = re.compile(r'\.\s*Distinct\(([^)]*)\)')
-SELECT_DISTINCT_SQL_RE = re.compile(r'\bSELECT\s+DISTINCT\s+([^;]+?)\s+\bFROM\b', re.IGNORECASE | re.DOTALL)
+SQL_KEYWORDS = {
+    "as", "on", "where", "join", "inner", "left", "right", "full", "outer",
+    "cross", "natural", "using", "group", "order", "having", "limit", "offset",
+    "union", "intersect", "except", "set", "values", "into", "select", "from",
+}
+DISTINCT_CALL_HEAD_RE = re.compile(r'\.\s*Distinct\s*\(')
+SELECT_CALL_HEAD_RE = re.compile(r'\.\s*Select\s*\(')
+TABLE_CALL_HEAD_RE = re.compile(r'\.\s*Table\s*\(')
+MODEL_CALL_RE = re.compile(r'\.\s*Model\s*\(\s*&?([A-Za-z_][A-Za-z0-9_]*)\s*\{')
+JOINS_CALL_HEAD_RE = re.compile(r'\.\s*Joins\s*\(')
+SELECT_DISTINCT_SQL_RE = re.compile(r'\bSELECT\s+DISTINCT\s+([^;]+?)\s+\bFROM\b\s+([^;"`]+)', re.IGNORECASE | re.DOTALL)
+SQL_FROM_JOIN_RE = re.compile(
+    r'\b(?:FROM|JOIN)\s+["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?(?:\s+(?:AS\s+)?["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?)?',
+    re.IGNORECASE,
+)
+SQL_TABLE_ALIAS_RE = re.compile(
+    r'^\s*["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?(?:\s+(?:AS\s+)?["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?)?',
+    re.IGNORECASE,
+)
+SQL_CLAUSE_STOP_RE = re.compile(
+    r'\b(?:WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT|OFFSET|UNION|INTERSECT|EXCEPT)\b',
+    re.IGNORECASE,
+)
 CHAIN_TERMINATOR_RE = re.compile(
     r'\.\s*(?:Find|First|Take|Last|Scan|Pluck|Count|Delete|Update|Updates|Create|Save)\s*\('
 )
-SELECT_BEFORE_DISTINCT_RE = re.compile(r'\.\s*Select\(([^)]*)\)([^;{}]*?)\.\s*Distinct\(\s*\)', re.DOTALL)
-DISTINCT_BEFORE_SELECT_RE = re.compile(r'\.\s*Distinct\(\s*\)([^;{}]*?)\.\s*Select\(([^)]*)\)', re.DOTALL)
+ROW_FETCH_TERMINATOR_RE = re.compile(r'\.\s*(?:Find|First|Take|Last)\s*\(')
 
 
 def strip_comment_lines(lines: List[str]) -> str:
@@ -242,6 +262,65 @@ def strip_comment_lines(lines: List[str]) -> str:
         else:
             kept.append(line)
     return "".join(kept)
+
+
+def extract_call_args(text: str, open_paren_idx: int) -> Tuple[str, int]:
+    idx = open_paren_idx + 1
+    depth = 1
+    quote: Optional[str] = None
+    escaped = False
+    while idx < len(text) and depth > 0:
+        ch = text[idx]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\" and quote != "`":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        else:
+            if ch in ('"', "'", "`"):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+        idx += 1
+    if depth != 0:
+        return text[open_paren_idx + 1:], len(text)
+    return text[open_paren_idx + 1:idx - 1], idx
+
+
+def split_top_level_commas(raw: str) -> List[str]:
+    parts = []
+    start = 0
+    depth = 0
+    quote: Optional[str] = None
+    escaped = False
+    for idx, ch in enumerate(raw):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\" and quote != "`":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'", "`"):
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            token = raw[start:idx].strip()
+            if token:
+                parts.append(token)
+            start = idx + 1
+    tail = raw[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
 
 
 def camel_to_snake(name: str) -> str:
@@ -276,8 +355,9 @@ def extract_struct_bodies(text: str) -> List[Tuple[str, str]]:
     return bodies
 
 
-def collect_json_tables(target_dir: str) -> Dict[str, Set[str]]:
+def collect_json_schema(target_dir: str) -> Tuple[Dict[str, Set[str]], Dict[str, str]]:
     json_tables: Dict[str, Set[str]] = {}
+    struct_to_table: Dict[str, str] = {}
     for root, _, files in os.walk(target_dir):
         for file in files:
             if not file.endswith(".go") or file.endswith("_test.go"):
@@ -308,6 +388,12 @@ def collect_json_tables(target_dir: str) -> Dict[str, Set[str]]:
                 if json_cols:
                     table = table_names.get(struct_name, default_table_name(struct_name)).lower()
                     json_tables.setdefault(table, set()).update(json_cols)
+                    struct_to_table[struct_name] = table
+    return json_tables, struct_to_table
+
+
+def collect_json_tables(target_dir: str) -> Dict[str, Set[str]]:
+    json_tables, _ = collect_json_schema(target_dir)
     return json_tables
 
 
@@ -315,29 +401,153 @@ def split_select_expressions(raw: str) -> List[str]:
     items = []
     for m_lit in STRING_LITERAL_RE.finditer(raw):
         literal = m_lit.group(1) if m_lit.group(1) is not None else m_lit.group(2)
-        for part in literal.split(","):
-            token = part.strip()
-            if token:
-                items.append(token)
+        items.extend(split_top_level_commas(literal))
     if not items:
-        for part in raw.split(","):
-            token = part.strip()
-            if token:
-                items.append(token)
+        items.extend(split_top_level_commas(raw))
     return items
 
 
-def find_json_distinct_issue(expr: str, json_tables: Dict[str, Set[str]]) -> Tuple[str, str] | None:
-    cleaned = re.split(r'\s+(?:as\s+)?', expr.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
+def extract_sql_aliases(sql_fragment: str) -> Tuple[Optional[str], Dict[str, str]]:
+    stop = SQL_CLAUSE_STOP_RE.search(sql_fragment)
+    clause = sql_fragment[:stop.start()] if stop else sql_fragment
+    aliases: Dict[str, str] = {}
+    default_table: Optional[str] = None
+    for match in SQL_FROM_JOIN_RE.finditer(clause):
+        table = match.group(1).lower()
+        alias_raw = (match.group(2) or "").lower()
+        if default_table is None and match.group(0).lstrip().upper().startswith("FROM"):
+            default_table = table
+        aliases[table] = table
+        if alias_raw and alias_raw not in SQL_KEYWORDS:
+            aliases[alias_raw] = table
+    return default_table, aliases
+
+
+def find_statement_bounds(text: str, pos: int) -> Tuple[int, int]:
+    start = pos
+    paren_depth = 0
+    while start > 0:
+        ch = text[start - 1]
+        if ch == ")":
+            paren_depth += 1
+        elif ch == "(":
+            if paren_depth > 0:
+                paren_depth -= 1
+            else:
+                break
+        elif paren_depth == 0:
+            if ch in ";{}":
+                break
+            if ch == "\n":
+                prev = start - 2
+                while prev >= 0 and text[prev] in " \t\r\n":
+                    prev -= 1
+                if prev < 0 or text[prev] not in ".,(+":
+                    nxt = start
+                    while nxt < len(text) and text[nxt] in " \t\r":
+                        nxt += 1
+                    if nxt >= len(text) or text[nxt] != ".":
+                        break
+        start -= 1
+
+    end = pos
+    paren_depth = 0
+    while end < len(text):
+        ch = text[end]
+        if ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            if paren_depth > 0:
+                paren_depth -= 1
+            else:
+                break
+        elif paren_depth == 0:
+            if ch in ";{}":
+                break
+            if ch == "\n":
+                prev = end - 1
+                while prev >= 0 and text[prev] in " \t\r":
+                    prev -= 1
+                nxt = end + 1
+                while nxt < len(text) and text[nxt] in " \t\r":
+                    nxt += 1
+                if (prev < 0 or text[prev] not in ".,(+") and (nxt >= len(text) or text[nxt] != "."):
+                    break
+        end += 1
+
+    return start, end
+
+
+def extract_chain_context(
+    stmt: str,
+    json_tables: Dict[str, Set[str]],
+    struct_to_table: Dict[str, str],
+) -> Tuple[Optional[str], Dict[str, str], List[str], bool]:
+    aliases: Dict[str, str] = {}
+    default_table: Optional[str] = None
+    select_exprs: List[str] = []
+    has_pluck = bool(re.search(r'\.\s*Pluck\s*\(', stmt))
+
+    for match in TABLE_CALL_HEAD_RE.finditer(stmt):
+        args, _ = extract_call_args(stmt, match.end() - 1)
+        for m_lit in STRING_LITERAL_RE.finditer(args):
+            literal = m_lit.group(1) if m_lit.group(1) is not None else m_lit.group(2)
+            m_tbl = SQL_TABLE_ALIAS_RE.match(literal)
+            if m_tbl:
+                table = m_tbl.group(1).lower()
+                alias_raw = (m_tbl.group(2) or "").lower()
+                if default_table is None:
+                    default_table = table
+                aliases[table] = table
+                if alias_raw and alias_raw not in SQL_KEYWORDS:
+                    aliases[alias_raw] = table
+
+    for match in JOINS_CALL_HEAD_RE.finditer(stmt):
+        args, _ = extract_call_args(stmt, match.end() - 1)
+        for m_lit in STRING_LITERAL_RE.finditer(args):
+            literal = m_lit.group(1) if m_lit.group(1) is not None else m_lit.group(2)
+            _, join_aliases = extract_sql_aliases(literal)
+            aliases.update(join_aliases)
+
+    for match in MODEL_CALL_RE.finditer(stmt):
+        table = struct_to_table.get(match.group(1))
+        if table and table in json_tables and default_table is None:
+            default_table = table
+
+    for match in SELECT_CALL_HEAD_RE.finditer(stmt):
+        args, _ = extract_call_args(stmt, match.end() - 1)
+        select_exprs.extend(split_select_expressions(args))
+
+    return default_table, aliases, select_exprs, has_pluck
+
+
+def find_json_distinct_issue(
+    expr: str,
+    json_tables: Dict[str, Set[str]],
+    aliases: Optional[Dict[str, str]] = None,
+    default_table: Optional[str] = None,
+) -> Optional[Tuple[str, str]]:
+    cleaned = expr.strip()
+    if "(" in cleaned and ")" in cleaned:
+        return None
+    cleaned = re.split(r'\s+(?:as\s+)?', cleaned, maxsplit=1, flags=re.IGNORECASE)[0]
     cleaned = cleaned.strip('`"').lower()
+    if not cleaned:
+        return None
     if cleaned == "*":
         return (
             "FORBIDDEN_DISTINCT_ON_JSON_TABLE",
             "禁止对 '*' 执行 DISTINCT（可能包含原生 json 列导致 PostgreSQL 报 SQLSTATE 42883），请改用 EXISTS 子查询或显式标量列",
         )
     if "." not in cleaned:
+        if default_table and default_table in json_tables and cleaned in json_tables[default_table]:
+            return (
+                "FORBIDDEN_DISTINCT_ON_JSON_COLUMN",
+                f"禁止对原生 json 列 '{default_table}.{cleaned}' 执行 DISTINCT（PostgreSQL 无 json 相等操作符，报 SQLSTATE 42883），请改用主键去重或 WHERE EXISTS (...)",
+            )
         return None
-    table, col = cleaned.split(".", 1)
+    table_or_alias, col = cleaned.split(".", 1)
+    table = aliases.get(table_or_alias, table_or_alias) if aliases else table_or_alias
     if table not in json_tables:
         return None
     if col == "*":
@@ -363,7 +573,7 @@ def format_distinct_json_violation(rule_name: str, rel_path: str, line_idx: int,
 
 
 def check_distinct_on_json_columns(target_dir: str) -> List[str]:
-    json_tables = collect_json_tables(target_dir)
+    json_tables, struct_to_table = collect_json_schema(target_dir)
     if not json_tables:
         return []
     violations = []
@@ -379,46 +589,51 @@ def check_distinct_on_json_columns(target_dir: str) -> List[str]:
                 joined = strip_comment_lines(f.readlines())
             reported = set()
 
-            for match in DISTINCT_CALL_RE.finditer(joined):
-                args = match.group(1)
-                if not args.strip():
-                    continue
+            for match in DISTINCT_CALL_HEAD_RE.finditer(joined):
+                open_paren = match.end() - 1
+                args, end_idx = extract_call_args(joined, open_paren)
                 line_idx = joined[:match.start()].count("\n") + 1
-                snippet = " ".join(match.group(0).split())
-                for expr in split_select_expressions(args):
-                    issue = find_json_distinct_issue(expr, json_tables)
-                    if issue and (line_idx, expr) not in reported:
-                        reported.add((line_idx, expr))
-                        violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
+                stmt_start, stmt_end = find_statement_bounds(joined, match.start())
+                stmt = joined[stmt_start:stmt_end]
+                default_table, aliases, select_exprs, has_pluck = extract_chain_context(
+                    stmt, json_tables, struct_to_table
+                )
+                snippet = " ".join(joined[match.start():end_idx].split())
 
-            for match in SELECT_BEFORE_DISTINCT_RE.finditer(joined):
-                if CHAIN_TERMINATOR_RE.search(match.group(2)):
+                if args.strip():
+                    for expr in split_select_expressions(args):
+                        issue = find_json_distinct_issue(expr, json_tables, aliases, default_table)
+                        if issue and (line_idx, expr) not in reported:
+                            reported.add((line_idx, expr))
+                            violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
                     continue
-                line_idx = joined[:match.start()].count("\n") + 1
-                snippet = " ".join(match.group(0).split())
-                for expr in split_select_expressions(match.group(1)):
-                    issue = find_json_distinct_issue(expr, json_tables)
-                    if issue and (line_idx, expr) not in reported:
-                        reported.add((line_idx, expr))
-                        violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
 
-            for match in DISTINCT_BEFORE_SELECT_RE.finditer(joined):
-                if CHAIN_TERMINATOR_RE.search(match.group(1)):
+                if select_exprs:
+                    for expr in select_exprs:
+                        issue = find_json_distinct_issue(expr, json_tables, aliases, default_table)
+                        if issue and (line_idx, expr) not in reported:
+                            reported.add((line_idx, expr))
+                            violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
                     continue
-                line_idx = joined[:match.start()].count("\n") + 1
-                snippet = " ".join(match.group(0).split())
-                for expr in split_select_expressions(match.group(2)):
-                    issue = find_json_distinct_issue(expr, json_tables)
-                    if issue and (line_idx, expr) not in reported:
-                        reported.add((line_idx, expr))
-                        violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))
+
+                if has_pluck:
+                    continue
+
+                if default_table and default_table in json_tables and ROW_FETCH_TERMINATOR_RE.search(stmt):
+                    key = (line_idx, f"{default_table}.*")
+                    if key not in reported:
+                        reported.add(key)
+                        msg_cn = f"禁止对含原生 json 列的表 '{default_table}' 执行无参 Distinct() 整行查询（PostgreSQL 无 json 相等操作符，报 SQLSTATE 42883），请改用 WHERE EXISTS (...) 或显式标量列"
+                        violations.append(format_distinct_json_violation("FORBIDDEN_DISTINCT_ON_JSON_TABLE", rel_path, line_idx, " ".join(stmt.split()), msg_cn))
 
             for match in SELECT_DISTINCT_SQL_RE.finditer(joined):
                 select_list = match.group(1).replace('"', "").replace("`", "")
+                from_tail = "FROM " + match.group(2)
+                default_table, aliases = extract_sql_aliases(from_tail)
                 line_idx = joined[:match.start()].count("\n") + 1
                 snippet = " ".join(match.group(0).split())
-                for expr in select_list.split(","):
-                    issue = find_json_distinct_issue(expr, json_tables)
+                for expr in split_top_level_commas(select_list):
+                    issue = find_json_distinct_issue(expr, json_tables, aliases, default_table)
                     if issue and (line_idx, expr.strip()) not in reported:
                         reported.add((line_idx, expr.strip()))
                         violations.append(format_distinct_json_violation(issue[0], rel_path, line_idx, snippet, issue[1]))

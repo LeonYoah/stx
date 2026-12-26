@@ -661,7 +661,7 @@ jobs:
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-latest
-    needs: [changes, install-scripts-test, license-check, backend-core-test, agent-test, proxy-test, preview-sink-build, preview-sink-compat-matrix, frontend-lint, frontend-unit, frontend-build, helm-chart-test]
+    needs: [changes, install-scripts-test, license-check, backend-core-test, backend-multi-db-matrix, agent-test, proxy-test, preview-sink-build, preview-sink-compat-matrix, frontend-lint, frontend-unit, frontend-build, helm-chart-test]
     if: always()
 
     steps:
@@ -670,6 +670,7 @@ jobs:
           echo "install_scripts_result=${{ needs.install-scripts-test.result }}"
           echo "backend=${{ needs.changes.outputs.backend }}"
           echo "backend_core_result=${{ needs.backend-core-test.result }}"
+          echo "backend_multi_db_result=${{ needs.backend-multi-db-matrix.result }}"
           echo "agent_result=${{ needs.agent-test.result }}"
           echo "proxy=${{ needs.changes.outputs.proxy }}"
           echo "proxy_result=${{ needs.proxy-test.result }}"
@@ -695,6 +696,12 @@ jobs:
           if [ "${{ needs.changes.outputs.backend }}" = "true" ] &&
              [ "${{ needs.backend-core-test.result }}" != "success" ]; then
             echo "::error::Backend Core Tests did not succeed."
+            exit 1
+          fi
+
+          if [ "${{ needs.changes.outputs.backend }}" = "true" ] &&
+             [ "${{ needs.backend-multi-db-matrix.result }}" != "success" ]; then
+            echo "::error::Backend Repo Tests (postgres/mysql) did not succeed."
             exit 1
           fi
 

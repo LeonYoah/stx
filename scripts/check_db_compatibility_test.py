@@ -190,6 +190,48 @@ class DistinctJsonCompatibilityTest(unittest.TestCase):
             self.assertIn("FORBIDDEN_ORDER_DESC_FIRST", violations[0])
             self.assertIn("repo.go:7", violations[0])
 
+    def test_blocks_sql_table_alias_and_bare_json_column(self):
+        violations = self.scan_fixture(
+            'package cluster\nfunc q(db any) {\n'
+            '  db.Raw("SELECT DISTINCT c.* FROM clusters c WHERE c.id > 0")\n'
+            '  db.Raw("SELECT DISTINCT c.config FROM clusters AS c")\n'
+            '  db.Raw("SELECT DISTINCT config FROM clusters")\n'
+            '}\n'
+        )
+        self.assertEqual(len(violations), 3)
+        self.assertIn("FORBIDDEN_DISTINCT_ON_JSON_TABLE", violations[0])
+        self.assertIn("FORBIDDEN_DISTINCT_ON_JSON_COLUMN", violations[1])
+        self.assertIn("FORBIDDEN_DISTINCT_ON_JSON_COLUMN", violations[2])
+
+    def test_blocks_parenthesized_select_and_distinct_args(self):
+        violations = self.scan_fixture(
+            'package cluster\nfunc q(db any) {\n'
+            '  db.Select("COALESCE(name, \'\'), clusters.*").Distinct().Find(nil)\n'
+            '  db.Distinct("COALESCE(id, 0), clusters.config").Find(nil)\n'
+            '}\n'
+        )
+        self.assertEqual(len(violations), 2)
+        self.assertIn("FORBIDDEN_DISTINCT_ON_JSON_TABLE", violations[0])
+        self.assertIn("FORBIDDEN_DISTINCT_ON_JSON_COLUMN", violations[1])
+
+    def test_blocks_empty_distinct_on_json_model_and_table(self):
+        violations = self.scan_fixture(
+            'package cluster\nfunc q(db any) {\n'
+            '  db.Model(&Cluster{}).Distinct().Find(nil)\n'
+            '  db.Table("clusters c").Distinct("c.*").Find(nil)\n'
+            '}\n'
+        )
+        self.assertEqual(len(violations), 2)
+        self.assertIn("FORBIDDEN_DISTINCT_ON_JSON_TABLE", violations[0])
+        self.assertIn("FORBIDDEN_DISTINCT_ON_JSON_TABLE", violations[1])
+
+    def test_source_avoids_python310_union_type_annotation(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_db_compatibility.py")
+        with open(path, "r", encoding="utf-8") as f:
+            source = f.read()
+        self.assertNotIn(") | None", source)
+        self.assertNotIn("] | None", source)
+
 
 if __name__ == "__main__":
     unittest.main()

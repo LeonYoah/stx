@@ -182,10 +182,7 @@ func PostgresConfig() config.DatabaseConfig {
 	if user == "" {
 		user = "stx"
 	}
-	password := firstNonEmptyEnvWithPresent("STX_TEST_POSTGRES_PASSWORD", "TEST_POSTGRES_PASSWORD", "STX_TEST_PG_PASSWORD")
-	if password == "" {
-		password = "stx_password_2026"
-	}
+	password := resolvePasswordEnv("stx_password_2026", "STX_TEST_POSTGRES_PASSWORD", "TEST_POSTGRES_PASSWORD", "STX_TEST_PG_PASSWORD")
 	dbName := firstNonEmptyEnv("STX_TEST_POSTGRES_DB", "TEST_POSTGRES_DB", "STX_TEST_PG_DATABASE", "STX_TEST_PG_DB")
 	if dbName == "" {
 		dbName = "stx"
@@ -217,10 +214,7 @@ func MySQLConfig() config.DatabaseConfig {
 	if user == "" {
 		user = "root"
 	}
-	password, passwordSet := lookupFirstEnv("STX_TEST_MYSQL_PASSWORD", "TEST_MYSQL_PASSWORD")
-	if !passwordSet {
-		password = "root"
-	}
+	password := resolvePasswordEnv("root", "STX_TEST_MYSQL_PASSWORD", "TEST_MYSQL_PASSWORD")
 	dbName := firstNonEmptyEnv("STX_TEST_MYSQL_DB", "STX_TEST_MYSQL_DATABASE", "TEST_MYSQL_DB")
 	if dbName == "" {
 		dbName = "stx_test"
@@ -593,18 +587,20 @@ func firstNonEmptyEnv(keys ...string) string {
 	return ""
 }
 
-func firstNonEmptyEnvWithPresent(keys ...string) string {
-	v, _ := lookupFirstEnv(keys...)
-	return v
-}
-
-func lookupFirstEnv(keys ...string) (string, bool) {
+func resolvePasswordEnv(fallback string, keys ...string) string {
+	sawEmpty := false
 	for _, key := range keys {
 		if v, ok := os.LookupEnv(key); ok {
-			return v, true
+			if v != "" {
+				return v
+			}
+			sawEmpty = true
 		}
 	}
-	return "", false
+	if sawEmpty {
+		return ""
+	}
+	return fallback
 }
 
 func hasAnyEnv(keys ...string) bool {

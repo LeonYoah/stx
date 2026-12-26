@@ -75,6 +75,26 @@ func TestConfigPrecedenceAndAliases(t *testing.T) {
 	if mysqlCfg.Port != 3307 || mysqlCfg.Database != "legacy_mysql" || mysqlCfg.Password != "" {
 		t.Fatalf("unexpected mysql config: %+v", mysqlCfg)
 	}
+
+	t.Setenv("STX_TEST_POSTGRES_PASSWORD", "")
+	t.Setenv("TEST_POSTGRES_PASSWORD", "fallback_pw")
+	t.Setenv("STX_TEST_PG_PASSWORD", "legacy_pw")
+	if got := PostgresConfig().Password; got != "fallback_pw" {
+		t.Fatalf("expected non-empty fallback password %q, got %q", "fallback_pw", got)
+	}
+
+	t.Setenv("STX_TEST_POSTGRES_PASSWORD", "")
+	t.Setenv("TEST_POSTGRES_PASSWORD", "")
+	t.Setenv("STX_TEST_PG_PASSWORD", "")
+	if got := PostgresConfig().Password; got != "" {
+		t.Fatalf("expected explicit empty password for trust auth, got %q", got)
+	}
+}
+
+func TestPostgresDefaultPasswordWhenUnset(t *testing.T) {
+	if got := resolvePasswordEnv("stx_password_2026", "STX_UNSET_A", "STX_UNSET_B"); got != "stx_password_2026" {
+		t.Fatalf("expected default password when unset, got %q", got)
+	}
 }
 
 func TestUniqueIdentIsSafeAndBounded(t *testing.T) {

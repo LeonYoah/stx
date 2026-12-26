@@ -7439,7 +7439,7 @@
     "dolphinConfirmPush": "Push",
     "dolphinPushOk": "Pushed to DolphinScheduler",
     "dolphinPushFailed": "Push failed",
-    "dolphinNeedPublish": "Publish the task first using Publish in the top bar before pushing to Dolphin.",
+    "dolphinNeedPublish": "Click Publish in the top bar before pushing to Dolphin.",
     "dolphinConnectionNameRequired": "Connection name is required",
     "dolphinBaseURLRequired": "Open API URL is required",
     "dolphinTenant": "Tenant",

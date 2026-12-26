@@ -7439,7 +7439,7 @@
     "dolphinConfirmPush": "确认推送",
     "dolphinPushOk": "已推送到 DolphinScheduler",
     "dolphinPushFailed": "推送失败",
-    "dolphinNeedPublish": "任务尚未发布，请先点击顶部「发布」生成正式版本后再推送到 Dolphin。",
+    "dolphinNeedPublish": "任务尚未发布，请先点击顶部「发布」后再推送到 Dolphin。",
     "dolphinConnectionNameRequired": "请填写连接名称",
     "dolphinBaseURLRequired": "请填写 Open API 地址",
     "dolphinTenant": "租户",

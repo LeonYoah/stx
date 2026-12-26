@@ -1022,10 +1022,10 @@ func TestListJobsEnvironmentFilterAndStatusCounts(t *testing.T) {
 	t.Run("unset matches SQL NULL in legacy nullable clusters table", func(t *testing.T) {
 		legacySvc := newTestSyncService(t)
 		legacyDB := legacySvc.repo.db
-		if err := legacyDB.WithContext(ctx).Exec("CREATE TABLE clusters (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(100), environment VARCHAR(32))").Error; err != nil {
+		if err := legacyDB.WithContext(ctx).Exec("CREATE TABLE clusters (id INTEGER PRIMARY KEY, name VARCHAR(100), environment VARCHAR(32))").Error; err != nil {
 			t.Fatalf("create legacy clusters table: %v", err)
 		}
-		if err := legacyDB.WithContext(ctx).Exec("INSERT INTO clusters (name, environment) VALUES ('c-null', NULL), ('c-empty', ''), ('c-prod', 'prod')").Error; err != nil {
+		if err := legacyDB.WithContext(ctx).Exec("INSERT INTO clusters (id, name, environment) VALUES (1, 'c-null', NULL), (2, 'c-empty', ''), (3, 'c-prod', 'prod')").Error; err != nil {
 			t.Fatalf("insert legacy clusters: %v", err)
 		}
 		var rows []struct {

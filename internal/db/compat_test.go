@@ -20,13 +20,11 @@ package db
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"gorm.io/gorm"
 )
 
@@ -50,101 +48,36 @@ func (CompatTestModel) TableName() string {
 // getTestDatabases 探测并返回可用的跨数据库测试实例
 // getTestDatabases discovers and returns available cross-database test instances
 func getTestDatabases(t *testing.T) map[string]*gorm.DB {
+	t.Helper()
 	databases := make(map[string]*gorm.DB)
+	requireAll := dbtest.RequireMultiDB()
 
-	// 1. SQLite
-	tempDir, err := os.MkdirTemp("", "stx_compat_sqlite_*")
-	if err != nil {
-		t.Fatalf("创建临时目录失败 / Failed to create temp dir: %v", err)
-	}
-	sqlitePath := filepath.Join(tempDir, "compat_test.db")
-	sqliteDB, err := OpenDB(config.DatabaseConfig{
-		Enabled:    true,
-		Type:       DatabaseTypeSQLite,
-		SQLitePath: sqlitePath,
-		LogLevel:   "silent",
-	})
-	if err != nil {
-		t.Fatalf("初始化 SQLite 测试库失败 / Failed to init SQLite test DB: %v", err)
-	}
-	databases[DatabaseTypeSQLite] = sqliteDB
-
-	// 2. PostgreSQL
-	pgHost := os.Getenv("TEST_POSTGRES_HOST")
-	if pgHost == "" {
-		pgHost = "127.0.0.1"
-	}
-	pgUser := os.Getenv("TEST_POSTGRES_USER")
-	if pgUser == "" {
-		pgUser = "stx"
-	}
-	pgPassword := os.Getenv("TEST_POSTGRES_PASSWORD")
-	if pgPassword == "" {
-		pgPassword = "stx_password_2026"
-	}
-	pgDBName := os.Getenv("TEST_POSTGRES_DB")
-	if pgDBName == "" {
-		pgDBName = "stx"
-	}
-
-	pgDB, err := OpenDB(config.DatabaseConfig{
-		Enabled:  true,
-		Type:     DatabaseTypePostgres,
-		Host:     pgHost,
-		Port:     5432,
-		Username: pgUser,
-		Password: pgPassword,
-		Database: pgDBName,
-		LogLevel: "silent",
-	})
-	if err == nil {
-		sqlDB, pingErr := pgDB.DB()
-		if pingErr == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if pingErr = sqlDB.PingContext(ctx); pingErr == nil {
-				databases[DatabaseTypePostgres] = pgDB
-			}
+	for _, driver := range []string{DatabaseTypeSQLite, DatabaseTypePostgres, DatabaseTypeMySQL} {
+		if driver != DatabaseTypeSQLite && !requireAll && !dbtest.HasExplicitConfig(driver) && !dbtest.ProbeReachable(driver) {
+			t.Logf("[%s] no reachable instance detected, skipping", driver)
+			continue
 		}
-	}
-
-	// 3. MySQL
-	mysqlHost := os.Getenv("TEST_MYSQL_HOST")
-	if mysqlHost == "" {
-		mysqlHost = "127.0.0.1"
-	}
-	mysqlUser := os.Getenv("TEST_MYSQL_USER")
-	if mysqlUser == "" {
-		mysqlUser = "root"
-	}
-	mysqlPassword := os.Getenv("TEST_MYSQL_PASSWORD")
-	if mysqlPassword == "" {
-		mysqlPassword = "root"
-	}
-	mysqlDBName := os.Getenv("TEST_MYSQL_DB")
-	if mysqlDBName == "" {
-		mysqlDBName = "stx_test"
-	}
-
-	mysqlDB, err := OpenDB(config.DatabaseConfig{
-		Enabled:  true,
-		Type:     DatabaseTypeMySQL,
-		Host:     mysqlHost,
-		Port:     3306,
-		Username: mysqlUser,
-		Password: mysqlPassword,
-		Database: mysqlDBName,
-		LogLevel: "silent",
-	})
-	if err == nil {
-		sqlDB, pingErr := mysqlDB.DB()
-		if pingErr == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if pingErr = sqlDB.PingContext(ctx); pingErr == nil {
-				databases[DatabaseTypeMySQL] = mysqlDB
-			}
+		cfg, _ := dbtest.OpenIsolatedConfig(t, driver, dbtest.WithPrefix("compat"))
+		conn, err := OpenDB(cfg)
+		if err != nil {
+			t.Fatalf("[%s] open test db failed: %v", driver, err)
 		}
+		t.Cleanup(func() {
+			if sqlDB, sqlErr := conn.DB(); sqlErr == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		sqlDB, err := conn.DB()
+		if err != nil {
+			t.Fatalf("[%s] get sql.DB failed: %v", driver, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		pingErr := sqlDB.PingContext(ctx)
+		cancel()
+		if pingErr != nil {
+			t.Fatalf("[%s] ping test db failed: %v", driver, pingErr)
+		}
+		databases[driver] = conn
 	}
 
 	return databases

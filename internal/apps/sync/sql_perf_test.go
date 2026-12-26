@@ -24,9 +24,8 @@ import (
 	"testing"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
-	"github.com/glebarez/sqlite"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 )
 
 func attachSyncSQLCounter(t *testing.T, database *gorm.DB) *atomic.Int64 {
@@ -49,12 +48,7 @@ func attachSyncSQLCounter(t *testing.T, database *gorm.DB) *atomic.Int64 {
 }
 
 func TestSQLQueryCount_GetTaskTreeAndListJobs(t *testing.T) {
-	database, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("open sqlite failed: %v", err)
-	}
+	database, _ := dbtest.Open(t, dbtest.WithPrefix("sync_perf"))
 	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &TaskSchedulerBinding{}); err != nil {
 		t.Fatalf("migrate failed: %v", err)
 	}

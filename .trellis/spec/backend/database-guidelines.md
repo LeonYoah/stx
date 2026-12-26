@@ -106,6 +106,8 @@ func (r *Repository) Transaction(ctx context.Context, fn func(tx *Repository) er
   - 禁止调用 `db.DB(ctx)`（统一使用 `db.GetDB(ctx)`）
   - 禁止业务层调用 `Migrator().HasTable(`
   - 禁止 `Order("... DESC").First(`（统一改用 `Take(`）
+  - 禁止对含原生 `gorm:"type:json"` 列的表执行整行 `DISTINCT`（`.Distinct("table.*")`、`.Distinct("*")`、`.Select("table.*").Distinct()`、`SELECT DISTINCT table.*`）或对 `json` 列执行 `DISTINCT`（PostgreSQL `json` 无相等操作符，报 `SQLSTATE 42883`；关联过滤去重统一改用 `WHERE EXISTS (...)`）
+  - 跨数据库测试统一使用 `internal/testutil/dbtest` 创建隔离临时库/schema，统一环境变量 `STX_TEST_DB_DRIVER` / `STX_TEST_REQUIRE_MULTI_DB` / `STX_TEST_POSTGRES_*` / `STX_TEST_MYSQL_*`（兼容旧 `TEST_*` 与 `STX_TEST_PG_*` 别名）；CI 必须启用 `STX_TEST_REQUIRE_MULTI_DB=1` 禁止静默跳过或吞错。
   - 本地或提交前必须运行 `./scripts/test_db_compat.sh` 确保三库迁移与一致性测试通过。
 
 ## 场景：创建记录时保留显式 `false`

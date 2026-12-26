@@ -33,10 +33,9 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,11 +60,7 @@ type deleteConfirmEnv struct {
 func newDeleteConfirmEnv(t *testing.T) *deleteConfirmEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	dsn := fmt.Sprintf("file:cluster-delete-confirm-%s?mode=memory&cache=shared", t.Name())
-	database, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
+	database, _ := dbtest.Open(t, dbtest.WithPrefix("cluster_del"))
 	if err := database.AutoMigrate(
 		&Cluster{}, &ClusterNode{}, &auth.User{},
 		&executionapp.Execution{}, &executionapp.Confirmation{}, &audit.AuditLog{},

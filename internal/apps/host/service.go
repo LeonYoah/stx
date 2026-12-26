@@ -974,5 +974,7 @@ func (s *Service) updateK8sVersionAfterProbe(ctx context.Context, hostID uint, v
 	if credExpiresAt != nil {
 		updates["k8s_credential_expires_at"] = credExpiresAt.UTC()
 	}
-	_ = s.repo.UpdateFields(ctx, hostID, updates)
+	if err := s.repo.UpdateFields(ctx, hostID, updates); err != nil {
+		logger.WarnF(ctx, "[Host] update k8s probe metadata for host %d failed: %v", hostID, err)
+	}
 }

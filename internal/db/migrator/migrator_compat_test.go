@@ -20,8 +20,6 @@ package migrator
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -29,117 +27,44 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/diagnostics"
 	"github.com/LeonYoah/stx/internal/apps/monitor"
 	"github.com/LeonYoah/stx/internal/apps/stupgrade"
-	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"gorm.io/gorm"
 )
 
 // getTestDatabaseDialectors 探测并返回可用的测试数据库连接
 // getTestDatabaseDialectors discovers and returns available test database connections
 func getTestDatabaseDialectors(t *testing.T) map[string]*gorm.DB {
+	t.Helper()
 	databases := make(map[string]*gorm.DB)
+	requireAll := dbtest.RequireMultiDB()
 
-	// 1. SQLite: 始终构建临时文件进行测试 / Always build a temp file for SQLite testing
-	tempDir, err := os.MkdirTemp("", "stx_migrate_sqlite_*")
-	if err != nil {
-		t.Fatalf("创建临时目录失败 / Failed to create temp dir: %v", err)
-	}
-	sqlitePath := filepath.Join(tempDir, "migrate_test.db")
-	sqliteDB, err := db.OpenDB(config.DatabaseConfig{
-		Enabled:    true,
-		Type:       db.DatabaseTypeSQLite,
-		SQLitePath: sqlitePath,
-		LogLevel:   "silent",
-	})
-	if err != nil {
-		t.Fatalf("初始化 SQLite 测试数据库失败 / Failed to init SQLite test DB: %v", err)
-	}
-	databases[db.DatabaseTypeSQLite] = sqliteDB
-
-	// 2. PostgreSQL: 优先读取环境变量，其次探测本地默认端口 / Priority to env var, fallback to local probe
-	pgHost := os.Getenv("TEST_POSTGRES_HOST")
-	if pgHost == "" {
-		pgHost = "127.0.0.1"
-	}
-	pgPort := 5432
-	pgUser := os.Getenv("TEST_POSTGRES_USER")
-	if pgUser == "" {
-		pgUser = "stx"
-	}
-	pgPassword := os.Getenv("TEST_POSTGRES_PASSWORD")
-	if pgPassword == "" {
-		pgPassword = "stx_password_2026"
-	}
-	pgDBName := os.Getenv("TEST_POSTGRES_DB")
-	if pgDBName == "" {
-		pgDBName = "stx"
-	}
-
-	pgDB, err := db.OpenDB(config.DatabaseConfig{
-		Enabled:  true,
-		Type:     db.DatabaseTypePostgres,
-		Host:     pgHost,
-		Port:     pgPort,
-		Username: pgUser,
-		Password: pgPassword,
-		Database: pgDBName,
-		LogLevel: "silent",
-	})
-	if err == nil {
-		sqlDB, pingErr := pgDB.DB()
-		if pingErr == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if pingErr = sqlDB.PingContext(ctx); pingErr == nil {
-				databases[db.DatabaseTypePostgres] = pgDB
-			}
+	for _, driver := range []string{db.DatabaseTypeSQLite, db.DatabaseTypePostgres, db.DatabaseTypeMySQL} {
+		if driver != db.DatabaseTypeSQLite && !requireAll && !dbtest.HasExplicitConfig(driver) && !dbtest.ProbeReachable(driver) {
+			t.Logf("[%s] no reachable instance detected, skipping", driver)
+			continue
 		}
-	}
-	if _, ok := databases[db.DatabaseTypePostgres]; !ok {
-		t.Log("[PostgreSQL] 未检测到可用实例或无法连接，跳过 PG 迁移测试 / No available PG instance detected, skipping")
-	}
-
-	// 3. MySQL: 探测环境变量或本地默认端口 / Probe env var or local default port
-	mysqlHost := os.Getenv("TEST_MYSQL_HOST")
-	if mysqlHost == "" {
-		mysqlHost = "127.0.0.1"
-	}
-	mysqlPort := 3306
-	mysqlUser := os.Getenv("TEST_MYSQL_USER")
-	if mysqlUser == "" {
-		mysqlUser = "root"
-	}
-	mysqlPassword := os.Getenv("TEST_MYSQL_PASSWORD")
-	if mysqlPassword == "" {
-		mysqlPassword = "root"
-	}
-	mysqlDBName := os.Getenv("TEST_MYSQL_DB")
-	if mysqlDBName == "" {
-		mysqlDBName = "stx_test"
-	}
-
-	mysqlDB, err := db.OpenDB(config.DatabaseConfig{
-		Enabled:  true,
-		Type:     db.DatabaseTypeMySQL,
-		Host:     mysqlHost,
-		Port:     mysqlPort,
-		Username: mysqlUser,
-		Password: mysqlPassword,
-		Database: mysqlDBName,
-		LogLevel: "silent",
-	})
-	if err == nil {
-		sqlDB, pingErr := mysqlDB.DB()
-		if pingErr == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if pingErr = sqlDB.PingContext(ctx); pingErr == nil {
-				databases[db.DatabaseTypeMySQL] = mysqlDB
-			}
+		cfg, _ := dbtest.OpenIsolatedConfig(t, driver, dbtest.WithPrefix("mig_compat"))
+		conn, err := db.OpenDB(cfg)
+		if err != nil {
+			t.Fatalf("[%s] open test db failed: %v", driver, err)
 		}
-	}
-	if _, ok := databases[db.DatabaseTypeMySQL]; !ok {
-		t.Log("[MySQL] 未检测到可用实例或无法连接，跳过 MySQL 迁移测试 / No available MySQL instance detected, skipping")
+		t.Cleanup(func() {
+			if sqlDB, sqlErr := conn.DB(); sqlErr == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		sqlDB, err := conn.DB()
+		if err != nil {
+			t.Fatalf("[%s] get sql.DB failed: %v", driver, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		pingErr := sqlDB.PingContext(ctx)
+		cancel()
+		if pingErr != nil {
+			t.Fatalf("[%s] ping test db failed: %v", driver, pingErr)
+		}
+		databases[driver] = conn
 	}
 
 	return databases

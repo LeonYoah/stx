@@ -64,6 +64,9 @@ jobs:
       - name: Check database dialect compatibility
         run: python3 scripts/check_db_compatibility.py
 
+      - name: Database compatibility linter unit tests
+        run: python3 -m unittest scripts/check_db_compatibility_test.py
+
       - name: Plain comment policy unit tests
         run: python3 -m unittest scripts/check_no_plain_comments_test.py
 
@@ -306,17 +309,94 @@ jobs:
 
       - name: Run backend tests
         env:
+          STX_TEST_REQUIRE_MULTI_DB: "1"
+          STX_TEST_POSTGRES_HOST: 127.0.0.1
+          STX_TEST_POSTGRES_PORT: "5432"
+          STX_TEST_POSTGRES_USER: stx
+          STX_TEST_POSTGRES_PASSWORD: stx_password_2026
+          STX_TEST_POSTGRES_DB: stx
+          STX_TEST_MYSQL_HOST: 127.0.0.1
+          STX_TEST_MYSQL_PORT: "3306"
+          STX_TEST_MYSQL_USER: root
+          STX_TEST_MYSQL_PASSWORD: root
+          STX_TEST_MYSQL_DB: stx_test
           TEST_POSTGRES_HOST: 127.0.0.1
+          TEST_POSTGRES_PORT: "5432"
           TEST_POSTGRES_USER: stx
           TEST_POSTGRES_PASSWORD: stx_password_2026
           TEST_POSTGRES_DB: stx
           TEST_MYSQL_HOST: 127.0.0.1
+          TEST_MYSQL_PORT: "3306"
           TEST_MYSQL_USER: root
           TEST_MYSQL_PASSWORD: root
           TEST_MYSQL_DB: stx_test
         run: |
           STX_TEST_FRESH_HOST_SCHEMA=1 go test ./internal/db/migrator -run '^TestHostEnvironmentUpgrade$' -count=1 -v
           go test ./... -count=1
+
+  backend-multi-db-matrix:
+    name: Backend Repo Tests (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgres, mysql]
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: stx
+          POSTGRES_PASSWORD: stx_password_2026
+          POSTGRES_DB: stx
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: stx_test
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run core repository tests on ${{ matrix.db }}
+        env:
+          STX_TEST_DB_DRIVER: ${{ matrix.db }}
+          STX_TEST_REQUIRE_MULTI_DB: "1"
+          STX_TEST_POSTGRES_HOST: 127.0.0.1
+          STX_TEST_POSTGRES_PORT: "5432"
+          STX_TEST_POSTGRES_USER: stx
+          STX_TEST_POSTGRES_PASSWORD: stx_password_2026
+          STX_TEST_POSTGRES_DB: stx
+          STX_TEST_MYSQL_HOST: 127.0.0.1
+          STX_TEST_MYSQL_PORT: "3306"
+          STX_TEST_MYSQL_USER: root
+          STX_TEST_MYSQL_PASSWORD: root
+          STX_TEST_MYSQL_DB: stx_test
+        run: go test ./internal/apps/cluster/... ./internal/apps/host/... ./internal/apps/sync/... -count=1
 
   agent-test:
     name: Agent Tests
@@ -583,7 +663,7 @@ jobs:
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-latest
-    needs: [changes, install-scripts-test, license-check, backend-core-test, agent-test, proxy-test, preview-sink-build, preview-sink-compat-matrix, frontend-lint, frontend-unit, frontend-build, helm-chart-test]
+    needs: [changes, install-scripts-test, license-check, backend-core-test, backend-multi-db-matrix, agent-test, proxy-test, preview-sink-build, preview-sink-compat-matrix, frontend-lint, frontend-unit, frontend-build, helm-chart-test]
     if: always()
 
     steps:
@@ -592,6 +672,7 @@ jobs:
           echo "install_scripts_result=${{ needs.install-scripts-test.result }}"
           echo "backend=${{ needs.changes.outputs.backend }}"
           echo "backend_core_result=${{ needs.backend-core-test.result }}"
+          echo "backend_multi_db_result=${{ needs.backend-multi-db-matrix.result }}"
           echo "agent_result=${{ needs.agent-test.result }}"
           echo "proxy=${{ needs.changes.outputs.proxy }}"
           echo "proxy_result=${{ needs.proxy-test.result }}"
@@ -617,6 +698,12 @@ jobs:
           if [ "${{ needs.changes.outputs.backend }}" = "true" ] &&
              [ "${{ needs.backend-core-test.result }}" != "success" ]; then
             echo "::error::Backend Core Tests did not succeed."
+            exit 1
+          fi
+
+          if [ "${{ needs.changes.outputs.backend }}" = "true" ] &&
+             [ "${{ needs.backend-multi-db-matrix.result }}" != "success" ]; then
+            echo "::error::Backend Repo Tests (postgres/mysql) did not succeed."
             exit 1
           fi
 

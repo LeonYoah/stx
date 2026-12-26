@@ -116,6 +116,16 @@ func TestRedactTextPreservesVariablePlaceholders(t *testing.T) {
 		{
 			name:     "hocon real password redacted",
 			input:    "password = \"mySecret123\"\nusername = \"root\"",
+			expected: "password = \"******\"\nusername = \"root\"",
+		},
+		{
+			name:     "hocon single quoted password redacted",
+			input:    "password = 'mySecret123'\nusername = \"root\"",
+			expected: "password = '******'\nusername = \"root\"",
+		},
+		{
+			name:     "hocon unquoted password redacted",
+			input:    "password = mySecret123\nusername = \"root\"",
 			expected: "password = ******\nusername = \"root\"",
 		},
 	}
@@ -239,7 +249,7 @@ func TestRedactTextPreservesQuoteAfterURLQuerySecret(t *testing.T) {
 
 func TestRedactTextMasksTripleQuotedHOCONValues(t *testing.T) {
 	input := "password = \"\"\"triple-secret\"\"\"\nusername = root"
-	expected := "password = ******\nusername = root"
+	expected := "password = \"******\"\nusername = root"
 	if got := RedactText(input); got != expected {
 		t.Fatalf("expected %q, got %q", expected, got)
 	}

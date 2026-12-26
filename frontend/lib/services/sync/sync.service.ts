@@ -27,11 +27,13 @@ import type {
   TaskBundleSummary,
   CreateSyncGlobalVariableRequest,
   ReplaceSharedVariableRequest,
+  ReplaceSharedVariableResponse,
   CreateSyncTaskRequest,
   PreviewSyncTaskRequest,
   PublishSyncTaskRequest,
   SyncDagResult,
   SyncGlobalVariable,
+  SyncGlobalVariableEnvFilter,
   SyncGlobalVariableListData,
   SyncJobInstance,
   SyncDeleteJobsResult,
@@ -200,15 +202,17 @@ export class SyncService extends BaseService {
     });
   }
   static async listGlobalVariables(params?: {
-    env?: string;
+    env?: SyncGlobalVariableEnvFilter;
     current?: number;
     size?: number;
   }): Promise<SyncGlobalVariableListData> {
     return this.get<SyncGlobalVariableListData>('/global-variables', params);
   }
 
-  static async replaceSharedVariable(request: ReplaceSharedVariableRequest) {
-    return this.post<{key: string; environments: string[]}>(
+  static async replaceSharedVariable(
+    request: ReplaceSharedVariableRequest,
+  ): Promise<ReplaceSharedVariableResponse> {
+    return this.post<ReplaceSharedVariableResponse>(
       '/global-variables/replace',
       request,
     );
@@ -762,12 +766,18 @@ export class SyncService extends BaseService {
     return this.post<{content: string}>('/curated-templates/render', request);
   }
 
-  static async listSchedulerConnections(): Promise<{
+  static async listSchedulerConnections(params?: {
+    environment?: string;
+  }): Promise<{
     items: SchedulerConnection[];
   }> {
+    const query =
+      params && params.environment !== undefined
+        ? {environment: params.environment}
+        : undefined;
     const data = await this.get<
       {items?: SchedulerConnection[]} | SchedulerConnection[]
-    >('/scheduler-connections');
+    >('/scheduler-connections', query);
     if (Array.isArray(data)) {
       return {items: data ?? []};
     }
@@ -783,6 +793,32 @@ export class SyncService extends BaseService {
     return this.postWithConfig<SchedulerConnection>(
       '/scheduler-connections',
       request,
+      {headers: executionHeaders.headers},
+    );
+  }
+
+  static async updateSchedulerConnection(
+    id: number,
+    request: SchedulerConnectionRequest,
+  ): Promise<SchedulerConnection> {
+    const executionHeaders = createWebExecutionHeaders(
+      'sync-scheduler-connection-update',
+    );
+    return this.putWithConfig<SchedulerConnection>(
+      `/scheduler-connections/${id}`,
+      request,
+      {headers: executionHeaders.headers},
+    );
+  }
+
+  static async deleteSchedulerConnection(
+    id: number,
+  ): Promise<{deleted: boolean}> {
+    const executionHeaders = createWebExecutionHeaders(
+      'sync-scheduler-connection-delete',
+    );
+    return this.deleteWithConfig<{deleted: boolean}>(
+      `/scheduler-connections/${id}`,
       {headers: executionHeaders.headers},
     );
   }

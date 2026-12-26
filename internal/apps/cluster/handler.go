@@ -249,6 +249,88 @@ type PrecheckNodeResponse struct {
 	Data     *PrecheckResult `json:"data"`
 }
 
+func isAdminUser(c *gin.Context) bool {
+	user := auth.GetUserFromContext(c)
+	return user != nil && user.IsAdmin
+}
+
+func (h *Handler) checkCreateEnvironmentAdmin(c *gin.Context, rawEnv string) bool {
+	env, err := environment.Parse(rawEnv)
+	if err != nil {
+		return true
+	}
+	if env == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error_msg": locale.Pick(c.Request.Context(),
+				"仅管理员可将集群环境设为 prod",
+				"Only administrators can set cluster environment to prod"),
+		})
+		return false
+	}
+	return true
+}
+
+func (h *Handler) checkUpdateEnvironmentAdmin(c *gin.Context, clusterID uint, reqEnv *string) bool {
+	if h.service == nil || h.service.repo == nil {
+		return true
+	}
+	existing, err := h.service.repo.GetByID(c.Request.Context(), clusterID, false)
+	if err != nil {
+		return true
+	}
+	curEnv := strings.TrimSpace(existing.Environment)
+	if parsed, parseErr := environment.Parse(curEnv); parseErr == nil {
+		curEnv = parsed
+	}
+	if curEnv == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error_msg": locale.Pick(c.Request.Context(),
+				"仅管理员可修改生产环境集群",
+				"Only administrators can modify production clusters"),
+		})
+		return false
+	}
+	if reqEnv == nil {
+		return true
+	}
+	nextEnv, err := environment.Parse(*reqEnv)
+	if err != nil {
+		return true
+	}
+	if nextEnv != curEnv && !environment.CanManageInfraEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error_msg": locale.Pick(c.Request.Context(),
+				"仅管理员可修改或清空集群环境",
+				"Only administrators can change or clear cluster environment"),
+		})
+		return false
+	}
+	return true
+}
+
+func (h *Handler) checkDeleteClusterAdmin(c *gin.Context, clusterID uint) bool {
+	if h.service == nil || h.service.repo == nil {
+		return true
+	}
+	existing, err := h.service.repo.GetByID(c.Request.Context(), clusterID, false)
+	if err != nil {
+		return true
+	}
+	curEnv := strings.TrimSpace(existing.Environment)
+	if parsed, parseErr := environment.Parse(curEnv); parseErr == nil {
+		curEnv = parsed
+	}
+	if curEnv == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, DeleteClusterResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可删除生产环境集群",
+				"Only administrators can delete production clusters"),
+		})
+		return false
+	}
+	return true
+}
+
 func (h *Handler) recordClusterEnvironment(c *gin.Context, action string, cluster *Cluster) {
 	if cluster != nil && h.auditRepo != nil {
 		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), action, "cluster", audit.UintID(cluster.ID), cluster.Name, audit.AuditDetails{"environment": cluster.Environment})
@@ -265,6 +347,9 @@ func (h *Handler) CreateCluster(c *gin.Context) {
 	var req CreateClusterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, CreateClusterResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	if !h.checkCreateEnvironmentAdmin(c, req.Environment) {
 		return
 	}
 
@@ -456,6 +541,9 @@ func (h *Handler) UpdateCluster(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, UpdateClusterResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	if !h.checkUpdateEnvironmentAdmin(c, uint(clusterID), req.Environment) {
+		return
+	}
 
 	cluster, err := h.service.Update(c.Request.Context(), uint(clusterID), &req)
 	if err != nil {
@@ -479,6 +567,10 @@ func (h *Handler) DeleteCluster(c *gin.Context) {
 	clusterID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DeleteClusterResponse{ErrorMsg: locale.Pick(c.Request.Context(), "无效的集群 ID", "Invalid cluster ID")})
+		return
+	}
+
+	if !h.checkDeleteClusterAdmin(c, uint(clusterID)) {
 		return
 	}
 

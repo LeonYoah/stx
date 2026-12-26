@@ -110,8 +110,20 @@ func redactTripleQuotedAssignments(value string) string {
 		if len(parts) < 5 || !isSensitiveKey(parts[2]) {
 			return match
 		}
-		return parts[1] + parts[2] + parts[3] + parts[4] + redactedValue
+		return parts[1] + parts[2] + parts[3] + parts[4] + `"` + redactedValue + `"`
 	})
+}
+
+func preserveQuotedRedacted(raw string) string {
+	if len(raw) >= 2 {
+		if raw[0] == '"' && raw[len(raw)-1] == '"' {
+			return `"` + redactedValue + `"`
+		}
+		if raw[0] == '\'' && raw[len(raw)-1] == '\'' {
+			return `'` + redactedValue + `'`
+		}
+	}
+	return redactedValue
 }
 
 func redactAssignments(value string) string {
@@ -129,7 +141,7 @@ func redactAssignments(value string) string {
 		if IsVariablePlaceholder(parts[6]) {
 			return match
 		}
-		return parts[1] + parts[2] + parts[3] + parts[4] + parts[5] + redactedValue
+		return parts[1] + parts[2] + parts[3] + parts[4] + parts[5] + preserveQuotedRedacted(parts[6])
 	})
 }
 

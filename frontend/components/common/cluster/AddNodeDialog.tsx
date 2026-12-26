@@ -38,6 +38,7 @@ import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {HelpPopover, TableLoadingBar} from '@/components/common/layout';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {JavaHomePicker} from '@/components/common/java/JavaHomePicker';
 import {HelpHint} from '@/components/common/HelpHint';
 import {AgentStatus, HostInfo} from '@/lib/services/host/types';
@@ -354,6 +355,7 @@ export function AddNodeDialog({
             value={hostId}
             onValueChange={setHostId}
             placeholder={t('cluster.selectHostPlaceholder')}
+            empty={hostFilter.empty}
             {...hostFilter.select(hosts, Number(hostId), (host) =>
               host.ip_address ? `${host.name} (${host.ip_address})` : host.name,
             )}
@@ -595,7 +597,7 @@ export function AddNodeDialog({
         <div className='space-y-4'>
           {renderStepIndicator()}
 
-          <div className='max-h-[60vh] overflow-y-auto pr-1'>
+          <div className='max-h-[60dvh] overflow-y-auto pr-1'>
             {step === 'host' && renderHostStep()}
             {step === 'plan' && renderPlanStep()}
             {step === 'execute' && operationId !== null && (
@@ -652,18 +654,21 @@ export function AddNodeDialog({
                   <RefreshCw className='size-3.5' aria-hidden />
                   {ts('recheck')}
                 </Button>
-                <Button
-                  type='button'
-                  size='sm'
-                  onClick={handleSubmit}
-                  disabled={!canSubmit}
-                  loading={submitting}
-                  title={
+                <DisabledReasonTooltip
+                  reason={
                     plan && !plan.can_submit ? ts('cannotSubmit') : undefined
                   }
                 >
-                  {ts('submitScaleOut')}
-                </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    onClick={handleSubmit}
+                    disabled={!canSubmit}
+                    loading={submitting}
+                  >
+                    {ts('submitScaleOut')}
+                  </Button>
+                </DisabledReasonTooltip>
               </>
             )}
             {step === 'execute' && (

@@ -34,7 +34,7 @@ import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {NeutralChip, SoftChip, TruncatedText} from '@/components/common/layout';
 import {K8sResourceCombobox} from '@/components/common/k8s/K8sResourceCombobox';
 import {Textarea} from '@/components/ui/textarea';
 import services from '@/lib/services';
@@ -451,11 +451,6 @@ export function K8sAdoptClusterSection({
       <section className='space-y-3'>
         <div className='space-y-1.5'>
           {hostFilter.control}
-          <HostEnvironmentSummary
-            hosts={k8sHosts.filter((h) => h.id === form.host_id)}
-            environment={environment}
-            badge
-          />
           <div
             className='grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end'
             data-testid='k8s-adopt-scan-row'
@@ -465,6 +460,7 @@ export function K8sAdoptClusterSection({
               label={`${t('cluster.k8s.host')} *`}
               value={form.host_id ? String(form.host_id) : ''}
               placeholder={t('common.pleaseSelect')}
+              empty={hostFilter.empty}
               {...hostFilter.select(k8sHosts, form.host_id, (h) =>
                 h.k8s_api_url ? `${h.name} (${h.k8s_api_url})` : h.name,
               )}
@@ -520,6 +516,11 @@ export function K8sAdoptClusterSection({
               {t('cluster.k8s.scanNamespace')}
             </Button>
           </div>
+          <HostEnvironmentSummary
+            hosts={k8sHosts.filter((h) => h.id === form.host_id)}
+            environment={environment}
+            badge
+          />
 
           {errors.host || errors.namespace ? (
             <div className='grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto]'>
@@ -595,7 +596,7 @@ export function K8sAdoptClusterSection({
                       aria-disabled={adopted || undefined}
                       aria-pressed={selected}
                       onClick={() => pickDiscovered(item, key)}
-                      className='flex min-w-0 flex-[1_1_16rem] cursor-pointer flex-col gap-1.5 text-left after:absolute after:inset-0 disabled:cursor-default disabled:opacity-60'
+                      className='flex min-w-0 flex-[1_1_16rem] cursor-pointer flex-col gap-1.5 text-left disabled:cursor-default disabled:opacity-60'
                     >
                       <div className='flex min-w-0 flex-wrap items-center gap-2'>
                         <span className='truncate text-sm font-medium text-foreground'>
@@ -660,9 +661,12 @@ export function K8sAdoptClusterSection({
                         ) : null}
                       </div>
                       {displayImage ? (
-                        <span className='truncate font-mono text-[11px] text-muted-foreground'>
-                          {displayImage}
-                        </span>
+                        <TruncatedText
+                          text={displayImage}
+                          mode='image'
+                          mono
+                          className='text-[11px] text-muted-foreground'
+                        />
                       ) : null}
                     </button>
                     <div className='relative min-w-0'>

@@ -291,7 +291,9 @@ describe('JobListTab', () => {
         name: '停止',
       }),
     );
-    fireEvent.click(await screen.findByRole('button', {name: '停止作业'}));
+    const stopConfirm = await screen.findByRole('button', {name: '停止作业'});
+    await waitFor(() => expect(stopConfirm).not.toBeDisabled());
+    fireEvent.click(stopConfirm);
     await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
     expect(sync.cancelJob).toHaveBeenCalledWith(1, {
       stop_with_savepoint: false,
@@ -315,14 +317,18 @@ describe('JobListTab', () => {
       expect(dialog).toHaveTextContent('自动恢复');
       expect(screen.queryByTestId('recover-mode-checkpoint')).toBeNull();
       expect(screen.queryByTestId('recover-mode-savepoint')).toBeNull();
-      fireEvent.click(within(dialog).getByTestId('job-recover-confirm-action'));
+      const confirmBtn = within(dialog).getByTestId(
+        'job-recover-confirm-action',
+      );
+      await waitFor(() => expect(confirmBtn).not.toBeDisabled());
+      fireEvent.click(confirmBtn);
       await waitFor(() =>
         expect(sync.recoverJob).toHaveBeenCalledWith(10, undefined),
       );
     },
   );
 
-  it('checks the actual production destination and published version before recovery', async () => {
+  it('merges the production destination warning and published version into the single confirm dialog', async () => {
     cluster.getCluster.mockResolvedValueOnce({
       id: 8,
       name: 'live-west',
@@ -336,19 +342,19 @@ describe('JobListTab', () => {
     renderTab();
     const row = await screen.findByTestId('home-job-row-2');
     fireEvent.click(within(row).getByRole('button', {name: '恢复'}));
-    fireEvent.click(await screen.findByTestId('job-recover-confirm-action'));
-    const target = await screen.findByText(/live-west.*生产.*v7/);
+    const dialog = await screen.findByTestId('home-job-action-confirm');
+    const warning = await within(dialog).findByTestId('home-job-prod-warning');
+    expect(warning.textContent).toMatch(/live-west.*生产.*v7/);
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
     expect(cluster.getCluster).toHaveBeenCalledWith(8);
     expect(sync.recoverJob).not.toHaveBeenCalled();
     fireEvent.click(
-      within(target.closest('[role=alertdialog]') as HTMLElement).getByRole(
-        'button',
-        {name: '重跑作业'},
-      ),
+      within(dialog).getByRole('button', {name: '重跑作业'}),
     );
     await waitFor(() =>
       expect(sync.recoverJob).toHaveBeenCalledWith(2, undefined),
     );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
   it('only offers Auto and Checkpoint for Kubernetes Application', async () => {
@@ -369,7 +375,9 @@ describe('JobListTab', () => {
     const dialog = await screen.findByTestId('home-job-action-confirm');
     expect(screen.queryByTestId('recover-mode-savepoint')).toBeNull();
     fireEvent.click(within(dialog).getByTestId('recover-mode-checkpoint'));
-    fireEvent.click(within(dialog).getByTestId('job-recover-confirm-action'));
+    const recoverBtn = within(dialog).getByTestId('job-recover-confirm-action');
+    await waitFor(() => expect(recoverBtn).not.toBeDisabled());
+    fireEvent.click(recoverBtn);
     await waitFor(() =>
       expect(sync.recoverJob).toHaveBeenCalledWith(10, {
         restore_mode: 'checkpoint',
@@ -423,7 +431,9 @@ describe('JobListTab', () => {
     expect(dialog).toHaveTextContent(
       'Kubernetes Application 不支持 Savepoint 1',
     );
-    fireEvent.click(within(dialog).getByTestId('job-recover-confirm-action'));
+    const recoverBtn = within(dialog).getByTestId('job-recover-confirm-action');
+    await waitFor(() => expect(recoverBtn).not.toBeDisabled());
+    fireEvent.click(recoverBtn);
     await waitFor(() => expect(sync.recoverJob).toHaveBeenCalledTimes(1));
     expect(sync.recoverJob).toHaveBeenCalledWith(10, {
       restore_mode: 'savepoint',
@@ -448,7 +458,7 @@ describe('JobListTab', () => {
     const confirmBtn = within(dialog).getByRole('button', {
       name: 'Savepoint 停止',
     }) as HTMLButtonElement;
-    expect(confirmBtn.disabled).toBe(false);
+    await waitFor(() => expect(confirmBtn.disabled).toBe(false));
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
     expect(sync.cancelJob).toHaveBeenCalledWith(31, {
@@ -479,7 +489,9 @@ describe('JobListTab', () => {
     fireEvent.click(screen.getByTestId('home-job-bulk-savepoint-stop'));
     const dialog = await screen.findByTestId('home-job-action-confirm');
     expect(within(dialog).getByText('处理 1 个，跳过 2 个')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', {name: 'Savepoint 停止'}));
+    const confirmBtn = within(dialog).getByRole('button', {name: 'Savepoint 停止'});
+    await waitFor(() => expect(confirmBtn).not.toBeDisabled());
+    fireEvent.click(confirmBtn);
     await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
     expect(sync.cancelJob).toHaveBeenCalledWith(21, {
       stop_with_savepoint: true,

@@ -328,7 +328,7 @@ func (s *Service) createGlobalVariable(ctx context.Context, req *CreateGlobalVar
 		return nil, fmt.Errorf("%w: {{%s}}", ErrReservedBuiltinVariableKey, key)
 	}
 	env := normalizeEnvironment(req.Env)
-	if !validEnvironment(env) {
+	if !validEnvironment(env) || env == "" {
 		return nil, ErrGlobalVariableValueInvalid
 	}
 	if _, err := s.repo.GetGlobalVariableByKey(ctx, key, env); err == nil {
@@ -372,7 +372,7 @@ func (s *Service) createGlobalVariable(ctx context.Context, req *CreateGlobalVar
 }
 
 func (s *Service) CreateGlobalVariable(ctx context.Context, req *CreateGlobalVariableRequest, createdBy uint) (*GlobalVariable, error) {
-	return s.CreateGlobalVariableForActor(ctx, executionapp.Actor{UserID: uint64(createdBy)}, req)
+	return s.CreateGlobalVariableForActor(ctx, executionapp.Actor{UserID: uint64(createdBy), IsAdmin: true}, req)
 }
 
 func (s *Service) updateGlobalVariable(ctx context.Context, id uint, req *UpdateGlobalVariableRequest) (*GlobalVariable, error) {
@@ -392,7 +392,7 @@ func (s *Service) updateGlobalVariable(ctx context.Context, id uint, req *Update
 	}
 	if req.Env != nil {
 		item.Env = normalizeEnvironment(*req.Env)
-		if !validEnvironment(item.Env) {
+		if !validEnvironment(item.Env) || item.Env == "" {
 			return nil, ErrGlobalVariableValueInvalid
 		}
 	}
@@ -403,7 +403,7 @@ func (s *Service) updateGlobalVariable(ctx context.Context, id uint, req *Update
 	}
 
 	wasSecret := item.ValueType == GlobalVariableTypeSecret
-	if wasSecret && req.ValueType != "" && normalizeGlobalVariableType(req.ValueType) != GlobalVariableTypeSecret && (strings.TrimSpace(req.Value) == "" || strings.TrimSpace(req.Value) == "******") {
+	if wasSecret && req.ValueType != "" && normalizeGlobalVariableType(req.ValueType) != GlobalVariableTypeSecret && (req.keepValue || strings.TrimSpace(req.Value) == "" || strings.TrimSpace(req.Value) == "******") {
 		return nil, ErrGlobalVariableValueInvalid
 	}
 	if req.ValueType != "" {
@@ -452,7 +452,10 @@ func (s *Service) updateGlobalVariable(ctx context.Context, id uint, req *Update
 }
 
 func canManageGlobalVariable(actor executionapp.Actor, item *GlobalVariable) bool {
-	return actor.IsAdmin || item != nil && item.CreatedBy != 0 && item.CreatedBy == uint(actor.UserID)
+	if item == nil {
+		return false
+	}
+	return canManageSharedVariableEnv(actor, item.Env)
 }
 
 func (s *Service) decorateGlobalVariableCreatorNames(ctx context.Context, items []*GlobalVariable) error {
@@ -801,55 +804,62 @@ func (s *Service) UpdateTask(ctx context.Context, id uint, req *UpdateTaskReques
 }
 
 func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Actor, id uint, req *UpdateTaskRequest) (*Task, error) {
+	task, _, err := s.updateTaskForActorWithAudit(ctx, actor, id, req)
+	return task, err
+}
+
+func (s *Service) updateTaskForActorWithAudit(ctx context.Context, actor executionapp.Actor, id uint, req *UpdateTaskRequest) (*Task, []string, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if task.Status == TaskStatusArchived {
-		return nil, ErrTaskArchived
+		return nil, nil, ErrTaskArchived
 	}
 	if !task.CanUserEdit(uint(actor.UserID), actor.IsAdmin) {
-		return nil, ErrTaskReadOnly
+		return nil, nil, ErrTaskReadOnly
 	}
+	beforeLocals := extractDefinitionVariables(task.Definition, "custom_variables")
+	beforeLocalTypes := extractDefinitionVariables(task.Definition, "custom_variable_types")
 	mode, err := normalizeTaskMode(req.Mode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	nodeType, err := normalizeNodeType(defaultString(req.NodeType, string(task.NodeType)))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	format, err := normalizeContentFormat(defaultString(req.ContentFormat, string(task.ContentFormat)))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	parentID, err := s.validateParentForTask(ctx, id, nodeType, req.ParentID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if nodeType == TaskNodeTypeFile && (parentID == nil || *parentID == 0) {
-		return nil, ErrRootFileNotAllowed
+		return nil, nil, ErrRootFileNotAllowed
 	}
 	name, err := normalizeTaskName(req.Name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.ensureSiblingTaskNameAvailable(ctx, parentID, name, &task.ID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	content := strings.TrimSpace(req.Content)
 	content, err = restoreMaskedTaskContent(format, task.Content.String(), content)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	definition, err := restoreMaskedJSONMap(task.Definition, cloneJSONMap(req.Definition))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	definition = preserveTaskPermissionFields(task.Definition, definition)
 	if err := s.rejectEnabledScheduleWhenBound(ctx, task.ID, definition); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	jobName := strings.TrimSpace(req.JobName)
 	if nodeType == TaskNodeTypeFolder {
@@ -870,20 +880,51 @@ func (s *Service) UpdateTaskForActor(ctx context.Context, actor executionapp.Act
 	task.SortOrder = req.SortOrder
 	task.Definition = definition
 	if err := s.checkScheduleLocals(ctx, task); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateTaskDefinition(task.Definition); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.repo.UpdateTask(ctx, task); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	afterLocals := extractDefinitionVariables(task.Definition, "custom_variables")
+	afterLocalTypes := extractDefinitionVariables(task.Definition, "custom_variable_types")
+	changedLocalKeys := diffLocalVariableKeys(beforeLocals, afterLocals, beforeLocalTypes, afterLocalTypes)
 	task.DecoratePermissions(uint(actor.UserID), actor.IsAdmin)
 	s.markUnpublished(ctx, task)
-	return task, nil
+	return task, changedLocalKeys, nil
+}
+
+func diffLocalVariableKeys(beforeValues, afterValues, beforeTypes, afterTypes map[string]string) []string {
+	keys := make(map[string]struct{})
+	for k := range beforeValues {
+		keys[k] = struct{}{}
+	}
+	for k := range afterValues {
+		keys[k] = struct{}{}
+	}
+	for k := range beforeTypes {
+		keys[k] = struct{}{}
+	}
+	for k := range afterTypes {
+		keys[k] = struct{}{}
+	}
+	changed := make([]string, 0)
+	for k := range keys {
+		bv, bOk := beforeValues[k]
+		av, aOk := afterValues[k]
+		bt, btOk := beforeTypes[k]
+		at, atOk := afterTypes[k]
+		if bOk != aOk || bv != av || btOk != atOk || bt != at {
+			changed = append(changed, k)
+		}
+	}
+	sort.Strings(changed)
+	return changed
 }
 
 func (s *Service) DeleteTask(ctx context.Context, id uint) error {
@@ -1457,6 +1498,18 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	}
 	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
 		return nil, err
+	}
+	if env, err := s.targetEnvironment(ctx, task.ClusterID); err != nil {
+		return nil, err
+	} else if productionEnvironment(env) {
+		if hasRawPreviewPipelineOverride(task.Definition) {
+			return nil, fmt.Errorf("%w: %s", ErrProductionPublishRequired, locale.Pick(ctx,
+				"生产环境集群禁止使用 preview_pipeline_text / preview_pipeline_json 直接覆盖预览任务配置",
+				"raw preview_pipeline_text / preview_pipeline_json overrides are not allowed on production clusters"))
+		}
+		if err := s.checkProductionLocals(ctx, s.repo, task); err != nil {
+			return nil, err
+		}
 	}
 	if clusterObj := s.getClusterByID(ctx, task.ClusterID); clusterObj != nil && !clusterObj.Capabilities().SupportsPreview {
 		return nil, ErrPreviewUnsupportedForCluster
@@ -3023,6 +3076,16 @@ func (s *Service) buildSubmitPayload(ctx context.Context, task *Task, runtime *t
 	return nil, "", "", ErrTaskDefinitionEmpty
 }
 
+func hasRawPreviewPipelineOverride(definition JSONMap) bool {
+	if definition == nil {
+		return false
+	}
+	if strings.TrimSpace(stringValue(definition, "preview_pipeline_text", "preview_config_text")) != "" {
+		return true
+	}
+	return mapValue(definition, "preview_pipeline_json", "preview_config_json") != nil
+}
+
 func buildPreviewPayload(definition JSONMap) ([]byte, string) {
 	if definition == nil {
 		return nil, ""
@@ -3865,11 +3928,11 @@ func (s *Service) resolveTaskVariables(ctx context.Context, task *Task, runtime 
 		item := group.resolve(env)
 		if group != nil && item == nil {
 			reason := locale.Pick(ctx, "共享变量缺少目标环境的值", "shared variable has no value for the target environment")
-			if env == "" {
-				reason = locale.Pick(ctx, "请先设置集群所属环境", "set the cluster environment first")
-			}
 			if group.ambiguous {
 				reason = locale.Pick(ctx, "请先在共享变量中处理旧配置冲突", "resolve the legacy conflict in Shared Variables first")
+			}
+			if env == "" {
+				reason = locale.Pick(ctx, "当前集群尚未设置所属环境（dev、test、prod），请先设置集群环境", "cluster environment is unset; set the cluster environment (dev, test, or prod) first")
 			}
 			return nil, fmt.Errorf("%w: {{%s}} %s", ErrUndefinedTemplateVariable, ref, strings.TrimSpace(reason+" "+env))
 		}

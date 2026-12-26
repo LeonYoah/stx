@@ -42,6 +42,7 @@ export function SidebarIconTab({
           type='button'
           data-icon-hover=''
           aria-label={label}
+          aria-pressed={active}
           className={cn(
             'flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] border transition-colors',
             active
@@ -101,7 +102,7 @@ export function StudioSidebarShell({
               {children}
             </div>
           ) : (
-            <ScrollArea className='h-full'>
+            <ScrollArea constrainContent className='h-full'>
               <div className='min-w-0 p-3'>{children}</div>
             </ScrollArea>
           )}

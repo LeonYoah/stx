@@ -21,6 +21,8 @@ import {
   inferredEnvironment,
   ProductionHosts,
 } from '@/components/common/host/HostEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
+import type {HostInfo} from '@/lib/services/host/types';
 import React, {useState, useCallback, useEffect, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
@@ -119,6 +121,7 @@ export function ClusterDeployWizard({
     INITIAL_K8S_WIZARD_FORM,
   );
   const [k8sDeploying, setK8sDeploying] = useState(false);
+  const [selectedK8sHost, setSelectedK8sHost] = useState<HostInfo | null>(null);
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   const prevStepRef = useRef(0);
   const stepDirection = currentStepIndex < prevStepRef.current ? 'back' : 'forward';
@@ -1242,9 +1245,31 @@ export function ClusterDeployWizard({
     wizardSteps.length,
   ]);
 
-  const productionHosts = selectedHosts
+  const bareMetalProductionHosts = selectedHosts
     .map((item) => item.host)
-    .filter((host) => host.environment === 'prod');
+    .filter((host) => isProduction(host));
+  const k8sProductionHosts = useMemo(() => {
+    if (infraTarget !== 'kubernetes') {
+      return [];
+    }
+    const targets: Array<Pick<HostInfo, 'id' | 'name' | 'environment'>> = [];
+    if (selectedK8sHost && isProduction(selectedK8sHost)) {
+      targets.push({
+        id: selectedK8sHost.id,
+        name: selectedK8sHost.name,
+        environment: selectedK8sHost.environment,
+      });
+    } else if (isProduction({environment: k8sForm.environment})) {
+      targets.push({
+        id: k8sForm.host_id || 0,
+        name: selectedK8sHost?.name || k8sForm.name || 'Kubernetes',
+        environment: k8sForm.environment,
+      });
+    }
+    return targets;
+  }, [infraTarget, selectedK8sHost, k8sForm.environment, k8sForm.host_id, k8sForm.name]);
+  const productionHosts =
+    infraTarget === 'kubernetes' ? k8sProductionHosts : bareMetalProductionHosts;
   const handleNext = useCallback(() => {
     if (currentStep.id === 'plugins') {
       setCurrentStepIndex(currentStepIndex + 1);
@@ -1303,6 +1328,7 @@ export function ClusterDeployWizard({
     setInfraTarget('bare_metal');
     k8sEventChannelUserSet.current = false;
     setK8sForm(INITIAL_K8S_WIZARD_FORM);
+    setSelectedK8sHost(null);
     setK8sDeploying(false);
     versionUserTouchedRef.current = false;
     setCurrentStepIndex(0);
@@ -1443,7 +1469,13 @@ export function ClusterDeployWizard({
         setK8sForm((prev) => ({...prev, ...partial}));
       switch (currentStep.id) {
         case 'basic':
-          return <K8sBasicContent form={k8sForm} patch={patchK8s} />;
+          return (
+            <K8sBasicContent
+              form={k8sForm}
+              patch={patchK8s}
+              onSelectedHostChange={setSelectedK8sHost}
+            />
+          );
         case 'hosts':
           return (
             <K8sResourcesStep
@@ -1477,7 +1509,11 @@ export function ClusterDeployWizard({
               deployWarnings={deployWarnings}
               deploySteps={deploySteps}
               deploying={k8sDeploying}
-              onRetry={handleK8sDeploy}
+              onRetry={() =>
+                productionHosts.length
+                  ? setProductionDeploy('retry')
+                  : void handleK8sDeploy()
+              }
               onBackToPlugins={() => {
                 setDeployStatus('idle');
                 setDeployProgress(0);
@@ -1616,7 +1652,7 @@ export function ClusterDeployWizard({
         }}
       >
       <DialogContent
-        className='arc-compact w-[min(95vw,1040px)]! h-[86vh]! max-h-[850px]!'
+        className='arc-compact w-[min(95vw,1040px)]! h-[86dvh]! max-h-[850px]!'
         bodyClassName='p-0! flex min-h-0 flex-1 flex-col overflow-hidden'
         title={
           <span className='flex items-center gap-2.5'>
@@ -1727,7 +1763,9 @@ export function ClusterDeployWizard({
                             return;
                           }
                           if (
-                            currentStep.id === 'plugins' &&
+                            (currentStep.id === 'plugins' ||
+                              (currentStep.id === 'precheck' &&
+                                infraTarget === 'kubernetes')) &&
                             productionHosts.length
                           ) {
                             setProductionDeploy('initial');
@@ -1775,11 +1813,16 @@ export function ClusterDeployWizard({
       confirmLabel={t('cluster.wizard.startDeploy')}
       confirmVariant='danger'
       onConfirm={() => {
+        const mode = productionDeploy;
         setProductionDeploy(null);
-        if (productionDeploy === 'initial') {
+        if (mode === 'initial') {
           handleNext();
-        } else if (productionDeploy === 'retry') {
-          void handleDeploy();
+        } else if (mode === 'retry') {
+          if (infraTarget === 'kubernetes') {
+            void handleK8sDeploy();
+          } else {
+            void handleDeploy();
+          }
         }
       }}
     />

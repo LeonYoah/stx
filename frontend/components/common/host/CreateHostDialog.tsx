@@ -19,6 +19,8 @@
 
 import {EnvironmentPicker} from '../cluster/ClusterEnvironment';
 import {ProductionTLSWarning} from './HostEnvironment';
+import {isProduction} from '../sync/environment';
+import {useAuth} from '@/hooks/use-auth';
 import {Fragment, useEffect, useState} from 'react';
 import {motion, useReducedMotion} from 'motion/react';
 import {useTranslations} from 'next-intl';
@@ -30,7 +32,11 @@ import {Drawer, DrawerContent} from '@/components/arc/drawer/drawer';
 import {Input} from '@/components/arc/input/input';
 import {RadioCards} from '@/components/arc/radio-cards/radio-cards';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {CollapsiblePanel} from '@/components/common/layout';
+import {
+  CollapsiblePanel,
+  DirtyCloseDialog,
+  useBeforeUnload,
+} from '@/components/common/layout';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
 import {toast} from '@/lib/toast';
@@ -101,6 +107,8 @@ export function CreateHostDialog({
   onDeployCluster,
 }: CreateHostDialogProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const reduceMotion = useReducedMotion() ?? false;
   const [loading, setLoading] = useState(false);
   const [savingHost, setSavingHost] = useState(false);
@@ -136,6 +144,27 @@ export function CreateHostDialog({
 
   const [localCluster, setLocalCluster] = useState<LocalClusterInfo | null>(null);
   const [registeringLocal, setRegisteringLocal] = useState(false);
+  const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
+
+  const isDirty =
+    open &&
+    !createdHost &&
+    (formData.name !== INITIAL_FORM_DATA.name ||
+      formData.environment !== INITIAL_FORM_DATA.environment ||
+      formData.description !== INITIAL_FORM_DATA.description ||
+      formData.ip_address !== INITIAL_FORM_DATA.ip_address ||
+      formData.docker_api_url !== INITIAL_FORM_DATA.docker_api_url ||
+      formData.docker_cert_path !== INITIAL_FORM_DATA.docker_cert_path ||
+      formData.k8s_api_url !== INITIAL_FORM_DATA.k8s_api_url ||
+      formData.k8s_namespace !== INITIAL_FORM_DATA.k8s_namespace ||
+      Boolean(formData.k8s_kubeconfig?.trim()) ||
+      Boolean(formData.k8s_token?.trim()) ||
+      Boolean(formData.k8s_ca_cert?.trim()) ||
+      Boolean(formData.k8s_insecure_skip_tls) ||
+      Boolean(k8sContext.trim()) ||
+      Boolean(k8sServerOverride.trim()));
+
+  useBeforeUnload(isDirty && !loading && !savingHost);
 
   useEffect(() => {
     if (!open) {
@@ -199,11 +228,23 @@ export function CreateHostDialog({
     setPrevStep(1);
     setStepChanged(false);
     setCreatedHost(null);
+    setDirtyCloseOpen(false);
   };
 
   const handleClose = () => {
     resetForm();
     onOpenChange(false);
+  };
+
+  const requestClose = () => {
+    if (loading || savingHost) {
+      return;
+    }
+    if (isDirty) {
+      setDirtyCloseOpen(true);
+      return;
+    }
+    handleClose();
   };
 
   const validateStep1 = (): boolean => {
@@ -439,11 +480,12 @@ export function CreateHostDialog({
   };
 
   return (
+    <>
     <Drawer
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
-          handleClose();
+          requestClose();
         }
       }}
     >
@@ -476,6 +518,7 @@ export function CreateHostDialog({
                   value === HostType.KUBERNETES
                 ) {
                   setFormData((prev) => ({...prev, host_type: value}));
+                  setOptionalOpen(false);
                   setFieldErrors({});
                 }
               }}
@@ -579,10 +622,16 @@ export function CreateHostDialog({
                   ease: [0.22, 1, 0.36, 1],
                 }}
               >
-              <ProductionTLSWarning environment={formData.environment} skip={k8sAuthMode === 'token' && formData.k8s_insecure_skip_tls} />
               {step === 1 ? (
                 <div className='space-y-5' data-testid='k8s-step-1'>
-                  <EnvironmentPicker host value={formData.environment} onChange={(environment) => setFormData({...formData, environment})} />
+                  <EnvironmentPicker
+                    host
+                    value={formData.environment}
+                    allowProduction={isAdmin}
+                    onChange={(environment) =>
+                      setFormData({...formData, environment})
+                    }
+                  />
                   {localCluster?.available && !localCluster.host_id ? (
                     <div
                       className='rounded-[var(--radius-control)] border border-border/80 bg-muted/30 px-4 py-3 dark:bg-muted/20'
@@ -887,12 +936,22 @@ export function CreateHostDialog({
                           label={t('host.k8sInsecureSkipTLS')}
                         />
                         {formData.k8s_insecure_skip_tls ? (
-                          <p
-                            className='text-xs text-amber-600 dark:text-amber-400'
-                            data-testid='k8s-skip-tls-warning'
-                          >
-                            {t('host.k8sInsecureSkipTLSWarning')}
-                          </p>
+                          isProduction(formData) ? (
+                            <ProductionTLSWarning
+                              environment={formData.environment}
+                              skip={
+                                k8sAuthMode === 'token' &&
+                                formData.k8s_insecure_skip_tls
+                              }
+                            />
+                          ) : (
+                            <p
+                              className='text-xs text-amber-600 dark:text-amber-400'
+                              data-testid='k8s-skip-tls-warning'
+                            >
+                              {t('host.k8sInsecureSkipTLSWarning')}
+                            </p>
+                          )
                         ) : (
                           <div className='space-y-1.5'>
                             <Label htmlFor='k8s_ca_cert'>
@@ -955,7 +1014,7 @@ export function CreateHostDialog({
                     type='button'
                     variant='ghost'
                     size='sm'
-                    onClick={handleClose}
+                    onClick={requestClose}
                   >
                     {t('common.cancel')}
                   </Button>
@@ -1001,6 +1060,7 @@ export function CreateHostDialog({
                   <EnvironmentPicker
                     host
                     value={formData.environment}
+                    allowProduction={isAdmin}
                     onChange={(environment) => setFormData({...formData, environment})}
                   />
                   {formData.host_type === HostType.DOCKER ? (
@@ -1046,15 +1106,22 @@ export function CreateHostDialog({
                   <div className='border-t-[0.5px] border-border/80 pt-3'>
                     <button
                       type='button'
-                      className='text-xs font-medium text-muted-foreground hover:text-foreground'
+                      className='inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground'
                       onClick={() => setOptionalOpen((prev) => !prev)}
                       aria-expanded={optionalOpen}
                       data-testid='create-host-optional-toggle'
                     >
-                      {optionalOpen ? '▾' : '▸'} {t('host.optionalSettings')}
+                      <ChevronRight
+                        className={cn(
+                          'size-3.5 transition-transform duration-150',
+                          optionalOpen && 'rotate-90',
+                        )}
+                        aria-hidden
+                      />
+                      {t('host.optionalSettings')}
                     </button>
-                    {optionalOpen ? (
-                      <div className='mt-3 space-y-1.5'>
+                    <CollapsiblePanel open={optionalOpen} className='mt-3'>
+                      <div className='space-y-1.5'>
                         <Label htmlFor='description'>
                           {t('host.descriptionLabel')}
                         </Label>
@@ -1068,7 +1135,7 @@ export function CreateHostDialog({
                           rows={2}
                         />
                       </div>
-                    ) : null}
+                    </CollapsiblePanel>
                   </div>
                 </div>
               ) : createdHost ? (
@@ -1093,7 +1160,7 @@ export function CreateHostDialog({
                   type='button'
                   variant='secondary'
                   size='sm'
-                  onClick={handleClose}
+                  onClick={requestClose}
                   disabled={loading}
                 >
                   {t('common.cancel')}
@@ -1117,5 +1184,11 @@ export function CreateHostDialog({
         )}
       </DrawerContent>
     </Drawer>
+    <DirtyCloseDialog
+      open={dirtyCloseOpen}
+      onDiscard={handleClose}
+      onKeepEditing={() => setDirtyCloseOpen(false)}
+    />
+    </>
   );
 }

@@ -18,6 +18,7 @@
 'use client';
 
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
+import {useAuth} from '@/hooks/use-auth';
 import React from 'react';
 import {useTranslations} from 'next-intl';
 import {Input} from '@/components/arc/input/input';
@@ -55,6 +56,8 @@ export function ClusterBasicStep({
   deploymentModeLocked = false,
 }: ClusterBasicStepProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const [codeTouched, setCodeTouched] = React.useState(Boolean(config.clusterCode));
 
   const clusterCodeInvalid =
@@ -96,10 +99,22 @@ export function ClusterBasicStep({
               autoFocus
             />
 
-            <div className='relative'>
+            <div className='space-y-1'>
+              <div className='flex items-center justify-between gap-2'>
+                <label
+                  htmlFor='cluster-code'
+                  className='text-xs font-medium text-foreground'
+                >
+                  {`${t('cluster.clusterCode')} · ${t('common.optional')}`}
+                </label>
+                <HelpPopover
+                  label={t('cluster.clusterCode')}
+                  content={t('cluster.clusterCodeHint')}
+                  data-testid='cluster-wizard-cluster-code-hint'
+                />
+              </div>
               <Input
                 id='cluster-code'
-                label={`${t('cluster.clusterCode')} · ${t('common.optional')}`}
                 value={config.clusterCode}
                 onChange={(e) => {
                   setCodeTouched(true);
@@ -120,18 +135,12 @@ export function ClusterBasicStep({
                     : t('cluster.clusterCodeShortHint')
                 }
               />
-              <div className='absolute right-0 top-0'>
-                <HelpPopover
-                  label={t('cluster.clusterCode')}
-                  content={t('cluster.clusterCodeHint')}
-                  data-testid='cluster-wizard-cluster-code-hint'
-                />
-              </div>
             </div>
           </div>
 
           <EnvironmentPicker
             value={config.environment}
+            allowProduction={isAdmin}
             onChange={(environment) => updateConfig({environment})}
           />
           <Input
@@ -199,14 +208,14 @@ export function ClusterBasicStep({
                     : version,
                 }))}
               />
-              {selectedVersionIsLocal && (
-                <div className='flex flex-wrap items-center gap-1.5'>
+              <div className='flex min-h-5 flex-wrap items-center gap-1.5'>
+                {selectedVersionIsLocal ? (
                   <SoftChip tone='emerald'>
                     <Download className='size-3.5' aria-hidden />
                     {t('cluster.wizard.localReady')}
                   </SoftChip>
-                </div>
-              )}
+                ) : null}
+              </div>
             </div>
           </div>
         </div>

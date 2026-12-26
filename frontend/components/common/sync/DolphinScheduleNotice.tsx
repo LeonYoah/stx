@@ -48,7 +48,7 @@ export function DolphinScheduleNotice({
         {t('dolphinScheduleNoticeTitle')}
       </div>
 
-      <div className='flex items-start gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-sky-800 dark:text-sky-300'>
+      <div className='flex items-start gap-2 rounded-[var(--radius-control)] border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-sky-800 dark:text-sky-300'>
         <Info className='mt-0.5 size-3.5 shrink-0' />
         <span>
           {online
@@ -77,7 +77,7 @@ export function DolphinScheduleNotice({
               return (
                 <li
                   key={item.id}
-                  className='flex items-center gap-1.5 rounded border border-border/60 px-1.5 py-0.5'
+                  className='flex items-center gap-1.5 rounded-[var(--radius-control)] border border-border/60 px-1.5 py-0.5 tabular-nums'
                 >
                   <code className='whitespace-nowrap font-mono text-[11px]'>
                     {item.crontab}
@@ -108,7 +108,7 @@ export function DolphinScheduleNotice({
       <div
         className={
           noSchedule
-            ? 'flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-400'
+            ? 'flex items-start gap-2 rounded-[var(--radius-control)] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-300'
             : 'flex items-start gap-2 text-muted-foreground'
         }
       >

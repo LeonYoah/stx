@@ -545,6 +545,9 @@ func (h *Handler) RegisterLocalCluster(c *gin.Context) {
 			return
 		}
 	}
+	if !h.checkCreateEnvironmentAdmin(c, req.Environment) {
+		return
+	}
 	host, err := h.service.ensureLocalCluster(c.Request.Context(), true, req.Environment)
 	if err != nil {
 		if errors.Is(err, ErrLocalClusterUnavailable) {

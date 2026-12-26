@@ -551,15 +551,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         }
       />
 
-      {hasLaggingOnlineAgent && !agentLagBannerDismissed ? (
-        <ArcAlert tone='warning' title={t('host.agentLagNotice', {version: controlPlaneVersion})} className='mb-3 flex items-center justify-between gap-3'>
-          <div className='flex shrink-0 items-center gap-2'>
-            <Button type='button' size='sm' variant='secondary' onClick={() => router.push('/system-upgrade')}>{t('host.agentLagAction')}</Button>
-            <Button type='button' size='sm' variant='ghost' onClick={() => setAgentLagBannerDismissed(true)}>{t('common.close')}</Button>
-          </div>
-        </ArcAlert>
-      ) : null}
-
       <div className={layout.toolbar}>
         <SegmentedControl
           label={t('host.status')}
@@ -601,9 +592,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
             label={t('host.hostType')}
             value={filters.hostType}
             onValueChange={(v) => patchFilters({hostType: v})}
-            displayValue={
-              filters.hostType === ALL_VALUE ? t('host.hostType') : undefined
-            }
             options={[
               {value: ALL_VALUE, label: t('host.allTypes')},
               {value: HostType.BARE_METAL, label: t('host.types.bareMetal')},
@@ -632,6 +620,32 @@ export function HostMain({initialHostId = null}: HostMainProps) {
 
       <div className={layout.split}>
         <div className={layout.listCol} data-mcols='hosts'>
+          {hasLaggingOnlineAgent && !agentLagBannerDismissed ? (
+            <ArcAlert
+              tone='warning'
+              title={t('host.agentLagNotice', {version: controlPlaneVersion})}
+              className='mb-2 flex items-center justify-between gap-3'
+            >
+              <div className='flex shrink-0 items-center gap-2'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  onClick={() => router.push('/system-upgrade')}
+                >
+                  {t('host.agentLagAction')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='ghost'
+                  onClick={() => setAgentLagBannerDismissed(true)}
+                >
+                  {t('common.close')}
+                </Button>
+              </div>
+            </ArcAlert>
+          ) : null}
           <TableCard
             loading={loading}
             hasData={hosts.length > 0}
@@ -650,10 +664,16 @@ export function HostMain({initialHostId = null}: HostMainProps) {
             }}
             empty={
               <EmptyState
-                title={t('host.noHosts')}
+                title={
+                  filtersActive
+                    ? filters.name
+                      ? `${t('common.noMatchingData')} ("${filters.name}")`
+                      : t('common.noMatchingData')
+                    : t('host.noHosts')
+                }
                 description={
                   filtersActive
-                    ? t('common.noMatchingData')
+                    ? t('workbenchStudio.pickerEmptyFiltered')
                     : t('host.description')
                 }
                 action={
@@ -666,7 +686,16 @@ export function HostMain({initialHostId = null}: HostMainProps) {
                     >
                       {t('common.clearFilters')}
                     </Button>
-                  ) : undefined
+                  ) : (
+                    <Button
+                      type='button'
+                      size='sm'
+                      onClick={() => setIsCreateDialogOpen(true)}
+                    >
+                      <Plus className='size-3.5' aria-hidden />
+                      {t('host.createHost')}
+                    </Button>
+                  )
                 }
               />
             }

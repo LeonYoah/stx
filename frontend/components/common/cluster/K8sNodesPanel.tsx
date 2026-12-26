@@ -478,12 +478,38 @@ export function K8sNodesPanel({
         hasData={filtered.length > 0}
         skeletonColumns={6}
         skeletonRows={4}
-        empty={
-          <EmptyState
-            title={t('common.noData')}
-            description={hasActiveFilter ? t('plugin.noMatchingPluginsDesc') : ''}
-          />
-        }
+              empty={
+                <EmptyState
+                  title={
+                    hasActiveFilter
+                      ? search.trim()
+                        ? `${t('common.noMatchingData')} ("${search.trim()}")`
+                        : t('common.noMatchingData')
+                      : t('common.noData')
+                  }
+                  description={
+                    hasActiveFilter
+                      ? t('workbenchStudio.pickerEmptyFiltered')
+                      : t('cluster.k8s.appInstanceNoRuntimePodsHint')
+                  }
+                  action={
+                    hasActiveFilter ? (
+                      <Button
+                        type='button'
+                        variant='secondary'
+                        size='sm'
+                        onClick={() => {
+                          setStatusFilter('all');
+                          setRoleFilter('all');
+                          setSearch('');
+                        }}
+                      >
+                        {t('common.clearFilters')}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              }
       >
         <TooltipProvider delayDuration={350} skipDelayDuration={300}>
         <div className='overflow-x-auto'>
@@ -495,10 +521,10 @@ export function K8sNodesPanel({
                 <TableHead>{t('cluster.k8s.podNode')}</TableHead>
                 <TableHead>{t('cluster.k8s.podIP')}</TableHead>
                 <TableHead>{t('cluster.k8s.podPhase')}</TableHead>
-                <TableHead>{t('cluster.k8s.podRestarts')}</TableHead>
-                {l1Available ? <TableHead>{t('cluster.k8s.colCpu')}</TableHead> : null}
-                {l1Available ? <TableHead>{t('cluster.k8s.colMemory')}</TableHead> : null}
-                {l2Available ? <TableHead>{t('cluster.k8s.colPvc')}</TableHead> : null}
+                <TableHead className='text-right'>{t('cluster.k8s.podRestarts')}</TableHead>
+                {l1Available ? <TableHead className='text-right'>{t('cluster.k8s.colCpu')}</TableHead> : null}
+                {l1Available ? <TableHead className='text-right'>{t('cluster.k8s.colMemory')}</TableHead> : null}
+                {l2Available ? <TableHead className='text-right'>{t('cluster.k8s.colPvc')}</TableHead> : null}
                 <TableHead className='pr-4 text-right'>{t('plugin.actions')}</TableHead>
               </TableRow>
             </TableHeader>
@@ -520,7 +546,15 @@ export function K8sNodesPanel({
               };
               return (
               <TableRow key={pod.name} data-testid={`k8s-pod-row-${pod.name}`}>
-                <TableCell className='pl-4 font-mono text-xs'>{pod.name}</TableCell>
+                <TableCell className='max-w-[260px] overflow-hidden pl-4 font-mono text-xs'>
+                  <TruncatedText
+                    text={pod.name}
+                    mode='path'
+                    mono
+                    copyable
+                    className='min-w-0 max-w-full'
+                  />
+                </TableCell>
                 <TableCell>
                   {pod.role ? <NeutralChip>{t(`cluster.roles.${pod.role}`)}</NeutralChip> : <span className='text-xs text-muted-foreground'>—</span>}
                 </TableCell>
@@ -548,7 +582,7 @@ export function K8sNodesPanel({
                     {isK8sPodReadyHealthy(pod) ? t('cluster.k8s.filterReady') : pod.phase || t('cluster.k8s.filterAbnormal')}
                   </SoftChip>
                 </TableCell>
-                <TableCell className='text-xs tabular-nums'>
+                <TableCell className='text-right text-xs tabular-nums'>
                   {pod.restarts > 0 ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -568,7 +602,7 @@ export function K8sNodesPanel({
                   )}
                 </TableCell>
                 {l1Available ? (
-                  <TableCell className='tabular-nums'>
+                  <TableCell className='text-right tabular-nums'>
                     {!podRes ? (
                       <span className='text-xs text-muted-foreground'>—</span>
                     ) : onOpenObservabilitySheet ? (
@@ -591,7 +625,7 @@ export function K8sNodesPanel({
                   </TableCell>
                 ) : null}
                 {l1Available ? (
-                  <TableCell className='tabular-nums'>
+                  <TableCell className='text-right tabular-nums'>
                     {!podRes ? (
                       <span className='text-xs text-muted-foreground'>—</span>
                     ) : onOpenObservabilitySheet ? (
@@ -613,7 +647,7 @@ export function K8sNodesPanel({
                     )}
                   </TableCell>
                 ) : null}
-                {l2Available ? <TableCell className='tabular-nums'>{renderPvcUsage(pod.name)}</TableCell> : null}
+                {l2Available ? <TableCell className='text-right tabular-nums'>{renderPvcUsage(pod.name)}</TableCell> : null}
                 <TableCell className='pr-4'>
                   <div className='flex justify-end gap-1'>
                     <Button
@@ -658,22 +692,13 @@ export function K8sNodesPanel({
             <ClusterProductionHosts hosts={cluster?.production_hosts} />
             <div className='space-y-3'>
               {isHybrid && hasHybridWorkload ? (
-                <div className='space-y-1'>
-                  <label className='text-xs text-muted-foreground'>{t('cluster.roles.hybrid')}</label>
-                  <Input type='number' min={0} max={50} label={t('cluster.roles.hybrid')} value={scaleMaster} onChange={(e) => setScaleMaster(e.target.value)} />
-                </div>
+                <Input type='number' min={0} max={50} label={t('cluster.roles.hybrid')} value={scaleMaster} onChange={(e) => setScaleMaster(e.target.value)} />
               ) : null}
               {!isHybrid && hasMasterWorkload ? (
-                <div className='space-y-1'>
-                  <label className='text-xs text-muted-foreground'>{t('cluster.roles.master')}</label>
-                  <Input type='number' min={0} max={50} label={t('cluster.roles.master')} value={scaleMaster} onChange={(e) => setScaleMaster(e.target.value)} />
-                </div>
+                <Input type='number' min={0} max={50} label={t('cluster.roles.master')} value={scaleMaster} onChange={(e) => setScaleMaster(e.target.value)} />
               ) : null}
               {hasWorkerWorkload ? (
-                <div className='space-y-1'>
-                  <label className='text-xs text-muted-foreground'>{t('cluster.roles.worker')}</label>
-                  <Input type='number' min={0} max={50} label={t('cluster.roles.worker')} value={scaleWorker} onChange={(e) => setScaleWorker(e.target.value)} />
-                </div>
+                <Input type='number' min={0} max={50} label={t('cluster.roles.worker')} value={scaleWorker} onChange={(e) => setScaleWorker(e.target.value)} />
               ) : null}
               <p className='text-xs text-muted-foreground'>{t('cluster.k8s.scaleHint')}</p>
             </div>

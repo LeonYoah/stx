@@ -125,9 +125,15 @@ function TaskTimeoutInput({
           }
         }}
       />
-      {invalid ? (
-        <p className='text-[10px] text-destructive'>{t('timeoutInvalid')}</p>
-      ) : null}
+      <p
+        className={cn(
+          'min-h-3.5 text-[10px]',
+          invalid ? 'text-destructive' : 'invisible',
+        )}
+        aria-hidden={!invalid || undefined}
+      >
+        {invalid ? t('timeoutInvalid') : '\u00a0'}
+      </p>
     </div>
   );
 }
@@ -777,20 +783,27 @@ export function SettingsSidebarPanel({
             />
 
             {activeModeMeta.requiresTarget ? (
-              <Combobox
-                label={t(activeModeMeta.targetLabelKey)}
-                placeholder={t(activeModeMeta.targetPlaceholderKey)}
-                emptyMessage={t('unselected')}
-                value={activeTargetValue}
-                onValueChange={onClusterChange}
-                options={targetOptions}
-                data-testid='sync-target-cluster-combobox'
-              />
+              <div className='flex items-end gap-2'>
+                <div className='min-w-0 flex-1'>
+                  <Combobox
+                    label={t(activeModeMeta.targetLabelKey)}
+                    placeholder={t(activeModeMeta.targetPlaceholderKey)}
+                    emptyMessage={t('unselected')}
+                    value={activeTargetValue}
+                    onValueChange={onClusterChange}
+                    options={targetOptions}
+                    data-testid='sync-target-cluster-combobox'
+                  />
+                </div>
+                {selectedCluster ? (
+                  <div className='shrink-0 pb-1.5'>
+                    <EnvironmentBadge
+                      environment={selectedCluster.environment}
+                    />
+                  </div>
+                ) : null}
+              </div>
             ) : null}
-
-            {selectedCluster && (
-              <EnvironmentBadge environment={selectedCluster.environment} />
-            )}
             {isAppTemplateSelected && onAppOverridesChange ? (
               <CollapsiblePrimitive.Root
                 open={appOverridesOpen}

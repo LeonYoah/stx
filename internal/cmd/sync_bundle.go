@@ -124,7 +124,11 @@ func newBundleImportCommand(provider authStoreProvider, preview bool) *cobra.Com
 			return renderCommandResultWithRequestID(cmd, "sync.bundle.preflight", id, summary)
 		}
 		const op = "sync.bundle.import"
-		client, headers, err := prepareSecureWrite(cmd, provider, op, &options, "Import task drafts with conflict policy: "+conflict)
+		promptDesc := "Import task drafts with conflict policy: " + conflict
+		if warn, _ := summary["prod_overwrite_warning"].(bool); warn {
+			promptDesc = "Overwrite existing tasks on production cluster with conflict policy: " + conflict
+		}
+		client, headers, err := prepareSecureWrite(cmd, provider, op, &options, promptDesc)
 		if err != nil {
 			return err
 		}

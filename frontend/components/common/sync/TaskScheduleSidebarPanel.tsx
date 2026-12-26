@@ -39,6 +39,7 @@ import {
 import {toast} from '@/lib/toast';
 
 import {DolphinPushDialog} from '@/components/common/sync/DolphinPushDialog';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {SyncService} from '@/lib/services/sync/sync.service';
 import type {DolphinTaskStatus} from '@/lib/services/sync/types';
 
@@ -52,6 +53,7 @@ import {
 } from '@/components/common/sync/sync-studio-utils';
 import {writeClipboard} from '@/components/arc/lib/use-copy-feedback';
 import {HelpPopover} from '@/components/common/layout/HelpPopover';
+import {TruncatedText} from '@/components/common/layout/TruncatedText';
 
 export interface TaskScheduleValue {
   enabled: boolean;
@@ -67,6 +69,7 @@ export function TaskScheduleSidebarPanel({
   onOpenAdvanced,
   className,
   taskId,
+  taskClusterEnv,
   canEdit = true,
   hasUnsavedChanges = false,
 }: {
@@ -77,6 +80,7 @@ export function TaskScheduleSidebarPanel({
   onOpenAdvanced?: () => void;
   className?: string;
   taskId?: number;
+  taskClusterEnv?: string;
   canEdit?: boolean;
 
   hasUnsavedChanges?: boolean;
@@ -297,18 +301,24 @@ export function TaskScheduleSidebarPanel({
             <h3 className='text-xs font-medium text-foreground'>
               {t('dolphinExternalSchedule')}
             </h3>
-            {dolphin?.binding ? (
-              <Badge tone='info' size='sm' outline>
-                {t('dolphinBound')}
-              </Badge>
-            ) : null}
+            <div className='flex items-center gap-1.5'>
+              {dolphin?.connection?.environment ? (
+                <EnvironmentBadge environment={dolphin.connection.environment} />
+              ) : null}
+              {dolphin?.binding ? (
+                <Badge tone='info' size='sm' outline>
+                  {t('dolphinBound')}
+                </Badge>
+              ) : null}
+            </div>
           </div>
           {dolphin?.binding ? (
-            <div className='space-y-1.5 text-[11px] text-muted-foreground'>
-              <div className='overflow-x-auto whitespace-nowrap font-mono'>
-                {dolphin.binding.workflow_name || dolphin.binding.workflow_code} / {dolphin.binding.task_code}
-              </div>
-              <div className='overflow-x-auto whitespace-nowrap'>
+            <div className='space-y-1.5 text-[11px] text-muted-foreground tabular-nums'>
+              <TruncatedText
+                mono
+                text={`${dolphin.binding.workflow_name || dolphin.binding.workflow_code} / ${dolphin.binding.task_code}`}
+              />
+              <div className='truncate'>
                 {t('dolphinPublishedPushed', {
                   published: dolphin.published_version || 0,
                   pushed: dolphin.pushed_version || 0,
@@ -317,15 +327,15 @@ export function TaskScheduleSidebarPanel({
               {(dolphin.recent_jobs ?? []).slice(0, 3).map((job) => (
                 <div
                   key={job.id}
-                  className='flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap'
+                  className='flex min-w-0 items-center justify-between gap-2'
                   title={job.external_ref || undefined}
                 >
-                  <span className='font-mono'>
+                  <span className='min-w-0 truncate font-mono tabular-nums'>
                     #{job.id}
                     {job.task_version > 0 ? ` v${job.task_version}` : ''}
                     {job.external_ref ? ` ${job.external_ref}` : ''}
                   </span>
-                  <span>
+                  <span className='shrink-0'>
                     {getRunModeLabel(job, t)} · {job.status}
                   </span>
                 </div>
@@ -387,7 +397,11 @@ export function TaskScheduleSidebarPanel({
                 size='sm'
                 variant='ghost'
                 onClick={() =>
-                  window.open(dolphin.binding?.console_url, '_blank')
+                  window.open(
+                    dolphin.binding?.console_url,
+                    '_blank',
+                    'noopener,noreferrer',
+                  )
                 }
               >
                 <ExternalLink className='size-3.5' />
@@ -422,6 +436,7 @@ export function TaskScheduleSidebarPanel({
           open={pushOpen}
           onOpenChange={setPushOpen}
           taskId={taskId}
+          taskClusterEnv={taskClusterEnv}
           status={dolphin}
           onPushed={() => void reloadDolphin()}
         />

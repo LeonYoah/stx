@@ -48,12 +48,13 @@ import {translateSafe} from './shared';
 
 const toneClass: Record<AgentNodeTone, string> = {
   success:
-    'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20',
+    'bg-[color-mix(in_oklab,var(--success)_10%,transparent)] text-[var(--success)] border-[color-mix(in_oklab,var(--success)_25%,transparent)]',
   warning:
-    'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20',
-  danger: 'bg-destructive/10 text-destructive border-destructive/20',
+    'bg-[color-mix(in_oklab,var(--warning)_10%,transparent)] text-[var(--warning)] border-[color-mix(in_oklab,var(--warning)_25%,transparent)]',
+  danger:
+    'bg-[color-mix(in_oklab,var(--danger)_10%,transparent)] text-[var(--danger)] border-[color-mix(in_oklab,var(--danger)_25%,transparent)]',
   progress:
-    'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20',
+    'bg-[color-mix(in_oklab,var(--info)_10%,transparent)] text-[var(--info)] border-[color-mix(in_oklab,var(--info)_25%,transparent)]',
   muted: 'text-muted-foreground',
 };
 
@@ -243,9 +244,25 @@ export function AgentVersionsPanel({
             </Badge>
           )}
           {outdated === 0 && onlineAgents > 0 && onSyncCompanion ? (
-            <Button type='button' size='sm' variant='secondary' loading={rollingOut} disabled={otherBusy} onClick={() => setSyncConfirmOpen(true)}>
-              {t('syncCompanionButton')}
-            </Button>
+            <DisabledReasonTooltip
+              reason={otherBusy && !rollingOut ? t('blockedUpgrading') : null}
+            >
+              <Button
+                type='button'
+                size='sm'
+                variant='secondary'
+                loading={rollingOut}
+                aria-disabled={otherBusy && !rollingOut ? 'true' : undefined}
+                onClick={() => {
+                  if (otherBusy && !rollingOut) {
+                    return;
+                  }
+                  setSyncConfirmOpen(true);
+                }}
+              >
+                {t('syncCompanionButton')}
+              </Button>
+            </DisabledReasonTooltip>
           ) : null}
           {outdated > 0 && onRolloutAgents ? (
             <DisabledReasonTooltip reason={effectiveBlockedReason}>
@@ -283,7 +300,7 @@ export function AgentVersionsPanel({
               'min-w-0 rounded-lg px-3 py-2 flex items-center justify-between gap-2',
               a.up_to_date
                 ? 'bg-muted/35'
-                : 'bg-amber-500/10 text-foreground',
+                : 'bg-[color-mix(in_oklab,var(--warning)_10%,transparent)] text-foreground',
             )}
           >
             <div className='flex min-w-0 items-center gap-1'>
@@ -302,13 +319,15 @@ export function AgentVersionsPanel({
       </div>
 
       <AlertDialog open={syncConfirmOpen} onOpenChange={setSyncConfirmOpen}>
-        <AlertDialogContent className='arc-compact'>
-          <AlertDialogHeader>
+        <AlertDialogContent className='arc-compact flex max-h-[calc(100dvh-2rem)] flex-col'>
+          <AlertDialogHeader className='shrink-0'>
             <AlertDialogTitle>{t('syncCompanionTitle')}</AlertDialogTitle>
             <AlertDialogDescription>{t('syncCompanionDesc')}</AlertDialogDescription>
-            <ProductionNodes nodes={agents.filter((a) => a.online)} />
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <div className='min-h-0 flex-1 overflow-y-auto'>
+            <ProductionNodes nodes={agents.filter((a) => a.online)} />
+          </div>
+          <AlertDialogFooter className='shrink-0'>
             <AlertDialogCancel>{t('confirmCancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void onSyncCompanion?.()}>{t('syncCompanionButton')}</AlertDialogAction>
           </AlertDialogFooter>
@@ -317,10 +336,10 @@ export function AgentVersionsPanel({
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent
-          className='arc-compact'
+          className='arc-compact flex max-h-[calc(100dvh-2rem)] flex-col'
           data-testid='self-upgrade-rollout-confirm'
         >
-          <AlertDialogHeader>
+          <AlertDialogHeader className='shrink-0'>
             <AlertDialogTitle>
               {t('rolloutConfirmTitle', {
                 count: outdated,
@@ -328,18 +347,20 @@ export function AgentVersionsPanel({
               })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              <ProductionNodes nodes={agents.filter((a) => !a.up_to_date)} />
               {t('rolloutConfirmDesc', {
                 online: onlineOutdated,
                 offline: offlineOutdated,
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <div className='rounded-lg bg-emerald-500/10 px-3 py-2 text-xs flex gap-2 text-emerald-900 dark:text-emerald-200'>
-            <ShieldCheck className='size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5' aria-hidden />
-            <span>{t('confirmSeaTunnelSafe')}</span>
+          <div className='min-h-0 flex-1 space-y-3 overflow-y-auto'>
+            <ProductionNodes nodes={agents.filter((a) => !a.up_to_date)} />
+            <div className='rounded-lg bg-[color-mix(in_oklab,var(--success)_10%,transparent)] px-3 py-2 text-xs flex gap-2 text-foreground'>
+              <ShieldCheck className='size-4 text-[var(--success)] shrink-0 mt-0.5' aria-hidden />
+              <span>{t('confirmSeaTunnelSafe')}</span>
+            </div>
           </div>
-          <AlertDialogFooter>
+          <AlertDialogFooter className='shrink-0'>
             <AlertDialogCancel>{t('confirmCancel')}</AlertDialogCancel>
             <AlertDialogAction
               data-testid='self-upgrade-rollout-confirm-apply'

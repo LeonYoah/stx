@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {act, render, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -34,6 +34,9 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
+const installPluginAndWait = vi.fn();
+const restartClusterSafe = vi.fn();
+
 vi.mock('@/lib/services/plugin', async () => {
   const actual = await vi.importActual<typeof import('@/lib/services/plugin')>(
     '@/lib/services/plugin',
@@ -49,7 +52,8 @@ vi.mock('@/lib/services/plugin', async () => {
       getOfficialDependencies: (...args: unknown[]) =>
         getOfficialDependencies(...args),
       downloadPlugin: vi.fn(),
-      installPluginAndWait: vi.fn(),
+      installPluginAndWait: (...args: unknown[]) =>
+        installPluginAndWait(...args),
       uninstallPlugin: vi.fn(),
     },
   };
@@ -64,7 +68,7 @@ vi.mock('@/lib/services/cluster', async () => {
     ClusterService: {
       ...actual.ClusterService,
       getClusters: (...args: unknown[]) => getClusters(...args),
-      restartClusterSafe: vi.fn(),
+      restartClusterSafe: (...args: unknown[]) => restartClusterSafe(...args),
     },
   };
 });
@@ -306,5 +310,107 @@ describe('InstallPluginDialog ready-on-open stability', () => {
     expect(
       await findByText(zh.plugin.confirmProfilesBeforeInstall),
     ).toBeTruthy();
+  });
+
+  it('uses 88dvh, pins close footer outside scroll region, and renders EmptyState with retry when no clusters exist', async () => {
+    renderManageDialog(vi.fn());
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.className).toContain('max-h-[88dvh]');
+    const closeBtn = screen.getByRole('button', {name: zh.common.close});
+    expect(closeBtn.closest('.overflow-y-auto')).toBeNull();
+    expect(screen.getByText(zh.plugin.noClustersAvailable)).toBeTruthy();
+    const retryBtn = screen.getByRole('button', {name: zh.common.retry});
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(getClusters).toHaveBeenCalledTimes(2));
+  });
+
+  it('wraps version-mismatch Install button in DisabledReasonTooltip with aria-disabled', async () => {
+    getClusters.mockResolvedValue({
+      clusters: [
+        {
+          id: 9,
+          name: 'cluster-old',
+          status: 'running',
+          infra_type: 'bare_metal',
+          version: '2.3.10',
+          online_nodes: 1,
+          health_status: 'healthy',
+        },
+      ],
+    });
+    renderManageDialog(vi.fn());
+
+    const mismatchBtn = await screen.findByTestId('install-mismatch-9');
+    expect(mismatchBtn).toHaveAttribute('aria-disabled', 'true');
+    expect((mismatchBtn as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      mismatchBtn.focus();
+      fireEvent.focus(mismatchBtn);
+    });
+    const tip = await screen.findByRole('tooltip');
+    expect(tip.textContent).toContain('2.3.10');
+  });
+
+  it('renders ClusterProductionHosts outside AlertDialogDescription and keeps restart error inline', async () => {
+    getClusters.mockResolvedValue({
+      clusters: [
+        {
+          id: 5,
+          name: 'prod-cluster',
+          status: 'running',
+          infra_type: 'bare_metal',
+          version: '2.3.12',
+          online_nodes: 1,
+          health_status: 'healthy',
+          production_hosts: [{id: 11, name: 'prod-host-1'}],
+        },
+      ],
+    });
+    installPluginAndWait.mockResolvedValue(undefined);
+    restartClusterSafe.mockResolvedValue({
+      success: false,
+      error: 'node unreachable',
+    });
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <InstallPluginDialog
+          open
+          onOpenChange={vi.fn()}
+          plugin={samplePlugin}
+          version='2.3.12'
+          selectedProfileKeys={['mysql']}
+          dependencies={[
+            {
+              group_id: 'com.mysql',
+              artifact_id: 'mysql-connector-j',
+              version: '8.0.33',
+              target_dir: 'lib',
+              source_type: 'maven',
+            },
+          ]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const installBtn = await screen.findByRole('button', {
+      name: zh.plugin.install,
+    });
+    await waitFor(() => expect(installBtn).not.toBeDisabled());
+    fireEvent.click(installBtn);
+
+    const alertDialog = await screen.findByRole('alertdialog');
+    const prodAlert = alertDialog.querySelector('[role="alert"]');
+    expect(prodAlert).toBeTruthy();
+    expect(prodAlert?.closest('p')).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: zh.plugin.restartClusterAfterInstallAction,
+      }),
+    );
+    const restartErr = await screen.findByTestId('plugin-restart-error');
+    expect(restartErr).toHaveTextContent('node unreachable');
   });
 });

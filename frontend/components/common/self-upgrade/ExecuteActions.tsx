@@ -136,78 +136,81 @@ export function ExecuteActions({
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent
-          className='arc-compact'
+          className='arc-compact flex max-h-[calc(100dvh-2rem)] flex-col'
           data-testid='self-upgrade-confirm'
         >
-          <AlertDialogHeader>
+          <AlertDialogHeader className='shrink-0'>
             <AlertDialogTitle>{t('confirmTitle', {version})}</AlertDialogTitle>
             <AlertDialogDescription>{t('confirmDesc')}</AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className='min-h-0 flex-1 space-y-3 overflow-y-auto'>
             {processes.includes('agents') ? (
               <ProductionNodes nodes={agents ?? []} />
             ) : null}
-          </AlertDialogHeader>
 
-          <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t-[0.5px] border-border/80 pt-3 text-sm'>
-            <dt className='text-muted-foreground'>{t('confirmTarget')}</dt>
-            <dd
-              className='font-mono font-semibold tabular-nums'
-              data-testid='confirm-target'
-            >
-              v{version}
-            </dd>
-            <dt className='text-muted-foreground'>{t('confirmComponents')}</dt>
-            <dd data-testid='confirm-components'>
-              {[
-                t('componentControlPlane'),
-                t('componentAgent'),
-                t('componentProxy'),
-                ...(restartPlan?.frontend_detected
-                  ? [t('componentFrontend')]
-                  : []),
-              ].join(' · ')}
-            </dd>
-            <dt className='text-muted-foreground'>{t('confirmNodes')}</dt>
-            <dd className='tabular-nums' data-testid='confirm-nodes'>
-              {t('confirmNodesValue', {
-                total: counts.total,
-                toUpgrade: counts.toUpgrade,
-                online: counts.online,
-                offline: counts.offline,
-              })}
-              {counts.offlineToUpgrade > 0 ? (
-                <div className='mt-0.5 text-xs text-amber-700 dark:text-amber-300'>
-                  {t('confirmOfflineNote', {count: counts.offlineToUpgrade})}
-                </div>
-              ) : null}
-            </dd>
-            <dt className='text-muted-foreground'>{t('confirmRestarts')}</dt>
-            <dd>
-              <ul
-                className='list-disc pl-4 space-y-0.5'
-                data-testid='confirm-restarts'
+            <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t-[0.5px] border-border/80 pt-3 text-sm'>
+              <dt className='text-muted-foreground'>{t('confirmTarget')}</dt>
+              <dd
+                className='font-mono font-semibold tabular-nums'
+                data-testid='confirm-target'
               >
-                {processes.map((p) => (
-                  <li key={p}>{processLabel(p)}</li>
-                ))}
-              </ul>
-            </dd>
-          </dl>
+                v{version}
+              </dd>
+              <dt className='text-muted-foreground'>{t('confirmComponents')}</dt>
+              <dd data-testid='confirm-components'>
+                {[
+                  t('componentControlPlane'),
+                  t('componentAgent'),
+                  t('componentProxy'),
+                  ...(restartPlan?.frontend_detected
+                    ? [t('componentFrontend')]
+                    : []),
+                ].join(' · ')}
+              </dd>
+              <dt className='text-muted-foreground'>{t('confirmNodes')}</dt>
+              <dd className='tabular-nums' data-testid='confirm-nodes'>
+                {t('confirmNodesValue', {
+                  total: counts.total,
+                  toUpgrade: counts.toUpgrade,
+                  online: counts.online,
+                  offline: counts.offline,
+                })}
+                {counts.offlineToUpgrade > 0 ? (
+                  <div className='mt-0.5 text-xs text-[var(--warning)]'>
+                    {t('confirmOfflineNote', {count: counts.offlineToUpgrade})}
+                  </div>
+                ) : null}
+              </dd>
+              <dt className='text-muted-foreground'>{t('confirmRestarts')}</dt>
+              <dd>
+                <ul
+                  className='list-disc pl-4 space-y-0.5'
+                  data-testid='confirm-restarts'
+                >
+                  {processes.map((p) => (
+                    <li key={p}>{processLabel(p)}</li>
+                  ))}
+                </ul>
+              </dd>
+            </dl>
 
-          <div className='space-y-2 border-t-[0.5px] border-border/80 pt-3'>
-            <div className='rounded-lg bg-amber-500/10 px-3 py-2 text-xs flex gap-2 text-amber-900 dark:text-amber-200'>
-              <TriangleAlert className='size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5' aria-hidden />
-              <span>{t('confirmRestartWarning')}</span>
-            </div>
-            <div
-              className='rounded-lg bg-emerald-500/10 px-3 py-2 text-xs flex gap-2 text-emerald-900 dark:text-emerald-200'
-              data-testid='confirm-seatunnel-safe'
-            >
-              <ShieldCheck className='size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5' aria-hidden />
-              <span>{t('confirmSeaTunnelSafe')}</span>
+            <div className='space-y-2 border-t-[0.5px] border-border/80 pt-3'>
+              <div className='rounded-lg bg-[color-mix(in_oklab,var(--warning)_10%,transparent)] px-3 py-2 text-xs flex gap-2 text-foreground'>
+                <TriangleAlert className='size-4 text-[var(--warning)] shrink-0 mt-0.5' aria-hidden />
+                <span>{t('confirmRestartWarning')}</span>
+              </div>
+              <div
+                className='rounded-lg bg-[color-mix(in_oklab,var(--success)_10%,transparent)] px-3 py-2 text-xs flex gap-2 text-foreground'
+                data-testid='confirm-seatunnel-safe'
+              >
+                <ShieldCheck className='size-4 text-[var(--success)] shrink-0 mt-0.5' aria-hidden />
+                <span>{t('confirmSeaTunnelSafe')}</span>
+              </div>
             </div>
           </div>
 
-          <AlertDialogFooter>
+          <AlertDialogFooter className='shrink-0'>
             <AlertDialogCancel>{t('confirmCancel')}</AlertDialogCancel>
             <AlertDialogAction
               data-testid='self-upgrade-confirm-apply'

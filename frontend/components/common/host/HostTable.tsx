@@ -189,6 +189,7 @@ export function HostTable({
         <span>{t('host.createdAt')}</span>
         <span>{t('host.actions')}</span>
       </div>
+      <TooltipProvider delayDuration={350} skipDelayDuration={300}>
       <div className={layout.tableScroll}>
         {hosts.map((host) => (
           <div
@@ -223,10 +224,12 @@ export function HostTable({
                 {getHostTypeIcon(host.host_type)}
                 <TruncatedText
                   text={host.name}
-                  className={layout.name}
+                  className={cn(layout.name, 'min-w-0 flex-1')}
                   detailName
                 />
-                <EnvironmentBadge environment={host.environment} />
+                <span className='shrink-0'>
+                  <EnvironmentBadge environment={host.environment} />
+                </span>
               </div>
               {host.description ? (
                 <TruncatedText text={host.description} className={layout.sub} />
@@ -254,28 +257,26 @@ export function HostTable({
               host.status === HostStatus.PENDING &&
               !isK8sCredentialExpired(host) &&
               onInstallAgent ? (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type='button'
-                        onClick={() => onInstallAgent(host)}
-                        className='inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 select-none transition-all hover:bg-amber-500/20 dark:text-amber-400'
-                      >
-                        <span className='relative flex size-1.5'>
-                          <span className='absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75' />
-                          <span className='relative inline-flex size-1.5 rounded-full bg-amber-500' />
-                        </span>
-                        <span>{getHostStatusLabel(host, t)}</span>
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {host.host_type === HostType.KUBERNETES
-                        ? t('host.k8sGuide.testConnectionTooltip')
-                        : t('host.installGuide.installAgentTooltip')}
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type='button'
+                      onClick={() => onInstallAgent(host)}
+                      className='inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 select-none transition-colors hover:bg-amber-500/20 dark:text-amber-400'
+                    >
+                      <span className='relative flex size-1.5'>
+                        <span className='absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75' />
+                        <span className='relative inline-flex size-1.5 rounded-full bg-amber-500' />
+                      </span>
+                      <span>{getHostStatusLabel(host, t)}</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {host.host_type === HostType.KUBERNETES
+                      ? t('host.k8sGuide.testConnectionTooltip')
+                      : t('host.installGuide.installAgentTooltip')}
+                  </TooltipContent>
+                </Tooltip>
               ) : (
                 <Badge
                   variant={getHostStatusBadgeVariant(host)}
@@ -286,7 +287,7 @@ export function HostTable({
               )}
             </div>
             {host.host_type === HostType.KUBERNETES ? (
-              <div className='space-y-0.5 text-xs'>
+              <div className='min-w-0 space-y-0.5 text-xs'>
                 <div className='flex flex-wrap items-center gap-1.5'>
                   <span className='font-mono tabular-nums'>
                     {host.k8s_version || '-'}
@@ -295,41 +296,42 @@ export function HostTable({
                     <span className='text-[11px] font-medium text-destructive'>
                       {getK8sPermissionModeLabel(host.k8s_permission_mode, t)}
                     </span>
-                  ) : null}
-                  {!isLocalK8sHost(host) &&
-                  getK8sCredentialExpiryState(host.k8s_credential_expires_at) ===
-                    'expiring_soon' ? (
+                  ) : !isLocalK8sHost(host) &&
+                    getK8sCredentialExpiryState(host.k8s_credential_expires_at) ===
+                      'expiring_soon' ? (
                     <span className='text-[11px] font-medium text-amber-600 dark:text-amber-400'>
                       {t('host.k8sCredentialExpiringSoon')}
                     </span>
                   ) : null}
                 </div>
-                <div className='truncate font-mono text-[11px] text-muted-foreground'>
-                  ns: {host.k8s_namespace || 'default'}
-                </div>
+                <TruncatedText
+                  text={`ns: ${host.k8s_namespace || 'default'}`}
+                  mono
+                  className='text-[11px] text-muted-foreground'
+                />
               </div>
             ) : (
               <div className='space-y-0.5 text-xs'>
                 <div>
                   <span className='text-muted-foreground'>CPU </span>
-                  <span className='font-mono'>
+                  <span className='font-mono tabular-nums'>
                     {host.cpu_usage?.toFixed(1) || 0}%
                   </span>
                 </div>
                 <div>
                   <span className='text-muted-foreground'>Mem </span>
-                  <span className='font-mono'>
+                  <span className='font-mono tabular-nums'>
                     {host.memory_usage?.toFixed(1) || 0}%
                   </span>
                 </div>
                 {host.host_type === HostType.BARE_METAL && host.total_memory ? (
-                  <div className='text-[11px] text-muted-foreground'>
+                  <div className='text-[11px] text-muted-foreground tabular-nums'>
                     {formatBytes(host.total_memory)}
                   </div>
                 ) : null}
               </div>
             )}
-            <span className={cn(layout.sub, 'whitespace-nowrap')}>
+            <span className={cn(layout.sub, 'whitespace-nowrap tabular-nums')}>
               {formatDateTz(host.created_at)}
             </span>
             <div
@@ -395,6 +397,7 @@ export function HostTable({
           </div>
         ))}
       </div>
+      </TooltipProvider>
 
       <AlertDialog
         open={deleteTarget !== null}

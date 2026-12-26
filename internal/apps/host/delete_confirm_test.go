@@ -152,3 +152,54 @@ func TestDeleteHostPropagatesClusterAssociationAfterConfirm(t *testing.T) {
 		t.Fatalf("host must remain: %v", err)
 	}
 }
+
+func TestDeleteHostRecordsAuditLog(t *testing.T) {
+	database, svc, _, _, _, router := newHostDeleteConfirmEnv(t)
+	prodHost, err := svc.Create(t.Context(), &CreateHostRequest{
+		Name:        "prod-audit-host",
+		IPAddress:   "10.0.0.51",
+		Environment: "prod",
+	})
+	if err != nil {
+		t.Fatalf("create prod host: %v", err)
+	}
+
+	path := fmt.Sprintf("/hosts/%d", prodHost.ID)
+	first := performHostDeleteRequest(router, path, "host-del-audit", "", true)
+	if first.Code != http.StatusPreconditionRequired {
+		t.Fatalf("first delete should require confirmation: status=%d body=%s", first.Code, first.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			ConfirmationID string `json:"confirmation_id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &payload); err != nil || payload.Data.ConfirmationID == "" {
+		t.Fatalf("confirmation payload: err=%v body=%s", err, first.Body.String())
+	}
+
+	second := performHostDeleteRequest(router, path, "host-del-audit", payload.Data.ConfirmationID, true)
+	if second.Code != http.StatusOK {
+		t.Fatalf("confirmed delete failed: status=%d body=%s", second.Code, second.Body.String())
+	}
+
+	var entry audit.AuditLog
+	if err := database.Where("action = ? AND resource_type = ? AND resource_id = ?", "delete", "host", fmt.Sprintf("%d", prodHost.ID)).First(&entry).Error; err != nil {
+		t.Fatalf("find host delete audit log: %v", err)
+	}
+	if entry.ResourceName != prodHost.Name {
+		t.Fatalf("expected resource_name %q, got %q", prodHost.Name, entry.ResourceName)
+	}
+	if entry.Details["operation_id"] != "host.delete" {
+		t.Fatalf("expected operation_id host.delete, got %v", entry.Details["operation_id"])
+	}
+	if entry.Details["risk_level"] != "R2" {
+		t.Fatalf("expected risk_level R2, got %v", entry.Details["risk_level"])
+	}
+	if entry.Details["environment"] != "prod" {
+		t.Fatalf("expected environment prod, got %v", entry.Details["environment"])
+	}
+	if entry.Details["result_status"] != "succeeded" {
+		t.Fatalf("expected result_status succeeded, got %v", entry.Details["result_status"])
+	}
+}

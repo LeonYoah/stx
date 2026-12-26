@@ -22,6 +22,7 @@ import {
   useHostFilter,
 } from '@/components/common/host/HostEnvironment';
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
+import {useAuth} from '@/hooks/use-auth';
 import {withAppBasePath} from '@/lib/app-path';
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
@@ -255,7 +256,10 @@ export function K8sAppTemplateDialog({
   const [clusterCode, setClusterCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
   const [manualEnvironment, setEnvironment] = useState<string>();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const hostFilter = useHostFilter();
+  const {reset: resetHostFilter} = hostFilter;
   const [description, setDescription] = useState('');
   const [hostId, setHostId] = useState<number>(0);
   const [namespace, setNamespace] = useState('seatunnel');
@@ -457,8 +461,10 @@ export function K8sAppTemplateDialog({
 
   useEffect(() => {
     if (!open) {
+      resetHostFilter();
       return;
     }
+    resetHostFilter();
     setStep(1);
     setPrecheckResult(null);
     setPrecheckError(null);
@@ -832,7 +838,7 @@ export function K8sAppTemplateDialog({
       javaProxyNodePort: '',
       javaProxyExternalUrl: '',
     });
-  }, [open, template]);
+  }, [open, template, resetHostFilter]);
 
   const isDirty =
     open &&
@@ -1598,6 +1604,9 @@ export function K8sAppTemplateDialog({
                 <div className='space-y-4' data-testid='k8s-app-step-1'>
                   <EnvironmentPicker
                     value={environment}
+                    disabled={isEdit && !isAdmin}
+                    disabledReason={t('workbenchStudio.onlyAdminCanManageEnv')}
+                    allowProduction={isAdmin}
                     onChange={setEnvironment}
                   />
                   <section className='space-y-3 border-b-[0.5px] border-border/80 pb-4'>
@@ -1628,56 +1637,59 @@ export function K8sAppTemplateDialog({
                       />
                     </div>
 
-                    <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                      <div className='space-y-1'>
-                        {!isEdit ? hostFilter.control : null}
-                        <Select
-                          label={t('cluster.k8s.targetHost')}
-                          value={hostId ? String(hostId) : ''}
-                          disabled={isEdit || k8sHosts.length === 0}
-                          onValueChange={(v) => {
-                            setHostId(Number(v) || 0);
+                    <div className='space-y-2'>
+                      {!isEdit ? hostFilter.control : null}
+                      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start'>
+                        <div className='min-w-0 space-y-1'>
+                          <Select
+                            label={t('cluster.k8s.targetHost')}
+                            value={hostId ? String(hostId) : ''}
+                            disabled={isEdit || k8sHosts.length === 0}
+                            onValueChange={(v) => {
+                              setHostId(Number(v) || 0);
+                              setSubmitError(null);
+                              setHostStaleNotice(false);
+                              if (precheckResult) {
+                                setPrecheckStale(true);
+                              }
+                            }}
+                            placeholder={t('cluster.k8s.selectHost')}
+                            empty={hostFilter.empty}
+                            {...hostFilter.select(k8sHosts, hostId, (h) =>
+                              h.k8s_namespace
+                                ? `${h.name} (${h.k8s_namespace})`
+                                : h.name,
+                            )}
+                          />
+                          <HostEnvironmentSummary
+                            hosts={selectedHost ? [selectedHost] : []}
+                            environment={environment}
+                            badge
+                          />
+                          {k8sHosts.length === 0 ? (
+                            <p className='text-xs text-destructive'>
+                              {t('cluster.k8s.appHostRequired')}
+                            </p>
+                          ) : null}
+                        </div>
+                        <K8sResourceCombobox
+                          mode='single'
+                          label={t('cluster.k8s.namespace')}
+                          value={namespace}
+                          disabled={isEdit}
+                          onChange={(nextNs) => {
+                            setNamespace(nextNs);
                             setSubmitError(null);
-                            setHostStaleNotice(false);
                             if (precheckResult) {
                               setPrecheckStale(true);
                             }
                           }}
-                          placeholder={t('cluster.k8s.selectHost')}
-                          {...hostFilter.select(k8sHosts, hostId, (h) =>
-                            h.k8s_namespace
-                              ? `${h.name} (${h.k8s_namespace})`
-                              : h.name,
-                          )}
+                          options={namespaces}
+                          placeholder='seatunnel'
+                          inputClassName='font-mono text-xs'
+                          data-testid='k8s-app-namespace-input'
                         />
-                        <HostEnvironmentSummary
-                          hosts={selectedHost ? [selectedHost] : []}
-                          environment={environment}
-                          badge
-                        />
-                        {k8sHosts.length === 0 ? (
-                          <p className='text-xs text-destructive'>
-                            {t('cluster.k8s.appHostRequired')}
-                          </p>
-                        ) : null}
                       </div>
-                      <K8sResourceCombobox
-                        mode='single'
-                        label={t('cluster.k8s.namespace')}
-                        value={namespace}
-                        disabled={isEdit}
-                        onChange={(nextNs) => {
-                          setNamespace(nextNs);
-                          setSubmitError(null);
-                          if (precheckResult) {
-                            setPrecheckStale(true);
-                          }
-                        }}
-                        options={namespaces}
-                        placeholder='seatunnel'
-                        inputClassName='font-mono text-xs'
-                        data-testid='k8s-app-namespace-input'
-                      />
                     </div>
 
                     <K8sImagePicker

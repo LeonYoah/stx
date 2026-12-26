@@ -352,14 +352,23 @@ func (s *Service) StartTaskSinkSaveModeAnalysisForActor(ctx context.Context, act
 	if err != nil {
 		return nil, err
 	}
-	if !task.CanUserView(uint(actor.UserID), actor.IsAdmin) {
-		return nil, ErrTaskPermissionDenied
+	if !task.CanUserRun(uint(actor.UserID), actor.IsAdmin) {
+		return nil, ErrTaskReadOnly
+	}
+	prepared, err := s.prepareSinkSaveModePreview(ctx, id, req)
+	if err != nil {
+		return nil, err
 	}
 	return s.startAnalysis(ctx, actor, id, AnalysisKindSinkSaveMode, request, func(runCtx context.Context, onEvent func(ConfigToolStreamEvent)) (func(*AnalysisSnapshot), error) {
-		preview, err := s.previewSinkSaveMode(runCtx, id, req, onEvent)
+		result, err := s.configToolClient.PreviewSinkSaveModeStream(runCtx, prepared.endpoint, prepared.proxyReq, prepared.task.maskConfigEvents(onEvent))
+		if err != nil {
+			return nil, prepared.task.maskRuntimeError(err)
+		}
+		result, err = maskConfigResponse(prepared.task, result)
 		if err != nil {
 			return nil, err
 		}
+		preview := mapSyncSinkSaveModePreviewResult(result)
 		return func(snapshot *AnalysisSnapshot) {
 			snapshot.SaveModePreview = preview
 		}, nil

@@ -1062,6 +1062,7 @@ func Serve() {
 					syncSchedulerRouter.GET("", syncHandler.ListSchedulerConnections)
 					syncSchedulerRouter.POST("", syncHandler.CreateSchedulerConnection)
 					syncSchedulerRouter.PUT("/:id", syncHandler.UpdateSchedulerConnection)
+					syncSchedulerRouter.DELETE("/:id", syncHandler.DeleteSchedulerConnection)
 					syncSchedulerRouter.GET("/:id/projects", syncHandler.ListDolphinProjects)
 					syncSchedulerRouter.GET("/:id/projects/:projectCode/workflows", syncHandler.ListDolphinWorkflows)
 					syncSchedulerRouter.GET("/:id/projects/:projectCode/workflows/:workflowCode", syncHandler.GetDolphinWorkflow)

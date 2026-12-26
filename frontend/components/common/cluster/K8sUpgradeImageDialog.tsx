@@ -22,6 +22,7 @@ import {useTranslations} from 'next-intl';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Input} from '@/components/arc/input/input';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {K8sImagePicker} from '@/components/common/k8s/K8sImagePicker';
 import {toast} from '@/lib/toast';
 import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
@@ -93,15 +94,23 @@ export function K8sUpgradeImageDialog({
           <Button size='sm' variant='secondary' onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
-          <Button
-            size='sm'
-            disabled={submitting || !target.trim() || target.trim() === currentImage}
-            loading={submitting}
-            onClick={() => void submit()}
-            data-testid='k8s-upgrade-submit'
+          <DisabledReasonTooltip
+            reason={
+              !target.trim() || target.trim() === currentImage
+                ? t('cluster.k8s.upgradeImmutableDesc')
+                : undefined
+            }
           >
-            {t('cluster.k8s.upgradeImage')}
-          </Button>
+            <Button
+              size='sm'
+              disabled={submitting || !target.trim() || target.trim() === currentImage}
+              loading={submitting}
+              onClick={() => void submit()}
+              data-testid='k8s-upgrade-submit'
+            >
+              {t('cluster.k8s.upgradeImage')}
+            </Button>
+          </DisabledReasonTooltip>
         </div>
       </DialogContent>
     </Dialog>

@@ -23,6 +23,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 )
 
 type SyncPluginType string
@@ -820,6 +822,28 @@ func normalizeFactoryScopeToken(value string) string {
 	return builder.String()
 }
 
+type preparedSinkSaveModePreview struct {
+	task     *Task
+	endpoint *ConfigToolEndpoint
+	proxyReq *ConfigToolSinkSaveModePreviewRequest
+}
+
+func (s *Service) PreviewSinkSaveModeForActor(
+	ctx context.Context,
+	actor executionapp.Actor,
+	taskID uint,
+	req *PreviewSyncSinkSaveModeRequest,
+) (*SyncSinkSaveModePreviewResult, error) {
+	task, err := s.repo.GetTaskByID(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if !task.CanUserRun(uint(actor.UserID), actor.IsAdmin) {
+		return nil, ErrTaskReadOnly
+	}
+	return s.previewSinkSaveMode(ctx, taskID, req, nil)
+}
+
 func (s *Service) PreviewSinkSaveMode(
 	ctx context.Context,
 	taskID uint,
@@ -828,15 +852,19 @@ func (s *Service) PreviewSinkSaveMode(
 	return s.previewSinkSaveMode(ctx, taskID, req, nil)
 }
 
-func (s *Service) previewSinkSaveMode(
+func (s *Service) prepareSinkSaveModePreview(
 	ctx context.Context,
 	taskID uint,
 	req *PreviewSyncSinkSaveModeRequest,
-	onEvent func(ConfigToolStreamEvent),
-) (*SyncSinkSaveModePreviewResult, error) {
+) (*preparedSinkSaveModePreview, error) {
 	if req == nil {
 		return nil, fmt.Errorf("sync: sink save mode preview request is required")
 	}
+	saved, err := s.repo.GetTaskByID(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	s.applyTaskDefaults(saved)
 	task, err := s.getTaskForExecution(ctx, taskID, req.Draft)
 	if err != nil {
 		return nil, err
@@ -849,6 +877,26 @@ func (s *Service) previewSinkSaveMode(
 	}
 	if err := s.validateTargetClusterAllowed(ctx, task.ClusterID); err != nil {
 		return nil, err
+	}
+	env, err := s.targetEnvironment(ctx, task.ClusterID)
+	if err != nil {
+		return nil, err
+	}
+	if productionEnvironment(env) {
+		if req.Draft != nil || saved.Status != TaskStatusPublished || saved.CurrentVersion == 0 {
+			return nil, ErrProductionPublishRequired
+		}
+		published, pubErr := s.taskFromCurrentPublishedVersion(ctx, saved)
+		if pubErr != nil || !publishedContentMatches(task, published) {
+			return nil, ErrProductionPublishRequired
+		}
+		if err := s.checkProductionLocals(ctx, s.repo, published); err != nil {
+			return nil, err
+		}
+		task = published
+	}
+	if s.configToolResolver == nil || s.configToolClient == nil {
+		return nil, fmt.Errorf("sync: config tool resolver is not configured")
 	}
 	endpoint, err := s.configToolResolver.ResolveConfigToolEndpoint(ctx, task.ClusterID, task.Definition)
 	if err != nil {
@@ -864,16 +912,33 @@ func (s *Service) previewSinkSaveMode(
 		SinkNodeID:               strings.TrimSpace(req.SinkNodeID),
 		IncludeInfoPreview:       boolValue(req.IncludeInfoPreview, true),
 	}
+	return &preparedSinkSaveModePreview{
+		task:     task,
+		endpoint: endpoint,
+		proxyReq: proxyReq,
+	}, nil
+}
+
+func (s *Service) previewSinkSaveMode(
+	ctx context.Context,
+	taskID uint,
+	req *PreviewSyncSinkSaveModeRequest,
+	onEvent func(ConfigToolStreamEvent),
+) (*SyncSinkSaveModePreviewResult, error) {
+	prepared, err := s.prepareSinkSaveModePreview(ctx, taskID, req)
+	if err != nil {
+		return nil, err
+	}
 	var result *ConfigToolSinkSaveModePreviewResponse
 	if onEvent != nil {
-		result, err = s.configToolClient.PreviewSinkSaveModeStream(ctx, endpoint, proxyReq, task.maskConfigEvents(onEvent))
+		result, err = s.configToolClient.PreviewSinkSaveModeStream(ctx, prepared.endpoint, prepared.proxyReq, prepared.task.maskConfigEvents(onEvent))
 	} else {
-		result, err = s.configToolClient.PreviewSinkSaveMode(ctx, endpoint, proxyReq)
+		result, err = s.configToolClient.PreviewSinkSaveMode(ctx, prepared.endpoint, prepared.proxyReq)
 	}
 	if err != nil {
-		return nil, task.maskRuntimeError(err)
+		return nil, prepared.task.maskRuntimeError(err)
 	}
-	result, err = maskConfigResponse(task, result)
+	result, err = maskConfigResponse(prepared.task, result)
 	if err != nil {
 		return nil, err
 	}

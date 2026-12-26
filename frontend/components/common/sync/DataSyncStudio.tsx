@@ -36,7 +36,7 @@ import {
 } from 'react';
 import {useTheme} from 'next-themes';
 import {toast} from '@/lib/toast';
-import {Check, ChevronRight, CircleHelp, Cpu, FileCode2, Folder, Loader2} from 'lucide-react';
+import {Check, ChevronRight, CircleHelp, Cpu, Download, FileCode2, Folder, Loader2, Upload} from 'lucide-react';
 import {
   AnimatedActivityIcon as Activity,
   AnimatedBracesIcon as CurlyBracketsIcon,
@@ -510,6 +510,8 @@ export function DataSyncStudio() {
   const [globalVariablesDefaultTab, setGlobalVariablesDefaultTab] =
     useState<'all' | 'string' | 'time' | 'secret'>('all');
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [scheduleDiscardConfirmOpen, setScheduleDiscardConfirmOpen] =
+    useState(false);
   const [scheduleDraft, setScheduleDraft] = useState<TaskScheduleValue>(() =>
     extractTaskScheduleValue({}),
   );
@@ -856,6 +858,14 @@ export function DataSyncStudio() {
     (value.enabled !== savedScheduleValue.enabled ||
       value.cron_expr !== savedScheduleValue.cron_expr ||
       value.timezone !== savedScheduleValue.timezone);
+  const currentScheduleValue = useMemo(
+    () => extractTaskScheduleValue(editor.definition || {}),
+    [editor.definition],
+  );
+  const hasScheduleDraftDiff =
+    scheduleDraft.enabled !== currentScheduleValue.enabled ||
+    scheduleDraft.cron_expr !== currentScheduleValue.cron_expr ||
+    scheduleDraft.timezone !== currentScheduleValue.timezone;
 
   const dirtyNodeIds = useMemo(
     () =>
@@ -5655,15 +5665,7 @@ export function DataSyncStudio() {
                   {fileCount}
                 </span>
               </div>
-              <ArcButton
-                size='sm'
-                variant='ghost'
-                className='ml-auto shrink-0'
-                onClick={() => setBundleDialog({mode: 'import'})}
-              >
-                {t('bundleImport')}
-              </ArcButton>
-              <DropdownMenu>
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type='button'
@@ -5720,11 +5722,6 @@ export function DataSyncStudio() {
                       : t('expandAll')}
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    onSelect={() => setBundleDialog({mode: 'export'})}
-                  >
-                    {t('bundleExport')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
                     onSelect={() => {
                       void loadWorkspace(selectedNodeId);
                     }}
@@ -5733,6 +5730,29 @@ export function DataSyncStudio() {
                       className={cn('size-3.5', loading && 'animate-spin')}
                     />
                     {t('refresh')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      skipExplorerMenuFocusRestoreRef.current = true;
+                      requestAnimationFrame(() =>
+                        setBundleDialog({mode: 'import'}),
+                      );
+                    }}
+                  >
+                    <Upload className='size-3.5' />
+                    {t('bundleImport')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      skipExplorerMenuFocusRestoreRef.current = true;
+                      requestAnimationFrame(() =>
+                        setBundleDialog({mode: 'export'}),
+                      );
+                    }}
+                  >
+                    <Download className='size-3.5' />
+                    {t('bundleExport')}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -6142,6 +6162,7 @@ export function DataSyncStudio() {
                 extractTaskScheduleValue(editor.definition || {}),
               )}
               taskId={editor.id}
+              taskClusterEnv={currentCluster?.environment}
               canEdit={editor.canEdit ?? true}
               onOpenAdvanced={() => {
                 setScheduleDraft(
@@ -6505,6 +6526,8 @@ export function DataSyncStudio() {
           }
         }}
         variable={editingGlobalVariable}
+        isAdmin={currentUser?.is_admin ?? false}
+        onSaved={loadGlobalVariables}
         onSave={handleSaveGlobalVariable}
       />
 
@@ -6524,12 +6547,18 @@ export function DataSyncStudio() {
       <ArcDialog
         open={scheduleDialogOpen}
         onOpenChange={(open) => {
-          setScheduleDialogOpen(open);
           if (open) {
             setScheduleDraft(
               extractTaskScheduleValue(editor.definition || {}),
             );
+            setScheduleDialogOpen(true);
+            return;
           }
+          if (hasScheduleDraftDiff) {
+            setScheduleDiscardConfirmOpen(true);
+            return;
+          }
+          setScheduleDialogOpen(false);
         }}
       >
         <ArcDialogContent
@@ -6549,6 +6578,7 @@ export function DataSyncStudio() {
               onChange={handleScheduleDraftChange}
               hasUnsavedChanges={isScheduleUnsaved(scheduleDraft)}
               taskId={editor.id}
+              taskClusterEnv={currentCluster?.environment}
               canEdit={editor.canEdit ?? true}
               className='mx-auto w-full max-w-6xl'
             />
@@ -6559,6 +6589,10 @@ export function DataSyncStudio() {
               variant='secondary'
               size='sm'
               onClick={() => {
+                if (hasScheduleDraftDiff) {
+                  setScheduleDiscardConfirmOpen(true);
+                  return;
+                }
                 setScheduleDraft(
                   extractTaskScheduleValue(editor.definition || {}),
                 );
@@ -6578,6 +6612,22 @@ export function DataSyncStudio() {
           </div>
         </ArcDialogContent>
       </ArcDialog>
+
+      <ConfirmDialog
+        open={scheduleDiscardConfirmOpen}
+        onOpenChange={setScheduleDiscardConfirmOpen}
+        title={t('leaveUnsavedTitle')}
+        description={t('scheduleUnsavedHint')}
+        cancelLabel={t('leaveStay')}
+        confirmLabel={t('leaveDiscardAndLeave')}
+        confirmVariant='danger'
+        dialogTestId='schedule-discard-confirm'
+        onConfirm={() => {
+          setScheduleDiscardConfirmOpen(false);
+          setScheduleDraft(extractTaskScheduleValue(editor.definition || {}));
+          setScheduleDialogOpen(false);
+        }}
+      />
 
       <ArcDialog
         open={curatedReplaceDialogOpen}

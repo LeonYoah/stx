@@ -18,12 +18,16 @@
 'use client';
 
 import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {TruncatedText} from '@/components/common/layout/TruncatedText';
+import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {isBareMetalInfra} from '@/lib/infra';
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -171,6 +175,7 @@ export function InstallPluginDialog({
   const [restartingClusterId, setRestartingClusterId] = useState<number | null>(
     null,
   );
+  const [restartError, setRestartError] = useState<string | null>(null);
   const [confirmedProfileKeys, setConfirmedProfileKeys] = useState<string[]>(
     () => normalizeProfileKeys(selectedProfileKeys),
   );
@@ -585,6 +590,7 @@ export function InstallPluginDialog({
     if (!pendingRestartCluster) {
       return;
     }
+    setRestartError(null);
     setRestartingClusterId(pendingRestartCluster.id);
     try {
       const result = await ClusterService.restartClusterSafe(
@@ -597,21 +603,24 @@ export function InstallPluginDialog({
           }),
         );
         setPendingRestartCluster(null);
+        setRestartError(null);
       } else {
-        toast.error(
+        const message =
           result.error ||
-            t('plugin.restartClusterAfterInstallFailed', {
-              cluster: pendingRestartCluster.name,
-            }),
-        );
+          t('plugin.restartClusterAfterInstallFailed', {
+            cluster: pendingRestartCluster.name,
+          });
+        setRestartError(message);
+        toast.error(message);
       }
-    } catch (restartError) {
+    } catch (restartErrorObj) {
       const errorMsg =
-        restartError instanceof Error
-          ? restartError.message
+        restartErrorObj instanceof Error
+          ? restartErrorObj.message
           : t('plugin.restartClusterAfterInstallFailed', {
               cluster: pendingRestartCluster.name,
             });
+      setRestartError(errorMsg);
       toast.error(errorMsg);
     } finally {
       setRestartingClusterId(null);
@@ -669,6 +678,7 @@ export function InstallPluginDialog({
       setError(null);
       setDownloadProgress(null);
       setPendingRestartCluster(null);
+      setRestartError(null);
       onOpenChange(false);
     }
   };
@@ -704,7 +714,7 @@ export function InstallPluginDialog({
     <>
       <Dialog open={open} onOpenChange={handleClose}>
         <DialogContent
-          className='flex max-h-[88vh] w-[96vw] max-w-[96vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[920px]'
+          className='flex max-h-[88dvh] w-[96vw] max-w-[96vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[920px]'
           aria-describedby={undefined}
         >
           <DialogHeader className='shrink-0 border-b-[0.5px] border-border/80 bg-muted/10 px-6 pt-5 pb-4'>
@@ -795,7 +805,13 @@ export function InstallPluginDialog({
                       )}
                     </p>
                   ) : (
-                    <div className='grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[180px] overflow-y-auto pr-1'>
+                    <div
+                      className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${
+                        availableProfiles.length > 6
+                          ? 'max-h-[180px] overflow-y-auto pr-1'
+                          : ''
+                      }`}
+                    >
                       {availableProfiles.map((profile) => {
                         const isChecked = confirmedProfileKeys.includes(
                           profile.profile_key,
@@ -824,7 +840,7 @@ export function InstallPluginDialog({
                               <span className='block text-sm font-medium leading-tight'>
                                 {profile.profile_name || profile.profile_key}
                               </span>
-                              <span className='block text-[11px] text-muted-foreground'>
+                              <span className='block text-xs text-muted-foreground tabular-nums'>
                                 {profile.profile_key}
                                 {(profile.items || []).length > 0
                                   ? ` · ${t('plugin.profileDependencyCount', {
@@ -840,7 +856,7 @@ export function InstallPluginDialog({
                   )}
 
                   {profilesMissingForInstall && (
-                    <p className='text-xs text-amber-700 dark:text-amber-300'>
+                    <p className='text-xs text-[var(--warning)]'>
                       {t('plugin.confirmProfilesBeforeInstall')}
                     </p>
                   )}
@@ -849,9 +865,9 @@ export function InstallPluginDialog({
 
               {!isDownloaded && (
                 <div className='border-t-[0.5px] border-border/80 py-5'>
-                  <div className='space-y-3 rounded-md bg-amber-50/80 px-4 py-3 dark:bg-amber-950/40'>
+                  <div className='space-y-3 rounded-md bg-[color-mix(in_oklab,var(--warning)_10%,transparent)] px-4 py-3'>
                     <div className='flex items-center justify-between gap-4'>
-                      <div className='flex items-center gap-2 text-amber-800 dark:text-amber-200'>
+                      <div className='flex items-center gap-2 text-[var(--warning)]'>
                         <CircleAlert className='h-4 w-4 shrink-0' />
                         <span className='text-sm'>
                           {t('plugin.downloadFirst')}
@@ -874,7 +890,9 @@ export function InstallPluginDialog({
                       <div className='space-y-2'>
                         <div className='flex items-center justify-between text-sm'>
                           <span>{downloadProgressTitle}</span>
-                          <span>{downloadProgress.progress}%</span>
+                          <span className='tabular-nums'>
+                            {downloadProgress.progress}%
+                          </span>
                         </div>
                         {downloadProgress.current_artifact && (
                           <div className='text-xs text-muted-foreground'>
@@ -892,7 +910,7 @@ export function InstallPluginDialog({
                           value={downloadProgress.progress}
                           className='h-2'
                         />
-                        <div className='flex flex-wrap gap-3 text-xs text-muted-foreground'>
+                        <div className='flex flex-wrap gap-3 text-xs tabular-nums text-muted-foreground'>
                           <span>
                             {t('plugin.connectorProgress', {
                               completed:
@@ -916,9 +934,31 @@ export function InstallPluginDialog({
 
               {error && (
                 <div className='border-t-[0.5px] border-border/80 py-4'>
-                  <div className='flex items-center gap-2 rounded-md bg-destructive/10 px-4 py-3 text-sm text-destructive'>
-                    <CircleAlert className='h-4 w-4 shrink-0' />
-                    <span>{error}</span>
+                  <div
+                    className='flex items-center justify-between gap-3 rounded-md bg-destructive/10 px-4 py-3 text-sm text-destructive'
+                    role='alert'
+                  >
+                    <div className='flex min-w-0 items-center gap-2'>
+                      <CircleAlert className='h-4 w-4 shrink-0' />
+                      <span className='min-w-0 [overflow-wrap:anywhere]'>
+                        {error}
+                      </span>
+                    </div>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      className='shrink-0'
+                      onClick={() => {
+                        if (!isDownloaded) {
+                          void handleDownload();
+                        } else {
+                          void loadClusters();
+                        }
+                      }}
+                    >
+                      {t('common.retry')}
+                    </Button>
                   </div>
                 </div>
               )}
@@ -959,7 +999,7 @@ export function InstallPluginDialog({
                           <Badge
                             key={targetDir}
                             variant='outline'
-                            className='max-w-[240px] whitespace-normal break-all text-[10px]'
+                            className='max-w-[240px] whitespace-normal [overflow-wrap:anywhere] text-xs'
                           >
                             {targetDir}
                           </Badge>
@@ -972,7 +1012,7 @@ export function InstallPluginDialog({
                       {t('plugin.noExtraDependencies')}
                     </p>
                   ) : (
-                    <div className='overflow-x-auto'>
+                    <div className='overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none]'>
                       <Table className='min-w-[760px] [&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
                         <TableHeader>
                           <TableRow>
@@ -1011,16 +1051,23 @@ export function InstallPluginDialog({
                               <TableCell className='font-mono text-xs whitespace-nowrap'>
                                 {dep.version}
                               </TableCell>
-                              <TableCell className='min-w-[220px] align-top'>
+                              <TableCell className='max-w-[260px] min-w-[180px] overflow-hidden align-top'>
                                 <Badge
                                   variant='outline'
-                                  className='text-xs whitespace-normal break-all text-left'
+                                  className='max-w-full text-xs text-left'
                                 >
-                                  {dep.target_dir}
+                                  <TruncatedText
+                                    text={dep.target_dir}
+                                    mode='path'
+                                    mono
+                                  />
                                 </Badge>
                               </TableCell>
-                              <TableCell className='text-xs whitespace-normal break-all'>
-                                {getDependencyFileName(dep)}
+                              <TableCell className='max-w-[240px] overflow-hidden text-xs [overflow-wrap:anywhere]'>
+                                <TruncatedText
+                                  text={getDependencyFileName(dep)}
+                                  mode='path'
+                                />
                               </TableCell>
                             </TableRow>
                           ))}
@@ -1040,10 +1087,20 @@ export function InstallPluginDialog({
                     <Loader2 className='h-6 w-6 animate-spin text-muted-foreground' />
                   </div>
                 ) : clusterStatuses.length === 0 ? (
-                  <div className='flex items-center gap-2 rounded-md bg-amber-50/80 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200'>
-                    <CircleAlert className='h-4 w-4 shrink-0' />
-                    <span>{t('plugin.noClustersAvailable')}</span>
-                  </div>
+                  <EmptyState
+                    title={t('plugin.clusterList')}
+                    description={t('plugin.noClustersAvailable')}
+                    action={
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='outline'
+                        onClick={() => void loadClusters()}
+                      >
+                        {t('common.retry')}
+                      </Button>
+                    }
+                  />
                 ) : (
                   <Table className='[&_tr]:border-b-[0.5px] [&_tr]:border-border/70'>
                     <TableHeader>
@@ -1132,9 +1189,39 @@ export function InstallPluginDialog({
                                 {loading ? (
                                   <Loader2 className='h-4 w-4 animate-spin' />
                                 ) : hasVersionMismatch ? (
-                                  <Button size='sm' variant='outline' disabled>
-                                    {t('plugin.install')}
-                                  </Button>
+                                  <DisabledReasonTooltip
+                                    reason={
+                                      versionMismatchPlugin
+                                        ? t(
+                                            'plugin.versionMismatchInstalledHint',
+                                            {
+                                              clusterVersion:
+                                                cluster.version || '-',
+                                              installedVersion:
+                                                versionMismatchPlugin.version,
+                                            },
+                                          )
+                                        : t(
+                                            'plugin.versionMismatchClusterHint',
+                                            {
+                                              clusterVersion:
+                                                cluster.version || '-',
+                                              pluginVersion: version,
+                                            },
+                                          )
+                                    }
+                                  >
+                                    <Button
+                                      type='button'
+                                      size='sm'
+                                      variant='outline'
+                                      aria-disabled='true'
+                                      data-testid={`install-mismatch-${cluster.id}`}
+                                      onClick={(event) => event.preventDefault()}
+                                    >
+                                      {t('plugin.install')}
+                                    </Button>
+                                  </DisabledReasonTooltip>
                                 ) : !installed ? (
                                   <div className='flex items-center justify-end gap-2'>
                                     <Button
@@ -1213,6 +1300,18 @@ export function InstallPluginDialog({
               </div>
             </div>
           </div>
+
+          <DialogFooter className='shrink-0 border-t-[0.5px] border-border/80 bg-muted/10 px-6 py-3.5'>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={handleClose}
+              disabled={downloading || operatingClusterId !== null}
+            >
+              {t('common.close')}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -1221,18 +1320,16 @@ export function InstallPluginDialog({
         onOpenChange={(nextOpen) => {
           if (!nextOpen && restartingClusterId === null) {
             setPendingRestartCluster(null);
+            setRestartError(null);
           }
         }}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
+        <AlertDialogContent className='flex max-h-[calc(100dvh-2rem)] flex-col'>
+          <AlertDialogHeader className='shrink-0'>
             <AlertDialogTitle>
               {t('plugin.restartClusterAfterInstallTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              <ClusterProductionHosts
-                hosts={pendingRestartCluster?.production_hosts}
-              />
               {pendingRestartCluster
                 ? t('plugin.restartClusterAfterInstallPrompt', {
                     cluster: pendingRestartCluster.name,
@@ -1240,7 +1337,21 @@ export function InstallPluginDialog({
                 : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <div className='min-h-0 flex-1 space-y-3 overflow-y-auto'>
+            <ClusterProductionHosts
+              hosts={pendingRestartCluster?.production_hosts}
+            />
+            {restartError ? (
+              <p
+                className='rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive'
+                role='alert'
+                data-testid='plugin-restart-error'
+              >
+                {restartError}
+              </p>
+            ) : null}
+          </div>
+          <AlertDialogFooter className='shrink-0'>
             <AlertDialogCancel disabled={restartingClusterId !== null}>
               {t('common.cancel')}
             </AlertDialogCancel>

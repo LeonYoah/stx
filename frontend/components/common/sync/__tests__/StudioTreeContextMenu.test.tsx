@@ -15,14 +15,11 @@
  * limitations under the License.
  */
 
-// 资源树右键上下文菜单单元测试
-// Unit tests for StudioTreeContextMenu component
-
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { StudioTreeContextMenu } from '../StudioTreeContextMenu';
-import type { SyncTaskTreeNode } from '../sync-studio-utils';
+import {describe, it, expect, vi} from 'vitest';
+import {render, screen, fireEvent} from '@testing-library/react';
+import {StudioTreeContextMenu} from '../StudioTreeContextMenu';
+import type {SyncTaskTreeNode} from '../sync-studio-utils';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
@@ -50,7 +47,7 @@ const mockNode: SyncTaskTreeNode = {
 
 describe('StudioTreeContextMenu', () => {
   it('does not render when open is false', () => {
-    const { container } = render(
+    const {container} = render(
       <StudioTreeContextMenu
         menuState={{
           open: false,
@@ -76,6 +73,7 @@ describe('StudioTreeContextMenu', () => {
     const onRename = vi.fn();
     const onCopyFile = vi.fn();
     const onDelete = vi.fn();
+    const onExport = vi.fn();
     const onRefresh = vi.fn();
     const onClose = vi.fn();
 
@@ -95,40 +93,41 @@ describe('StudioTreeContextMenu', () => {
         onMove={vi.fn()}
         onCopyFile={onCopyFile}
         onDelete={onDelete}
+        onExport={onExport}
         onRefresh={onRefresh}
       />,
     );
 
-    // 验证关键操作项渲染
-    // Verify key action items rendered
+    const menu = screen.getByRole('menu');
+    expect(menu.className).toContain('z-[60]');
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.style.transformOrigin).toBe('top left');
+
     expect(screen.getByText('rename')).toBeInTheDocument();
     expect(screen.getByText('copyFile')).toBeInTheDocument();
     expect(screen.getByText('delete')).toBeInTheDocument();
     expect(screen.getByText('refresh')).toBeInTheDocument();
 
-    // 点击重命名
-    // Click rename
+    const exportBtn = screen.getByRole('menuitem', {name: 'bundleExport'});
+    expect(exportBtn.querySelector('svg')).not.toBeNull();
+    fireEvent.click(exportBtn);
+    expect(onExport).toHaveBeenCalledWith(10);
+
     fireEvent.click(screen.getByText('rename'));
     expect(onClose).toHaveBeenCalled();
     expect(onRename).toHaveBeenCalledWith(mockNode);
 
-    // 点击复制文件
-    // Click copy file
     fireEvent.click(screen.getByText('copyFile'));
     expect(onCopyFile).toHaveBeenCalledWith(mockNode);
 
-    // 点击删除
-    // Click delete
     fireEvent.click(screen.getByText('delete'));
     expect(onDelete).toHaveBeenCalledWith(mockNode);
 
-    // 点击刷新
-    // Click refresh
     fireEvent.click(screen.getByText('refresh'));
     expect(onRefresh).toHaveBeenCalled();
   });
 
-  it('renders new folder and new file options for folder node', () => {
+  it('renders new folder, new file, and exportFolderJson for folder node', () => {
     const folderNode: SyncTaskTreeNode = {
       ...mockNode,
       id: 2,
@@ -137,6 +136,7 @@ describe('StudioTreeContextMenu', () => {
     };
     const onCreateFile = vi.fn();
     const onCreateFolder = vi.fn();
+    const onExport = vi.fn();
 
     render(
       <StudioTreeContextMenu
@@ -154,18 +154,69 @@ describe('StudioTreeContextMenu', () => {
         onMove={vi.fn()}
         onCopyFile={vi.fn()}
         onDelete={vi.fn()}
+        onExport={onExport}
         onRefresh={vi.fn()}
       />,
     );
 
     expect(screen.getByText('newFolder')).toBeInTheDocument();
     expect(screen.getByText('newFile')).toBeInTheDocument();
+    const exportFolderBtn = screen.getByRole('menuitem', {
+      name: 'exportFolderJson',
+    });
+    expect(exportFolderBtn.querySelector('svg')).not.toBeNull();
+    fireEvent.click(exportFolderBtn);
+    expect(onExport).toHaveBeenCalledWith(2);
 
     fireEvent.click(screen.getByText('newFile'));
     expect(onCreateFile).toHaveBeenCalledWith(folderNode);
 
     fireEvent.click(screen.getByText('newFolder'));
     expect(onCreateFolder).toHaveBeenCalledWith(folderNode);
+  });
+
+  it('supports keyboard arrow navigation and restores focus on Escape', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const onClose = vi.fn();
+    render(
+      <StudioTreeContextMenu
+        menuState={{
+          open: true,
+          x: 100,
+          y: 100,
+          kind: 'root',
+          node: null,
+        }}
+        onClose={onClose}
+        onCreateFile={vi.fn()}
+        onCreateFolder={vi.fn()}
+        onRename={vi.fn()}
+        onMove={vi.fn()}
+        onCopyFile={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    const menu = screen.getByRole('menu');
+    const items = screen.getAllByRole('menuitem');
+    fireEvent.keyDown(menu, {key: 'ArrowDown'});
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(menu, {key: 'ArrowDown'});
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(menu, {key: 'End'});
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    fireEvent.keyDown(menu, {key: 'Home'});
+    expect(document.activeElement).toBe(items[0]);
+
+    fireEvent.keyDown(window, {key: 'Escape'});
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
   });
 
   it('hides delete for team-editable members but keeps it for the owner', () => {
@@ -180,8 +231,6 @@ describe('StudioTreeContextMenu', () => {
       onRefresh: vi.fn(),
     };
 
-    // public_editable 下非所有者可以编辑但不能删除（与后端 DeleteTaskForActor 对齐）。
-    // A non-owner member may edit a public-editable task but cannot delete it (mirrors backend DeleteTaskForActor).
     const teamEditableNode: SyncTaskTreeNode = {
       ...mockNode,
       is_owner: false,
@@ -190,7 +239,13 @@ describe('StudioTreeContextMenu', () => {
     };
     const {unmount} = render(
       <StudioTreeContextMenu
-        menuState={{open: true, x: 100, y: 100, kind: 'file', node: teamEditableNode}}
+        menuState={{
+          open: true,
+          x: 100,
+          y: 100,
+          kind: 'file',
+          node: teamEditableNode,
+        }}
         {...baseMenuProps}
       />,
     );
@@ -198,8 +253,6 @@ describe('StudioTreeContextMenu', () => {
     expect(screen.queryByText('delete')).not.toBeInTheDocument();
     unmount();
 
-    // 所有者即使 can_edit 缺失也可见删除入口。
-    // The owner sees delete even when can_edit is missing.
     const ownerNode: SyncTaskTreeNode = {
       ...mockNode,
       is_owner: true,
@@ -208,7 +261,13 @@ describe('StudioTreeContextMenu', () => {
     };
     render(
       <StudioTreeContextMenu
-        menuState={{open: true, x: 100, y: 100, kind: 'file', node: ownerNode}}
+        menuState={{
+          open: true,
+          x: 100,
+          y: 100,
+          kind: 'file',
+          node: ownerNode,
+        }}
         {...baseMenuProps}
       />,
     );

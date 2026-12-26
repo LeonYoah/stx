@@ -239,13 +239,13 @@ export function ClusterCard({
             </div>
           ) : null}
           <div className='min-w-0 flex-1 space-y-1'>
-            <div className='flex min-w-0 items-center gap-1.5'>
+            <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
               <motion.span
                 layout={morph.positionLayout}
                 layoutId={morph.id(String(cluster.id), 'title')}
                 layoutDependency={morph.layoutDependency}
                 transition={morph.transition}
-                className='block min-w-0 max-w-full'
+                className='block min-w-0 max-w-full flex-1'
               >
                 <TruncatedText
                   text={cluster.name}
@@ -253,7 +253,9 @@ export function ClusterCard({
                   detailName
                 />
               </motion.span>
-              <EnvironmentBadge environment={cluster.environment} />
+              <span className='shrink-0'>
+                <EnvironmentBadge environment={cluster.environment} />
+              </span>
               {isDefault ? (
                 <NeutralChip>{t('cluster.defaultBadge')}</NeutralChip>
               ) : null}

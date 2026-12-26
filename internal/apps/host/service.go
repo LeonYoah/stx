@@ -512,6 +512,9 @@ func (s *Service) updateK8sFields(req *UpdateHostRequest, host *Host) error {
 				})
 			}
 		}
+		host.K8sToken = ""
+		host.K8sCACert = ""
+		host.K8sInsecureSkipTLS = false
 	case "token":
 		if req.K8sAPIURL != nil {
 			apiURL := strings.TrimSpace(*req.K8sAPIURL)
@@ -538,15 +541,20 @@ func (s *Service) updateK8sFields(req *UpdateHostRequest, host *Host) error {
 			})
 		}
 
-		if req.K8sCACert != nil && strings.TrimSpace(*req.K8sCACert) != "" {
-			host.K8sCACert = strings.TrimSpace(*req.K8sCACert)
-			credentialOrNSChanged = true
-		}
 		if req.K8sInsecureSkipTLS != nil {
 			if *req.K8sInsecureSkipTLS != host.K8sInsecureSkipTLS {
 				credentialOrNSChanged = true
 			}
 			host.K8sInsecureSkipTLS = *req.K8sInsecureSkipTLS
+		}
+		if host.K8sInsecureSkipTLS {
+			if host.K8sCACert != "" {
+				credentialOrNSChanged = true
+			}
+			host.K8sCACert = ""
+		} else if req.K8sCACert != nil && strings.TrimSpace(*req.K8sCACert) != "" {
+			host.K8sCACert = strings.TrimSpace(*req.K8sCACert)
+			credentialOrNSChanged = true
 		}
 		if strings.TrimSpace(host.K8sAPIURL) == "" || !ValidateK8sAPIURL(host.K8sAPIURL) {
 			return ErrK8sAPIURLInvalid
@@ -554,6 +562,7 @@ func (s *Service) updateK8sFields(req *UpdateHostRequest, host *Host) error {
 		if strings.TrimSpace(host.K8sToken) == "" {
 			return ErrK8sCredentialsRequired
 		}
+		host.K8sKubeconfig = ""
 		if authModeChanged && (req.K8sToken == nil || strings.TrimSpace(*req.K8sToken) == "") {
 			if plainTok, decErr := secretbox.Decrypt(host.K8sToken); decErr == nil {
 				host.K8sCredentialExpiresAt = k8s.ExtractCredentialsExpiry(&k8s.Credentials{

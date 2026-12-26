@@ -1323,6 +1323,9 @@ func (h *Handler) CreateKubernetesCluster(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	if !h.checkCreateEnvironmentAdmin(c, req.Environment) {
+		return
+	}
 	result, err := h.service.CreateKubernetes(c.Request.Context(), &req)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})

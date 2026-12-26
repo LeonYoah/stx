@@ -1429,4 +1429,50 @@ describe('Kubernetes Application UI flows', () => {
       );
     });
   });
+
+  it('resets host environment filter when K8sAppTemplateDialog closes and reopens', async () => {
+    const {rerender} = wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    const filter = await screen.findByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    expect(filter).toHaveTextContent(zh.workbenchStudio.allHostEnvironments);
+    fireEvent.keyDown(filter, {key: 'Enter'});
+    fireEvent.click(
+      await screen.findByRole('option', {name: zh.workbenchStudio.production}),
+    );
+    expect(filter).toHaveTextContent(zh.workbenchStudio.production);
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sAppTemplateDialog
+          open={false}
+          onOpenChange={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </NextIntlClientProvider>,
+    );
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sAppTemplateDialog
+          open
+          onOpenChange={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const reopenedFilter = await screen.findByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    expect(reopenedFilter).toHaveTextContent(
+      zh.workbenchStudio.allHostEnvironments,
+    );
+  });
 });

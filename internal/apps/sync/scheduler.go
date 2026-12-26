@@ -35,6 +35,7 @@ type SchedulerConnection struct {
 	ID                 uint   `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name               string `json:"name" gorm:"size:120;not null"`
 	Kind               string `json:"kind" gorm:"size:32;not null;index;default:dolphin"`
+	Environment        string `json:"environment" gorm:"size:32;not null;default:'';index"`
 	BaseURL            string `json:"base_url" gorm:"size:512;not null"`
 	Token              string `json:"-" gorm:"type:text"`
 	TokenSet           bool   `json:"token_set" gorm:"-"`
@@ -94,13 +95,14 @@ func (TaskSchedulerBinding) TableName() string {
 // SchedulerConnectionRequest 创建或更新调度器连接。
 // SchedulerConnectionRequest creates or updates a scheduler connection.
 type SchedulerConnectionRequest struct {
-	Name               string `json:"name"`
-	Kind               string `json:"kind"`
-	BaseURL            string `json:"base_url"`
-	Token              string `json:"token"`
-	DefaultProjectCode int64  `json:"default_project_code"`
-	APIStyle           string `json:"api_style"`
-	DolphinVersion     string `json:"dolphin_version"`
+	Name               string  `json:"name"`
+	Kind               string  `json:"kind"`
+	Environment        *string `json:"environment,omitempty"`
+	BaseURL            string  `json:"base_url"`
+	Token              string  `json:"token"`
+	DefaultProjectCode int64   `json:"default_project_code"`
+	APIStyle           string  `json:"api_style"`
+	DolphinVersion     string  `json:"dolphin_version"`
 }
 
 // DolphinPushRequest 描述一次推送到 Dolphin 的请求。
@@ -138,18 +140,21 @@ type DolphinScriptResult struct {
 // DolphinPushResult 返回推送预览或实际写入结果。
 // DolphinPushResult returns a dry-run preview or the written binding.
 type DolphinPushResult struct {
-	DryRun       bool                  `json:"dry_run"`
-	Mode         string                `json:"mode"`
-	Script       *DolphinScriptResult  `json:"script,omitempty"`
-	Binding      *TaskSchedulerBinding `json:"binding,omitempty"`
-	WorkflowCode int64                 `json:"workflow_code,omitempty"`
-	TaskCode     int64                 `json:"task_code,omitempty"`
-	Version      int                   `json:"version,omitempty"`
-	ReleaseState string                `json:"release_state,omitempty"`
-	WouldOffline bool                  `json:"would_offline,omitempty"`
-	Cycle        bool                  `json:"cycle"`
-	Message      string                `json:"message,omitempty"`
-	Warning      string                `json:"warning,omitempty"`
+	DryRun                bool                  `json:"dry_run"`
+	Mode                  string                `json:"mode"`
+	Script                *DolphinScriptResult  `json:"script,omitempty"`
+	Binding               *TaskSchedulerBinding `json:"binding,omitempty"`
+	WorkflowCode          int64                 `json:"workflow_code,omitempty"`
+	TaskCode              int64                 `json:"task_code,omitempty"`
+	Version               int                   `json:"version,omitempty"`
+	ReleaseState          string                `json:"release_state,omitempty"`
+	WouldOffline          bool                  `json:"would_offline,omitempty"`
+	Cycle                 bool                  `json:"cycle"`
+	Message               string                `json:"message,omitempty"`
+	Warning               string                `json:"warning,omitempty"`
+	EnvironmentMismatch   bool                  `json:"environment_mismatch"`
+	TaskEnvironment       string                `json:"task_environment,omitempty"`
+	ConnectionEnvironment string                `json:"connection_environment,omitempty"`
 	// Schedules 是推送前目标工作流的定时（复用 / 更新模式），供告知用户「沿用工作流定时」与上下线影响。
 	// Schedules are the target workflow's schedules before the push (reuse / update), so users learn the
 	// workflow's own schedule takes over and how re-onlining affects it.

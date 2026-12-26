@@ -30,7 +30,8 @@ import {WorkspaceHeader} from '@/components/common/layout';
 import {ArcDateRangePicker} from '@/components/common/layout/ArcDateRangePicker';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Combobox} from '@/components/arc/combobox/combobox';
-import {Button} from '@/components/ui/button';
+import {Button} from '@/components/arc/button/button';
+import {CircleAlert} from 'lucide-react';
 import services from '@/lib/services';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import {HomeService, type HomeAttentionItem} from '@/lib/services/dashboard';
@@ -132,6 +133,7 @@ export function HomeDashboard() {
 
   const partial = summary.data?.partial_errors ?? [];
   const scopeValue = query.clusterId ? String(query.clusterId) : 'all';
+  const isListTab = query.tab === 'list';
 
   return (
     <div className='flex flex-col gap-4 pb-28' data-testid='home-dashboard'>
@@ -141,72 +143,61 @@ export function HomeDashboard() {
         actions={
           <div className='flex flex-wrap items-center gap-2'>
             {summary.updatedAt ? (
-              <span className='hidden whitespace-nowrap text-xs text-muted-foreground sm:inline'>
+              <span className='hidden whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline'>
                 {t('updatedAt', {time: formatTimeTz(summary.updatedAt)})}
               </span>
             ) : null}
-            {(() => {
-              const isListTab = query.tab === 'list';
-              return (
-                <>
-                  <SegmentedControl
-                    label={t('clusterTab.range.label')}
-                    value={
-                      query.start ? '' : isListTab ? query.listRange : query.range
-                    }
-                    onValueChange={(value) => {
-                      setRangeTrimmed(false);
-                      if (isListTab) {
-                        update({
-                          listRange: value as DashboardQuery['listRange'],
-                          start: undefined,
-                          end: undefined,
-                        });
-                      } else {
-                        update({
-                          range: value === '1h' ? undefined : value,
-                          start: undefined,
-                          end: undefined,
-                        });
-                      }
-                    }}
-                    options={[
-                      ...(isListTab
-                        ? [{value: 'all', label: t('clusterTab.range.all')}]
-                        : []),
-                      ...HOME_RANGES.map((value) => ({
-                        value,
-                        label: t(`clusterTab.range.${value}`),
-                      })),
-                    ]}
-                  />
-                  <ArcDateRangePicker
-                    value={
-                      query.start && query.end
-                        ? {start: new Date(query.start), end: new Date(query.end)}
-                        : null
-                    }
-                    onChange={(picked) => {
-                      const end = picked.end.getTime();
-                      const start = picked.start.getTime();
-                      setRangeTrimmed(start < end - MAX_CUSTOM_WINDOW_MS);
-                      update({
-                        start: Math.max(start, end - MAX_CUSTOM_WINDOW_MS),
-                        end,
-                      });
-                    }}
-                    label={t('clusterTab.range.custom')}
-                    placeholder={t('clusterTab.range.custom')}
-                    withTime
-                  />
-                  {rangeTrimmed ? (
-                    <span className='whitespace-nowrap text-xs text-warning'>
-                      {t('clusterTab.range.trimmed')}
-                    </span>
-                  ) : null}
-                </>
-              );
-            })()}
+            <SegmentedControl
+              label={t('clusterTab.range.label')}
+              value={
+                query.start
+                  ? ''
+                  : isListTab
+                    ? query.listRange === 'all'
+                      ? ''
+                      : query.listRange
+                    : query.range
+              }
+              onValueChange={(value) => {
+                setRangeTrimmed(false);
+                if (isListTab) {
+                  update({
+                    listRange: value as DashboardQuery['listRange'],
+                    start: undefined,
+                    end: undefined,
+                  });
+                } else {
+                  update({
+                    range: value === '1h' ? undefined : value,
+                    start: undefined,
+                    end: undefined,
+                  });
+                }
+              }}
+              options={HOME_RANGES.map((value) => ({
+                value,
+                label: t(`clusterTab.range.${value}`),
+              }))}
+            />
+            <ArcDateRangePicker
+              value={
+                query.start && query.end
+                  ? {start: new Date(query.start), end: new Date(query.end)}
+                  : null
+              }
+              onChange={(picked) => {
+                const end = picked.end.getTime();
+                const start = picked.start.getTime();
+                setRangeTrimmed(start < end - MAX_CUSTOM_WINDOW_MS);
+                update({
+                  start: Math.max(start, end - MAX_CUSTOM_WINDOW_MS),
+                  end,
+                });
+              }}
+              label={t('clusterTab.range.custom')}
+              placeholder={t('clusterTab.range.custom')}
+              withTime
+            />
             <div className='[&_label]:sr-only'>
               <Combobox
                 label={t('scope.label')}
@@ -242,17 +233,18 @@ export function HomeDashboard() {
               />
             </div>
             <Button
-              variant='outline'
+              type='button'
+              variant='secondary'
               size='sm'
               onClick={summary.reload}
               disabled={summary.refreshing}
-              className='h-8.5 text-xs active:scale-[0.98]'
             >
               <RefreshCw
                 className={cn(
-                  'mr-1.5 size-3.5',
+                  'size-3.5',
                   summary.refreshing && 'animate-spin',
                 )}
+                aria-hidden
               />
               {t('refresh')}
             </Button>
@@ -260,17 +252,60 @@ export function HomeDashboard() {
         }
       />
 
-      {summary.error && !summary.data ? (
+      {rangeTrimmed ? (
         <p
-          className='rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive'
-          role='alert'
+          className='text-xs text-[var(--warning)]'
+          role='status'
+          aria-live='polite'
+          data-testid='home-range-trimmed'
         >
-          {t('loadError')}: {summary.error}
+          {t('clusterTab.range.trimmed')}
         </p>
+      ) : null}
+
+      {summary.error && !summary.data ? (
+        <div
+          className='flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between'
+          role='alert'
+          data-testid='home-summary-error'
+        >
+          <div className='flex min-w-0 items-start gap-2.5'>
+            <CircleAlert
+              className='mt-0.5 size-4 shrink-0 text-destructive'
+              aria-hidden
+            />
+            <div className='min-w-0 space-y-0.5'>
+              <p className='text-sm font-medium text-destructive'>
+                {t('loadError')}
+              </p>
+              <p className='text-xs text-muted-foreground'>
+                {t('loadErrorHint')}
+              </p>
+            </div>
+          </div>
+          <Button
+            type='button'
+            variant='secondary'
+            size='sm'
+            onClick={summary.reload}
+            disabled={summary.loading || summary.refreshing}
+            className='shrink-0'
+            data-testid='home-summary-retry'
+          >
+            <RefreshCw
+              className={cn(
+                'size-3.5',
+                (summary.loading || summary.refreshing) && 'animate-spin',
+              )}
+              aria-hidden
+            />
+            {t('retry')}
+          </Button>
+        </div>
       ) : null}
       {partial.length > 0 ? (
         <p
-          className='rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-1.5 text-xs text-amber-600 dark:text-amber-400'
+          className='rounded-lg border border-[color-mix(in_oklab,var(--warning)_30%,transparent)] bg-[color-mix(in_oklab,var(--warning)_8%,transparent)] px-3 py-1.5 text-xs text-[var(--warning)]'
           role='status'
         >
           {t('partial', {
@@ -300,14 +335,35 @@ export function HomeDashboard() {
         onValueChange={(value) => update({tab: value as HomeTab})}
         className='flex flex-col gap-3'
       >
-        <div className='flex'>
-          <TabsList aria-label={t('title')}>
-            <TabsTrigger value='cluster'>{t('tabs.cluster')}</TabsTrigger>
-            <TabsTrigger value='jobs'>{t('tabs.jobs')}</TabsTrigger>
-            <TabsTrigger value='hosts'>{t('tabs.hosts')}</TabsTrigger>
-            <TabsTrigger value='platform'>{t('tabs.platform')}</TabsTrigger>
-            <TabsTrigger value='list'>{t('tabs.list')}</TabsTrigger>
-          </TabsList>
+        <div className='flex min-w-0 items-center justify-between gap-2'>
+          <div className='flex min-w-0 flex-1 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] sm:[mask-image:none]'>
+            <TabsList aria-label={t('title')} className='shrink-0'>
+              <TabsTrigger value='cluster'>{t('tabs.cluster')}</TabsTrigger>
+              <TabsTrigger value='jobs'>{t('tabs.jobs')}</TabsTrigger>
+              <TabsTrigger value='hosts'>{t('tabs.hosts')}</TabsTrigger>
+              <TabsTrigger value='platform'>{t('tabs.platform')}</TabsTrigger>
+              <TabsTrigger value='list'>{t('tabs.list')}</TabsTrigger>
+            </TabsList>
+          </div>
+          {isListTab && (query.listRange !== 'all' || query.start) ? (
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              className='shrink-0'
+              onClick={() => {
+                setRangeTrimmed(false);
+                update({
+                  listRange: 'all',
+                  start: undefined,
+                  end: undefined,
+                });
+              }}
+              data-testid='home-list-range-all'
+            >
+              {t('clusterTab.range.all')}
+            </Button>
+          ) : null}
         </div>
         <TabsContent value='cluster'>
           <ClusterTab query={query} update={update} />

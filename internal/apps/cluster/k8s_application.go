@@ -1751,6 +1751,9 @@ func (h *Handler) CreateK8sApplicationTemplateHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	if req.Environment != nil && !h.checkCreateEnvironmentAdmin(c, *req.Environment) {
+		return
+	}
 	result, err := h.service.CreateK8sApplicationTemplate(c.Request.Context(), &req)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
@@ -1779,6 +1782,9 @@ func (h *Handler) UpdateK8sApplicationTemplateHandler(c *gin.Context) {
 	var req K8sAppTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	if !h.checkUpdateEnvironmentAdmin(c, uint(id), req.Environment) {
 		return
 	}
 	result, err := h.service.UpdateK8sApplicationTemplate(c.Request.Context(), uint(id), &req)

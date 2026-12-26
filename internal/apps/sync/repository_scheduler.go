@@ -142,11 +142,13 @@ func (r *Repository) GetSchedulerConnectionByID(ctx context.Context, id uint) (*
 	return &item, nil
 }
 
-// ListSchedulerConnections 列出全部调度器连接。
-// ListSchedulerConnections lists every scheduler connection.
-func (r *Repository) ListSchedulerConnections(ctx context.Context) ([]*SchedulerConnection, error) {
+func (r *Repository) ListSchedulerConnections(ctx context.Context, env ...string) ([]*SchedulerConnection, error) {
+	query := r.db.WithContext(ctx).Model(&SchedulerConnection{})
+	if len(env) > 0 {
+		query = query.Where("environment = ?", env[0])
+	}
 	var items []*SchedulerConnection
-	if err := r.db.WithContext(ctx).Order("id ASC").Find(&items).Error; err != nil {
+	if err := query.Order("id ASC").Find(&items).Error; err != nil {
 		return nil, err
 	}
 	if items == nil {

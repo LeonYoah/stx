@@ -58,6 +58,8 @@ const AUDIT_RESOURCE_TYPES = [
   'cluster',
   'cluster_node',
   'sync_task_bundle',
+  'sync_shared_variable',
+  'sync_scheduler_connection',
   'user',
   'plugin',
   'cli_token',
@@ -192,6 +194,32 @@ export function AuditLogMain() {
     Boolean(filters.startDate) ||
     Boolean(filters.endDate);
 
+  const activeFilterSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (filters.username) {
+      parts.push(filters.username);
+    }
+    if (filters.source !== ALL_VALUE) {
+      parts.push(
+        filters.source === 'system'
+          ? t('audit.actorSystem')
+          : t(`audit.clientTypes.${filters.source}`),
+      );
+    }
+    if (filters.actionGroup !== ALL_VALUE) {
+      parts.push(t(`audit.actionGroups.${filters.actionGroup}`));
+    }
+    if (filters.resourceType !== ALL_VALUE) {
+      parts.push(t(`audit.resourceTypes.${filters.resourceType}`));
+    }
+    if (filters.startDate || filters.endDate) {
+      parts.push(
+        `${filters.startDate || '…'} – ${filters.endDate || '…'}`,
+      );
+    }
+    return parts.join(' · ');
+  }, [filters, t]);
+
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
@@ -316,7 +344,13 @@ export function AuditLogMain() {
       </div>
 
       <div className={layout.split}>
-        <div className={layout.listCol} data-mcols='audit'>
+        <div
+          className={cn(
+            layout.listCol,
+            'min-w-0 tabular-nums [&_button]:tabular-nums',
+          )}
+          data-mcols='audit'
+        >
           <TableCard
             loading={loading}
             hasData={logs.length > 0}
@@ -334,26 +368,30 @@ export function AuditLogMain() {
               pageSizeOptions: [10, 20, 50, 100],
             }}
             empty={
-              <EmptyState
-                title={t('audit.noAuditLogs')}
-                description={
-                  filtersActive
-                    ? t('common.noMatchingData')
-                    : t('audit.auditLogsDescription')
-                }
-                action={
-                  filtersActive ? (
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='secondary'
-                      onClick={handleClearFilters}
-                    >
-                      {t('common.clearFilters')}
-                    </Button>
-                  ) : undefined
-                }
-              />
+              <div aria-live='polite'>
+                <EmptyState
+                  title={t('audit.noAuditLogs')}
+                  description={
+                    filtersActive
+                      ? activeFilterSummary
+                        ? `${t('common.noMatchingData')} (${activeFilterSummary})`
+                        : t('common.noMatchingData')
+                      : t('audit.noAuditLogsHint')
+                  }
+                  action={
+                    filtersActive ? (
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='secondary'
+                        onClick={handleClearFilters}
+                      >
+                        {t('common.clearFilters')}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              </div>
             }
           >
             <AuditLogTable logs={logs} onOpenTrace={setTraceLog} />

@@ -45,6 +45,7 @@ import {
 } from '@/lib/services/cluster/types';
 import type {ClusterMonitoringOverviewData} from '@/lib/services/monitoring';
 import {ClusterStatusChip, NodeStatusChip} from './ClusterStatusChip';
+import {EnvironmentBadge} from './ClusterEnvironment';
 import {getClusterActionFlags} from './useClusterLifecycle';
 import {K8sUpgradeImageDialog} from './K8sUpgradeImageDialog';
 import {
@@ -234,6 +235,7 @@ export function ClusterQuickDetail({
       <div className='space-y-3 border-b-[0.5px] border-border/80 pb-4'>
         <div className='flex flex-wrap items-center gap-2'>
           <ClusterStatusChip cluster={mergedCluster} />
+          <EnvironmentBadge environment={mergedCluster.environment} />
           <NeutralChip>{deployModeLabel}</NeutralChip>
           <NeutralChip>{modeLabel}</NeutralChip>
           {mergedCluster.version ? (
@@ -393,10 +395,14 @@ export function ClusterQuickDetail({
           </div>
           <div className='min-w-0 space-y-1'>
             <dt className='text-muted-foreground'>{t('cluster.updatedAt')}</dt>
-            <dd className='truncate font-medium tabular-nums'>
-              {mergedCluster.updated_at
-                ? formatDateTimeMinuteTz(mergedCluster.updated_at)
-                : '-'}
+            <dd className='min-w-0 font-medium tabular-nums'>
+              <TruncatedText
+                text={
+                  mergedCluster.updated_at
+                    ? formatDateTimeMinuteTz(mergedCluster.updated_at)
+                    : '-'
+                }
+              />
             </dd>
           </div>
           {caps.isK8sAppInstance &&
@@ -574,10 +580,12 @@ export function ClusterQuickDetail({
                     className='flex items-center justify-between gap-2 py-2 text-xs'
                   >
                     <div className='min-w-0 flex-1'>
-                      <div className='truncate font-medium'>{node.name}</div>
-                      <div className='truncate font-mono text-[11px] text-muted-foreground tabular-nums'>
-                        {node.ip}
-                      </div>
+                      <TruncatedText text={node.name} className='font-medium' />
+                      <TruncatedText
+                        text={node.ip}
+                        mono
+                        className='text-[11px] text-muted-foreground tabular-nums'
+                      />
                     </div>
                     <div className='flex shrink-0 items-center gap-1.5'>
                       <NeutralChip>{roleLabel}</NeutralChip>

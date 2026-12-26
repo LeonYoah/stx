@@ -20,9 +20,11 @@ package sync
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
@@ -32,8 +34,22 @@ import (
 func readBundle(c *gin.Context, v any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, bundleMaxBytes+4096))
 	d.DisallowUnknownFields()
-	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
-		c.JSON(http.StatusBadRequest, gin.H{"error_msg": "Invalid task bundle JSON or request exceeds 8 MiB"})
+	err := d.Decode(v)
+	if err == nil {
+		if trailingErr := d.Decode(new(any)); !errors.Is(trailingErr, io.EOF) {
+			err = trailingErr
+			if err == nil {
+				err = errInvalidBundle
+			}
+		}
+	}
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error_msg": errBundleLimit.Error()})
+			return false
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": "Invalid task bundle JSON"})
 		return false
 	}
 	return true
@@ -48,7 +64,7 @@ func bundleResult(c *gin.Context, data any, err error) {
 	switch {
 	case errors.Is(err, ErrTaskPermissionDenied):
 		status = http.StatusForbidden
-	case errors.Is(err, errBundleChanged):
+	case errors.Is(err, errBundleChanged), errors.Is(err, errBundleConflict):
 		status = http.StatusConflict
 	case errors.Is(err, errBundleLimit):
 		status = http.StatusRequestEntityTooLarge
@@ -60,12 +76,47 @@ func bundleResult(c *gin.Context, data any, err error) {
 	c.JSON(status, gin.H{"error_msg": err.Error()})
 }
 
+func bundleExportResourceID(req BundleSelection) string {
+	if req.All {
+		return "all"
+	}
+	if len(req.IDs) == 0 {
+		return ""
+	}
+	if len(req.IDs) > 8 {
+		return fmt.Sprintf("ids:%d", len(req.IDs))
+	}
+	parts := make([]string, len(req.IDs))
+	for i, id := range req.IDs {
+		parts[i] = strconv.FormatUint(uint64(id), 10)
+	}
+	return strings.Join(parts, ",")
+}
+
 func (h *Handler) ExportBundle(c *gin.Context) {
 	var req BundleSelection
 	if !readBundle(c, &req) {
 		return
 	}
 	data, err := h.service.ExportBundle(c.Request.Context(), currentExecutionActor(c), req)
+	taskCount, folderCount := 0, 0
+	if data != nil {
+		for _, entry := range data.Entries {
+			if entry.NodeType == TaskNodeTypeFolder {
+				folderCount++
+			} else {
+				taskCount++
+			}
+		}
+	}
+	details := audit.AuditDetails{
+		"operation_id": "sync.bundle.export",
+		"success":      err == nil,
+		"all":          req.All,
+		"task_count":   taskCount,
+		"folder_count": folderCount,
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "export", "sync_task_bundle", bundleExportResourceID(req), "", details)
 	c.Header("Cache-Control", "no-store")
 	bundleResult(c, data, err)
 }

@@ -64,6 +64,34 @@ func TestSyncBundleCLI(t *testing.T) {
 	require.Equal(t, 1, writes)
 }
 
+func TestSyncBundleCLIProdOverwriteSummary(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/capabilities":
+			writeSyncCapabilities(t, w, "sync.bundle.import", "R1")
+		case bundleRoute + "preflight":
+			_, _ = w.Write([]byte(`{"data":{"preflight":"tok-prod","environment":"prod","target_environment":"prod","prod_overwrite_warning":true,"overwritten":1}}`))
+		case bundleRoute + "import":
+			_, _ = w.Write([]byte(`{"data":{"overwritten":1,"target_environment":"prod","prod_overwrite_warning":true}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "token")
+	file := filepath.Join(t.TempDir(), "bundle.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{"schema_version":1}`), 0600))
+
+	stdout, stderr, code := runSyncCommand(t, store, "sync", "bundle", "preflight", "-f", file, "--cluster", "2", "--conflict", "overwrite", "--json")
+	require.Zero(t, code, stderr)
+	require.Contains(t, stdout, `"target_environment":"prod"`)
+	require.Contains(t, stdout, `"prod_overwrite_warning":true`)
+
+	stdout, stderr, code = runSyncCommand(t, store, "sync", "bundle", "import", "-f", file, "--cluster", "2", "--conflict", "overwrite", "--confirm", "--json")
+	require.Zero(t, code, stderr)
+	require.Contains(t, stdout, `"overwritten":1`)
+}
+
 func TestSyncVariableEnvironmentCLI(t *testing.T) {
 	for _, tc := range []struct {
 		op, method, path, env string

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -129,8 +129,15 @@ vi.mock('@/components/arc/combobox/combobox', () => ({
   Combobox: () => <div data-testid='combobox-stub' />,
 }));
 
+const lastSegmentedOptions = vi.hoisted<{current: {value: string}[]}>(() => ({
+  current: [],
+}));
+
 vi.mock('@/components/arc/segmented-control/segmented-control', () => ({
-  default: () => <div data-testid='seg-stub' />,
+  default: ({options}: {options: {value: string; label: string}[]}) => {
+    lastSegmentedOptions.current = options;
+    return <div data-testid='seg-stub' data-option-count={options.length} />;
+  },
 }));
 
 describe('HomeDashboard Hosts tab visibility', () => {
@@ -227,5 +234,52 @@ describe('HomeDashboard Hosts tab visibility', () => {
     expect(
       await screen.findByRole('tab', {name: zh.dashboard.home.tabs.hosts}),
     ).toBeInTheDocument();
+  });
+
+  it('renders a retryable error state without raw error text when summary fails', async () => {
+    getSummary.mockRejectedValueOnce(new Error('boom internal stack'));
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const errorCard = await screen.findByTestId('home-summary-error');
+    expect(errorCard).toHaveTextContent(zh.dashboard.home.loadError);
+    expect(errorCard).toHaveTextContent(zh.dashboard.home.loadErrorHint);
+    expect(errorCard.textContent).not.toContain('boom internal stack');
+
+    const retry = screen.getByTestId('home-summary-retry');
+    fireEvent.click(retry);
+    await waitFor(() => expect(getSummary).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByTestId('home-summary-error')).toBeNull(),
+    );
+  });
+
+  it('keeps SegmentedControl option count stable between cluster and list tabs and applies tabular-nums on updatedAt', async () => {
+    const view = render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const segCluster = await screen.findByTestId('seg-stub');
+    const clusterCount = Number(segCluster.getAttribute('data-option-count'));
+    const updatedAt = await screen.findByText(/更新于|Updated/);
+    expect(updatedAt.className).toContain('tabular-nums');
+
+    currentQuery.current = {...currentQuery.current, tab: 'list'};
+    view.rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const segList = await screen.findByTestId('seg-stub');
+    expect(Number(segList.getAttribute('data-option-count'))).toBe(
+      clusterCount,
+    );
   });
 });

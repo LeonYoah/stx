@@ -120,8 +120,9 @@ func (h *Handler) ListPluginEnumCatalog(c *gin.Context) {
 }
 
 type SinkSaveModePreviewResponse struct {
-	ErrorMsg string                         `json:"error_msg"`
-	Data     *SyncSinkSaveModePreviewResult `json:"data"`
+	ErrorCode string                         `json:"error_code,omitempty"`
+	ErrorMsg  string                         `json:"error_msg"`
+	Data      *SyncSinkSaveModePreviewResult `json:"data"`
 }
 
 func (h *Handler) PreviewSinkSaveMode(c *gin.Context) {
@@ -135,9 +136,9 @@ func (h *Handler) PreviewSinkSaveMode(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, SinkSaveModePreviewResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	result, err := h.service.PreviewSinkSaveMode(c.Request.Context(), id, &req)
+	result, err := h.service.PreviewSinkSaveModeForActor(c.Request.Context(), currentExecutionActor(c), id, &req)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), SinkSaveModePreviewResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), SinkSaveModePreviewResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, SinkSaveModePreviewResponse{Data: result})

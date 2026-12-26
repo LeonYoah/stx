@@ -22,6 +22,7 @@ import {
   useHostFilter,
 } from '@/components/common/host/HostEnvironment';
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
+import {useAuth} from '@/hooks/use-auth';
 import {useCallback, useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {CircleCheck, CircleX, TriangleAlert} from 'lucide-react';
@@ -137,8 +138,14 @@ export function k8sVersionCapabilities(version: string): SeaTunnelVersionCapabil
   } as SeaTunnelVersionCapabilities;
 }
 
-export function K8sBasicContent({form, patch}: StepProps) {
+export function K8sBasicContent({
+  form,
+  patch,
+  onSelectedHostChange,
+}: StepProps & {onSelectedHostChange?: (host: HostInfo | null) => void}) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const [codeTouched, setCodeTouched] = useState(Boolean(form.cluster_code));
   const hostFilter = useHostFilter();
   const [hosts, setHosts] = useState<HostInfo[]>([]);
@@ -173,6 +180,7 @@ export function K8sBasicContent({form, patch}: StepProps) {
     if (!host) {
       return;
     }
+    onSelectedHostChange?.(host);
     const nextAccessMode = host.k8s_access_mode || 'in_cluster';
     patch({
       host_id: host.id,
@@ -195,8 +203,13 @@ export function K8sBasicContent({form, patch}: StepProps) {
 
   useEffect(() => {
     if (!form.host_id) {
+      onSelectedHostChange?.(null);
       setNamespaces([]);
       return;
+    }
+    const matched = hosts.find((h) => h.id === form.host_id) ?? null;
+    if (matched) {
+      onSelectedHostChange?.(matched);
     }
     services.host
       .listK8sNamespaces(form.host_id)
@@ -216,7 +229,7 @@ export function K8sBasicContent({form, patch}: StepProps) {
 
   return (
     <div className='space-y-4' data-testid='k8s-basic-step'>
-      <div className='grid grid-cols-2 gap-4'>
+      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
         <Input
           label={t('cluster.name')}
           value={form.name}
@@ -247,60 +260,64 @@ export function K8sBasicContent({form, patch}: StepProps) {
         </div>
       </div>
 
-      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
-        <div className='min-w-0 space-y-1.5'>
-          {hostFilter.control}
-          <Select
-            label={t('cluster.k8s.targetHost')}
-            value={form.host_id ? String(form.host_id) : ''}
-            onValueChange={(value) => {
-              const chosen = hosts.find((item) => String(item.id) === value);
-              if (chosen) {
-                applyHostDefaults(chosen);
-              } else {
-                patch({
-                  host_id: Number(value),
-                  environment: form.environmentManual ? form.environment : '',
-                });
-              }
-            }}
-            disabled={hostsLoading}
-            placeholder={t('cluster.k8s.selectHost')}
-            {...hostFilter.select(hosts, form.host_id, (h) =>
-              h.k8s_namespace ? `${h.name} (${h.k8s_namespace})` : h.name,
-            )}
-            data-testid='k8s-host-select'
-          />
-          <HostEnvironmentSummary
-            hosts={hosts.filter((h) => h.id === form.host_id)}
-            environment={form.environment}
-            badge
-          />
-          {hostError ? (
-            <div className='flex items-center gap-2'>
-              <p className='text-xs text-destructive'>{hostError}</p>
-              <Button type='button' variant='secondary' size='sm' onClick={loadHosts}>
-                {t('common.retry')}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-        <div className='space-y-1.5'>
-          <K8sResourceCombobox
-            mode='single'
-            label={t('cluster.k8s.namespace')}
-            value={form.namespace}
-            onChange={(value) => patch({namespace: value})}
-            options={namespaces}
-            placeholder='default'
-            inputClassName='font-mono text-xs'
-            data-testid='k8s-namespace-input'
-          />
-          {namespaces.length > 0 && !namespaces.includes(form.namespace) && form.namespace ? (
-            <p className='text-xs text-muted-foreground'>
-              {t('cluster.k8s.namespaceCreateNew')}: {form.namespace}
-            </p>
-          ) : null}
+      <div className='space-y-2'>
+        {hostFilter.control}
+        <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-start'>
+          <div className='min-w-0 space-y-1.5'>
+            <Select
+              label={t('cluster.k8s.targetHost')}
+              value={form.host_id ? String(form.host_id) : ''}
+              onValueChange={(value) => {
+                const chosen = hosts.find((item) => String(item.id) === value);
+                if (chosen) {
+                  applyHostDefaults(chosen);
+                } else {
+                  onSelectedHostChange?.(null);
+                  patch({
+                    host_id: Number(value),
+                    environment: form.environmentManual ? form.environment : '',
+                  });
+                }
+              }}
+              disabled={hostsLoading}
+              placeholder={t('cluster.k8s.selectHost')}
+              empty={hostFilter.empty}
+              {...hostFilter.select(hosts, form.host_id, (h) =>
+                h.k8s_namespace ? `${h.name} (${h.k8s_namespace})` : h.name,
+              )}
+              data-testid='k8s-host-select'
+            />
+            <HostEnvironmentSummary
+              hosts={hosts.filter((h) => h.id === form.host_id)}
+              environment={form.environment}
+              badge
+            />
+            {hostError ? (
+              <div className='flex items-center gap-2'>
+                <p className='text-xs text-destructive'>{hostError}</p>
+                <Button type='button' variant='secondary' size='sm' onClick={loadHosts}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          <div className='min-w-0 space-y-1.5'>
+            <K8sResourceCombobox
+              mode='single'
+              label={t('cluster.k8s.namespace')}
+              value={form.namespace}
+              onChange={(value) => patch({namespace: value})}
+              options={namespaces}
+              placeholder='default'
+              inputClassName='font-mono text-xs'
+              data-testid='k8s-namespace-input'
+            />
+            {namespaces.length > 0 && !namespaces.includes(form.namespace) && form.namespace ? (
+              <p className='text-xs text-muted-foreground'>
+                {t('cluster.k8s.namespaceCreateNew')}: {form.namespace}
+              </p>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -358,6 +375,7 @@ export function K8sBasicContent({form, patch}: StepProps) {
 
       <EnvironmentPicker
         value={form.environment}
+        allowProduction={isAdmin}
         onChange={(environment) =>
           patch({environment, environmentManual: true})
         }
@@ -394,7 +412,7 @@ export function K8sConfigContent({
 
   return (
     <div className='space-y-4' data-testid='k8s-config-step'>
-      <div className='grid grid-cols-2 gap-4'>
+      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
         <Input
           label={t('cluster.k8s.masterHttpPort')}
           type='number'

@@ -19,6 +19,7 @@ import {withAppBasePath} from '@/lib/app-path';
 import type {Metadata} from 'next';
 import Script from 'next/script';
 import {Toaster} from '@/components/ui/sonner';
+import {TooltipProvider} from '@/components/ui/tooltip';
 import {ThemeProvider} from '@/components/common/layout/ThemeProvider';
 import {I18nProvider} from '@/lib/i18n';
 import {WelcomeSplash} from '@/components/common/splash/WelcomeSplash';
@@ -98,10 +99,12 @@ export default function RootLayout({
             enableSystem={false}
             disableTransitionOnChange
           >
-            {children}
-            <Toaster />
-            <RuntimeVersionGuard />
-            <WelcomeSplash />
+            <TooltipProvider delayDuration={500} skipDelayDuration={400}>
+              {children}
+              <Toaster />
+              <RuntimeVersionGuard />
+              <WelcomeSplash />
+            </TooltipProvider>
           </ThemeProvider>
         </I18nProvider>
       </body>

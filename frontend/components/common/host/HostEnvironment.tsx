@@ -17,13 +17,14 @@
 
 'use client';
 
-import {useState} from 'react';
+import {useCallback, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Select} from '@/components/arc/select/select';
 import type {HostInfo} from '@/lib/services/host/types';
 import {
   EnvironmentBadge,
   environmentLabelKey,
+  normalizeEnvironment,
   variableEnvironments,
 } from '../cluster/ClusterEnvironment';
 import {isProduction} from '../sync/environment';
@@ -31,8 +32,10 @@ import {isProduction} from '../sync/environment';
 type Target = Pick<HostInfo, 'id' | 'name' | 'environment'>;
 
 export function inferredEnvironment(hosts: (Target | undefined)[]) {
-  const env = hosts[0]?.environment;
-  return env && hosts.every((h) => h?.environment === env) ? env : '';
+  const env = normalizeEnvironment(hosts[0]?.environment);
+  return env && hosts.every((h) => normalizeEnvironment(h?.environment) === env)
+    ? env
+    : '';
 }
 
 export function HostEnvironmentFilter({
@@ -61,9 +64,11 @@ export function HostEnvironmentFilter({
 
 export function useHostFilter() {
   const [filter, setFilter] = useState('all');
+  const reset = useCallback(() => setFilter('all'), []);
   const t = useTranslations('workbenchStudio');
   const matches = (host: Target) =>
-    filter === 'all' || filter === (host.environment || 'none');
+    filter === 'all' ||
+    filter === (normalizeEnvironment(host.environment) || 'none');
   function select(
     hosts: HostInfo[],
     id: number,
@@ -83,9 +88,9 @@ export function useHostFilter() {
     control: <HostEnvironmentFilter value={filter} onChange={setFilter} />,
     matches,
     select,
-    reset: () => setFilter('all'),
+    reset,
     empty: (
-      <p className='text-sm text-muted-foreground'>
+      <p className='px-3 py-2 text-center text-sm text-muted-foreground'>
         {t('noHostsInEnvironment')}
       </p>
     ),
@@ -102,25 +107,62 @@ export function HostEnvironmentSummary({
   badge?: boolean;
 }) {
   const t = useTranslations('workbenchStudio');
-  const mixed = hosts.filter(
-    (h) => h.environment && environment && h.environment !== environment,
+  const normCluster = normalizeEnvironment(environment);
+  const formatHost = (h: Target) =>
+    `${h.name} (${t(environmentLabelKey(h.environment))})`;
+
+  const mismatched = normCluster
+    ? hosts.filter((h) => {
+        const normHost = normalizeEnvironment(h.environment);
+        return Boolean(normHost) && normHost !== normCluster;
+      })
+    : [];
+
+  const distinctHostEnvs = new Set(
+    hosts.map((h) => normalizeEnvironment(h.environment)).filter(Boolean),
   );
+  const crossHostMixed = !normCluster && distinctHostEnvs.size > 1;
+
+  const unsetInProd =
+    normCluster === 'prod'
+      ? hosts.filter((h) => !normalizeEnvironment(h.environment))
+      : [];
+
   return (
     <>
       {badge && hosts[0] ? (
         <EnvironmentBadge environment={hosts[0].environment} />
       ) : null}
-      {mixed.length ? (
+      {mismatched.length ? (
         <p
           role='alert'
           className='max-h-28 overflow-y-auto text-sm font-medium text-amber-700 [overflow-wrap:anywhere] dark:text-amber-400'
         >
           {t('mixedEnvironments', {
-            hosts: mixed
-              .map(
-                (h) => `${h.name} (${t(environmentLabelKey(h.environment))})`,
-              )
+            hosts: mismatched.map(formatHost).join(', '),
+          })}
+        </p>
+      ) : null}
+      {crossHostMixed ? (
+        <p
+          role='alert'
+          className='max-h-28 overflow-y-auto text-sm font-medium text-amber-700 [overflow-wrap:anywhere] dark:text-amber-400'
+        >
+          {t('mixedHostEnvironments', {
+            hosts: hosts
+              .filter((h) => normalizeEnvironment(h.environment))
+              .map(formatHost)
               .join(', '),
+          })}
+        </p>
+      ) : null}
+      {unsetInProd.length ? (
+        <p
+          role='alert'
+          className='max-h-28 overflow-y-auto text-sm font-medium text-amber-700 [overflow-wrap:anywhere] dark:text-amber-400'
+        >
+          {t('unsetHostsInProdCluster', {
+            hosts: unsetInProd.map((h) => h.name).join(', '),
           })}
         </p>
       ) : null}
@@ -137,7 +179,7 @@ export function ProductionTLSWarning({
 }) {
   const t = useTranslations('workbenchStudio');
   return skip && isProduction({environment}) ? (
-    <p role='alert' className='text-sm font-medium text-destructive'>
+    <p role='status' className='text-xs text-amber-600 dark:text-amber-400'>
       {t('prodSkipTLS')}
     </p>
   ) : null;

@@ -35,7 +35,10 @@ import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 export interface VariableDialogFormProps {
   keyReadOnly?: boolean;
+  valueTypeDisabled?: boolean;
+  submitDisabled?: boolean;
   valueFields?: React.ReactNode;
+  footerPrefix?: React.ReactNode;
   idPrefix: string;
   secretHintTestId: string;
   isEditing: boolean;
@@ -56,7 +59,10 @@ export interface VariableDialogFormProps {
 
 export function VariableDialogForm({
   keyReadOnly,
+  valueTypeDisabled = false,
+  submitDisabled = false,
   valueFields,
+  footerPrefix,
   idPrefix,
   secretHintTestId,
   isEditing,
@@ -88,6 +94,7 @@ export function VariableDialogForm({
         <RadioCards
           layout='grid'
           minColumnWidth={180}
+          disabled={valueTypeDisabled}
           value={valueType}
           onValueChange={(next) =>
             onValueTypeChange(next === 'secret' ? 'secret' : 'string')
@@ -197,9 +204,8 @@ export function VariableDialogForm({
                 <button
                   type='button'
                   onClick={onTogglePassword}
-                  aria-label={showPassword ? 'Hide value' : 'Show value'}
+                  aria-label={showPassword ? t('hideValue') : t('showValue')}
                   className='absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-muted-foreground hover:text-foreground'
-                  tabIndex={-1}
                 >
                   {showPassword ? (
                     <EyeOff className='size-3.5' />
@@ -224,7 +230,7 @@ export function VariableDialogForm({
 
       <Input
         id={descId}
-        label={t('optionalDescription')}
+        label={t('optionalDescriptionLabel')}
         value={description}
         onChange={(event) => onDescriptionChange(event.target.value)}
         placeholder={t('optionalDescription')}
@@ -243,6 +249,8 @@ export function VariableDialogForm({
         </div>
       ) : null}
 
+      {footerPrefix ? <div className='space-y-2'>{footerPrefix}</div> : null}
+
       <div className='flex items-center justify-end gap-2 border-t border-border/50 pt-4'>
         <Button
           type='button'
@@ -258,7 +266,7 @@ export function VariableDialogForm({
           variant='primary'
           size='sm'
           loading={submitting}
-          disabled={submitting}
+          disabled={submitting || submitDisabled}
         >
           {submitting ? t('saving') : t('save')}
         </Button>

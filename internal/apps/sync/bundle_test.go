@@ -21,9 +21,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/stretchr/testify/require"
@@ -317,4 +319,363 @@ func TestEnvironmentSecretMaskOnPreviewMetadata(t *testing.T) {
 	require.Equal(t, "example ******", event.Message)
 	require.Equal(t, "PRODUCTION_PUBLISH_REQUIRED", syncErrorCode(ErrProductionPublishRequired))
 	require.Equal(t, 409, (&Handler{}).getStatusCodeForError(ErrProductionPublishRequired))
+}
+
+func TestTaskBundleStripsInfraFieldsAndRedactsK8sApplicationEnv(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	folder := &Task{Name: "infra", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(folder).Error)
+	file := &Task{
+		ParentID:      &folder.ID,
+		Name:          "k8s_job",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `source { Jdbc { password = "inline-secret" username = "root" } }`,
+		Definition: JSONMap{
+			"engine_base_url":        "http://engine.internal:8080",
+			"rest_api_base_url":      "http://rest.internal:8080",
+			"engine_legacy_base_url": "http://legacy.internal:8080",
+			"proxy_base_url":         "http://proxy.internal:8080",
+			"java_proxy_base_url":    "http://java-proxy.internal:18080",
+			"config_tool_base_url":   "http://config-tool.internal:9000",
+			"local_node_id":          float64(77),
+			"preview_sink_jar":       "/opt/seatunnel/lib/stx-preview-sink.jar",
+			"k8s_application": JSONMap{
+				"worker_count": float64(2),
+				"env": []any{
+					map[string]any{"name": "TZ", "value": "UTC"},
+					map[string]any{"name": "DB_PASSWORD", "value": "plain-db-pass"},
+					map[string]any{"name": "APP_SECRET_V1", "value": "plain-app-secret"},
+					map[string]any{"name": "API_TOKEN", "value": "plain-api-token"},
+					map[string]any{"name": "SIGNING_KEY", "value": "plain-signing-key"},
+					map[string]any{"name": "AWS_CREDENTIAL", "value": "plain-aws-cred"},
+					map[string]any{"name": "SHARED_TOKEN", "value": "{{SHARED_TOKEN_VAR}}"},
+					map[string]any{"name": "REF_PASS", "secret_ref": "db-sec", "key": "password"},
+				},
+			},
+		},
+	}
+	require.NoError(t, db.Create(file).Error)
+
+	bundle, err := s.ExportBundle(ctx, executionapp.Actor{UserID: 1}, BundleSelection{IDs: []uint{file.ID}})
+	require.NoError(t, err)
+	require.True(t, bundle.ValuesOmitted)
+	raw, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	rawStr := string(raw)
+	for _, stripped := range []string{
+		"engine_base_url", "rest_api_base_url", "engine_legacy_base_url",
+		"proxy_base_url", "java_proxy_base_url", "config_tool_base_url",
+		"local_node_id", "preview_sink_jar",
+		"inline-secret", "plain-db-pass", "plain-app-secret",
+		"plain-api-token", "plain-signing-key", "plain-aws-cred",
+	} {
+		require.NotContains(t, rawStr, stripped)
+	}
+	var exportedFile BundleEntry
+	for _, entry := range bundle.Entries {
+		if entry.NodeType == TaskNodeTypeFile {
+			exportedFile = entry
+		}
+	}
+	require.Contains(t, exportedFile.Content, `password = "******"`)
+	k8sApp, ok := exportedFile.Definition["k8s_application"].(map[string]any)
+	require.True(t, ok)
+	envList, ok := k8sApp["env"].([]any)
+	require.True(t, ok)
+	byName := map[string]map[string]any{}
+	for _, item := range envList {
+		m := item.(map[string]any)
+		byName[m["name"].(string)] = m
+	}
+	require.Equal(t, "UTC", byName["TZ"]["value"])
+	require.Equal(t, "******", byName["DB_PASSWORD"]["value"])
+	require.Equal(t, "******", byName["APP_SECRET_V1"]["value"])
+	require.Equal(t, "******", byName["API_TOKEN"]["value"])
+	require.Equal(t, "******", byName["SIGNING_KEY"]["value"])
+	require.Equal(t, "******", byName["AWS_CREDENTIAL"]["value"])
+	require.Equal(t, "{{SHARED_TOKEN_VAR}}", byName["SHARED_TOKEN"]["value"])
+	require.Equal(t, "db-sec", byName["REF_PASS"]["secret_ref"])
+}
+
+func TestTaskBundleScopedSecretScrubbingRobustnessAndNoOracle(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+
+	require.NoError(t, db.Create(&GlobalVariable{
+		Key: "BROKEN_SECRET", Env: "dev", Value: "enc:v1:corrupted-not-valid-base64!!!", ValueType: GlobalVariableTypeSecret, CreatedBy: 1,
+	}).Error)
+	_, err := s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "SHORT_ROOT", Env: "dev", ValueType: "secret", Value: "root"}, 1)
+	require.NoError(t, err)
+	_, err = s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "SHORT_TEST", Env: "dev", ValueType: "secret", Value: "test"}, 2)
+	require.NoError(t, err)
+	_, err = s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "USER1_SECRET", Env: "dev", ValueType: "secret", Value: "user1-super-secret-value"}, 1)
+	require.NoError(t, err)
+	_, err = s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "UNREFERENCED_SECRET", Env: "dev", ValueType: "secret", Value: "unrelated-secret-value"}, 1)
+	require.NoError(t, err)
+
+	rootFolder := &Task{Name: "root", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(rootFolder).Error)
+	u1Task := &Task{
+		ParentID:      &rootFolder.ID,
+		Name:          "test_json",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatJSON,
+		CreatedBy:     1,
+		Description:   "uses root and test and unrelated-secret-value",
+		Content:       `{"username":"root","env":"test","ref":"{{SHORT_ROOT}}","broken":"{{BROKEN_SECRET}}","note":"unrelated-secret-value"}`,
+	}
+	require.NoError(t, db.Create(u1Task).Error)
+
+	b1, err := s.ExportBundle(ctx, executionapp.Actor{UserID: 1}, BundleSelection{IDs: []uint{u1Task.ID}})
+	require.NoError(t, err)
+	require.Len(t, b1.Entries, 2)
+	require.Equal(t, "root/test_json", b1.Entries[1].Path)
+	require.True(t, json.Valid([]byte(b1.Entries[1].Content)))
+	require.Contains(t, b1.Entries[1].Content, `"username":"root"`)
+	require.Contains(t, b1.Entries[1].Content, `"env":"test"`)
+	require.Contains(t, b1.Entries[1].Content, `"note":"unrelated-secret-value"`)
+
+	u2Folder := &Task{Name: "u2", NodeType: TaskNodeTypeFolder, CreatedBy: 2}
+	require.NoError(t, db.Create(u2Folder).Error)
+	u2Probe := &Task{
+		ParentID:      &u2Folder.ID,
+		Name:          "probe",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     2,
+		Description:   "guess=user1-super-secret-value",
+		Content:       `ref = "{{USER1_SECRET}}"`,
+	}
+	require.NoError(t, db.Create(u2Probe).Error)
+	b2, err := s.ExportBundle(ctx, executionapp.Actor{UserID: 2}, BundleSelection{IDs: []uint{u2Probe.ID}})
+	require.NoError(t, err)
+	require.Equal(t, "guess=user1-super-secret-value", b2.Entries[1].Description)
+}
+
+func TestTaskBundleRootFileACLCollisionCaseVariantsDefaultsAndMustache(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
+	target := &clusterapp.Cluster{Name: "dev-cluster", Version: "2.3.13", Environment: "dev"}
+	require.NoError(t, db.Create(target).Error)
+
+	u1Private := &Task{Name: "u1_private", NodeType: TaskNodeTypeFolder, CreatedBy: 1, Definition: JSONMap{"access_level": "private"}}
+	require.NoError(t, db.Create(u1Private).Error)
+	u1Child := &Task{ParentID: &u1Private.ID, Name: "legacy_job", NodeType: TaskNodeTypeFile, Mode: TaskModeBatch, ContentFormat: ContentFormatHOCON, CreatedBy: 1, Content: "env {}", Definition: JSONMap{"access_level": "private"}}
+	require.NoError(t, db.Create(u1Child).Error)
+	u1RootCollide := &Task{Name: "legacy_job", NodeType: TaskNodeTypeFile, CreatedBy: 1, Content: "env {}", Definition: JSONMap{"access_level": "private"}}
+	require.NoError(t, db.Create(u1RootCollide).Error)
+	u1RootCase := &Task{Name: "Legacy_Job", NodeType: TaskNodeTypeFile, CreatedBy: 1, Content: "env {}", Definition: JSONMap{"access_level": "private"}}
+	require.NoError(t, db.Create(u1RootCase).Error)
+
+	u2RootFile := &Task{
+		Name:      "u2_legacy",
+		NodeType:  TaskNodeTypeFile,
+		CreatedBy: 2,
+		Content:   `query = "SELECT '{{#items}}{{ foo bar }}{{/items}}' WHERE host = '{{DB_HOST}}' AND fmt = '{{ user | upper }}'"`,
+	}
+	require.NoError(t, db.Create(u2RootFile).Error)
+	require.NoError(t, db.Model(u2RootFile).Updates(map[string]any{"mode": "", "content_format": ""}).Error)
+
+	b2, err := s.ExportBundle(ctx, executionapp.Actor{UserID: 2}, BundleSelection{All: true})
+	require.NoError(t, err)
+	require.Len(t, b2.Entries, 2)
+	require.Equal(t, "workspace", b2.Entries[0].Path)
+	require.Equal(t, "workspace/u2_legacy", b2.Entries[1].Path)
+	require.Equal(t, TaskModeBatch, b2.Entries[1].Mode)
+	require.Equal(t, ContentFormatHOCON, b2.Entries[1].ContentFormat)
+	require.Equal(t, []string{"DB_HOST"}, b2.Entries[1].References)
+	require.Len(t, b2.Variables, 1)
+	require.Equal(t, "DB_HOST", b2.Variables[0].Key)
+	require.NotContains(t, b2.Entries[0].Path, "u1_private")
+
+	plan, err := s.ImportBundle(ctx, executionapp.Actor{UserID: 2}, BundleImport{Bundle: b2, ClusterID: target.ID, Conflict: "skip"}, false)
+	require.NoError(t, err)
+	require.Equal(t, "dev", plan.TargetEnvironment)
+	require.False(t, plan.ProdOverwriteWarning)
+
+	b1, err := s.ExportBundle(ctx, executionapp.Actor{UserID: 1}, BundleSelection{All: true})
+	require.NoError(t, err)
+	paths := make([]string, 0, len(b1.Entries))
+	for _, entry := range b1.Entries {
+		paths = append(paths, entry.Path)
+	}
+	require.Contains(t, paths, "u1_private/legacy_job")
+	require.Contains(t, paths, "workspace/legacy_job")
+	require.Contains(t, paths, "workspace/Legacy_Job_1")
+}
+
+func TestTaskBundleFileVsFolderCollisionOversized413AndExportAudit(t *testing.T) {
+	fixture := newAuditAttributionFixture(t)
+	db := fixture.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
+	target := &clusterapp.Cluster{Name: "staging-free-test", Version: "2.3.13", Environment: "test"}
+	require.NoError(t, db.Create(target).Error)
+
+	apps := &Task{Name: "apps", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(apps).Error)
+	clashFolder := &Task{ParentID: &apps.ID, Name: "clash_folder", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(clashFolder).Error)
+	clashFile := &Task{ParentID: &apps.ID, Name: "clash_file", NodeType: TaskNodeTypeFile, Mode: TaskModeBatch, ContentFormat: ContentFormatHOCON, CreatedBy: 1, Content: "env {}"}
+	require.NoError(t, db.Create(clashFile).Error)
+
+	router := fixture.newCLIRouter("")
+	router.POST("/bundles/export", fixture.handler.ExportBundle)
+	router.POST("/bundles/preflight", fixture.handler.PreflightBundle)
+	router.POST("/bundles/import", fixture.handler.ImportBundle)
+
+	res := doJSONRequest(router, http.MethodPost, "/bundles/export", `{"all":true}`, "export", "")
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	var exportLogs []audit.AuditLog
+	require.NoError(t, db.Where("action = ? AND resource_type = ?", "export", "sync_task_bundle").Find(&exportLogs).Error)
+	require.Len(t, exportLogs, 1)
+	require.Equal(t, "sync.bundle.export", exportLogs[0].Details["operation_id"])
+	require.EqualValues(t, 1, exportLogs[0].Details["task_count"])
+	require.EqualValues(t, 2, exportLogs[0].Details["folder_count"])
+
+	oversized := `{"bundle":{"schema_version":1,"entries":[{"description":"` + strings.Repeat("a", bundleMaxBytes+8192) + `"}]}}`
+	reqOversized := httptest.NewRequest(http.MethodPost, "/bundles/preflight", strings.NewReader(oversized))
+	reqOversized.Header.Set("Content-Type", "application/json")
+	recOversized := httptest.NewRecorder()
+	router.ServeHTTP(recOversized, reqOversized)
+	require.Equal(t, http.StatusRequestEntityTooLarge, recOversized.Code)
+
+	fileVsFolderBundle := &TaskBundle{
+		SchemaVersion: 1,
+		ExportedAt:    apps.CreatedAt,
+		SourceVersion: "test",
+		ValuesOmitted: true,
+		Variables:     []BundleVariable{},
+		Entries: []BundleEntry{
+			{Path: "apps", Name: "apps", NodeType: TaskNodeTypeFolder},
+			{Path: "apps/clash_folder", Name: "clash_folder", NodeType: TaskNodeTypeFile, Mode: TaskModeBatch, ContentFormat: ContentFormatHOCON, Content: "env {}"},
+		},
+	}
+	postBundle := func(conflict string, bundle *TaskBundle) *httptest.ResponseRecorder {
+		body, err := json.Marshal(BundleImport{Bundle: bundle, ClusterID: target.ID, Conflict: conflict})
+		require.NoError(t, err)
+		return doJSONRequest(router, http.MethodPost, "/bundles/preflight", string(body), "preflight", "")
+	}
+	require.Equal(t, http.StatusConflict, postBundle("overwrite", fileVsFolderBundle).Code)
+	skipRec := postBundle("skip", fileVsFolderBundle)
+	require.Equal(t, http.StatusOK, skipRec.Code, skipRec.Body.String())
+	var skipResp struct{ Data BundleSummary }
+	require.NoError(t, json.Unmarshal(skipRec.Body.Bytes(), &skipResp))
+	require.Equal(t, 1, skipResp.Data.Skipped)
+	require.Equal(t, []string{"apps/clash_folder"}, skipResp.Data.Conflicts)
+	renameRec := postBundle("rename", fileVsFolderBundle)
+	require.Equal(t, http.StatusOK, renameRec.Code, renameRec.Body.String())
+	var renameResp struct{ Data BundleSummary }
+	require.NoError(t, json.Unmarshal(renameRec.Body.Bytes(), &renameResp))
+	require.Equal(t, 1, renameResp.Data.Created)
+	require.Equal(t, []string{"apps/clash_folder_1"}, renameResp.Data.NewTasks)
+
+	folderVsFileBundle := &TaskBundle{
+		SchemaVersion: 1,
+		ExportedAt:    apps.CreatedAt,
+		SourceVersion: "test",
+		ValuesOmitted: true,
+		Variables:     []BundleVariable{},
+		Entries: []BundleEntry{
+			{Path: "apps", Name: "apps", NodeType: TaskNodeTypeFolder},
+			{Path: "apps/clash_file", Name: "clash_file", NodeType: TaskNodeTypeFolder},
+			{Path: "apps/clash_file/sub_job", Name: "sub_job", NodeType: TaskNodeTypeFile, Mode: TaskModeBatch, ContentFormat: ContentFormatHOCON, Content: "env {}"},
+		},
+	}
+	require.Equal(t, http.StatusConflict, postBundle("overwrite", folderVsFileBundle).Code)
+	skipFolderRec := postBundle("skip", folderVsFileBundle)
+	require.Equal(t, http.StatusOK, skipFolderRec.Code, skipFolderRec.Body.String())
+	var skipFolderResp struct{ Data BundleSummary }
+	require.NoError(t, json.Unmarshal(skipFolderRec.Body.Bytes(), &skipFolderResp))
+	require.Equal(t, 1, skipFolderResp.Data.Skipped)
+
+	renameFolderRec := postBundle("rename", folderVsFileBundle)
+	require.Equal(t, http.StatusOK, renameFolderRec.Code, renameFolderRec.Body.String())
+	var renameFolderResp struct{ Data BundleSummary }
+	require.NoError(t, json.Unmarshal(renameFolderRec.Body.Bytes(), &renameFolderResp))
+	require.Equal(t, []string{"apps/clash_file_1"}, renameFolderResp.Data.Directories)
+	require.Equal(t, []string{"apps/clash_file_1/sub_job"}, renameFolderResp.Data.NewTasks)
+
+	execBody, err := json.Marshal(BundleImport{
+		Bundle: folderVsFileBundle, ClusterID: target.ID, Conflict: "rename", Preflight: renameFolderResp.Data.Preflight, Confirm: true,
+	})
+	require.NoError(t, err)
+	execRec := doJSONRequest(router, http.MethodPost, "/bundles/import", string(execBody), "import", "")
+	require.Equal(t, http.StatusOK, execRec.Code, execRec.Body.String())
+	var createdFolder Task
+	require.NoError(t, db.Where("parent_id = ? AND name = ?", apps.ID, "clash_file_1").First(&createdFolder).Error)
+	var createdChild Task
+	require.NoError(t, db.Where("parent_id = ? AND name = ?", createdFolder.ID, "sub_job").First(&createdChild).Error)
+	require.Equal(t, TaskStatusDraft, createdChild.Status)
+	cfg, err := parseTaskSchedule(createdChild.Definition)
+	require.NoError(t, err)
+	require.False(t, cfg.Enabled)
+}
+
+func TestTaskBundleProdOverwriteWarningAndScheduleDraftSafety(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
+	prodCluster := &clusterapp.Cluster{Name: "prod-c", Version: "2.3.13", Environment: "prod"}
+	testCluster := &clusterapp.Cluster{Name: "test-c", Version: "2.3.13", Environment: "test"}
+	require.NoError(t, db.Create(prodCluster).Error)
+	require.NoError(t, db.Create(testCluster).Error)
+
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+	folder := &Task{Name: "etl", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(folder).Error)
+	existing := &Task{
+		ParentID:      &folder.ID,
+		Name:          "orders",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     prodCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+		Definition:    JSONMap{"schedule": JSONMap{"enabled": true, "cron_expr": "*/5 * * * *"}},
+	}
+	require.NoError(t, db.Create(existing).Error)
+	_, _, err := s.PublishTask(ctx, existing.ID, "v1", 1)
+	require.NoError(t, err)
+
+	bundle, err := s.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{existing.ID}})
+	require.NoError(t, err)
+
+	prodOverwritePlan, err := s.ImportBundle(ctx, actor, BundleImport{Bundle: bundle, ClusterID: prodCluster.ID, Conflict: "overwrite"}, false)
+	require.NoError(t, err)
+	require.Equal(t, "prod", prodOverwritePlan.TargetEnvironment)
+	require.True(t, prodOverwritePlan.ProdOverwriteWarning)
+	require.Equal(t, 1, prodOverwritePlan.Overwritten)
+
+	prodRenamePlan, err := s.ImportBundle(ctx, actor, BundleImport{Bundle: bundle, ClusterID: prodCluster.ID, Conflict: "rename"}, false)
+	require.NoError(t, err)
+	require.Equal(t, "prod", prodRenamePlan.TargetEnvironment)
+	require.False(t, prodRenamePlan.ProdOverwriteWarning)
+
+	testOverwritePlan, err := s.ImportBundle(ctx, actor, BundleImport{Bundle: bundle, ClusterID: testCluster.ID, Conflict: "overwrite"}, false)
+	require.NoError(t, err)
+	require.Equal(t, "test", testOverwritePlan.TargetEnvironment)
+	require.False(t, testOverwritePlan.ProdOverwriteWarning)
+
+	_, err = s.ImportBundle(ctx, actor, BundleImport{
+		Bundle: bundle, ClusterID: prodCluster.ID, Conflict: "overwrite", Preflight: prodOverwritePlan.Preflight, Confirm: true,
+	}, true)
+	require.NoError(t, err)
+	reloaded, err := s.repo.GetTaskByID(ctx, existing.ID)
+	require.NoError(t, err)
+	require.Equal(t, TaskStatusDraft, reloaded.Status)
+	cfg, err := parseTaskSchedule(reloaded.Definition)
+	require.NoError(t, err)
+	require.False(t, cfg.Enabled)
 }

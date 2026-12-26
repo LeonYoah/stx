@@ -32,9 +32,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
@@ -296,7 +298,7 @@ func (h *Handler) CreateGlobalVariable(c *gin.Context) {
 		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
-	h.auditVariable(c, "create", item.Key, item.ID, []string{item.Env}, false)
+	h.auditVariable(c, "create", "sync.variable.create", item.Key, item.ID, []string{item.Env}, item.ValueType, false)
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
 }
 
@@ -327,12 +329,12 @@ func (h *Handler) UpdateGlobalVariable(c *gin.Context) {
 	} else {
 		update.Description = *req.Description
 	}
-	item, err := h.service.UpdateGlobalVariableForActor(c.Request.Context(), actor, id, &update)
+	item, affectedEnvs, err := h.service.updateGlobalVariableForActorWithAudit(c.Request.Context(), actor, id, &update)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
-	h.auditVariable(c, "update", item.Key, item.ID, []string{item.Env}, false)
+	h.auditVariable(c, "update", "sync.variable.update", item.Key, item.ID, affectedEnvs, item.ValueType, false)
 	c.JSON(http.StatusOK, GlobalVariableResponse{Data: item})
 }
 
@@ -343,11 +345,12 @@ func (h *Handler) DeleteGlobalVariable(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: "invalid shared variable id"})
 		return
 	}
-	if err := h.service.DeleteGlobalVariableForActor(c.Request.Context(), actor, id); err != nil {
+	deleted, err := h.service.deleteGlobalVariableForActor(c.Request.Context(), actor, id)
+	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), BasicResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
-	h.auditVariable(c, "delete", "", id, nil, false)
+	h.auditVariable(c, "delete", "sync.variable.delete", deleted.Key, deleted.ID, []string{deleted.Env}, deleted.ValueType, false)
 	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"deleted": true}})
 }
 
@@ -362,16 +365,21 @@ func (h *Handler) UpdateTask(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, TaskResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	task, err := h.service.UpdateTaskForActor(c.Request.Context(), currentExecutionActor(c), id, &req)
+	task, changedLocalKeys, err := h.service.updateTaskForActorWithAudit(c.Request.Context(), currentExecutionActor(c), id, &req)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), TaskResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
+	details := audit.AuditDetails{
+		"operation_id": "sync.task.update",
+		"field_scope":  "task_content",
+	}
+	if len(changedLocalKeys) > 0 {
+		details["local_variables_changed"] = true
+		details["local_variable_keys"] = changedLocalKeys
+	}
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"update", "sync_task", strconv.FormatUint(uint64(id), 10), task.Name, audit.AuditDetails{
-			"operation_id": "sync.task.update",
-			"field_scope":  "task_content",
-		})
+		"update", "sync_task", strconv.FormatUint(uint64(id), 10), task.Name, details)
 	c.JSON(http.StatusOK, TaskResponse{Data: sanitizeTaskForResponse(task)})
 }
 
@@ -1115,7 +1123,7 @@ func (h *Handler) CancelJobByRef(c *gin.Context) {
 
 func (h *Handler) getStatusCodeForError(err error) int {
 	switch {
-	case errors.Is(err, ErrTaskNotFound), errors.Is(err, ErrAnalysisNotFound), errors.Is(err, ErrTaskVersionNotFound), errors.Is(err, ErrJobInstanceNotFound), errors.Is(err, ErrJobLogsUnavailable), errors.Is(err, ErrGlobalVariableNotFound), errors.Is(err, ErrCuratedTemplateNotFound), errors.Is(err, ErrSchedulerConnectionNotFound), errors.Is(err, ErrSchedulerBindingNotFound), errors.Is(err, ErrEventChannelNotFound):
+	case errors.Is(err, ErrTaskNotFound), errors.Is(err, ErrAnalysisNotFound), errors.Is(err, ErrTaskVersionNotFound), errors.Is(err, ErrJobInstanceNotFound), errors.Is(err, ErrJobLogsUnavailable), errors.Is(err, ErrGlobalVariableNotFound), errors.Is(err, ErrCuratedTemplateNotFound), errors.Is(err, ErrSchedulerConnectionNotFound), errors.Is(err, ErrSchedulerBindingNotFound), errors.Is(err, ErrEventChannelNotFound), errors.Is(err, clusterapp.ErrClusterNotFound), errors.Is(err, gorm.ErrRecordNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, ErrEventChannelUnauthorized):
 		return http.StatusUnauthorized
@@ -1225,30 +1233,65 @@ func syncExecutionRequest(c *gin.Context, value any) ExecutionRequest {
 	}
 }
 
-func (h *Handler) auditVariable(c *gin.Context, action, key string, id uint, envs []string, convert bool) {
+func variableRiskLevel(envs []string) string {
+	for _, env := range envs {
+		if productionEnvironment(env) {
+			return "R2"
+		}
+	}
+	return "R1"
+}
+
+func normalizeAuditEnvs(envs []string) []string {
+	seen := make(map[string]struct{}, len(envs))
+	result := make([]string, 0, len(envs))
+	for _, raw := range envs {
+		env := normalizeEnvironment(raw)
+		if _, ok := seen[env]; ok {
+			continue
+		}
+		seen[env] = struct{}{}
+		result = append(result, env)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func (h *Handler) auditVariable(c *gin.Context, action, operationID, key string, id uint, envs []string, valueType string, convert bool) {
 	if h.auditRepo == nil {
 		return
 	}
-	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), action, "sync_shared_variable", audit.UintID(id), key, audit.AuditDetails{"environments": envs, "convert": convert})
+	normalizedEnvs := normalizeAuditEnvs(envs)
+	details := audit.AuditDetails{
+		"operation_id": operationID,
+		"risk_level":   variableRiskLevel(normalizedEnvs),
+		"environments": normalizedEnvs,
+		"value_type":   normalizeGlobalVariableType(valueType),
+		"convert":      convert,
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		action, "sync_shared_variable", audit.UintID(id), key, details)
 }
+
 func (h *Handler) ReplaceSharedVariable(c *gin.Context) {
 	var req ReplaceSharedVariableRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	if err := h.service.ReplaceSharedVariable(c.Request.Context(), currentExecutionActor(c), req); err != nil {
+	summary, err := h.service.replaceSharedVariable(c.Request.Context(), currentExecutionActor(c), req)
+	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), GlobalVariableResponse{ErrorMsg: err.Error(), ErrorCode: syncErrorCode(err)})
 		return
 	}
-	envs := []string{}
-	for _, field := range req.Values {
-		envs = append(envs, normalizeEnvironment(field.Env))
-	}
 	action := "update"
-	if req.Revision == "" {
+	if summary.Created {
 		action = "create"
 	}
-	h.auditVariable(c, action, req.Key, 0, envs, req.Convert)
-	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"key": req.Key, "environments": envs}})
+	h.auditVariable(c, action, "sync.variable.replace", summary.Key, 0, summary.AffectedEnvs, summary.ValueType, req.Convert)
+	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{
+		"key":          summary.Key,
+		"environments": summary.ResultEnvs,
+		"revision":     summary.Revision,
+	}})
 }

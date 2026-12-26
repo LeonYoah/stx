@@ -59,9 +59,10 @@ export function useProductionConfirmation() {
           action === 'recover'
             ? await services.sync.getTask(job.task_id)
             : null;
-        const id = Number(
-          task?.cluster_id ?? job.cluster_id ?? job.submit_spec?.cluster_id,
-        );
+        const id =
+          [task?.cluster_id, job.cluster_id, job.submit_spec?.cluster_id]
+            .map((value) => Number(value))
+            .find((value) => Number.isFinite(value) && value > 0) ?? 0;
         if (!id) {
           continue;
         }
@@ -83,7 +84,7 @@ export function useProductionConfirmation() {
         targets.push({
           cluster: cluster.name,
           id: job.id,
-          version: task?.current_version ?? job.task_version,
+          version: task?.current_version || job.task_version,
         });
       }
       return confirm(action, targets);
@@ -113,9 +114,9 @@ export function useProductionConfirmation() {
       }}
       onConfirm={() => settle(true)}
     >
-      <ul className='max-h-[40dvh] overflow-auto font-sans text-sm tabular-nums'>
+      <ul className='max-h-[40dvh] divide-y divide-border/40 overflow-auto font-sans text-sm tabular-nums'>
         {pending.targets.map((target) => (
-          <li key={target.id} className='[overflow-wrap:anywhere]'>
+          <li key={target.id} className='py-1 [overflow-wrap:anywhere]'>
             {target.cluster} · {t('production')} · #{target.id} ·{' '}
             {target.version ? `v${target.version}` : t('versionUnknown')}
           </li>

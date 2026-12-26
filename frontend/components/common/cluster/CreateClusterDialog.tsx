@@ -26,6 +26,8 @@ import {
   EnvironmentPicker,
   EnvironmentBadge,
 } from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
+import {useAuth} from '@/hooks/use-auth';
 import {ConfigChecks, RegistrationHint, type CheckRow} from './ConfigChecks';
 import {useState, useEffect, useRef} from 'react';
 import {useRouter} from 'next/navigation';
@@ -79,6 +81,8 @@ interface CreateClusterDialogProps {
 
 export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfraTarget, initialK8sHostId, initialK8sNamespace}: CreateClusterDialogProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [loadingHosts, setLoadingHosts] = useState(false);
@@ -436,6 +440,10 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   };
 
   const handleSubmit = async () => {
+    if (!isAdmin && isProduction({environment})) {
+      toast.error(t('workbenchStudio.onlyAdminCanSetProd'));
+      return;
+    }
     if (infraTarget === 'kubernetes') {
       const nextErrors: K8sAdoptFormErrors = {};
       if (!k8sForm.host_id) {
@@ -756,7 +764,17 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
           </div>
 
           <div className='min-h-0 max-h-[64dvh] space-y-5 overflow-y-auto pr-1 sm:scroll-pt-14'>
-            <EnvironmentPicker value={environment} onChange={setEnvironment} />
+            <EnvironmentPicker
+              value={environment}
+              onChange={setEnvironment}
+              allowProduction={isAdmin}
+            />
+            {!isAdmin && isProduction({environment}) ? (
+              <Alert
+                tone='warning'
+                title={t('workbenchStudio.onlyAdminCanSetProd')}
+              />
+            ) : null}
             {infraTarget === 'kubernetes' ? (
               <K8sAdoptClusterSection
                 environment={environment}
@@ -840,7 +858,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                 />
               ) : (
                 <div className='space-y-2'>
-                  <div className='max-h-[150px] divide-y-[0.5px] divide-border/80 overflow-y-auto rounded-md border border-border/80'>
+                  <div className='max-h-[200px] divide-y-[0.5px] divide-border/80 overflow-y-auto rounded-md border border-border/80'>
                     {!filteredHosts.length ? hostFilter.empty : null}
                     {filteredHosts.map((host) => {
                       const isSelected = selectedHostIds.has(host.id);
@@ -1161,7 +1179,11 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                       : 'grid-rows-[0fr] opacity-0'
                   }`}
                 >
-                  <div className='overflow-hidden'>
+                  <div
+                    className={
+                      showAdvanced ? 'overflow-visible' : 'overflow-hidden'
+                    }
+                  >
                     <div className='space-y-4 pt-3'>
                       <div className='space-y-2'>
                         <div className='flex items-center gap-2'>

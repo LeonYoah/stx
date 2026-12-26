@@ -122,7 +122,9 @@ describe('ExecuteActions', () => {
     expect(onExecute).not.toHaveBeenCalled();
 
     const dialog = screen.getByTestId('self-upgrade-confirm');
-    expect(within(dialog).getByRole('alert').textContent).toContain('w1 (#1)');
+    const prodAlert = within(dialog).getByRole('alert');
+    expect(prodAlert.textContent).toContain('w1 (#1)');
+    expect(prodAlert.closest('p')).toBeNull();
     expect(
       within(dialog).getByText('confirmTitle:{"version":"1.0.1"}'),
     ).toBeTruthy();

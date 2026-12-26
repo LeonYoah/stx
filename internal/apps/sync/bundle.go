@@ -21,8 +21,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -38,14 +40,18 @@ import (
 )
 
 const (
-	bundleMaxBytes = 8 << 20
-	bundleMaxItems = 1000
+	bundleMaxBytes          = 8 << 20
+	bundleMaxItems          = 1000
+	minBundleSecretScrubLen = 8
 )
 
 var (
-	errInvalidBundle = errors.New("invalid task bundle, path or target")
-	errBundleLimit   = errors.New("task bundle exceeds 8 MiB, 1000 entries or 1000 variables")
-	errBundleChanged = errors.New("preflight expired or target changed; run preflight again")
+	errInvalidBundle      = errors.New("invalid task bundle, path or target")
+	errBundleLimit        = errors.New("task bundle exceeds 8 MiB, 1000 entries or 1000 variables")
+	errBundleChanged      = errors.New("preflight expired or target changed; run preflight again")
+	errBundleConflict     = errors.New("task bundle entry conflicts with an existing node of a different type")
+	encryptedTokenPattern = regexp.MustCompile(`enc:v1:[A-Za-z0-9+/=_-]+`)
+	envNameCamelPattern   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
 
 type TaskBundle struct {
@@ -84,12 +90,189 @@ type BundleSelection struct {
 
 func staticReferences(e BundleEntry) []string {
 	raw, _ := json.Marshal(e.Definition)
-	_, refs := replaceTemplateVariablesWithTrack(e.Content+"\n"+e.JobName+"\n"+string(raw), extractDefinitionVariables(e.Definition, "custom_variables"), &taskVariableRuntime{ReferenceTime: time.Now()})
-	return refs
+	return filterValidBundleVariableRefs(e.Content+"\n"+e.JobName+"\n"+string(raw), extractDefinitionVariables(e.Definition, "custom_variables"))
+}
+
+func filterValidBundleVariableRefs(text string, locals map[string]string) []string {
+	_, refs := replaceTemplateVariablesWithTrack(text, locals, &taskVariableRuntime{ReferenceTime: time.Now()})
+	if len(refs) == 0 {
+		return nil
+	}
+	valid := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		key, err := normalizeGlobalVariableKey(ref)
+		if err != nil || key != ref || utf8.RuneCountInString(key) > 120 {
+			continue
+		}
+		valid = append(valid, key)
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	return valid
+}
+
+func taskRawReferences(t *Task) []string {
+	if t == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(t.Definition)
+	return filterValidBundleVariableRefs(t.Content.String()+"\n"+t.JobName+"\n"+string(raw), extractDefinitionVariables(t.Definition, "custom_variables"))
+}
+
+func scrubEncryptedCiphertext(text string) string {
+	if !strings.Contains(text, secretbox.EncryptedPrefix) {
+		return text
+	}
+	return encryptedTokenPattern.ReplaceAllString(text, maskedSecretValue)
+}
+
+func scrubPlaintextPreservingPlaceholders(text string, scrub *strings.Replacer) string {
+	text = scrubEncryptedCiphertext(text)
+	if scrub == nil || text == "" {
+		return text
+	}
+	matches := platformVariablePattern.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return scrub.Replace(text)
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	last := 0
+	for _, loc := range matches {
+		if loc[0] > last {
+			out.WriteString(scrub.Replace(text[last:loc[0]]))
+		}
+		out.WriteString(text[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	if last < len(text) {
+		out.WriteString(scrub.Replace(text[last:]))
+	}
+	return out.String()
+}
+
+func scrubJSONValueLeaves(value any, scrub *strings.Replacer) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			out[k] = scrubJSONValueLeaves(item, scrub)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = scrubJSONValueLeaves(item, scrub)
+		}
+		return out
+	case string:
+		return scrubPlaintextPreservingPlaceholders(v, scrub)
+	default:
+		return value
+	}
+}
+
+func sanitizeBundleTaskContent(format ContentFormat, raw string, scrub *strings.Replacer) string {
+	redacted := audit.RedactText(raw)
+	if format == ContentFormatJSON && strings.TrimSpace(redacted) != "" && json.Valid([]byte(redacted)) {
+		var decoded any
+		if err := json.Unmarshal([]byte(redacted), &decoded); err == nil {
+			cleaned := scrubJSONValueLeaves(decoded, scrub)
+			if encoded, err := json.Marshal(cleaned); err == nil {
+				return string(encoded)
+			}
+		}
+	}
+	return scrubPlaintextPreservingPlaceholders(redacted, scrub)
+}
+
+func isSensitiveK8sEnvName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return false
+	}
+	if audit.IsSensitiveKey(trimmed) {
+		return true
+	}
+	normalized := envNameCamelPattern.ReplaceAllString(trimmed, `${1}_${2}`)
+	upper := strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(normalized))
+	for _, substr := range []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "CREDENTIAL", "PASSPHRASE"} {
+		if strings.Contains(upper, substr) {
+			return true
+		}
+	}
+	for _, part := range strings.Split(upper, "_") {
+		switch part {
+		case "KEY", "PASS", "PWD", "APIKEY", "ACCESSKEY", "SECRETKEY", "AUTHORIZATION", "COOKIE":
+			return true
+		}
+	}
+	return false
+}
+
+type portableCleaner struct {
+	scrub    *strings.Replacer
+	redacted bool
 }
 
 func portableValue(value any, inSink bool, scrub *strings.Replacer) any {
+	cleaner := &portableCleaner{scrub: scrub}
+	return cleaner.clean(value, inSink, false)
+}
+
+func (c *portableCleaner) cleanK8sEnvList(items []any) []any {
+	result := make([]any, 0, len(items))
+	for _, item := range items {
+		var entry map[string]any
+		switch typed := item.(type) {
+		case map[string]any:
+			entry = typed
+		case JSONMap:
+			entry = map[string]any(typed)
+		default:
+			if cleaned := c.clean(item, false, false); cleaned != nil {
+				result = append(result, cleaned)
+			}
+			continue
+		}
+		envName, _ := entry["name"].(string)
+		sensitive := isSensitiveK8sEnvName(envName)
+		out := make(map[string]any, len(entry))
+		for k, x := range entry {
+			lk := strings.ToLower(k)
+			if strings.Contains(k, secretbox.EncryptedPrefix) {
+				continue
+			}
+			if sensitive && lk == "value" {
+				if str, ok := x.(string); ok {
+					if str == "" || audit.IsVariablePlaceholder(str) {
+						out[k] = str
+					} else {
+						out[k] = maskedSecretValue
+						c.redacted = true
+					}
+					continue
+				}
+				if x != nil {
+					out[k] = maskedSecretValue
+					c.redacted = true
+					continue
+				}
+			}
+			if cleaned := c.clean(x, false, false); cleaned != nil {
+				out[k] = cleaned
+			}
+		}
+		result = append(result, out)
+	}
+	return result
+}
+
+func (c *portableCleaner) clean(value any, inSink, inK8sApp bool) any {
 	switch v := value.(type) {
+	case JSONMap:
+		return c.clean(map[string]any(v), inSink, inK8sApp)
 	case map[string]any:
 		out := map[string]any{}
 		for k, x := range v {
@@ -107,19 +290,36 @@ func portableValue(value any, inSink bool, scrub *strings.Replacer) any {
 				"runtimerequest", "enabledschedule", "collaboratorusers", "useridlist", "taskversion", "runnerid",
 				"publisherid", "lastjobid", "executedby", "executorid", "operatedby", "modifiedby",
 				"schedulers", "schedulerbinding", "schedulerbindingid", "scheduleid", "scheduled", "permissions",
-				"roles":
+				"roles",
+				"enginebaseurl", "restapibaseurl", "enginelegacybaseurl", "proxybaseurl",
+				"javaproxybaseurl", "configtoolbaseurl", "localnodeid", "previewsinkjar":
 				continue
 			}
-			if strings.HasSuffix(key, "snapshot") || scrub.Replace(k) != k {
+			if strings.HasSuffix(key, "snapshot") || strings.Contains(k, secretbox.EncryptedPrefix) {
 				continue
 			}
 			sink := inSink || key == "preview_http_sink" || key == "http_sink"
 			if sink && (key == "headers" || key == "header") {
 				continue
 			}
+			if inK8sApp && key == "env" {
+				switch envItems := x.(type) {
+				case []any:
+					out[k] = c.cleanK8sEnvList(envItems)
+					continue
+				case []map[string]any:
+					anySlice := make([]any, len(envItems))
+					for i, item := range envItems {
+						anySlice[i] = item
+					}
+					out[k] = c.cleanK8sEnvList(anySlice)
+					continue
+				}
+			}
 			if audit.IsSensitiveKey(k) {
 				if str, ok := x.(string); !ok || !audit.IsVariablePlaceholder(str) {
-					out[k] = "******"
+					out[k] = maskedSecretValue
+					c.redacted = true
 					continue
 				}
 			}
@@ -127,21 +327,23 @@ func portableValue(value any, inSink bool, scrub *strings.Replacer) any {
 				types := extractDefinitionVariables(v, "custom_variable_types")
 				fields := map[string]any{}
 				for name, text := range extractDefinitionVariables(JSONMap{k: x}, k) {
-					if scrub.Replace(name) != name {
+					if strings.Contains(name, secretbox.EncryptedPrefix) {
 						continue
 					}
 					if key == "custom_variable_types" {
 						fields[name] = normalizeGlobalVariableType(text)
 					} else if (normalizeGlobalVariableType(types[name]) == GlobalVariableTypeSecret || audit.IsSensitiveKey(name)) && !audit.IsVariablePlaceholder(text) {
 						fields[name] = maskedSecretValue
+						c.redacted = true
 					} else {
-						fields[name] = portableValue(text, sink, scrub)
+						fields[name] = c.clean(text, sink, false)
 					}
 				}
 				out[k] = fields
 				continue
 			}
-			if cleaned := portableValue(x, sink, scrub); cleaned != nil {
+			childK8sApp := inK8sApp || key == "k8s_application"
+			if cleaned := c.clean(x, sink, childK8sApp); cleaned != nil {
 				out[k] = cleaned
 			}
 		}
@@ -149,7 +351,7 @@ func portableValue(value any, inSink bool, scrub *strings.Replacer) any {
 	case []any:
 		result := make([]any, 0, len(v))
 		for _, x := range v {
-			if clean := portableValue(x, inSink, scrub); clean != nil {
+			if clean := c.clean(x, inSink, false); clean != nil {
 				result = append(result, clean)
 			}
 		}
@@ -166,32 +368,185 @@ func portableValue(value any, inSink bool, scrub *strings.Replacer) any {
 				}
 			}
 		}
-		return scrub.Replace(audit.RedactText(v))
+		return scrubPlaintextPreservingPlaceholders(audit.RedactText(v), c.scrub)
 	default:
 		return value
 	}
 }
 
-func bundleVariables(items []*GlobalVariable) (map[string]BundleVariable, *strings.Replacer, error) {
+func bundleVariableMetadata(items []*GlobalVariable) map[string]BundleVariable {
 	vars := map[string]BundleVariable{}
-	var values []string
 	for _, v := range items {
 		if _, ok := vars[v.Key]; !ok || v.ValueType == GlobalVariableTypeSecret {
 			vars[v.Key] = BundleVariable{Key: v.Key, Type: v.ValueType, Description: v.Description}
 		}
-		if v.ValueType == GlobalVariableTypeSecret {
-			plain, err := secretbox.Decrypt(v.Value)
-			if err != nil {
-				return nil, nil, errInvalidBundle
-			}
-			for _, s := range []string{v.Value, plain} {
-				if s != "" {
-					values = append(values, s)
-				}
-			}
+	}
+	return vars
+}
+
+func taskSecretScrubber(items []*GlobalVariable, actor executionapp.Actor, refs []string) *strings.Replacer {
+	if len(refs) == 0 || len(items) == 0 {
+		return nil
+	}
+	refSet := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		refSet[ref] = true
+	}
+	var values []string
+	for _, v := range items {
+		if v == nil || v.ValueType != GlobalVariableTypeSecret || !refSet[v.Key] {
+			continue
+		}
+		if !actor.IsAdmin && (actor.UserID == 0 || v.CreatedBy != uint(actor.UserID)) {
+			continue
+		}
+		plain, err := secretbox.Decrypt(v.Value)
+		if err != nil {
+			continue
+		}
+		if len(plain) >= minBundleSecretScrubLen && strings.TrimSpace(plain) != "" {
+			values = append(values, plain)
 		}
 	}
-	return vars, maskValues(values), nil
+	if len(values) == 0 {
+		return nil
+	}
+	return maskValues(values)
+}
+
+func uniqueBundleChildName(baseName string, used map[string]bool) string {
+	if !used[strings.ToLower(baseName)] {
+		used[strings.ToLower(baseName)] = true
+		return baseName
+	}
+	for n := 1; ; n++ {
+		suffix := fmt.Sprintf("_%d", n)
+		base := []rune(baseName)
+		if len(base)+len(suffix) > 120 {
+			base = base[:120-len(suffix)]
+		}
+		candidate := string(base) + suffix
+		if !used[strings.ToLower(candidate)] {
+			used[strings.ToLower(candidate)] = true
+			return candidate
+		}
+	}
+}
+
+func attachVisibleRootFiles(byID map[uint]*Task, actor executionapp.Actor) {
+	uid := uint(actor.UserID)
+	visibleRootFiles := make([]*Task, 0)
+	visibleRootFolders := make([]*Task, 0)
+	usedRootNames := map[string]bool{}
+	usedChildrenByFolder := map[uint]map[string]bool{}
+
+	for _, t := range byID {
+		if t == nil {
+			continue
+		}
+		if t.ParentID == nil {
+			if t.NodeType == TaskNodeTypeFolder {
+				visibleRootFolders = append(visibleRootFolders, t)
+				usedRootNames[strings.ToLower(t.Name)] = true
+			} else if t.NodeType == TaskNodeTypeFile {
+				visibleRootFiles = append(visibleRootFiles, t)
+			}
+			continue
+		}
+		childNames := usedChildrenByFolder[*t.ParentID]
+		if childNames == nil {
+			childNames = map[string]bool{}
+			usedChildrenByFolder[*t.ParentID] = childNames
+		}
+		childNames[strings.ToLower(t.Name)] = true
+	}
+	if len(visibleRootFiles) == 0 {
+		return
+	}
+	sort.Slice(visibleRootFiles, func(i, j int) bool { return visibleRootFiles[i].ID < visibleRootFiles[j].ID })
+	sort.Slice(visibleRootFolders, func(i, j int) bool { return visibleRootFolders[i].ID < visibleRootFolders[j].ID })
+
+	var targetFolder *Task
+	for _, folder := range visibleRootFolders {
+		if folder.CanUserEdit(uid, actor.IsAdmin) {
+			targetFolder = folder
+			break
+		}
+	}
+	if targetFolder == nil && len(visibleRootFolders) > 0 {
+		targetFolder = visibleRootFolders[0]
+	}
+
+	var fallbackFolder *Task
+	ensureFallbackFolder := func() *Task {
+		if fallbackFolder != nil {
+			return fallbackFolder
+		}
+		name := uniqueBundleChildName("workspace", usedRootNames)
+		fallbackFolder = &Task{
+			ID:            0,
+			NodeType:      TaskNodeTypeFolder,
+			Name:          name,
+			ContentFormat: ContentFormatHOCON,
+			Status:        TaskStatusDraft,
+		}
+		byID[fallbackFolder.ID] = fallbackFolder
+		usedChildrenByFolder[fallbackFolder.ID] = map[string]bool{}
+		return fallbackFolder
+	}
+
+	for _, file := range visibleRootFiles {
+		dest := targetFolder
+		if dest == nil {
+			dest = ensureFallbackFolder()
+		} else {
+			childNames := usedChildrenByFolder[dest.ID]
+			if childNames == nil {
+				childNames = map[string]bool{}
+				usedChildrenByFolder[dest.ID] = childNames
+			}
+			if childNames[strings.ToLower(file.Name)] {
+				dest = ensureFallbackFolder()
+			}
+		}
+		destChildren := usedChildrenByFolder[dest.ID]
+		if destChildren == nil {
+			destChildren = map[string]bool{}
+			usedChildrenByFolder[dest.ID] = destChildren
+		}
+		file.Name = uniqueBundleChildName(file.Name, destChildren)
+		parentID := dest.ID
+		file.ParentID = &parentID
+	}
+}
+
+func disambiguateCaseVariantSiblings(byID map[uint]*Task) {
+	byParent := map[uint][]*Task{}
+	var roots []*Task
+	for _, t := range byID {
+		if t == nil {
+			continue
+		}
+		if t.ParentID == nil {
+			roots = append(roots, t)
+		} else {
+			byParent[*t.ParentID] = append(byParent[*t.ParentID], t)
+		}
+	}
+	dedupe := func(group []*Task) {
+		if len(group) <= 1 {
+			return
+		}
+		sort.Slice(group, func(i, j int) bool { return group[i].ID < group[j].ID })
+		used := map[string]bool{}
+		for _, item := range group {
+			item.Name = uniqueBundleChildName(item.Name, used)
+		}
+	}
+	dedupe(roots)
+	for _, group := range byParent {
+		dedupe(group)
+	}
 }
 
 func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, sel BundleSelection) (*TaskBundle, error) {
@@ -207,14 +562,11 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 	}
 	byID := map[uint]*Task{}
 	folders := map[uint]*Task{}
-	rootFiles, folder := rootFileGroup(tasks)
-	if len(rootFiles) > 0 {
-		folders[folder.ID] = folder
-		for _, file := range rootFiles {
-			file.ParentID = &folder.ID
-		}
-	}
 	for _, t := range tasks {
+		if t == nil {
+			continue
+		}
+		s.applyTaskDefaults(t)
 		if t.NodeType == TaskNodeTypeFolder {
 			folders[t.ID] = t
 		}
@@ -222,6 +574,7 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			byID[t.ID] = t
 		}
 	}
+	attachVisibleRootFiles(byID, actor)
 	for _, t := range byID {
 		for parent := t.ParentID; parent != nil && byID[*parent] == nil; {
 			folder := folders[*parent]
@@ -232,6 +585,7 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			parent = folder.ParentID
 		}
 	}
+	disambiguateCaseVariantSiblings(byID)
 	children := map[uint][]uint{}
 	for _, t := range byID {
 		if t.ParentID != nil {
@@ -275,11 +629,17 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			return nil, errInvalidBundle
 		}
 		for _, f := range files {
+			s.applyTaskDefaults(f)
 			if !f.CanUserView(uint(actor.UserID), actor.IsAdmin) {
 				return nil, ErrTaskPermissionDenied
 			}
-			if f.ParentID == nil {
-				f.ParentID = byID[f.ID].ParentID
+			if prev := byID[f.ID]; prev != nil {
+				if f.ParentID == nil {
+					f.ParentID = prev.ParentID
+				}
+				if prev.Name != "" {
+					f.Name = prev.Name
+				}
 			}
 			byID[f.ID] = f
 		}
@@ -288,10 +648,7 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 	if err != nil {
 		return nil, err
 	}
-	vars, scrub, err := bundleVariables(items)
-	if err != nil {
-		return nil, err
-	}
+	vars := bundleVariableMetadata(items)
 	groups := groupVariables(items)
 	clusterIDs := map[uint]bool{}
 	for _, id := range ids {
@@ -334,17 +691,27 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			}
 			p = paths[*t.ParentID] + "/" + p
 		}
-		if scrub.Replace(p) != p {
-			return errInvalidBundle
-		}
 		paths[id] = p
-		e := BundleEntry{Path: p, Name: t.Name, NodeType: t.NodeType, Description: scrub.Replace(audit.RedactText(t.Description))}
+		var scrub *strings.Replacer
 		if t.NodeType == TaskNodeTypeFile {
+			scrub = taskSecretScrubber(items, actor, taskRawReferences(t))
+		}
+		e := BundleEntry{
+			Path:        p,
+			Name:        t.Name,
+			NodeType:    t.NodeType,
+			Description: scrubPlaintextPreservingPlaceholders(audit.RedactText(t.Description), scrub),
+		}
+		if t.NodeType == TaskNodeTypeFile {
+			cleaner := &portableCleaner{scrub: scrub}
 			e.Mode = t.Mode
 			e.ContentFormat = t.ContentFormat
-			e.JobName = scrub.Replace(audit.RedactText(t.JobName))
-			e.Content = scrub.Replace(audit.RedactText(t.Content.String()))
-			e.Definition = portableValue(map[string]any(t.Definition), false, scrub).(map[string]any)
+			e.JobName = scrubPlaintextPreservingPlaceholders(audit.RedactText(t.JobName), scrub)
+			e.Content = sanitizeBundleTaskContent(t.ContentFormat, t.Content.String(), scrub)
+			e.Definition = cleaner.clean(map[string]any(t.Definition), false, false).(map[string]any)
+			if cleaner.redacted {
+				b.ValuesOmitted = true
+			}
 			e.References = staticReferences(e)
 			issues := BundleVariableIssues{LocalConflicts: localConflicts(e.Definition, groups)}
 			for _, ref := range e.References {
@@ -374,7 +741,7 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 				if !ok {
 					v = BundleVariable{Key: k, Type: GlobalVariableTypeString}
 				}
-				v.Description = scrub.Replace(audit.RedactText(v.Description))
+				v.Description = scrubEncryptedCiphertext(audit.RedactText(v.Description))
 				b.Variables = append(b.Variables, v)
 				seen[k] = true
 			}

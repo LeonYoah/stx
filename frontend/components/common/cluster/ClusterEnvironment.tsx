@@ -18,51 +18,126 @@
 'use client';
 import {useTranslations} from 'next-intl';
 import {Select} from '@/components/arc/select/select';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {SoftChip} from '@/components/common/layout';
 import {isProduction} from '../sync/environment';
 
 export const variableEnvironments = ['dev', 'test', 'prod'] as const;
+export type NormalizedEnvironment = '' | (typeof variableEnvironments)[number];
+
+export function normalizeEnvironment(
+  environment?: string | null,
+): NormalizedEnvironment {
+  const trimmed = environment?.trim().toLowerCase() ?? '';
+  if (!trimmed) {
+    return '';
+  }
+  if (isProduction({environment: trimmed})) {
+    return 'prod';
+  }
+  if (['dev', 'development', '开发', '开发环境'].includes(trimmed)) {
+    return 'dev';
+  }
+  if (['test', 'testing', '测试', '测试环境'].includes(trimmed)) {
+    return 'test';
+  }
+  return '';
+}
+
 export function environmentLabelKey(environment?: string) {
-  if (isProduction({environment})) {
+  const normalized = normalizeEnvironment(environment);
+  if (normalized === 'prod') {
     return 'production';
   }
-  return environment === 'dev'
-    ? 'developmentEnv'
-    : environment === 'test'
-      ? 'testEnv'
-      : 'unsetEnv';
+  if (normalized === 'dev') {
+    return 'developmentEnv';
+  }
+  if (normalized === 'test') {
+    return 'testEnv';
+  }
+  return 'unsetEnv';
 }
+
+export interface EnvironmentPickerProps {
+  host?: boolean;
+  label?: string;
+  value?: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  disabledReason?: string;
+  allowProduction?: boolean;
+  description?: string;
+  className?: string;
+  'data-testid'?: string;
+}
+
 export function EnvironmentPicker({
   value,
   onChange,
   host = false,
-}: {
-  host?: boolean;
-  value?: string;
-  onChange: (value: string) => void;
-}) {
+  label,
+  disabled = false,
+  disabledReason,
+  allowProduction = true,
+  description,
+  className,
+  'data-testid': dataTestId,
+}: EnvironmentPickerProps) {
   const t = useTranslations('workbenchStudio');
-  return (
+  const normalized = normalizeEnvironment(value);
+  const effectiveDescription =
+    description ?? (!allowProduction && !disabled ? t('onlyAdminCanSetProd') : undefined);
+  const effectiveReason = disabled
+    ? (disabledReason ?? t('onlyAdminCanManageEnv'))
+    : undefined;
+
+  const picker = (
     <Select
-      label={host ? t('hostEnvironment') : t('clusterEnvironment')}
+      label={label ?? (host ? t('hostEnvironment') : t('clusterEnvironment'))}
+      description={effectiveDescription}
+      disabled={disabled}
+      className={className}
+      data-testid={dataTestId}
       options={['', ...variableEnvironments].map((env) => ({
         value: env || 'none',
         label: t(environmentLabelKey(env)),
+        disabled: !allowProduction && env === 'prod',
       }))}
-      value={value || 'none'}
+      value={normalized || 'none'}
       onValueChange={(v) => onChange(v === 'none' ? '' : v)}
     />
   );
+
+  if (disabled && effectiveReason) {
+    return (
+      <DisabledReasonTooltip reason={effectiveReason}>
+        <div className='block' tabIndex={0}>
+          {picker}
+        </div>
+      </DisabledReasonTooltip>
+    );
+  }
+
+  return picker;
 }
+
 export function EnvironmentBadge({environment}: {environment?: string}) {
   const t = useTranslations('workbenchStudio');
+  const normalized = normalizeEnvironment(environment);
+  const trimmed = environment?.trim() ?? '';
+  const label =
+    normalized || !trimmed ? t(environmentLabelKey(normalized)) : trimmed;
   return (
     <SoftChip
       tone={
-        isProduction({environment}) ? 'rose' : environment ? 'blue' : 'muted'
+        normalized === 'prod'
+          ? 'rose'
+          : normalized || trimmed
+            ? 'blue'
+            : 'muted'
       }
     >
-      {t(environmentLabelKey(environment))}
+      {label}
     </SoftChip>
   );
 }

@@ -18,6 +18,7 @@
 package migrator
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -55,6 +56,18 @@ func TestVariableEnvironmentMigration(t *testing.T) {
 			require.NoError(t, database.First(&v, old.ID).Error)
 			require.Empty(t, v.Env)
 			require.Equal(t, old.Value, v.Value)
+			listed, total, err := syncapp.NewService(syncapp.NewRepository(database)).ListGlobalVariablesPaginated(context.Background(), 1, 50, "needs_resolution")
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, total, int64(1))
+			foundLegacy := false
+			for _, item := range listed {
+				if item.ID == old.ID {
+					foundLegacy = true
+					require.True(t, item.NeedsResolution)
+					require.Empty(t, item.Env)
+				}
+			}
+			require.True(t, foundLegacy)
 			require.NoError(t, database.Create(&syncapp.GlobalVariable{Key: v.Key, Env: "prod"}).Error)
 			require.Error(t, database.Create(&syncapp.GlobalVariable{Key: v.Key, Env: "prod"}).Error)
 		})

@@ -32,6 +32,16 @@ import {K8sConnectGuideContent} from '../K8sConnectGuideContent';
 import {K8sRBACTemplateSection} from '../K8sRBACTemplateSection';
 import {LocalClusterGrantSection} from '../LocalClusterGrantSection';
 
+const mockIsAdmin = vi.hoisted(() => ({value: true}));
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => ({
+    user: {id: 1, username: 'tester', is_admin: mockIsAdmin.value},
+    isAuthenticated: true,
+    isLoading: false,
+    error: null,
+  }),
+}));
+
 const createHostSafe = vi.hoisted(() => vi.fn());
 const updateHostSafe = vi.hoisted(() => vi.fn());
 const getHostSafe = vi.hoisted(() => vi.fn());
@@ -156,6 +166,7 @@ function makeK8sHost(overrides: Partial<HostInfo> = {}): HostInfo {
 describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsAdmin.value = true;
     inspectK8sKubeconfig.mockImplementation(async (_raw: string, preferredCtx?: string) => ({
       valid: true,
       current_context: 'dev',
@@ -302,7 +313,12 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
         />
       </NextIntlClientProvider>,
     );
-    expect(screen.getByText(zh.workbenchStudio.prodSkipTLS)).toBeVisible();
+    const tlsNotice = screen.getByText(zh.workbenchStudio.prodSkipTLS);
+    expect(tlsNotice).toBeVisible();
+    expect(tlsNotice).toHaveAttribute('role', 'status');
+    expect(tlsNotice).not.toHaveAttribute('role', 'alert');
+    expect(tlsNotice.className).toContain('text-amber-600');
+    expect(tlsNotice.className).not.toContain('text-destructive');
     const toggle = document.getElementById('edit-k8s_insecure_skip_tls')!;
     fireEvent.click(toggle);
     expect(screen.queryByText(zh.workbenchStudio.prodSkipTLS)).toBeNull();
@@ -845,5 +861,77 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     fireEvent.click(localDelete);
     expect(localDelete).toHaveAttribute('aria-checked', 'false');
     expect(localYaml.textContent).not.toContain('"delete"');
+  });
+
+  it('does not show ProductionTLSWarning in view mode for kubeconfig auth mode even if skip TLS flag is stale', () => {
+    const host = makeK8sHost({
+      environment: 'prod',
+      k8s_auth_mode: 'kubeconfig',
+      k8s_insecure_skip_tls: true,
+    });
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={host}
+          editing={false}
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByText(zh.workbenchStudio.prodSkipTLS)).toBeNull();
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={{...host, k8s_auth_mode: 'token'}}
+          editing={false}
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const tlsNotice = screen.getByText(zh.workbenchStudio.prodSkipTLS);
+    expect(tlsNotice).toBeVisible();
+    expect(tlsNotice).toHaveAttribute('role', 'status');
+    expect(tlsNotice).not.toHaveAttribute('role', 'alert');
+    expect(tlsNotice.className).toContain('text-amber-600');
+    expect(tlsNotice.className).not.toContain('text-destructive');
+  });
+
+  it('locks environment picker in HostDetail edit mode for non-admin users', () => {
+    mockIsAdmin.value = false;
+    const host = makeK8sHost({environment: 'dev'});
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={host}
+          editing
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const picker = screen.getByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    expect(picker).toBeDisabled();
+  });
+
+  it('disables prod option in CreateHostDialog for non-admin users', async () => {
+    mockIsAdmin.value = false;
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateHostDialog open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+    const picker = screen.getByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    fireEvent.keyDown(picker, {key: 'Enter'});
+    const prodOption = await screen.findByRole('option', {
+      name: zh.workbenchStudio.production,
+    });
+    expect(prodOption).toHaveAttribute('data-disabled');
   });
 });

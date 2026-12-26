@@ -41,7 +41,8 @@ import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Switch} from '@/components/arc/switch/switch';
-import {useBeforeUnload} from '@/components/common/layout';
+import {TruncatedText, useBeforeUnload} from '@/components/common/layout';
+import {useAuth} from '@/hooks/use-auth';
 import services from '@/lib/services';
 import {toast} from '@/lib/toast';
 import {
@@ -172,6 +173,8 @@ export function HostDetail({
   onUpdated,
 }: HostDetailProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const [k8sTesting, setK8sTesting] = useState(false);
   const [k8sTestResult, setK8sTestResult] =
     useState<K8sTestConnectionResult | null>(null);
@@ -528,16 +531,10 @@ export function HostDetail({
                   <EnvironmentPicker
                     host
                     value={formData.environment}
+                    disabled={!isAdmin}
+                    disabledReason={t('workbenchStudio.onlyAdminCanManageEnv')}
                     onChange={(environment) =>
                       setFormData({...formData, environment})
-                    }
-                  />
-                  <ProductionTLSWarning
-                    environment={formData.environment}
-                    skip={
-                      host.host_type === HostType.KUBERNETES &&
-                      formData.k8s_auth_mode === 'token' &&
-                      formData.k8s_insecure_skip_tls
                     }
                   />
                   <div className='space-y-1.5'>
@@ -703,9 +700,12 @@ export function HostDetail({
                               <span className='shrink-0 text-muted-foreground'>
                                 {t('host.k8sApiUrl')}
                               </span>
-                              <span className='truncate font-mono text-foreground'>
-                                {host.k8s_api_url}
-                              </span>
+                              <TruncatedText
+                                text={host.k8s_api_url}
+                                mono
+                                copyable
+                                className='min-w-0 text-foreground'
+                              />
                             </div>
                           ) : null}
                           <K8sKubeconfigField
@@ -804,6 +804,13 @@ export function HostDetail({
                             }
                             label={t('host.k8sInsecureSkipTLS')}
                           />
+                          <ProductionTLSWarning
+                            environment={formData.environment}
+                            skip={
+                              formData.k8s_auth_mode === 'token' &&
+                              formData.k8s_insecure_skip_tls
+                            }
+                          />
                           {!formData.k8s_insecure_skip_tls ? (
                             <div className='space-y-1.5'>
                               <Label htmlFor='edit-k8s_ca_cert'>
@@ -877,6 +884,7 @@ export function HostDetail({
                   environment={host.environment}
                   skip={
                     host.host_type === HostType.KUBERNETES &&
+                    host.k8s_auth_mode === 'token' &&
                     host.k8s_insecure_skip_tls
                   }
                 />
@@ -890,7 +898,7 @@ export function HostDetail({
                   <div className={layout.detailSectionHead}>
                     <h3 className={layout.sectionTitle}>{t('host.resources')}</h3>
                     {host.last_check ? (
-                      <span className='inline-flex items-center gap-1 text-xs text-muted-foreground'>
+                      <span className='inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums'>
                         <Clock3 className='size-3.5' aria-hidden />
                         {formatDateTime(host.last_check)}
                       </span>
@@ -977,13 +985,13 @@ export function HostDetail({
                   </div>
                   <div className={layout.detailKvItem}>
                     <dt className={layout.detailKvKey}>{t('host.createdAt')}</dt>
-                    <dd className={cn(layout.detailKvVal, 'font-mono text-xs')}>
+                    <dd className={cn(layout.detailKvVal, 'font-mono text-xs tabular-nums')}>
                       {formatDateTime(host.created_at)}
                     </dd>
                   </div>
                   <div className={layout.detailKvItem}>
                     <dt className={layout.detailKvKey}>{t('host.updatedAt')}</dt>
-                    <dd className={cn(layout.detailKvVal, 'font-mono text-xs')}>
+                    <dd className={cn(layout.detailKvVal, 'font-mono text-xs tabular-nums')}>
                       {formatDateTime(host.updated_at)}
                     </dd>
                   </div>
@@ -1020,7 +1028,7 @@ export function HostDetail({
                       <dt className={layout.detailKvKey}>
                         {t('host.lastHeartbeat')}
                       </dt>
-                      <dd className={cn(layout.detailKvVal, 'font-mono text-xs')}>
+                      <dd className={cn(layout.detailKvVal, 'font-mono text-xs tabular-nums')}>
                         {formatDateTime(host.last_heartbeat)}
                       </dd>
                     </div>
@@ -1245,12 +1253,6 @@ export function HostDetail({
                       />
                     ) : null}
                   </div>
-                  <RotateK8sCredentialDialog
-                    open={rotateOpen}
-                    onOpenChange={setRotateOpen}
-                    host={host}
-                    onRotated={(updated) => onUpdated?.(updated)}
-                  />
                 </section>
               ) : null}
 
@@ -1353,6 +1355,17 @@ export function HostDetail({
             </Button>
           )}
         </div>
+      ) : null}
+      {!editing &&
+      host &&
+      host.host_type === HostType.KUBERNETES &&
+      !isLocalK8sHost(host) ? (
+        <RotateK8sCredentialDialog
+          open={rotateOpen}
+          onOpenChange={setRotateOpen}
+          host={host}
+          onRotated={(updated) => onUpdated?.(updated)}
+        />
       ) : null}
     </div>
   );

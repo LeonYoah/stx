@@ -18,6 +18,7 @@
 'use client';
 
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
+import {useAuth} from '@/hooks/use-auth';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Info, RefreshCw} from 'lucide-react';
@@ -228,6 +229,8 @@ export function EditClusterDialog({
   onSuccess,
 }: EditClusterDialogProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const isK8sSession = isK8sSessionInfra(cluster.infra_type);
 
   const [activeTab, setActiveTab] = useState<'basic' | 'workload'>('basic');
@@ -575,7 +578,12 @@ export function EditClusterDialog({
         required
       />
 
-      <EnvironmentPicker value={environment} onChange={setEnvironment} />
+      <EnvironmentPicker
+        value={environment}
+        onChange={setEnvironment}
+        disabled={!isAdmin}
+        disabledReason={t('workbenchStudio.onlyAdminCanManageEnv')}
+      />
       <div className='space-y-1.5'>
         <label
           htmlFor='edit-description'

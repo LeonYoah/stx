@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
@@ -108,6 +109,9 @@ func (h *Handler) CreateHost(c *gin.Context) {
 	var req CreateHostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, CreateHostResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	if !h.checkCreateEnvironmentAdmin(c, req.Environment) {
 		return
 	}
 
@@ -207,6 +211,9 @@ func (h *Handler) UpdateHost(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, UpdateHostResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	if !h.checkUpdateEnvironmentAdmin(c, uint(hostID), req.Environment) {
+		return
+	}
 
 	host, err := h.service.Update(c.Request.Context(), uint(hostID), &req)
 	if err != nil {
@@ -221,10 +228,96 @@ func (h *Handler) UpdateHost(c *gin.Context) {
 	c.JSON(http.StatusOK, UpdateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }
 
+func isAdminUser(c *gin.Context) bool {
+	user := auth.GetUserFromContext(c)
+	return user != nil && user.IsAdmin
+}
+
+func (h *Handler) checkCreateEnvironmentAdmin(c *gin.Context, rawEnv string) bool {
+	env, err := environment.Parse(rawEnv)
+	if err != nil {
+		return true
+	}
+	if env == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, CreateHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可将主机环境设为 prod",
+				"Only administrators can set host environment to prod"),
+		})
+		return false
+	}
+	return true
+}
+
+func (h *Handler) checkUpdateEnvironmentAdmin(c *gin.Context, hostID uint, reqEnv *string) bool {
+	if h.service == nil || h.service.repo == nil {
+		return true
+	}
+	existing, err := h.service.repo.GetByID(c.Request.Context(), hostID)
+	if err != nil {
+		return true
+	}
+	curEnv := strings.TrimSpace(existing.Environment)
+	if parsed, parseErr := environment.Parse(curEnv); parseErr == nil {
+		curEnv = parsed
+	}
+	if curEnv == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, UpdateHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可修改生产环境主机",
+				"Only administrators can modify production hosts"),
+		})
+		return false
+	}
+	if reqEnv == nil {
+		return true
+	}
+	nextEnv, err := environment.Parse(*reqEnv)
+	if err != nil {
+		return true
+	}
+	if nextEnv != curEnv && !environment.CanManageInfraEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, UpdateHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可修改或清空主机环境",
+				"Only administrators can change or clear host environment"),
+		})
+		return false
+	}
+	return true
+}
+
+func (h *Handler) checkDeleteHostAdmin(c *gin.Context, hostID uint) bool {
+	if h.service == nil || h.service.repo == nil {
+		return true
+	}
+	existing, err := h.service.repo.GetByID(c.Request.Context(), hostID)
+	if err != nil {
+		return true
+	}
+	curEnv := strings.TrimSpace(existing.Environment)
+	if parsed, parseErr := environment.Parse(curEnv); parseErr == nil {
+		curEnv = parsed
+	}
+	if curEnv == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, DeleteHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可删除生产环境主机",
+				"Only administrators can delete production hosts"),
+		})
+		return false
+	}
+	return true
+}
+
 func hostWriteAuditDetails(operationID, env string) audit.AuditDetails {
+	return hostAuditDetails(operationID, env, "R1")
+}
+
+func hostAuditDetails(operationID, env, riskLevel string) audit.AuditDetails {
 	return audit.AuditDetails{
 		"trigger": "manual", "operation_id": operationID, "environment": env,
-		"risk_level": "R1", "result_status": "succeeded",
+		"risk_level": riskLevel, "result_status": "succeeded",
 	}
 }
 
@@ -237,6 +330,10 @@ func (h *Handler) DeleteHost(c *gin.Context) {
 	hostID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DeleteHostResponse{ErrorMsg: locale.Pick(c.Request.Context(), "无效的主机 ID", "Invalid host ID")})
+		return
+	}
+
+	if !h.checkDeleteHostAdmin(c, uint(hostID)) {
 		return
 	}
 
@@ -282,7 +379,7 @@ func (h *Handler) DeleteHost(c *gin.Context) {
 	resultRef := hostModuleRef(hostID)
 	h.finishDeleteWrite(c, item, resultRef, nil)
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"delete", "host", audit.UintID(uint(hostID)), host.Name, audit.AuditDetails{"trigger": "manual", "environment": host.Environment})
+		"delete", "host", audit.UintID(uint(hostID)), host.Name, hostAuditDetails(hostDeleteOperationID, host.Environment, string(executionapp.RiskLevelR2)))
 	logger.InfoF(c.Request.Context(), "[Host] 删除主机成功: %s", host.Name)
 	c.JSON(http.StatusOK, DeleteHostResponse{})
 }

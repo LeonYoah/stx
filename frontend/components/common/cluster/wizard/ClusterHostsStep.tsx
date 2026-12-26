@@ -22,6 +22,7 @@ import {
   useHostFilter,
 } from '@/components/common/host/HostEnvironment';
 import {EnvironmentBadge, EnvironmentPicker} from '../ClusterEnvironment';
+import {useAuth} from '@/hooks/use-auth';
 import React from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -29,7 +30,7 @@ import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Button} from '@/components/arc/button/button';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
-import {NeutralChip, SoftChip} from '@/components/common/layout';
+import {NeutralChip, SoftChip, TruncatedText} from '@/components/common/layout';
 import {Cpu, Crown, HardDrive, Wrench} from 'lucide-react';
 import {AnimatedServerIcon as Server} from '@/components/icons/animated';
 import {cn} from '@/lib/utils';
@@ -64,6 +65,8 @@ export function ClusterHostsStep({
   selectedHosts,
 }: ClusterHostsStepProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const router = useRouter();
   const hostFilter = useHostFilter();
   const visible = hostsWithRole.filter((item) => hostFilter.matches(item.host));
@@ -124,6 +127,7 @@ export function ClusterHostsStep({
           {hostFilter.control}
           <EnvironmentPicker
             value={environment}
+            allowProduction={isAdmin}
             onChange={onEnvironmentChange}
           />
         </div>
@@ -185,9 +189,12 @@ export function ClusterHostsStep({
                   <div className='flex-1 min-w-0 flex items-center justify-between gap-4'>
                     <div className='min-w-0'>
                       <div className='flex flex-wrap items-center gap-2'>
-                        <EnvironmentBadge environment={item.host.environment} />
-                        <span className='text-sm font-semibold truncate'>
-                          {item.host.name}
+                        <TruncatedText
+                          text={item.host.name}
+                          className='min-w-0 text-sm font-semibold'
+                        />
+                        <span className='shrink-0'>
+                          <EnvironmentBadge environment={item.host.environment} />
                         </span>
                         <NeutralChip className='font-mono tabular-nums'>
                           {item.host.ip_address}

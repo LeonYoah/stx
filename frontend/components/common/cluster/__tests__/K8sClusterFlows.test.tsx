@@ -37,6 +37,16 @@ import {deriveLinkedProxyNodePort} from '@/components/common/k8s/K8sJavaProxySec
 import {K8sImagePullSecretField} from '@/components/common/k8s/K8sImagePullSecretField';
 import {INITIAL_K8S_WIZARD_FORM, type K8sWizardFormState} from '../wizard/types';
 
+const mockIsAdmin = vi.hoisted(() => ({value: true}));
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => ({
+    user: {id: 1, username: 'tester', is_admin: mockIsAdmin.value},
+    isAuthenticated: true,
+    isLoading: false,
+    error: null,
+  }),
+}));
+
 vi.mock('@/components/common/java/JavaHomePicker', () => ({
   JavaHomePicker: () => null,
 }));
@@ -344,8 +354,9 @@ describe('Unified Kubernetes Cluster Flows', () => {
     await set(production);
     await toggle(1);
     await check(production);
-    expect(screen.getByRole('alert')).toHaveTextContent('machine-2');
-    expect(screen.getByRole('alert')).not.toHaveTextContent('machine-4');
+    const alerts = screen.getAllByRole('alert').map((el) => el.textContent).join(' ');
+    expect(alerts).toContain('machine-2');
+    expect(alerts).toContain('machine-4');
     await set(testEnv);
     await toggle(4);
     await check(testEnv);
@@ -1212,5 +1223,66 @@ describe('Unified Kubernetes Cluster Flows', () => {
     expect(rbacItem).toHaveAttribute('data-status', 'error');
     expect(rbacItem).toHaveClass('bg-destructive/10');
     expect(rbacItem).toHaveTextContent(zh.cluster.k8s.precheckStatusFailed);
+  });
+
+  it('requires production confirmation dialog on K8s deploy initial and retry when host is production', async () => {
+    getAllHostsByTypeSafe.mockResolvedValue({
+      success: true,
+      hosts: [{...K8S_HOST, id: 9, name: 'k8s-prod-alias', environment: 'production'}],
+    });
+    listK8sNamespaces.mockResolvedValue(['seatunnel']);
+    apiClientPost.mockImplementation((url: string) => {
+      if (url === '/clusters/k8s/precheck') {
+        return Promise.resolve({
+          data: {
+            passed: true,
+            items: [{name: 'api_connectivity', passed: true, level: 'info', message: 'ok'}],
+          },
+        });
+      }
+      return Promise.resolve({data: {}});
+    });
+    createKubernetesCluster
+      .mockRejectedValueOnce(new Error('transient error'))
+      .mockResolvedValueOnce({cluster: {id: 55}, proxy_status: {healthy: true}});
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDeployWizard open onOpenChange={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: zh.host.types.kubernetes}));
+    fireEvent.change(await screen.findByTestId('k8s-name-input'), {
+      target: {value: 'k8s-prod-cluster'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-image-picker-tag-input'), {
+      target: {value: '3.1.0'},
+    });
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    expect(await screen.findByTestId('k8s-resources-step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    expect(await screen.findByTestId('k8s-config-step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    await screen.findByTestId('k8s-precheck-item-api_connectivity');
+
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('k8s-prod-alias (#9)');
+    expect(createKubernetesCluster).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.wizard.startDeploy}));
+    await waitFor(() => expect(createKubernetesCluster).toHaveBeenCalledTimes(1));
+
+    const retryBtn = await screen.findByRole('button', {
+      name: zh.cluster.wizard.retryDeploy,
+    });
+    fireEvent.click(retryBtn);
+    const retryDialog = await screen.findByRole('alertdialog');
+    expect(retryDialog).toHaveTextContent('k8s-prod-alias (#9)');
+    expect(createKubernetesCluster).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.wizard.startDeploy}));
+    await waitFor(() => expect(createKubernetesCluster).toHaveBeenCalledTimes(2));
   });
 });

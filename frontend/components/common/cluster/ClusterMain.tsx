@@ -18,6 +18,7 @@
 'use client';
 
 import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {
   useCallback,
   useEffect,
@@ -1037,7 +1038,7 @@ export function ClusterMain() {
           ]}
         />
 
-        <div className='w-[126px] shrink-0'>
+        <div className='min-w-[126px] max-w-[180px] shrink-0'>
           <Select
             aria-label={t('cluster.list.statusFilterLabel')}
             value={filterStatus}
@@ -1081,7 +1082,7 @@ export function ClusterMain() {
             initial={{opacity: 0}}
             animate={{opacity: 1}}
             transition={{duration: 0.12}}
-            className='w-[124px] shrink-0'
+            className='min-w-[124px] max-w-[180px] shrink-0'
           >
             <Select
               aria-label={t('cluster.list.modeFilterLabel')}
@@ -1208,7 +1209,11 @@ export function ClusterMain() {
               empty={
                 scopePendingFirstLoad ? null : hasActiveFilters ? (
                 <EmptyState
-                  title={t('cluster.list.emptyFilteredTitle')}
+                  title={
+                    urlQuery
+                      ? `${t('cluster.list.emptyFilteredTitle')} ("${urlQuery}")`
+                      : t('cluster.list.emptyFilteredTitle')
+                  }
                   description={t('cluster.list.emptyFilteredDesc')}
                   action={
                     <Button
@@ -1895,6 +1900,9 @@ function ClusterListTable({
                       />
                     </motion.span>
                   </button>
+                  <span className='shrink-0'>
+                    <EnvironmentBadge environment={cluster.environment} />
+                  </span>
                   {isSoleDefaultCluster ? (
                     <NeutralChip>{t('cluster.defaultBadge')}</NeutralChip>
                   ) : null}
@@ -1993,9 +2001,11 @@ function ClusterListTable({
                     </motion.span>
                   </div>
 
-                  <span className='truncate font-mono text-xs text-muted-foreground tabular-nums'>
-                    {cluster.version ? `v${cluster.version}` : '-'}
-                  </span>
+                  <TruncatedText
+                    text={cluster.version ? `v${cluster.version}` : '-'}
+                    mono
+                    className='text-xs text-muted-foreground tabular-nums'
+                  />
 
                   {caps.hasPersistentNodes ? (
                     <span className='truncate text-xs tabular-nums'>

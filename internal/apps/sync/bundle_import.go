@@ -57,15 +57,17 @@ type BundleVariableIssues struct {
 
 type BundleSummary struct {
 	BundleVariableIssues
-	Environment    string   `json:"environment"`
-	Directories    []string `json:"directories"`
-	NewTasks       []string `json:"new_tasks"`
-	Conflicts      []string `json:"conflicts"`
-	DirectoryCount int      `json:"directory_count"`
-	Created        int      `json:"created"`
-	Overwritten    int      `json:"overwritten"`
-	Skipped        int      `json:"skipped"`
-	Preflight      string   `json:"preflight,omitempty"`
+	Environment          string   `json:"environment"`
+	TargetEnvironment    string   `json:"target_environment"`
+	ProdOverwriteWarning bool     `json:"prod_overwrite_warning"`
+	Directories          []string `json:"directories"`
+	NewTasks             []string `json:"new_tasks"`
+	Conflicts            []string `json:"conflicts"`
+	DirectoryCount       int      `json:"directory_count"`
+	Created              int      `json:"created"`
+	Overwritten          int      `json:"overwritten"`
+	Skipped              int      `json:"skipped"`
+	Preflight            string   `json:"preflight,omitempty"`
 }
 
 func (issues *BundleVariableIssues) checkReference(ref, env, declaredType string, group *variableGroup) {
@@ -173,10 +175,20 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 		reserved[strings.ToLower(e.Path)] = true
 	}
 	folders := map[string]*Task{".": root}
+	folderPaths := map[string]string{".": "."}
+	skippedFolders := map[string]bool{}
 	entries := append([]BundleEntry(nil), req.Bundle.Entries...)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	conflicts := map[string]bool{}
-	summary := &BundleSummary{Environment: clusterEnvironment(&c), Directories: []string{}, NewTasks: []string{}, Conflicts: []string{}, BundleVariableIssues: BundleVariableIssues{Missing: []string{}, MissingSecrets: []string{}}}
+	targetEnv := clusterEnvironment(&c)
+	summary := &BundleSummary{
+		Environment:          targetEnv,
+		TargetEnvironment:    targetEnv,
+		Directories:          []string{},
+		NewTasks:             []string{},
+		Conflicts:            []string{},
+		BundleVariableIssues: BundleVariableIssues{Missing: []string{}, MissingSecrets: []string{}},
+	}
 	var writes []bundleWrite
 	seen := map[string]bool{}
 	mac := hmac.New(sha256.New, []byte(config.Config.App.SessionSecret))
@@ -184,63 +196,101 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 	token := req.Preflight
 	req.Preflight = ""
 	req.Confirm = false
-	if err := encoder.Encode([]any{"task-bundle-v1", uid, req, c.UpdatedAt, clusterEnvironment(&c), root}); err != nil {
+	if err := encoder.Encode([]any{"task-bundle-v1", uid, req, c.UpdatedAt, targetEnv, root}); err != nil {
 		return nil, errInvalidBundle
 	}
+	renameEntry := func(parent *Task, parentLogicalPath, origName string) (string, sibling) {
+		for n := 1; ; n++ {
+			suffix := fmt.Sprintf("_%d", n)
+			base := []rune(origName)
+			if len(base)+len(suffix) > 120 {
+				base = base[:120-len(suffix)]
+			}
+			name := string(base) + suffix
+			candidateKey := sibling{parent, strings.ToLower(name)}
+			if occupied[candidateKey] == nil && !reserved[strings.ToLower(path.Join(parentLogicalPath, name))] {
+				return name, candidateKey
+			}
+		}
+	}
 	for _, e := range entries {
-		parent := folders[path.Dir(e.Path)]
+		parentKey := path.Dir(e.Path)
+		if skippedFolders[parentKey] {
+			if e.NodeType == TaskNodeTypeFolder {
+				skippedFolders[e.Path] = true
+			} else {
+				summary.Conflicts = append(summary.Conflicts, e.Path)
+				summary.Skipped++
+			}
+			continue
+		}
+		parent := folders[parentKey]
 		if parent == nil && e.NodeType == TaskNodeTypeFile {
 			return nil, ErrRootFileNotAllowed
 		}
+		actualParentPath := folderPaths[parentKey]
 		key := sibling{parent, strings.ToLower(e.Name)}
 		old := occupied[key]
 		if old != nil {
-			if old.ID == 0 || old.NodeType != e.NodeType || !old.CanUserView(uid, actor.IsAdmin) {
+			if old.ID == 0 {
+				return nil, errBundleConflict
+			}
+			if !old.CanUserView(uid, actor.IsAdmin) {
 				return nil, ErrTaskPermissionDenied
 			}
-			if req.Conflict == "overwrite" && e.NodeType == TaskNodeTypeFile {
-				if err := query().First(old, old.ID).Error; err != nil {
-					return nil, err
+			if old.NodeType != e.NodeType {
+				if err := encoder.Encode(old); err != nil {
+					return nil, errInvalidBundle
 				}
-			}
-			if err := encoder.Encode(old); err != nil {
-				return nil, errInvalidBundle
-			}
-			if e.NodeType == TaskNodeTypeFolder {
-				if !old.CanUserEdit(uid, actor.IsAdmin) {
-					return nil, ErrTaskPermissionDenied
-				}
-				folders[e.Path] = old
-				continue
-			}
-			summary.Conflicts = append(summary.Conflicts, e.Path)
-			switch req.Conflict {
-			case "skip":
-				summary.Skipped++
-				continue
-			case "overwrite":
-				if !old.CanUserEdit(uid, actor.IsAdmin) || old.Status == TaskStatusArchived {
-					return nil, ErrTaskPermissionDenied
-				}
-				summary.Overwritten++
-			case "rename":
-				for n := 1; ; n++ {
-					suffix := fmt.Sprintf("_%d", n)
-					base := []rune(e.Name)
-					if len(base)+len(suffix) > 120 {
-						base = base[:120-len(suffix)]
+				summary.Conflicts = append(summary.Conflicts, e.Path)
+				switch req.Conflict {
+				case "skip":
+					if e.NodeType == TaskNodeTypeFolder {
+						skippedFolders[e.Path] = true
+					} else {
+						summary.Skipped++
 					}
-					name := string(base) + suffix
-					key.name = strings.ToLower(name)
-					if occupied[key] == nil && !reserved[strings.ToLower(path.Join(path.Dir(e.Path), name))] {
-						e.Name = name
-						old = nil
-						break
+					continue
+				case "rename":
+					e.Name, key = renameEntry(parent, parentKey, e.Name)
+					old = nil
+				default:
+					return nil, errBundleConflict
+				}
+			} else {
+				if req.Conflict == "overwrite" && e.NodeType == TaskNodeTypeFile {
+					if err := query().First(old, old.ID).Error; err != nil {
+						return nil, err
 					}
+				}
+				if err := encoder.Encode(old); err != nil {
+					return nil, errInvalidBundle
+				}
+				if e.NodeType == TaskNodeTypeFolder {
+					if !old.CanUserEdit(uid, actor.IsAdmin) {
+						return nil, ErrTaskPermissionDenied
+					}
+					folders[e.Path] = old
+					folderPaths[e.Path] = path.Join(actualParentPath, old.Name)
+					continue
+				}
+				summary.Conflicts = append(summary.Conflicts, e.Path)
+				switch req.Conflict {
+				case "skip":
+					summary.Skipped++
+					continue
+				case "overwrite":
+					if !old.CanUserEdit(uid, actor.IsAdmin) || old.Status == TaskStatusArchived {
+						return nil, ErrTaskPermissionDenied
+					}
+					summary.Overwritten++
+				case "rename":
+					e.Name, key = renameEntry(parent, parentKey, e.Name)
+					old = nil
 				}
 			}
 		}
-		definition := portableValue(map[string]any(e.Definition), false, strings.NewReplacer()).(map[string]any)
+		definition := portableValue(map[string]any(e.Definition), false, nil).(map[string]any)
 		task := &Task{Name: e.Name, Description: e.Description, NodeType: e.NodeType, Definition: definition, CreatedBy: uid, Status: TaskStatusDraft}
 		task.Definition["access_level"] = string(TaskAccessLevelPrivate)
 		if old != nil {
@@ -251,9 +301,11 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 			task.SortOrder = old.SortOrder
 			task.Definition = preserveTaskPermissionFields(old.Definition, task.Definition)
 		}
+		actualPath := path.Join(actualParentPath, e.Name)
 		if e.NodeType == TaskNodeTypeFolder {
 			folders[e.Path] = task
-			summary.Directories = append(summary.Directories, e.Path)
+			folderPaths[e.Path] = actualPath
+			summary.Directories = append(summary.Directories, actualPath)
 			summary.DirectoryCount++
 		} else {
 			task.ClusterID = c.ID
@@ -263,7 +315,7 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 			task.ContentFormat = e.ContentFormat
 			task.JobName = e.JobName
 			if old == nil {
-				summary.NewTasks = append(summary.NewTasks, path.Join(path.Dir(e.Path), e.Name))
+				summary.NewTasks = append(summary.NewTasks, actualPath)
 				summary.Created++
 			}
 			for _, key := range localConflicts(task.Definition, available) {
@@ -283,6 +335,7 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 		occupied[key] = task
 		writes = append(writes, bundleWrite{task, parent})
 	}
+	summary.ProdOverwriteWarning = productionEnvironment(targetEnv) && summary.Overwritten > 0
 	if err := encoder.Encode(summary); err != nil {
 		return nil, errInvalidBundle
 	}

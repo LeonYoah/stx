@@ -25,7 +25,8 @@ import {Alert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {TableLoadingBar} from '@/components/common/layout';
-import {Skeleton} from '@/components/ui/skeleton';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {Skeleton} from '@/components/arc/skeleton/skeleton';
 import services from '@/lib/services';
 import {
   getScaleInProgressDetail,
@@ -187,7 +188,7 @@ export function RemoveNodeDialog({
           <ProductionNodes nodes={node ? [node] : []} />
           <TableLoadingBar loading={loading && Boolean(plan)} />
 
-          <div className='max-h-[60vh] overflow-y-auto'>
+          <div className='max-h-[60dvh] overflow-y-auto'>
             {operationId !== null ? (
               <ScaleOperationProgress
                 clusterId={clusterId}
@@ -196,11 +197,7 @@ export function RemoveNodeDialog({
                 onFinished={handleFinished}
               />
             ) : loading && !plan ? (
-              <div className='space-y-3 py-1'>
-                <Skeleton className='h-5 w-44' />
-                <Skeleton className='h-20 w-full' />
-                <Skeleton className='h-14 w-full' />
-              </div>
+              <Skeleton lines={4} label={t('common.loading')} />
             ) : (
               <div className='space-y-4'>
                 {error ? (
@@ -269,19 +266,22 @@ export function RemoveNodeDialog({
                   <RefreshCw className='size-3.5' aria-hidden />
                   {ts('recheck')}
                 </Button>
-                <Button
-                  type='button'
-                  variant='danger'
-                  size='sm'
-                  onClick={() => void handleSubmit()}
-                  disabled={!canSubmit}
-                  loading={submitting}
-                  title={
+                <DisabledReasonTooltip
+                  reason={
                     plan && !plan.can_submit ? ts('cannotSubmit') : undefined
                   }
                 >
-                  {ts('submitScaleIn')}
-                </Button>
+                  <Button
+                    type='button'
+                    variant='danger'
+                    size='sm'
+                    onClick={() => void handleSubmit()}
+                    disabled={!canSubmit}
+                    loading={submitting}
+                  >
+                    {ts('submitScaleIn')}
+                  </Button>
+                </DisabledReasonTooltip>
               </>
             )}
           </div>

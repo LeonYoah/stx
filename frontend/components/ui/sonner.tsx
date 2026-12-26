@@ -18,6 +18,7 @@
 'use client';
 
 import {useEffect} from 'react';
+import {useTranslations} from 'next-intl';
 import {
   ToastStack,
   ToastStackProvider,
@@ -38,11 +39,18 @@ function ToastBridge() {
   return null;
 }
 
-const Toaster = () => (
-  <ToastStackProvider>
-    <ToastBridge />
-    <ToastStack position='bottom-center' />
-  </ToastStackProvider>
-);
+const Toaster = () => {
+  const t = useTranslations('common');
+  return (
+    <ToastStackProvider>
+      <ToastBridge />
+      <ToastStack
+        position='top-center'
+        label={t('notifications')}
+        dismissLabel={t('dismissNotification')}
+      />
+    </ToastStackProvider>
+  );
+};
 
 export {Toaster};

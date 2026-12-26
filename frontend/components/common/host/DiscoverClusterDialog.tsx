@@ -20,14 +20,17 @@
 import {HostEnvironmentSummary} from '@/components/common/host/HostEnvironment';
 import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
 import {ConfigChecks, RegistrationHint} from '../cluster/ConfigChecks';
+import {useAuth} from '@/hooks/use-auth';
 import Link from 'next/link';
 import { useState, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
-import { Button } from '@/components/ui/button';
+import { Button } from '@/components/arc/button/button';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
-import {CircleAlert, CircleCheck, FolderOpen, Loader2, Search, Tag} from 'lucide-react';
+import { Checkbox } from '@/components/arc/checkbox/checkbox';
+import { EmptyState } from '@/components/arc/empty-state/empty-state';
+import { Skeleton } from '@/components/arc/skeleton/skeleton';
+import {CircleAlert, CircleCheck, FolderOpen, Search, Tag} from 'lucide-react';
 import {AnimatedServerIcon as Server} from '@/components/icons/animated';
 import { JavaHomePicker } from '@/components/common/java/JavaHomePicker';
 import { toast } from '@/lib/toast';
@@ -58,6 +61,8 @@ export function DiscoverClusterDialog({
   onSuccess,
 }: DiscoverClusterDialogProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const [manualEnvironment, setEnvironment] = useState<string>();
   const environment = manualEnvironment ?? hostEnvironment ?? '';
   const [state, setState] = useState<DiscoveryState>('idle');
@@ -281,9 +286,9 @@ export function DiscoverClusterDialog({
           )}
 
           {state === 'discovering' && (
-            <div className="flex flex-col items-center justify-center py-8">
-              <Loader2 className="h-12 w-12 animate-spin text-primary mb-4" />
-              <p className="text-muted-foreground">{t('discovery.discovering')}</p>
+            <div className="space-y-3 py-4">
+              <p className="text-sm text-muted-foreground">{t('discovery.discovering')}</p>
+              <Skeleton lines={4} label={t('discovery.discovering')} />
             </div>
           )}
 
@@ -294,7 +299,11 @@ export function DiscoverClusterDialog({
                 environment={environment}
                 badge
               />
-              <EnvironmentPicker value={environment} onChange={setEnvironment} />
+              <EnvironmentPicker
+                value={environment}
+                onChange={setEnvironment}
+                allowProduction={isAdmin}
+              />
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <p className="text-sm text-muted-foreground">
                   {t('discovery.foundClusters', {
@@ -309,25 +318,27 @@ export function DiscoverClusterDialog({
                   {result.clusters.map(renderClusterCard)}
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center py-8 text-center">
-                  <CircleAlert className="h-12 w-12 text-muted-foreground mb-4" />
-                  <p className="text-muted-foreground">{t('discovery.noClustersFound')}</p>
-                </div>
+                <EmptyState
+                  icon={<CircleAlert className="size-5" aria-hidden />}
+                  title={t('discovery.noClustersFound')}
+                  description=""
+                  className="py-8"
+                />
               )}
             </div>
           )}
 
           {state === 'confirming' && (
-            <div className="flex flex-col items-center justify-center py-8">
-              <Loader2 className="h-12 w-12 animate-spin text-primary mb-4" />
-              <p className="text-muted-foreground">{t('discovery.importing')}</p>
+            <div className="space-y-3 py-4">
+              <p className="text-sm text-muted-foreground">{t('discovery.importing')}</p>
+              <Skeleton lines={3} label={t('discovery.importing')} />
             </div>
           )}
 
           {state === 'confirmed' && (
             <div className="flex flex-col items-center justify-center py-8">
-              <CircleCheck className="h-12 w-12 text-green-500 mb-4" />
-              <p className="text-green-600">{t('discovery.importComplete')}</p>
+              <CircleCheck className="h-12 w-12 text-emerald-500 mb-4" />
+              <p className="text-emerald-600 dark:text-emerald-400">{t('discovery.importComplete')}</p>
               {registered.map(id => (
                 <Link key={id} href={`/clusters/${id}?tab=configs`} className="mt-3 text-sm text-primary underline">
                   {t('configCheck.view')} #{id}
@@ -340,7 +351,7 @@ export function DiscoverClusterDialog({
             <div className="flex flex-col items-center justify-center py-8">
               <CircleAlert className="h-12 w-12 text-destructive mb-4" />
               <p className="text-destructive mb-4">{error}</p>
-              <Button variant="outline" onClick={() => setState('idle')}>
+              <Button variant="secondary" onClick={() => setState('idle')}>
                 {t('common.retry')}
               </Button>
             </div>
@@ -354,7 +365,7 @@ export function DiscoverClusterDialog({
                 .filter(cluster => selectedDirs.has(cluster.install_dir))
                 .flatMap(clusterChecks)} />
               <div className="flex shrink-0 items-center gap-2">
-                <Button variant="outline" onClick={() => handleOpenChange(false)}>
+                <Button variant="secondary" onClick={() => handleOpenChange(false)}>
                   {t('common.cancel')}
                 </Button>
                 <Button onClick={handleConfirm} disabled={selectedDirs.size === 0}>
@@ -366,7 +377,7 @@ export function DiscoverClusterDialog({
           {(state === 'idle' || state === 'confirmed' ||
             state === 'error' ||
             (state === 'discovered' && result?.new_count === 0)) && (
-            <Button variant="outline" onClick={() => handleOpenChange(false)}>
+            <Button variant="secondary" onClick={() => handleOpenChange(false)}>
               {t('common.close')}
             </Button>
           )}

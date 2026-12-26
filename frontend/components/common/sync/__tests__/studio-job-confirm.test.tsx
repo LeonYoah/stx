@@ -324,6 +324,23 @@ describe('studio job confirmation', () => {
       expect(detail.queryByText('强制停止')).toBeNull();
     },
   );
+  it('keeps bundleImport out of the explorer header and groups import/export in the explorer menu', async () => {
+    await renderStudio('failed', 'zh');
+    expect(
+      screen.queryByRole('button', {name: zh.workbenchStudio.bundleImport}),
+    ).toBeNull();
+    fireEvent.keyDown(
+      screen.getByRole('button', {name: zh.workbenchStudio.explorerActions}),
+      {key: 'ArrowDown'},
+    );
+    const items = await screen.findAllByRole('menuitem');
+    const labels = items.map((item) => item.textContent?.trim());
+    expect(labels.slice(-2)).toEqual([
+      zh.workbenchStudio.bundleImport,
+      zh.workbenchStudio.bundleExport,
+    ]);
+  });
+
   it('hides force stop if the server denies permission', async () => {
     await renderStudio('cancelling', 'zh', false);
     const active = within(await screen.findByTestId('studio-active-job'));

@@ -17,6 +17,7 @@
 
 'use client';
 
+import {EnvironmentBadge} from '../cluster/ClusterEnvironment';
 import {ProductionTLSWarning} from './HostEnvironment';
 import {useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
@@ -30,6 +31,7 @@ import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {DirtyCloseDialog, useBeforeUnload} from '@/components/common/layout';
 import services from '@/lib/services';
 import {toast} from '@/lib/toast';
 import {
@@ -75,7 +77,22 @@ export function RotateK8sCredentialDialog({
   );
   const [verified, setVerified] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const [dirtyCloseOpen, setDirtyCloseOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+
+  const initialAuthMode: K8sAuthMode =
+    host.k8s_auth_mode === 'token' ? 'token' : 'kubeconfig';
+  const isDirty =
+    authMode !== initialAuthMode ||
+    kubeconfig.trim().length > 0 ||
+    k8sContext.trim().length > 0 ||
+    serverOverride.trim().length > 0 ||
+    apiUrl !== (host.k8s_api_url || '') ||
+    token.trim().length > 0 ||
+    caCert.trim().length > 0 ||
+    skipTls !== Boolean(host.k8s_insecure_skip_tls);
+
+  useBeforeUnload(open && isDirty && !saving);
 
   const invalidateProbe = () => {
     setVerified(false);
@@ -85,7 +102,7 @@ export function RotateK8sCredentialDialog({
 
   const resetDialog = () => {
     abortRef.current?.abort();
-    setAuthMode(host.k8s_auth_mode === 'token' ? 'token' : 'kubeconfig');
+    setAuthMode(initialAuthMode);
     setKubeconfig('');
     setK8sContext('');
     setServerOverride('');
@@ -98,10 +115,23 @@ export function RotateK8sCredentialDialog({
     setProbeResult(null);
     setVerified(false);
     setErrorText('');
+    setDirtyCloseOpen(false);
+  };
+
+  const forceClose = () => {
+    resetDialog();
+    onOpenChange(false);
   };
 
   const handleClose = (nextOpen: boolean) => {
     if (!nextOpen) {
+      if (saving) {
+        return;
+      }
+      if (isDirty) {
+        setDirtyCloseOpen(true);
+        return;
+      }
       resetDialog();
     }
     onOpenChange(nextOpen);
@@ -211,7 +241,7 @@ export function RotateK8sCredentialDialog({
       }
       toast.success(t('host.k8sRotateSuccess'));
       onRotated?.(nextHost);
-      handleClose(false);
+      forceClose();
     } finally {
       setSaving(false);
     }
@@ -220,14 +250,20 @@ export function RotateK8sCredentialDialog({
   const truncated = looksTruncatedK8sToken(token);
 
   return (
+    <>
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent
         title={t('host.k8sRotateTitle')}
         className='arc-compact w-[min(calc(100vw-2rem),600px)]!'
-        bodyClassName='max-h-[min(85dvh,720px)] overflow-y-auto'
+        bodyClassName='flex max-h-[min(85dvh,720px)] flex-col overflow-hidden'
       >
-        <div className='space-y-4' data-testid='k8s-rotate-dialog'>
-          <p className='text-xs text-muted-foreground'>{t('host.k8sRotateDesc')}</p>
+        <div className='min-h-0 flex-1 space-y-4 overflow-y-auto pr-1' data-testid='k8s-rotate-dialog'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <p className='min-w-0 flex-1 text-xs text-muted-foreground'>{t('host.k8sRotateDesc')}</p>
+            <span className='shrink-0'>
+              <EnvironmentBadge environment={host.environment} />
+            </span>
+          </div>
 
           <div className='space-y-1.5'>
             <Label>{t('host.k8sAuthMode')}</Label>
@@ -392,44 +428,50 @@ export function RotateK8sCredentialDialog({
               {t('host.k8sRotateTestFirstHint')}
             </p>
           )}
+        </div>
 
-          <div className='flex items-center justify-between gap-2 border-t-[0.5px] border-border/80 pt-3'>
+        <div className='mt-3 flex shrink-0 items-center justify-between gap-2 border-t-[0.5px] border-border/80 pt-3'>
+          <Button
+            type='button'
+            size='sm'
+            variant='secondary'
+            loading={testing}
+            disabled={testing || saving}
+            onClick={() => void handleTestNewCredential()}
+            data-testid='k8s-rotate-test-btn'
+          >
+            <KeyRound className='size-3.5' aria-hidden />
+            {t('host.k8sRotateTestNew')}
+          </Button>
+          <div className='flex items-center gap-2'>
             <Button
               type='button'
               size='sm'
               variant='secondary'
-              loading={testing}
-              disabled={testing || saving}
-              onClick={() => void handleTestNewCredential()}
-              data-testid='k8s-rotate-test-btn'
+              onClick={() => handleClose(false)}
+              disabled={saving}
             >
-              <KeyRound className='size-3.5' aria-hidden />
-              {t('host.k8sRotateTestNew')}
+              {t('common.cancel')}
             </Button>
-            <div className='flex items-center gap-2'>
-              <Button
-                type='button'
-                size='sm'
-                variant='secondary'
-                onClick={() => handleClose(false)}
-                disabled={saving}
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                type='button'
-                size='sm'
-                loading={saving}
-                disabled={!verified || saving}
-                onClick={() => void handleApplyRotation()}
-                data-testid='k8s-rotate-apply-btn'
-              >
-                {t('host.k8sRotateApply')}
-              </Button>
-            </div>
+            <Button
+              type='button'
+              size='sm'
+              loading={saving}
+              disabled={!verified || saving}
+              onClick={() => void handleApplyRotation()}
+              data-testid='k8s-rotate-apply-btn'
+            >
+              {t('host.k8sRotateApply')}
+            </Button>
           </div>
         </div>
       </DialogContent>
     </Dialog>
+    <DirtyCloseDialog
+      open={dirtyCloseOpen}
+      onDiscard={forceClose}
+      onKeepEditing={() => setDirtyCloseOpen(false)}
+    />
+    </>
   );
 }

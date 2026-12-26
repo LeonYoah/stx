@@ -401,9 +401,10 @@ export function DataRetentionManagement() {
       <div className='min-h-0 flex-1 overflow-y-auto'>
         {loading ? (
           <div
-            className='mx-auto max-w-4xl rounded-[var(--radius-panel)] border border-border/70 bg-card'
+            className='w-full rounded-[var(--radius-panel)] border border-border/70 bg-card'
             role='status'
             aria-label={commonT('loading')}
+            data-testid='data-retention-skeleton'
           >
             <div className='p-4 md:px-5'>
               <div className='h-4 w-28 animate-pulse rounded bg-muted/60' />
@@ -413,7 +414,7 @@ export function DataRetentionManagement() {
               {RETENTION_GROUPS.map((group) => (
                 <div
                   key={group.key}
-                  className='grid gap-3 p-4 md:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)_minmax(0,13.5rem)] md:items-center md:px-5'
+                  className='grid gap-3 p-4 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,20rem)] md:items-center md:px-5 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_minmax(0,22rem)]'
                 >
                   <div className='space-y-2'>
                     <div className='h-4 w-24 animate-pulse rounded bg-muted/60' />
@@ -433,7 +434,10 @@ export function DataRetentionManagement() {
             {loadError || t('loadError')}
           </div>
         ) : (
-          <div className='mx-auto flex w-full max-w-4xl flex-col pb-6'>
+          <div
+            className='flex w-full flex-col pb-6'
+            data-testid='data-retention-content'
+          >
             <section className='rounded-[var(--radius-panel)] border border-border/70 bg-card'>
               <div className='p-4 md:px-5'>
                 <div className='max-w-xs'>
@@ -536,7 +540,7 @@ export function DataRetentionManagement() {
                   return (
                     <div
                       key={group.key}
-                      className='grid gap-3 p-4 md:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)_minmax(0,13.5rem)] md:items-center md:px-5'
+                      className='grid gap-3 p-4 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,20rem)] md:items-center md:px-5 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_minmax(0,22rem)]'
                       data-testid={`retention-row-${group.key}`}
                     >
                       <div className='min-w-0'>
@@ -591,13 +595,16 @@ export function DataRetentionManagement() {
                           {effectiveLabel}
                         </div>
                         {group.includesInspections && maxReports > 0 ? (
-                          <div className='truncate'>
+                          <div className='leading-relaxed'>
                             {t('inspectionMaxReportsSummary', {
                               count: maxReports,
                             })}
                           </div>
                         ) : null}
-                        <div className='truncate'>
+                        <div
+                          className='leading-relaxed'
+                          data-testid={`retention-last-run-${group.key}`}
+                        >
                           {runSummary.lastRunAt
                             ? t('lastRun', {
                                 time: formatDateTimeMinuteTz(

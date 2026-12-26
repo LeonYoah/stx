@@ -35,6 +35,7 @@ import {
   TREND_COLORS,
   colorByName,
   toLineChartData,
+  type LineChartWindow,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {
   formatByteTick,
@@ -59,12 +60,11 @@ import {
   type HomeHostEntry,
 } from '@/lib/services/dashboard';
 import {HostType, type HostInfo} from '@/lib/services/host/types';
-import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {createAxisTickFormatter, formatDateTimeMinuteTz} from '@/lib/timezone';
 
 const POLL_MS = 30_000;
 
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
-const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
 export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
   const tObs = useTranslations('observability');
@@ -209,6 +209,26 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
     );
   }, [host.id, host.name, hostDashboard]);
 
+  const hostWindow = useMemo<LineChartWindow | undefined>(() => {
+    if (
+      !hostDashboard ||
+      !Number.isFinite(hostDashboard.start_ms) ||
+      !Number.isFinite(hostDashboard.end_ms) ||
+      hostDashboard.end_ms <= hostDashboard.start_ms
+    ) {
+      return undefined;
+    }
+    return {
+      startMs: hostDashboard.start_ms,
+      endMs: hostDashboard.end_ms,
+      stepSeconds: hostDashboard.step_seconds,
+    };
+  }, [hostDashboard]);
+  const formatAxis = useMemo(
+    () => createAxisTickFormatter(hostWindow),
+    [hostWindow],
+  );
+
   const charts = useMemo(() => {
     const empty = {data: [], series: []};
     if (!matchedEntry) {
@@ -238,6 +258,8 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
         })),
         formatLabel,
         formatAxis,
+        undefined,
+        hostWindow,
       );
     };
     const byKey = new Map(matchedEntry.panels.map((p) => [p.key, p]));
@@ -253,7 +275,7 @@ export function HostEmbeddedMonitoring({host}: {host: HostInfo}) {
       fds: buildPanelChart(fdPanel, TREND_COLORS.write),
       diskIsBytes: diskPanel?.unit === 'bytes',
     };
-  }, [matchedEntry]);
+  }, [formatAxis, hostWindow, matchedEntry]);
 
   return (
     <section

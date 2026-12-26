@@ -29,7 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {useLocale} from '@/lib/i18n';
+import {createAxisTickFormatter, formatDateTimeTz} from '@/lib/timezone';
 import services from '@/lib/services';
 import type {
   K8sContainerResource,
@@ -226,24 +226,6 @@ export function JobK8sResourcesSection({
   view: 'snapshot' | 'trend';
 }) {
   const t = useTranslations('workbenchStudio.jobDetail.metricsView');
-  const {locale} = useLocale();
-  const intlLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
-  const axisFormat = useMemo(
-    () =>
-      new Intl.DateTimeFormat(intlLocale, {hour: '2-digit', minute: '2-digit'}),
-    [intlLocale],
-  );
-  const labelFormat = useMemo(
-    () =>
-      new Intl.DateTimeFormat(intlLocale, {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      }),
-    [intlLocale],
-  );
   const submitSpec = (job?.submit_spec ?? {}) as Record<string, unknown>;
   const isK8sAppJob =
     submitSpec['execution_backend'] === 'kubernetes_application';
@@ -295,8 +277,12 @@ export function JobK8sResourcesSection({
       return Number.isFinite(ts) ? [{ts, sample}] : [];
     });
     const withPods = timed.filter(({sample}) => (sample.pods?.length ?? 0) > 0);
-    const formatLabel = (ts: number) => labelFormat.format(new Date(ts));
-    const formatAxis = (ts: number) => axisFormat.format(new Date(ts));
+    const spanWindow =
+      timed.length >= 2
+        ? {startMs: timed[0].ts, endMs: timed[timed.length - 1].ts}
+        : undefined;
+    const formatLabel = (ts: number) => formatDateTimeTz(ts);
+    const formatAxis = createAxisTickFormatter(spanWindow);
     if (withPods.length >= 2) {
       const keys = Array.from(
         new Set(
@@ -362,7 +348,7 @@ export function JobK8sResourcesSection({
         formatAxis,
       ),
     };
-  }, [summary?.samples, t, labelFormat, axisFormat]);
+  }, [summary?.samples, t]);
 
   if (!isK8sAppJob) {
     return null;

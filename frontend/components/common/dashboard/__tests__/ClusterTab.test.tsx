@@ -44,15 +44,37 @@ vi.mock('@/lib/services/dashboard', async () => {
   };
 });
 vi.mock('@/components/arc/line-chart/line-chart', () => ({
-  LineChart: ({label, series}: {label: string; series: {key: string}[]}) => (
-    <div data-testid='line-chart'>
+  LineChart: ({
+    label,
+    series,
+  }: {
+    label: string;
+    series: {key: string; color?: string; dashed?: boolean}[];
+  }) => (
+    <div
+      data-testid='line-chart'
+      data-series-colors={series
+        .filter((item) => !item.dashed)
+        .map((item) => `${item.key}=${item.color ?? ''}`)
+        .join('|')}
+    >
       {label}:{series.map((item) => item.key).join(',')}
     </div>
   ),
 }));
 vi.mock('@/components/charts/composition-chart', () => ({
-  CompositionChart: ({series}: {series: {id: string}[]}) => (
-    <div data-testid='composition'>
+  CompositionChart: ({
+    series,
+    periods,
+  }: {
+    series: {id: string; values: (number | null)[]}[];
+    periods: string[];
+  }) => (
+    <div
+      data-testid='composition'
+      data-periods={periods.join('|')}
+      data-values={JSON.stringify(series.map((item) => ({id: item.id, values: item.values})))}
+    >
       {series.map((item) => item.id).join(',')}
     </div>
   ),
@@ -274,9 +296,11 @@ describe('ClusterTab', () => {
       environment: undefined,
       range: '1h',
     });
-    expect(screen.getByTestId('status-bar').textContent).toBe(
-      '10.0.0.1:5801:up,down',
-    );
+    const statusBarText = screen.getByTestId('status-bar').textContent ?? '';
+    const statuses = statusBarText.slice(statusBarText.lastIndexOf(':') + 1).split(',');
+    expect(statuses).toHaveLength(48);
+    expect(statuses.slice(0, 3)).toEqual(['up', 'down', 'unknown']);
+    expect(statuses.slice(2).every((s) => s === 'unknown')).toBe(true);
     const heap = screen
       .getAllByTestId('line-chart')
       .find((node) => node.textContent?.startsWith('JVM'));
@@ -706,5 +730,88 @@ describe('ClusterTab', () => {
     expect(
       within(screen.getByTestId('home-node-table')).getAllByText('生产').length,
     ).toBeGreaterThan(0);
+  });
+
+  it('fills unsampled historical availability cells as unknown, nulls missing composition periods, and avoids memory color collisions', async () => {
+    const DAY = 86_400_000;
+    const end = Date.parse('2026-10-15T12:00:00Z');
+    const start = end - 7 * DAY;
+    const sevenDay: HomeClusterDashboard = {
+      ...dashboard('prometheus'),
+      range: '7d',
+      start_ms: start,
+      end_ms: end,
+      step_seconds: 3600,
+      cell_seconds: 12600,
+      series: [
+        {
+          key: 'availability',
+          label: 'pod-0',
+          points: [[end - 3_600_000, 1]],
+        },
+        {
+          key: 'container_mem',
+          label: 'pod-0',
+          cluster_id: 1,
+          points: [[end - 3_600_000, 55], [end, 60]],
+        },
+        {
+          key: 'container_mem',
+          label: 'pod-1',
+          cluster_id: 1,
+          points: [[end - 3_600_000, 45], [end, 50]],
+        },
+        {
+          key: 'heap',
+          label: 'pod-0',
+          cluster_id: 1,
+          points: [[end - 3_600_000, 35], [end, 38]],
+        },
+        {
+          key: 'heap',
+          label: 'pod-1',
+          cluster_id: 1,
+          points: [[end - 3_600_000, 28], [end, 30]],
+        },
+        {
+          key: 'job_state',
+          label: 'running',
+          points: [[end - 3_600_000, 2], [end, 3]],
+        },
+      ],
+    };
+    home.getClusters.mockResolvedValue(sevenDay);
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <ClusterTab query={{...query, range: '7d'}} update={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+
+    const statusText = (await screen.findByTestId('status-bar')).textContent ?? '';
+    const cells = statusText.slice(statusText.lastIndexOf(':') + 1).split(',');
+    expect(cells).toHaveLength(48);
+    expect(cells[0]).toBe('unknown');
+    expect(cells[cells.length - 1]).toBe('up');
+
+    const compEl = screen.getByTestId('composition');
+    const periods = (compEl.getAttribute('data-periods') ?? '').split('|');
+    expect(periods).toHaveLength(24);
+    expect(periods[0]).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
+    const compValues = JSON.parse(compEl.getAttribute('data-values') ?? '[]') as {
+      id: string;
+      values: (number | null)[];
+    }[];
+    expect(compValues[0].values[0]).toBeNull();
+    expect(compValues[0].values[compValues[0].values.length - 1]).toBe(3);
+
+    const heapChart = screen
+      .getAllByTestId('line-chart')
+      .find((node) => node.textContent?.startsWith('JVM'));
+    const colorEntries = (heapChart?.getAttribute('data-series-colors') ?? '')
+      .split('|')
+      .filter(Boolean);
+    expect(colorEntries).toHaveLength(4);
+    const assignedColors = colorEntries.map((entry) => entry.split('=')[1]);
+    expect(new Set(assignedColors).size).toBe(4);
   });
 });

@@ -41,7 +41,7 @@ import type {
   PlatformSlowSQLRecord,
   PlatformSnapshotData,
 } from '@/lib/services/monitoring';
-import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {createAxisTickFormatter, formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {
   formatBytes,
@@ -54,11 +54,8 @@ import {usePolledResource} from './use-polled-resource';
 
 const PLATFORM_POLL_MS = 30_000;
 
-/** 提示里用完整时间，坐标轴只留 HH:mm。/ Full time in tooltips, HH:mm on axes. */
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
-const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
-/** 与集群页签一致的在线/异常徽标色。/ Same health tones as the cluster tab badges. */
 const HEALTH_TONE = {
   healthy:
     'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
@@ -68,9 +65,6 @@ const HEALTH_TONE = {
     'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400',
 };
 
-// 各趋势序列的固定语义色：RSS 沿维度色板写色、堆取第四分类色、QPS 主色、错误率危险色。
-// Fixed semantic colors per trend series: RSS follows the palette write color,
-// heap the fourth categorical color, QPS the primary, error ratio the danger color.
 const SERIES_COLORS = {
   rss: 'var(--series-2)',
   heap: 'var(--series-4)',
@@ -78,13 +72,6 @@ const SERIES_COLORS = {
   http5xx: 'var(--danger)',
 } as const;
 
-/**
- * 控制台「平台」页签：STX Server 进程概览 + 内存/请求趋势 + Agent 进程表。
- * 数据来自 GET /api/v1/monitoring/platform；可观测性不可用时降级为统一空态。
- * The dashboard platform tab: STX server process overview, memory/request
- * trends and the agent process table, backed by GET /api/v1/monitoring/platform.
- * It degrades to the shared empty state while observability is unavailable.
- */
 export function PlatformTab() {
   const t = useTranslations('dashboard.home.platformTab');
   const format = useFormatter();
@@ -107,6 +94,25 @@ export function PlatformTab() {
   const available = Boolean(snapshot?.available);
 
   const charts = useMemo(() => {
+    const allTrendPoints = [
+      ...(snapshot?.trends?.rss_bytes ?? []),
+      ...(snapshot?.trends?.heap_inuse_bytes ?? []),
+      ...(snapshot?.trends?.http_rps ?? []),
+      ...(snapshot?.trends?.http_5xx_ratio ?? []),
+    ];
+    let minTs = Infinity;
+    let maxTs = -Infinity;
+    for (const point of allTrendPoints) {
+      if (Number.isFinite(point[0])) {
+        minTs = Math.min(minTs, point[0]);
+        maxTs = Math.max(maxTs, point[0]);
+      }
+    }
+    const trendWindow =
+      Number.isFinite(minTs) && Number.isFinite(maxTs) && maxTs > minTs
+        ? {startMs: minTs, endMs: maxTs}
+        : undefined;
+    const formatAxis = createAxisTickFormatter(trendWindow);
     const build = (
       entries: {key: string; name: string; color: string; points?: [number, number][]}[],
     ) =>
@@ -168,9 +174,6 @@ export function PlatformTab() {
           <div className='h-[220px] animate-pulse rounded-xl bg-muted/40' />
         </div>
       ) : !available ? (
-        // 自监控不可用时只出空态与探活提醒：进程内指标看不到 server 自身宕机。
-        // While self-monitoring is unavailable only the empty state and the probe
-        // note render: in-process metrics cannot see the server itself crash.
         <>
           <DashboardPanel>
             <TrendEmptyState
@@ -185,7 +188,6 @@ export function PlatformTab() {
         </>
       ) : (
         <>
-          {/* Server 身份行 + 指标面板组（结构与主机卡一致）/ Identity header + panel grid, same shape as a host card */}
           <DashboardPanel>
             <div className='mb-3 flex flex-wrap items-center gap-x-3 gap-y-1'>
               <h3 className='text-sm font-medium'>{t('serverTitle')}</h3>
@@ -279,7 +281,6 @@ export function PlatformTab() {
                   clearLabel={t('legendClear')}
                   resetLabel={t('legendAll')}
                   categoryLabel={t('time')}
-                  // 比例存的是 0-1，展示换算成百分数。/ The ratio is stored 0-1; display converts to percent.
                   formatValue={(value) =>
                     `${format.number(value * 100, {maximumFractionDigits: 2})}%`
                   }
@@ -400,7 +401,6 @@ export function PlatformTab() {
 
           <SlowSQLDisclosure snapshot={snapshot ?? undefined} />
 
-          {/* Agent 进程表：与节点表同款 StudioTable / Agent table, same StudioTable as the node table */}
           <DashboardPanel
             title={t('agents.title')}
             hint={t('agents.count', {count: agents.length})}
@@ -467,7 +467,6 @@ export function PlatformTab() {
   );
 }
 
-/** 单值指标列表格（对应主机页签的控制面/信号小格）。/ Stat-list cell, the hosts tab's signals-cell counterpart. */
 function PanelList({
   title,
   rows,
@@ -525,9 +524,6 @@ function AgentRow({
 }) {
   const t = useTranslations('dashboard.home.platformTab');
   const format = useFormatter();
-  // 版本不一致由前端比对快照自带 server 版本得出（Agent 未上报版本时不判）。
-  // Version mismatch is derived against the snapshot's server version (skipped
-  // while the agent reports none).
   const mismatch =
     Boolean(agent.version) &&
     Boolean(serverVersion) &&

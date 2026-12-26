@@ -30,6 +30,11 @@ import type {DateRange} from '@/components/arc/date-range-picker/date-range-pick
 import {ArcDateRangePicker} from '@/components/common/layout/ArcDateRangePicker';
 import {HelpPopover} from '@/components/common/layout';
 import {useLocale} from '@/lib/i18n';
+import {
+  createAxisTickFormatter,
+  formatDateTimeMinuteTz,
+  formatTimeTz,
+} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {SankeyChart} from '@/components/charts/sankey-chart';
 import {type SyncJobInstance, type SyncJobTimeseries} from '@/lib/services/sync';
@@ -59,10 +64,22 @@ import {
   toLineChartData,
   toPipelineShare,
   toVolumePipelineShare,
+  type LineChartWindow,
   type NamedSeries,
   type TrendWindow,
 } from './metrics-trend-data';
 import {engineEventLabelKey} from '../event-copy';
+
+export function matchesSeriesKey(candidate: string, key: string): boolean {
+  if (candidate === key) {
+    return true;
+  }
+  if (!candidate.startsWith(key)) {
+    return false;
+  }
+  const next = candidate[key.length];
+  return next === ':' || next === '.' || next === '/' || next === '|';
+}
 
 const RANGES = ['15m', '1h', '6h', '24h', '7d', '30d', '90d', '1y'] as const;
 const LIFETIME = 'lifetime';
@@ -123,23 +140,32 @@ export function MetricsTrendView({
   const [error, setError] = useState<string | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
 
-  const timeFormat = useMemo(
-    () => new Intl.DateTimeFormat(intlLocale, {hour: '2-digit', minute: '2-digit'}),
-    [intlLocale],
+  const chartWindow = useMemo<LineChartWindow | undefined>(() => {
+    if (
+      !data ||
+      !Number.isFinite(data.start_ms) ||
+      !Number.isFinite(data.end_ms) ||
+      data.end_ms <= data.start_ms
+    ) {
+      return undefined;
+    }
+    return {
+      startMs: data.start_ms,
+      endMs: data.end_ms,
+      stepSeconds: data.step_seconds,
+    };
+  }, [data]);
+  const chartDomain = useMemo<[number, number] | undefined>(
+    () => (chartWindow ? [chartWindow.startMs, chartWindow.endMs] : undefined),
+    [chartWindow],
   );
-  const dateTimeFormat = useMemo(
-    () => new Intl.DateTimeFormat(intlLocale, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
-    [intlLocale],
+  const formatTime = useMemo(
+    () => createAxisTickFormatter(chartWindow),
+    [chartWindow],
   );
-  const formatTime = useCallback((ts: number) => timeFormat.format(new Date(ts)), [timeFormat]);
   const formatDateTime = useCallback(
-    (ts: number) => dateTimeFormat.format(new Date(ts)),
-    [dateTimeFormat],
+    (ts: number) => formatDateTimeMinuteTz(ts),
+    [],
   );
 
   const running = useMemo(() => isRunningStatus(job?.status), [job?.status]);
@@ -215,7 +241,8 @@ export function MetricsTrendView({
   const segmentValue = selection.kind === 'preset' ? selection.range : selection.kind === 'lifetime' ? LIFETIME : '';
 
   const seriesByKey = useCallback(
-    (key: string) => (data?.series ?? []).filter((item) => item.key === key || item.key.startsWith(key)),
+    (key: string) =>
+      (data?.series ?? []).filter((item) => matchesSeriesKey(item.key, key)),
     [data?.series],
   );
 
@@ -253,6 +280,8 @@ export function MetricsTrendView({
           ],
       formatDateTime,
       formatTime,
+      undefined,
+      chartWindow,
     );
     const rows = toLineChartData(
       isBytes
@@ -272,6 +301,8 @@ export function MetricsTrendView({
           ],
       formatDateTime,
       formatTime,
+      undefined,
+      chartWindow,
     );
     const cdcPoints = seriesByKey('cdc_delay')[0]?.points ?? [];
     const checkpointPoints = seriesByKey('checkpoint_duration')[0]?.points ?? [];
@@ -296,6 +327,8 @@ export function MetricsTrendView({
       ],
       formatDateTime,
       formatTime,
+      undefined,
+      chartWindow,
     );
     const tableRows = toLineChartData(
       [
@@ -304,6 +337,8 @@ export function MetricsTrendView({
       ],
       formatDateTime,
       formatTime,
+      undefined,
+      chartWindow,
     );
     const busySeries = named('busy', t('charts.busy'), 100);
     const backpressureSeries = named('backpressure', t('charts.backpressure'), 100);
@@ -311,11 +346,15 @@ export function MetricsTrendView({
       busySeries.length > 0 ? busySeries : [{key: 'busy', name: t('charts.busy'), points: []}],
       formatDateTime,
       formatTime,
+      undefined,
+      chartWindow,
     );
     const backpressure = toLineChartData(
       backpressureSeries.length > 0 ? backpressureSeries : [{key: 'backpressure', name: t('charts.backpressure'), points: []}],
       formatDateTime,
       formatTime,
+      undefined,
+      chartWindow,
     );
     const pipeline = isBytes
       ? toVolumePipelineShare(
@@ -350,7 +389,7 @@ export function MetricsTrendView({
       tableRows,
       hasTableSeries: tableNames.length > 0,
       cdc: toBrushChartData(cdcPoints),
-      cdcMinSpan: brushMinSpan(cdcPoints, data?.step_seconds ?? 0),
+      cdcMinSpan: brushMinSpan(cdcPoints, data?.step_seconds ?? 0, chartDomain),
       checkpoint: toBarChartData(checkpointPoints, formatDateTime, formatTime),
       barPeriod,
       busy,
@@ -358,7 +397,7 @@ export function MetricsTrendView({
       pipeline,
       annotations: toBrushAnnotations(data?.annotations, annotationLabel),
     };
-  }, [annotationLabel, data?.annotations, data?.step_seconds, formatDateTime, formatTime, isBytes, seriesByKey, t]);
+  }, [annotationLabel, chartDomain, chartWindow, data?.annotations, data?.step_seconds, formatDateTime, formatTime, isBytes, seriesByKey, t]);
 
   const flowSankey = useMemo(() => {
     const metrics = toObject(job?.result_preview?.metrics);
@@ -518,7 +557,7 @@ export function MetricsTrendView({
           label={t('autoRefresh')}
         />
         <span className='text-xs text-muted-foreground'>
-          {fetchedAt ? t('lastRefresh', {time: timeFormat.format(new Date(fetchedAt))}) : null}
+          {fetchedAt ? t('lastRefresh', {time: formatTimeTz(fetchedAt)}) : null}
           {loading ? ` · ${t('loading')}` : null}
         </span>
         <div className='ml-auto flex items-center gap-2 text-xs'>
@@ -612,6 +651,8 @@ export function MetricsTrendView({
         <TrendSection title={t('charts.cdc')} unit={t('unit.seconds')} className='md:col-span-2'>
           <BrushChart
             data={charts.cdc}
+            domain={chartDomain}
+            stepMs={data?.step_seconds ? data.step_seconds * 1000 : undefined}
             label={t('charts.cdc')}
             unit={t('unit.seconds')}
             height={220}
@@ -619,7 +660,6 @@ export function MetricsTrendView({
             minSpan={charts.cdcMinSpan}
             annotations={charts.annotations}
             formatDate={(date) => formatDateTime(date.getTime())}
-            formatTime={(date) => formatTime(date.getTime())}
             formatValue={formatSeconds}
             emptyLabel={t('emptyChart')}
           />

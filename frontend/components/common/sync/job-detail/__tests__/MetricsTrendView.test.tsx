@@ -20,7 +20,7 @@ import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import {SyncService, type SyncJobInstance, type SyncJobTimeseries} from '@/lib/services/sync';
-import {MetricsTrendView} from '../MetricsTrendView';
+import {MetricsTrendView, matchesSeriesKey} from '../MetricsTrendView';
 import type {MetricUnitMode} from '../../sync-studio-utils';
 import {LIFETIME_TAIL_MS} from '../metrics-trend-data';
 import {clearJobTimeseriesCache} from '../metric-timeseries';
@@ -53,7 +53,20 @@ vi.mock('@/components/arc/brush-chart/brush-chart', () => ({
 }));
 
 vi.mock('@/components/arc/line-chart/line-chart', () => ({
-  LineChart: ({label}: {label: string}) => <div data-testid='arc-line-chart'>{label}</div>,
+  LineChart: ({
+    label,
+    series,
+  }: {
+    label: string;
+    series: {key: string; label: string}[];
+  }) => (
+    <div
+      data-testid='arc-line-chart'
+      data-series-keys={series.map((s) => s.key).join(',')}
+    >
+      {label}
+    </div>
+  ),
 }));
 
 vi.mock('@/components/arc/bar-chart/bar-chart', () => ({
@@ -446,5 +459,34 @@ describe('MetricsTrendView', () => {
     });
     expect(screen.getByText(copy.hero.readBps)).toBeInTheDocument();
     expect(screen.getByText(copy.hero.writeBps)).toBeInTheDocument();
+  });
+
+  it('prevents common-prefix false matches in matchesSeriesKey and seriesByKey', async () => {
+    expect(matchesSeriesKey('rows_read', 'rows_read')).toBe(true);
+    expect(matchesSeriesKey('busy:Source[0]', 'busy')).toBe(true);
+    expect(matchesSeriesKey('busy.Source[0]', 'busy')).toBe(true);
+    expect(matchesSeriesKey('rows_read_total', 'rows_read')).toBe(false);
+    expect(matchesSeriesKey('busy_ratio', 'busy')).toBe(false);
+    expect(matchesSeriesKey('bytes_read', 'bytes')).toBe(false);
+
+    const t0 = Date.UTC(2026, 10, 14, 2, 0);
+    const t1 = Date.UTC(2026, 10, 14, 2, 1);
+    vi.mocked(SyncService.getJobTimeseries).mockResolvedValue({
+      ...emptyPrometheus('1h', t0, t1),
+      engine_observability_enabled: true,
+      series: [
+        {key: 'busy_ratio_decoy', label: 'decoy', unit: 'ratio', points: [[t0, 0.9]]},
+        {key: 'busy', label: 'Source[0]', unit: 'ratio', points: [[t0, 0.4], [t1, 0.5]]},
+      ],
+    } as SyncJobTimeseries);
+
+    renderTrend(job());
+    await waitFor(() => {
+      const busyChart = screen
+        .getAllByTestId('arc-line-chart')
+        .find((node) => node.textContent === copy.charts.busy);
+      expect(busyChart).toBeTruthy();
+      expect(busyChart?.getAttribute('data-series-keys')).toBe('busy-0');
+    });
   });
 });

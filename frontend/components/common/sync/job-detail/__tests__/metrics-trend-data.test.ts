@@ -45,7 +45,7 @@ describe('metrics-trend-data', () => {
     expect(sampled.length).toBeLessThanOrEqual(4);
   });
 
-  it('aligns several series onto one line-chart axis', () => {
+  it('aligns staggered series onto one line-chart axis with undefined for missing samples', () => {
     const {data, series} = toLineChartData(
       [
         {key: 'read', name: 'Read', points: [[1, 2], [3, 4]]},
@@ -57,8 +57,71 @@ describe('metrics-trend-data', () => {
     expect(series.map((item) => item.key)).toEqual(['read', 'write']);
     expect(data).toHaveLength(3);
     expect(data[0].values).toEqual({read: 2, write: 1});
-    expect(data[1].values).toEqual({read: 0, write: 8});
-    expect(data[2].values).toEqual({read: 4, write: 0});
+    expect(data[1].values).toEqual({read: undefined, write: 8});
+    expect(data[2].values).toEqual({read: 4, write: undefined});
+  });
+
+  it('spans the full 7d and 30d window with undefined leading gaps when only today has samples', () => {
+    const DAY = 86_400_000;
+    const end7d = Date.parse('2026-10-15T12:00:00Z');
+    const start7d = end7d - 7 * DAY;
+    const result7d = toLineChartData(
+      [
+        {
+          key: 'heap',
+          name: 'Heap',
+          points: [
+            [end7d - 3_600_000, 42],
+            [end7d, 48],
+          ],
+        },
+      ],
+      label,
+      label,
+      undefined,
+      {startMs: start7d, endMs: end7d, stepSeconds: 3600},
+    );
+    expect(result7d.data[0].key).toBe(String(start7d));
+    expect(result7d.data[result7d.data.length - 1].key).toBe(String(end7d));
+    expect(result7d.data[0].values.heap).toBeUndefined();
+    expect(result7d.data[result7d.data.length - 2].values.heap).toBe(42);
+    expect(result7d.data[result7d.data.length - 1].values.heap).toBe(48);
+    expect(
+      result7d.data.slice(0, result7d.data.length - 2).every((d) => d.values.heap === undefined),
+    ).toBe(true);
+
+    const start30d = end7d - 30 * DAY;
+    const result30d = toLineChartData(
+      [
+        {
+          key: 'cpu',
+          name: 'CPU',
+          points: [
+            [end7d - 6 * 3_600_000, 1.2],
+            [end7d, 1.5],
+          ],
+        },
+      ],
+      label,
+      label,
+      undefined,
+      {startMs: start30d, endMs: end7d, stepSeconds: 21600},
+    );
+    expect(result30d.data[0].key).toBe(String(start30d));
+    expect(result30d.data[result30d.data.length - 1].key).toBe(String(end7d));
+    expect(result30d.data[0].values.cpu).toBeUndefined();
+    expect(result30d.data[result30d.data.length - 1].values.cpu).toBe(1.5);
+  });
+
+  it('returns empty data even with window when all series have zero samples', () => {
+    const result = toLineChartData(
+      [{key: 'heap', name: 'Heap', points: []}],
+      label,
+      label,
+      undefined,
+      {startMs: 0, endMs: 3_600_000, stepSeconds: 60},
+    );
+    expect(result.data).toEqual([]);
   });
 
   it('splits pipeline counts into exclusive donut slices', () => {
@@ -97,10 +160,11 @@ describe('metrics-trend-data', () => {
     )).toEqual([{date: 10, label: 'Restart', description: 'engine restart'}]);
   });
 
-  it('keeps brush min span inside the series window', () => {
+  it('keeps brush min span inside the series or domain window', () => {
     const points: [number, number][] = [[0, 1], [60_000, 2]];
     expect(brushMinSpan(points, 15)).toBeLessThanOrEqual(60_000);
     expect(brushMinSpan(points, 15)).toBeGreaterThanOrEqual(1000);
+    expect(brushMinSpan([[50_000, 1]], 15, [0, 3_600_000])).toBe(60_000);
     expect(latestValue([[1, 1], [2, Number.NaN], [3, 9]])).toBe(9);
     expect(scalePoints([[1, 0.25]], 100)).toEqual([[1, 25]]);
     expect(pickAxisLabel(0, 20, 'a')).toBe('a');
@@ -108,8 +172,6 @@ describe('metrics-trend-data', () => {
   });
 
   it('drops an even-step tick that would crowd the forced last tick', () => {
-    // 101 个点、step=20：80 号离末尾 20，保留；末尾前一档若只差 1 个点则让位。
-    // 101 points, step 20: index 80 sits 20 from the end and stays; a tick one point from the end yields.
     expect(pickAxisLabel(80, 101, 'a')).toBe('a');
     expect(pickAxisLabel(100, 101, 'a')).toBe('a');
     const labeled = Array.from({length: 102}, (_, i) => pickAxisLabel(i, 102, String(i))).filter(Boolean);
@@ -131,12 +193,9 @@ describe('metrics-trend-data', () => {
     const source = 'pipeline-1 [Source[0]-FakeSource]';
     const sink = 'pipeline-1 [Sink[0]-Console-MultiTableSink]';
     const colors = colorByName([sink, source, 'pipeline-1 [Transform[0]-Sql]', 'queue--5→2']);
-    // Source / Sink 跟随读 / 写色，字母序在前的 Sink 也不会抢走读色。
-    // Source / Sink follow read / write even though "Sink" sorts first.
     expect(colors.get(source)).toBe(TREND_COLORS.read);
     expect(colors.get(sink)).toBe(TREND_COLORS.write);
     expect(colors.get('pipeline-1 [Transform[0]-Sql]')).not.toBe(colors.get('queue--5→2'));
-    // 同一批名字不论顺序都得到同样的颜色。 / The same set of names yields the same colors regardless of order.
     const reordered = colorByName(['queue--5→2', 'pipeline-1 [Transform[0]-Sql]', source, sink]);
     expect(reordered.get('queue--5→2')).toBe(colors.get('queue--5→2'));
   });
@@ -144,11 +203,8 @@ describe('metrics-trend-data', () => {
   it('derives the job lifetime window with fallbacks and the 366-day cap', () => {
     const now = Date.parse('2026-11-14T13:00:00Z');
     const start = Date.parse('2026-11-14T12:13:03Z');
-    // 终态窗口补 LIFETIME_TAIL_MS 尾巴罩住延迟落盘的终值样本，且不越过 now。
-    // Finished windows gain LIFETIME_TAIL_MS to cover the delayed terminal samples, capped at now.
     expect(jobLifetimeWindow({started_at: '2026-11-14T12:13:03Z', finished_at: '2026-11-14T12:38:28Z'}, false, now))
       .toEqual({start, end: Date.parse('2026-11-14T12:38:28Z') + LIFETIME_TAIL_MS});
-    // 结束早于开始（引擎时区错位）：退到 updated_at。 / Finish before start (engine tz skew): fall back to updated_at.
     expect(jobLifetimeWindow({
       started_at: '2026-11-14T12:13:03Z',
       finished_at: '2026-11-14T04:38:28Z',

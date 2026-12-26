@@ -46,6 +46,7 @@ import {
   TREND_COLORS,
   latestValue,
   toLineChartData,
+  type LineChartWindow,
   type NamedSeries,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {
@@ -69,10 +70,11 @@ import type {
   AlertInstance,
   K8sContainerResource,
 } from '@/lib/services/monitoring/types';
-import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {createAxisTickFormatter, formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {ObservabilityEmptyCard} from './ObservabilityEmptyCard';
 import {
+  allocateMemorySeriesColors,
   buildMemoryBytesChart,
   formatByteTick,
   formatCoresTick,
@@ -110,7 +112,6 @@ export type ObservabilitySheetTarget =
     };
 
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
-const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
 function matchesInstance(candidate: string, target: string): boolean {
   const c = candidate.trim().toLowerCase();
@@ -317,33 +318,58 @@ export function ObjectObservabilitySheet({
           item.key === seriesKey && matchesInstance(item.label, activeTarget.node),
       );
 
+    const clusterWindow: LineChartWindow | undefined =
+      Number.isFinite(clusterData.start_ms) &&
+      Number.isFinite(clusterData.end_ms) &&
+      clusterData.end_ms > clusterData.start_ms
+        ? {
+            startMs: clusterData.start_ms,
+            endMs: clusterData.end_ms,
+            stepSeconds: clusterData.step_seconds,
+          }
+        : undefined;
+    const formatAxis = createAxisTickFormatter(clusterWindow);
+
     const containerMemMatching = activeTarget.isKubernetes
       ? filterByTarget('container_mem')
       : [];
     const heapMatching = filterByTarget('heap');
     const hasContainerMem = containerMemMatching.length > 0;
+    const memSolidKeys = hasContainerMem
+      ? [
+          ...containerMemMatching.map((item, idx) => `container:${item.label}#${idx}`),
+          ...heapMatching.map((item, idx) => `heap:${item.label}#${idx}`),
+        ]
+      : heapMatching.map((item, idx) => `heap:${item.label}#${idx}`);
+    const memColors = allocateMemorySeriesColors(memSolidKeys);
     const memNamed: NamedSeries[] = hasContainerMem
       ? [
-          ...containerMemMatching.map((item) => ({
+          ...containerMemMatching.map((item, idx) => ({
             key: `container:${item.label}`,
             name: tObs('charts.containerMemSeries'),
             points: item.points,
-            color: TREND_COLORS.memory,
+            color: memColors.get(`container:${item.label}#${idx}`),
           })),
-          ...heapMatching.map((item) => ({
+          ...heapMatching.map((item, idx) => ({
             key: `heap:${item.label}`,
             name: tObs('charts.jvmHeapSeries'),
             points: item.points,
-            color: TREND_COLORS.cpu,
+            color: memColors.get(`heap:${item.label}#${idx}`),
           })),
         ]
-      : heapMatching.map((item) => ({
+      : heapMatching.map((item, idx) => ({
           key: item.label,
           name: item.label,
           points: item.points,
-          color: TREND_COLORS.memory,
+          color: memColors.get(`heap:${item.label}#${idx}`),
         }));
-    const memChart = toLineChartData(memNamed, formatLabel, formatAxis);
+    const memChart = toLineChartData(
+      memNamed,
+      formatLabel,
+      formatAxis,
+      undefined,
+      clusterWindow,
+    );
     if (memChart.data.length > 0) {
       memChart.series.push({
         key: '__warning',
@@ -375,6 +401,7 @@ export function ObjectObservabilitySheet({
       formatLabel,
       formatAxis,
       singleTarget: true,
+      window: clusterWindow,
     });
 
     const cpuNamed: NamedSeries[] = filterByTarget('cpu').map((item) => ({
@@ -383,7 +410,13 @@ export function ObjectObservabilitySheet({
       points: item.points,
       color: TREND_COLORS.cpu,
     }));
-    const cpuChart = toLineChartData(cpuNamed, formatLabel, formatAxis);
+    const cpuChart = toLineChartData(
+      cpuNamed,
+      formatLabel,
+      formatAxis,
+      undefined,
+      clusterWindow,
+    );
 
     return {
       mem: memChart,
@@ -541,6 +574,19 @@ export function ObjectObservabilitySheet({
       ? fsInodes.find((s) => s.label === rootEntry.label)
       : fsInodes[0];
 
+    const hostWindow: LineChartWindow | undefined =
+      hostData &&
+      Number.isFinite(hostData.start_ms) &&
+      Number.isFinite(hostData.end_ms) &&
+      hostData.end_ms > hostData.start_ms
+        ? {
+            startMs: hostData.start_ms,
+            endMs: hostData.end_ms,
+            stepSeconds: hostData.step_seconds,
+          }
+        : undefined;
+    const formatAxis = createAxisTickFormatter(hostWindow);
+
     const diskChart = toLineChartData(
       (diskPanel?.series ?? []).map((entry) => ({
         key: entry.label,
@@ -550,6 +596,8 @@ export function ObjectObservabilitySheet({
       })),
       formatLabel,
       formatAxis,
+      undefined,
+      hostWindow,
     );
     const fdChart = toLineChartData(
       (fdPanel?.series ?? []).map((entry) => ({
@@ -560,6 +608,8 @@ export function ObjectObservabilitySheet({
       })),
       formatLabel,
       formatAxis,
+      undefined,
+      hostWindow,
     );
     return {
       disk: diskChart,
@@ -568,7 +618,7 @@ export function ObjectObservabilitySheet({
       inode: rootInode ? `${Math.round(latestValue(rootInode.points))}%` : '-',
       tcp: tcpSeries ? formatCompactNumber(latestValue(tcpSeries.points)) : '-',
     };
-  }, [matchedHost]);
+  }, [hostData, matchedHost]);
 
   const durationUnits = {
     d: tClusterTab('units.d'),

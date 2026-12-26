@@ -21,8 +21,6 @@ package tzit
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -32,51 +30,32 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	configapp "github.com/LeonYoah/stx/internal/apps/config"
 	syncapp "github.com/LeonYoah/stx/internal/apps/sync"
-	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/db/migrator"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 )
 
 func openTargets(t *testing.T) map[string]*gorm.DB {
 	t.Helper()
 	targets := map[string]*gorm.DB{}
-	sqliteDB, err := db.OpenDB(config.DatabaseConfig{Type: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "tz.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	targets["sqlite"] = sqliteDB
-	if port := os.Getenv("STX_TEST_MYSQL_PORT"); port != "" {
-		p, _ := strconv.Atoi(port)
-		mysqlDB, err := db.OpenDB(config.DatabaseConfig{
-			Type: "mysql", Host: envOr("STX_TEST_MYSQL_HOST", "127.0.0.1"), Port: p,
-			Username: envOr("STX_TEST_MYSQL_USER", "root"), Password: os.Getenv("STX_TEST_MYSQL_PASSWORD"),
-			Database: envOr("STX_TEST_MYSQL_DATABASE", "stx_tz_it"),
-		})
-		if err != nil {
-			t.Fatal(err)
+	requireAll := dbtest.RequireMultiDB()
+	for _, driver := range []string{db.DatabaseTypeSQLite, db.DatabaseTypeMySQL, db.DatabaseTypePostgres} {
+		if driver != db.DatabaseTypeSQLite && !requireAll && !dbtest.HasExplicitConfig(driver) {
+			continue
 		}
-		targets["mysql"] = mysqlDB
-	}
-	if port := os.Getenv("STX_TEST_PG_PORT"); port != "" {
-		p, _ := strconv.Atoi(port)
-		pgDB, err := db.OpenDB(config.DatabaseConfig{
-			Type: "postgres", Host: envOr("STX_TEST_PG_HOST", "127.0.0.1"), Port: p,
-			Username: envOr("STX_TEST_PG_USER", "postgres"), Password: os.Getenv("STX_TEST_PG_PASSWORD"),
-			Database: envOr("STX_TEST_PG_DATABASE", "stx_tz_it"),
-		})
+		cfg, _ := dbtest.OpenIsolatedConfig(t, driver, dbtest.WithPrefix("tzit"))
+		conn, err := db.OpenDB(cfg)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("[%s] open test db failed: %v", driver, err)
 		}
-		targets["postgres"] = pgDB
+		t.Cleanup(func() {
+			if sqlDB, sqlErr := conn.DB(); sqlErr == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		targets[driver] = conn
 	}
 	return targets
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
 
 func TestScheduledWindowAndConfigRangeAcrossDrivers(t *testing.T) {
@@ -188,7 +167,7 @@ type mysqlLegacyRow struct {
 func TestMySQLLegacyMigration(t *testing.T) {
 	database, ok := openTargets(t)["mysql"]
 	if !ok {
-		t.Skip("STX_TEST_MYSQL_PORT not set")
+		t.Skip("mysql test config not set")
 	}
 	_ = database.Migrator().DropTable(&mysqlLegacyRow{}, &migrator.SchemaFlag{})
 	if err := database.AutoMigrate(&mysqlLegacyRow{}); err != nil {

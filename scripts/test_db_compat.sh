@@ -31,17 +31,20 @@ echo "============================================================"
 
 # Step 1: 静态方言与反模式扫描 / Step 1: Static dialect and anti-pattern scan
 echo ""
-echo ">>> [1/3] Running Static Code & Dialect Compatibility Linter..."
+echo ">>> [1/4] Running Static Code & Dialect Compatibility Linter..."
 python3 scripts/check_db_compatibility.py
+python3 -m unittest scripts/check_db_compatibility_test.py
 
-# Step 2: 数据库迁移与幂等性测试 / Step 2: Schema migration & idempotency test
 echo ""
-echo ">>> [2/3] Running Multi-Database Schema Migration & Seed Tests..."
+echo ">>> [2/4] Running Test Database Factory Unit Tests..."
+go test -v ./internal/testutil/dbtest/... -count=1
+
+echo ""
+echo ">>> [3/4] Running Multi-Database Schema Migration & Seed Tests..."
 go test -v ./internal/db/migrator/... -run TestMultiDatabaseMigration -count=1
 
-# Step 3: 核心行为一致性测试 / Step 3: Core behavioral compatibility suite
 echo ""
-echo ">>> [3/3] Running Cross-Database Behavioral Compatibility Suite..."
+echo ">>> [4/4] Running Cross-Database Behavioral Compatibility Suite..."
 go test -v ./internal/db/... -run TestDatabaseCompatibilitySuite -count=1
 
 echo ""

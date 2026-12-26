@@ -22,16 +22,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 )
 
 func newCuratedTestService(t *testing.T) *Service {
 	t.Helper()
-	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	database, _ := dbtest.Open(t, dbtest.WithPrefix("sync_curated"))
 	if err := database.AutoMigrate(&CuratedTemplate{}); err != nil {
 		t.Fatalf("automigrate curated: %v", err)
 	}

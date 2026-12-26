@@ -23,32 +23,18 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sort"
 	"testing"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func setupScopeTestClusters(t *testing.T) (*Repository, *Service, *Handler) {
 	t.Helper()
-	database, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "cluster-scope.db")), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("open test db: %v", err)
-	}
-	t.Cleanup(func() {
-		sqlDB, _ := database.DB()
-		if sqlDB != nil {
-			_ = sqlDB.Close()
-		}
-	})
+	database, _ := dbtest.Open(t, dbtest.WithPrefix("cluster_scope"))
 	if err := database.AutoMigrate(&Cluster{}, &ClusterNode{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}

@@ -19,6 +19,11 @@ on:
   pull_request:
     branches:
       - main
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '0 19 * * *'
   workflow_dispatch:
     inputs:
       suites:
@@ -370,6 +375,10 @@ jobs:
             if [ "${FILTER_K8S_ENGINE_REAL}" = "true" ]; then
               run_k8s_engine_real=true
             fi
+          elif [ "${EVENT_NAME}" = "push" ] || [ "${EVENT_NAME}" = "schedule" ]; then
+            frontend=true
+            backend=true
+            run_smoke=true
           else
             frontend=true
             backend=true
@@ -561,7 +570,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
   smoke:
-    name: E2E Smoke
+    name: E2E Smoke (${{ matrix.runner }}, ${{ matrix.db || github.event.inputs.database || 'sqlite' }})
     runs-on: ${{ matrix.runner }}
     needs: [changes, smoke-select]
     if: needs.changes.outputs.run_smoke == 'true' && needs.smoke-select.outputs.has_specs == 'true'
@@ -597,11 +606,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
+        include: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'schedule') && '[{"runner":"ubuntu-24.04","arch":"x64","db":"postgres"},{"runner":"ubuntu-24.04","arch":"x64","db":"mysql"}]' || '[{"runner":"ubuntu-24.04","arch":"x64","db":""},{"runner":"ubuntu-24.04-arm","arch":"arm64","db":""}]') }}
 
     steps:
       - name: Checkout
@@ -649,7 +654,7 @@ jobs:
 
       - name: Run selected E2E specs
         env:
-          E2E_DB_TARGET: ${{ github.event.inputs.database || 'sqlite' }}
+          E2E_DB_TARGET: ${{ matrix.db || github.event.inputs.database || 'sqlite' }}
         run: |
           cd frontend
           case "${E2E_DB_TARGET}" in
@@ -685,7 +690,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ matrix.arch }}
+          name: playwright-report-${{ matrix.arch }}-${{ matrix.db || github.event.inputs.database || 'sqlite' }}
           path: |
             frontend/playwright-report
             frontend/test-results

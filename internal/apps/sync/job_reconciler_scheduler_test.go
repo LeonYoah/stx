@@ -203,7 +203,14 @@ func TestReconcileSlowClusterDoesNotBlockOtherClusters(t *testing.T) {
 		t.Fatalf("reconcile: %v", err)
 	}
 	waitUntil(t, "cluster B to sync while A is stuck", func() bool {
-		return loadJob(t, service, fast.ID).LastSyncedAt != nil
+		if loadJob(t, service, fast.ID).LastSyncedAt == nil {
+			return false
+		}
+		service.reconcile.mu.Lock()
+		state := service.reconcile.states[2]
+		inFlight := state != nil && state.inFlight
+		service.reconcile.mu.Unlock()
+		return !inFlight
 	})
 
 	// 下一轮：A 上一轮还没结束，跳过；B 照常再对账一次。

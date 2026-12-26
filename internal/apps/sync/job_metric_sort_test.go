@@ -462,6 +462,9 @@ func TestJobListSQLiteIndexQueryPlans(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
 	db := service.repo.db
+	if db.Dialector.Name() != "sqlite" {
+		t.Skip("SQLite EXPLAIN QUERY PLAN only")
+	}
 
 	for i := 0; i < 30; i++ {
 		job := &JobInstance{
@@ -558,17 +561,19 @@ func TestRecoverJobsStartedBetweenSQLiteQueryPlans(t *testing.T) {
 			query = ""
 			_, err := dry.ListRecoverJobsStartedBetween(ctx, start, end, tc.clusterID, dashboardAnnotationLimit)
 			require.NoError(t, err)
-			require.Contains(t, query, "run_type = ?")
-			require.Equal(t, tc.clusterID > 0, strings.Contains(query, "cluster_id = ?"))
-			require.Contains(t, query, "started_at IS NOT NULL")
-			require.Contains(t, query, "sort_started_at >= ? AND sort_started_at < ?")
-			require.Contains(t, query, "ORDER BY sort_started_at DESC, id DESC")
-			plan := explainSQLiteQueryPlan(t, db, query, args...)
-			t.Log(plan)
-			require.Contains(t, plan, "SEARCH sync_job_instances USING INDEX")
-			if !strings.Contains(plan, runTypeIndex) {
-				require.Contains(t, plan, tc.timeIndex)
-				require.NotContains(t, plan, "TEMP B-TREE")
+			if db.Dialector.Name() == "sqlite" {
+				require.Contains(t, query, "run_type = ?")
+				require.Equal(t, tc.clusterID > 0, strings.Contains(query, "cluster_id = ?"))
+				require.Contains(t, query, "started_at IS NOT NULL")
+				require.Contains(t, query, "sort_started_at >= ? AND sort_started_at < ?")
+				require.Contains(t, query, "ORDER BY sort_started_at DESC, id DESC")
+				plan := explainSQLiteQueryPlan(t, db, query, args...)
+				t.Log(plan)
+				require.Contains(t, plan, "SEARCH sync_job_instances USING INDEX")
+				if !strings.Contains(plan, runTypeIndex) {
+					require.Contains(t, plan, tc.timeIndex)
+					require.NotContains(t, plan, "TEMP B-TREE")
+				}
 			}
 			got, err := repo.ListRecoverJobsStartedBetween(ctx, start, end, tc.clusterID, dashboardAnnotationLimit)
 			require.NoError(t, err)

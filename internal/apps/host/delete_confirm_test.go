@@ -29,20 +29,15 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func newHostDeleteConfirmEnv(t *testing.T) (*gorm.DB, *Service, *Handler, *auth.User, *Host, *gin.Engine) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	dsn := fmt.Sprintf("file:host-delete-confirm-%s?mode=memory&cache=shared", t.Name())
-	database, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
+	database, _ := dbtest.Open(t, dbtest.WithPrefix("host_del"))
 	if err := database.AutoMigrate(
 		&Host{}, &cluster.Cluster{}, &cluster.ClusterNode{}, &auth.User{},
 		&executionapp.Execution{}, &executionapp.Confirmation{}, &audit.AuditLog{},

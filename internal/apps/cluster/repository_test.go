@@ -20,49 +20,22 @@ package cluster
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"github.com/leanovate/gopter"
 	"github.com/leanovate/gopter/gen"
 	"github.com/leanovate/gopter/prop"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
-// setupTestDB creates an in-memory SQLite database for testing
 func setupTestDB(t *testing.T) (*gorm.DB, func()) {
-	// Create a temporary directory for the test database
-	tempDir, err := os.MkdirTemp("", "cluster_test_*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-
-	dbPath := filepath.Join(tempDir, "test.db")
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		os.RemoveAll(tempDir)
-		t.Fatalf("Failed to open database: %v", err)
-	}
-
-	// Auto-migrate the Cluster and ClusterNode models
+	t.Helper()
+	db, cleanup := dbtest.Open(t, dbtest.WithPrefix("cluster_repo"))
 	if err := db.AutoMigrate(&Cluster{}, &ClusterNode{}); err != nil {
-		os.RemoveAll(tempDir)
+		cleanup()
 		t.Fatalf("Failed to migrate: %v", err)
 	}
-
-	cleanup := func() {
-		sqlDB, _ := db.DB()
-		if sqlDB != nil {
-			sqlDB.Close()
-		}
-		os.RemoveAll(tempDir)
-	}
-
 	return db, cleanup
 }
 
@@ -88,7 +61,7 @@ func TestProperty_ClusterNameUniqueness(t *testing.T) {
 	// **Validates: Requirements 7.1**
 
 	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
+	parameters.MinSuccessfulTests = dbtest.PropertyTestRuns(100, 10)
 	parameters.Rng.Seed(42)
 
 	properties := gopter.NewProperties(parameters)
@@ -137,7 +110,7 @@ func TestProperty_ClusterNameUniquenessOnUpdate(t *testing.T) {
 	// **Validates: Requirements 7.1**
 
 	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
+	parameters.MinSuccessfulTests = dbtest.PropertyTestRuns(100, 10)
 	parameters.Rng.Seed(42)
 
 	properties := gopter.NewProperties(parameters)
@@ -212,5 +185,49 @@ func TestProperty_EmptyClusterNameRejected(t *testing.T) {
 	// Should return ErrClusterNameEmpty
 	if !errors.Is(err, ErrClusterNameEmpty) {
 		t.Errorf("Expected ErrClusterNameEmpty, got: %v", err)
+	}
+}
+
+func TestGetClustersWithHostID_Deduplicates(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	target := &Cluster{
+		Name:           "cluster-target",
+		DeploymentMode: DeploymentModeSeparated,
+		Config:         ClusterConfig{"mode": "test"},
+	}
+	other := &Cluster{
+		Name:           "cluster-other",
+		DeploymentMode: DeploymentModeHybrid,
+		Config:         ClusterConfig{"mode": "other"},
+	}
+	if err := repo.Create(ctx, target); err != nil {
+		t.Fatalf("create target cluster failed: %v", err)
+	}
+	if err := repo.Create(ctx, other); err != nil {
+		t.Fatalf("create other cluster failed: %v", err)
+	}
+
+	nodes := []*ClusterNode{
+		{ClusterID: target.ID, HostID: 1, Role: NodeRoleMaster, InstallDir: "/opt/st-1"},
+		{ClusterID: target.ID, HostID: 1, Role: NodeRoleWorker, InstallDir: "/opt/st-1"},
+		{ClusterID: other.ID, HostID: 2, Role: NodeRoleMasterWorker, InstallDir: "/opt/st-2"},
+	}
+	for _, node := range nodes {
+		if err := db.Create(node).Error; err != nil {
+			t.Fatalf("create cluster node failed: %v", err)
+		}
+	}
+
+	got, err := repo.GetClustersWithHostID(ctx, 1)
+	if err != nil {
+		t.Fatalf("GetClustersWithHostID failed: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != target.ID {
+		t.Fatalf("expected only cluster %d, got %+v", target.ID, got)
 	}
 }

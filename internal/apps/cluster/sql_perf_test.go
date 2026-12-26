@@ -23,18 +23,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/glebarez/sqlite"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 )
 
 func TestSQLQueryCount_ListClusters(t *testing.T) {
-	database, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("open sqlite failed: %v", err)
-	}
+	database, cleanup := dbtest.Open(t, dbtest.WithPrefix("cluster_perf"))
+	defer cleanup()
 	if err := database.AutoMigrate(&Cluster{}, &ClusterNode{}); err != nil {
 		t.Fatalf("migrate failed: %v", err)
 	}

@@ -19,20 +19,15 @@ package sync
 
 import (
 	"context"
-	"path/filepath"
 	stdsync "sync"
 	"testing"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
+	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 )
 
 func setupActiveJobSnapshotTestService(t *testing.T) *Service {
 	t.Helper()
-	database, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "test.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	database, _ := dbtest.Open(t, dbtest.WithPrefix("sync_snapshot"))
 	if err := database.AutoMigrate(&JobInstance{}, &JobTable{}); err != nil {
 		t.Fatalf("migrate job instances: %v", err)
 	}

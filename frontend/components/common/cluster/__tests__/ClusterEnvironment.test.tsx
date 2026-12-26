@@ -20,6 +20,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {
   EnvironmentBadge,
+  EnvironmentFilterSelect,
   EnvironmentPicker,
   environmentLabelKey,
   normalizeEnvironment,
@@ -32,6 +33,7 @@ vi.mock('next-intl', () => ({
 vi.mock('@/components/arc/select/select', () => ({
   Select: ({
     label,
+    'aria-label': ariaLabel,
     description,
     value,
     disabled,
@@ -39,6 +41,7 @@ vi.mock('@/components/arc/select/select', () => ({
     options,
   }: {
     label?: string;
+    'aria-label'?: string;
     description?: string;
     value?: string;
     disabled?: boolean;
@@ -49,6 +52,7 @@ vi.mock('@/components/arc/select/select', () => ({
       <label>
         <span>{label}</span>
         <select
+          aria-label={ariaLabel}
           value={value}
           disabled={disabled}
           onChange={(event) => onValueChange?.(event.target.value)}
@@ -117,9 +121,9 @@ describe('ClusterEnvironment helpers and primitives', () => {
     expect(screen.getByText('unsetEnv')).toBeInTheDocument();
   });
 
-  it('normalizes initial value and enforces Scheme A allowProduction=false', () => {
+  it('normalizes initial value, defaults empty to dev, omits unset, and enforces Scheme A allowProduction=false', () => {
     const onChange = vi.fn();
-    render(
+    const {rerender} = render(
       <EnvironmentPicker
         value='DEVELOPMENT'
         onChange={onChange}
@@ -130,6 +134,11 @@ describe('ClusterEnvironment helpers and primitives', () => {
     const select = screen.getByLabelText(
       /clusterEnvironment/,
     ) as HTMLSelectElement;
+    expect(Array.from(select.options).map((opt) => opt.value)).toEqual([
+      'dev',
+      'test',
+      'prod',
+    ]);
     expect(select.value).toBe('dev');
     const prodOption = Array.from(select.options).find(
       (opt) => opt.value === 'prod',
@@ -141,6 +150,42 @@ describe('ClusterEnvironment helpers and primitives', () => {
 
     fireEvent.change(select, {target: {value: 'test'}});
     expect(onChange).toHaveBeenCalledWith('test');
+
+    rerender(
+      <EnvironmentPicker
+        value=''
+        onChange={onChange}
+        allowProduction
+      />,
+    );
+    expect(
+      (screen.getByLabelText(/clusterEnvironment/) as HTMLSelectElement).value,
+    ).toBe('dev');
+
+    rerender(
+      <EnvironmentPicker
+        value='staging'
+        onChange={onChange}
+        allowProduction
+      />,
+    );
+    expect(
+      (screen.getByLabelText(/clusterEnvironment/) as HTMLSelectElement).value,
+    ).toBe('dev');
+  });
+
+  it('defaults EnvironmentFilterSelect includeUnset to false with 4 clean options', () => {
+    render(
+      <EnvironmentFilterSelect value='all' onValueChange={vi.fn()} />,
+    );
+
+    const select = screen.getByLabelText(/variableEnv/) as HTMLSelectElement;
+    expect(Array.from(select.options).map((opt) => opt.value)).toEqual([
+      'all',
+      'prod',
+      'test',
+      'dev',
+    ]);
   });
 
   it('wraps disabled EnvironmentPicker with DisabledReasonTooltip', () => {

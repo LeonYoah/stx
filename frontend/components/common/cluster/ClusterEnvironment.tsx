@@ -96,6 +96,7 @@ export function EnvironmentPicker({
 }: EnvironmentPickerProps) {
   const t = useTranslations('workbenchStudio');
   const normalized = normalizeEnvironment(value);
+  const selected = normalized || 'dev';
   const effectiveDescription =
     description ?? (!allowProduction && !disabled ? t('onlyAdminCanSetProd') : undefined);
   const effectiveReason = disabled
@@ -109,13 +110,13 @@ export function EnvironmentPicker({
       disabled={disabled}
       className={className}
       data-testid={dataTestId}
-      options={['', ...variableEnvironments].map((env) => ({
-        value: env || 'none',
+      options={variableEnvironments.map((env) => ({
+        value: env,
         label: t(environmentLabelKey(env)),
         disabled: !allowProduction && env === 'prod',
       }))}
-      value={normalized || 'none'}
-      onValueChange={(v) => onChange(v === 'none' ? '' : v)}
+      value={selected}
+      onValueChange={(v) => onChange(v)}
     />
   );
 
@@ -148,7 +149,7 @@ export function EnvironmentFilterSelect({
   className,
   ariaLabel,
   dataTestId,
-  includeUnset = true,
+  includeUnset = false,
   disabled = false,
 }: EnvironmentFilterSelectProps) {
   const t = useTranslations('workbenchStudio');

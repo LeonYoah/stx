@@ -58,7 +58,6 @@ const ENV_FILTERS: readonly EnvironmentFilterValue[] = [
   'prod',
   'test',
   'dev',
-  'unset',
 ];
 
 function parseEnvironmentFilter(raw: string | null): EnvironmentFilterValue {

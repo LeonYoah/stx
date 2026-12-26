@@ -52,3 +52,22 @@ func migrateClusterEnvironment(database *gorm.DB) error {
 		return markSchemaMigrationApplied(tx, flag, "Backfill cluster environment once")
 	})
 }
+
+func migrateResourceEnvironmentDefaultDev(database *gorm.DB) error {
+	const flag = "resource_environment_default_dev_v1"
+	return database.Transaction(func(tx *gorm.DB) error {
+		applied, err := schemaMigrationApplied(tx, flag)
+		if err != nil || applied {
+			return err
+		}
+		for _, table := range []string{"clusters", "hosts", "sync_scheduler_connections"} {
+			if !tx.Migrator().HasTable(table) || !tx.Migrator().HasColumn(table, "environment") {
+				continue
+			}
+			if err := tx.Table(table).Where("environment = ? OR environment IS NULL", "").Update("environment", environment.Default).Error; err != nil {
+				return err
+			}
+		}
+		return markSchemaMigrationApplied(tx, flag, "Default empty resource environments to dev once")
+	})
+}

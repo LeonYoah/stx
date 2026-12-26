@@ -266,7 +266,7 @@ type CreateKubernetesResult struct {
 }
 
 func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateRequest) (*CreateKubernetesResult, error) {
-	env, envErr := environment.Parse(req.Environment)
+	env, envErr := environment.ParseResource(req.Environment)
 	if envErr != nil {
 		return nil, envErr
 	}

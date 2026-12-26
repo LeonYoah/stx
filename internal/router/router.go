@@ -2329,6 +2329,7 @@ func (a *discoveryHostProviderAdapter) GetHostByID(ctx context.Context, hostID u
 		IPAddress:   h.IPAddress,
 		AgentID:     h.AgentID,
 		AgentStatus: string(h.AgentStatus),
+		Environment: h.Environment,
 	}, nil
 }
 
@@ -2344,6 +2345,7 @@ func (a *discoveryHostProviderAdapter) GetHostByAgentID(ctx context.Context, age
 		IPAddress:   h.IPAddress,
 		AgentID:     h.AgentID,
 		AgentStatus: string(h.AgentStatus),
+		Environment: h.Environment,
 	}, nil
 }
 

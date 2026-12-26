@@ -36,3 +36,43 @@ func TestParse(t *testing.T) {
 		require.ErrorIs(t, err, ErrInvalid)
 	}
 }
+
+func TestParseResource(t *testing.T) {
+	for expected, names := range map[string][]string{
+		Default: {"", "  ", "dev", "Dev", "开发环境", "development"},
+		"test":  {"testing", "测试", "test"},
+		"prod":  {" prod ", "PRD", "生产", "production"},
+	} {
+		for _, s := range names {
+			v, err := ParseResource(s)
+			require.NoError(t, err)
+			require.Equal(t, expected, v)
+		}
+	}
+	for _, s := range []string{"staging", "preproduction", "unknown"} {
+		_, err := ParseResource(s)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+}
+
+func TestParseRequired(t *testing.T) {
+	for _, s := range []string{"", "  "} {
+		_, err := ParseRequired(s)
+		require.ErrorIs(t, err, ErrRequired)
+	}
+	for expected, names := range map[string][]string{
+		"dev":  {"dev", "Dev", "开发环境", "development"},
+		"test": {"testing", "测试", "test"},
+		"prod": {" prod ", "PRD", "生产", "production"},
+	} {
+		for _, s := range names {
+			v, err := ParseRequired(s)
+			require.NoError(t, err)
+			require.Equal(t, expected, v)
+		}
+	}
+	for _, s := range []string{"staging", "preproduction", "unknown"} {
+		_, err := ParseRequired(s)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+}

@@ -18,7 +18,10 @@
 'use client';
 
 import {HostEnvironmentSummary} from '@/components/common/host/HostEnvironment';
-import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
+import {
+  EnvironmentPicker,
+  normalizeEnvironment,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {ConfigChecks, RegistrationHint} from '../cluster/ConfigChecks';
 import {useAuth} from '@/hooks/use-auth';
 import Link from 'next/link';
@@ -64,7 +67,10 @@ export function DiscoverClusterDialog({
   const {user} = useAuth();
   const isAdmin = Boolean(user?.is_admin);
   const [manualEnvironment, setEnvironment] = useState<string>();
-  const environment = manualEnvironment ?? hostEnvironment ?? '';
+  const environment =
+    normalizeEnvironment(manualEnvironment) ||
+    normalizeEnvironment(hostEnvironment) ||
+    'dev';
   const [state, setState] = useState<DiscoveryState>('idle');
   const [registered, setRegistered] = useState<number[]>([]);
   const [result, setResult] = useState<DiscoveryResult | null>(null);

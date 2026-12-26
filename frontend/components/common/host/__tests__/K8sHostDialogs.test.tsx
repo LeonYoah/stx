@@ -301,7 +301,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     });
     updateHostSafe.mockResolvedValue({
       success: true,
-      data: {...host, environment: ''},
+      data: {...host, environment: 'dev'},
     });
     render(
       <NextIntlClientProvider locale='zh' messages={zh}>
@@ -324,13 +324,13 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     expect(screen.queryByText(zh.workbenchStudio.prodSkipTLS)).toBeNull();
     fireEvent.click(toggle);
     expect(screen.getByText(zh.workbenchStudio.prodSkipTLS)).toBeVisible();
-    await chooseEnvironment(zh.workbenchStudio.unsetEnv);
+    await chooseEnvironment(zh.workbenchStudio.developmentEnv);
     expect(screen.queryByText(zh.workbenchStudio.prodSkipTLS)).toBeNull();
     fireEvent.click(screen.getByRole('button', {name: zh.common.save}));
     await waitFor(() =>
       expect(updateHostSafe).toHaveBeenCalledWith(
         host.id,
-        expect.objectContaining({environment: '', k8s_insecure_skip_tls: true}),
+        expect.objectContaining({environment: 'dev', k8s_insecure_skip_tls: true}),
       ),
     );
   });
@@ -550,6 +550,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
       expect(updateHostSafe).toHaveBeenCalledWith(42, {
         name: 'k8s-prod',
         description: 'Production cluster',
+        environment: 'dev',
         k8s_auth_mode: 'token',
         k8s_access_mode: 'in_cluster',
         k8s_api_url: 'https://10.0.0.10:6443',

@@ -52,7 +52,7 @@ import {dolphinPushBlockedReason} from '@/components/common/sync/sync-studio-uti
 import {DolphinScheduleNotice} from '@/components/common/sync/DolphinScheduleNotice';
 import {isProduction} from '@/components/common/sync/environment';
 
-type ConnectionEnvFilter = 'all' | 'dev' | 'test' | 'prod' | 'unset';
+type ConnectionEnvFilter = 'all' | 'dev' | 'test' | 'prod';
 
 export function DolphinPushDialog({
   open,
@@ -94,7 +94,7 @@ export function DolphinPushDialog({
   const [connURL, setConnURL] = useState('');
   const [connToken, setConnToken] = useState('');
   const [connVersion, setConnVersion] = useState('');
-  const [connEnv, setConnEnv] = useState('');
+  const [connEnv, setConnEnv] = useState('dev');
   const [editingConnId, setEditingConnId] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
   const [editURL, setEditURL] = useState('');
@@ -115,13 +115,9 @@ export function DolphinPushDialog({
     if (envFilter === 'all') {
       return connections;
     }
-    return connections.filter((item) => {
-      const normalized = normalizeEnvironment(item.environment);
-      if (envFilter === 'unset') {
-        return normalized === '';
-      }
-      return normalized === envFilter;
-    });
+    return connections.filter(
+      (item) => normalizeEnvironment(item.environment) === envFilter,
+    );
   }, [connections, envFilter]);
 
   const selectedConnection = useMemo(
@@ -410,7 +406,7 @@ export function DolphinPushDialog({
         base_url: connURL.trim(),
         token: connToken.trim(),
         dolphin_version: connVersion.trim() || undefined,
-        ...(connEnv ? {environment: connEnv} : {}),
+        environment: connEnv || 'dev',
       });
       setConnections((items) => [...items, created]);
       setConnectionId(String(created.id));
@@ -418,7 +414,7 @@ export function DolphinPushDialog({
       setConnURL('');
       setConnToken('');
       setConnVersion('');
-      setConnEnv('');
+      setConnEnv('dev');
       toast.success(t('dolphinConnectionSaved'));
     } catch (error) {
       toast.error(
@@ -435,7 +431,7 @@ export function DolphinPushDialog({
     setEditURL(conn.base_url);
     setEditToken('');
     setEditVersion(conn.dolphin_version ?? '');
-    setEditEnv(normalizeEnvironment(conn.environment));
+    setEditEnv(normalizeEnvironment(conn.environment) || 'dev');
   };
 
   const saveEditConnection = async () => {
@@ -455,7 +451,7 @@ export function DolphinPushDialog({
           base_url: editURL.trim(),
           ...(editToken.trim() ? {token: editToken.trim()} : {}),
           dolphin_version: editVersion.trim() || undefined,
-          ...(isAdmin ? {environment: editEnv} : {}),
+          ...(isAdmin ? {environment: editEnv || 'dev'} : {}),
         },
       );
       setConnections((items) =>
@@ -592,14 +588,12 @@ export function DolphinPushDialog({
                               const matching =
                                 nextFilter === 'all'
                                   ? connections
-                                  : connections.filter((item) => {
-                                      const normalized = normalizeEnvironment(
-                                        item.environment,
-                                      );
-                                      return nextFilter === 'unset'
-                                        ? normalized === ''
-                                        : normalized === nextFilter;
-                                    });
+                                  : connections.filter(
+                                      (item) =>
+                                        normalizeEnvironment(
+                                          item.environment,
+                                        ) === nextFilter,
+                                    );
                               if (
                                 !matching.some(
                                   (item) => String(item.id) === connectionId,
@@ -612,10 +606,9 @@ export function DolphinPushDialog({
                             }}
                             options={[
                               {value: 'all', label: t('allEnvs')},
-                              {value: 'dev', label: t('developmentEnv')},
-                              {value: 'test', label: t('testEnv')},
                               {value: 'prod', label: t('production')},
-                              {value: 'unset', label: t('unsetEnv')},
+                              {value: 'test', label: t('testEnv')},
+                              {value: 'dev', label: t('developmentEnv')},
                             ]}
                           />
                         </div>

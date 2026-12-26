@@ -167,11 +167,11 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         size: pageSize,
         name: filters.name || undefined,
         environment:
-          filters.environment === ALL_VALUE
+          filters.environment === ALL_VALUE ||
+          filters.environment === 'none' ||
+          filters.environment === 'unset'
             ? undefined
-            : filters.environment === 'none'
-              ? ''
-              : filters.environment,
+            : filters.environment,
         host_type:
           filters.hostType !== ALL_VALUE
             ? (filters.hostType as HostType)

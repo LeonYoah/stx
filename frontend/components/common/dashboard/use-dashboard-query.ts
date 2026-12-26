@@ -33,7 +33,7 @@ export const HOME_RANGES = ['15m', '1h', '6h', '24h', '7d', '30d', '90d', '1y'] 
 export type HomeRange = (typeof HOME_RANGES)[number];
 
 const HOME_TABS: HomeTab[] = ['cluster', 'jobs', 'hosts', 'platform', 'list'];
-const ENV_FILTERS: readonly EnvironmentFilterValue[] = ['prod', 'test', 'dev', 'unset'];
+const ENV_FILTERS: readonly EnvironmentFilterValue[] = ['prod', 'test', 'dev'];
 
 export const DEFAULT_HOME_TAB: HomeTab = 'cluster';
 

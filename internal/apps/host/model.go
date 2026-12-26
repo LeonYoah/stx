@@ -64,7 +64,7 @@ type Host struct {
 	ID          uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name        string     `json:"name" gorm:"size:100;uniqueIndex;not null"`
 	HostType    HostType   `json:"host_type" gorm:"size:20;not null;default:bare_metal;index"`
-	Environment string     `json:"environment" gorm:"size:32;not null;default:'';index"`
+	Environment string     `json:"environment" gorm:"size:32;not null;default:'dev';index"`
 	Description string     `json:"description" gorm:"type:text"`
 	Status      HostStatus `json:"status" gorm:"size:20;default:pending;index"`
 

@@ -143,6 +143,7 @@ describe('Diagnostics environment utilities', () => {
   it('parses environment filter values and matches clusters', () => {
     expect(parseEnvironmentFilter('prod')).toBe('prod');
     expect(parseEnvironmentFilter('DEV')).toBe('dev');
+    expect(parseEnvironmentFilter('unset')).toBe('all');
     expect(parseEnvironmentFilter('invalid')).toBe('all');
     expect(clusterMatchesEnvironment({environment: 'prod'}, 'prod')).toBe(true);
     expect(clusterMatchesEnvironment({environment: 'dev'}, 'prod')).toBe(false);

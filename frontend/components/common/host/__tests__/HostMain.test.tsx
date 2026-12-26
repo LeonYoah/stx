@@ -303,28 +303,46 @@ describe('HostMain', () => {
     await cancel();
   });
 
-  it('筛选未设置环境时传空值，选择全部后不传环境', async () => {
+  it('主机环境筛选仅展示全部/生产/测试/开发四项，不含未设置', async () => {
     renderHostMain();
     await screen.findByTestId('host-row-1');
     HTMLElement.prototype.hasPointerCapture ??= () => false;
     HTMLElement.prototype.scrollIntoView ??= () => {};
-    for (const [label, value] of [
-      [zh.workbenchStudio.unsetEnv, ''],
-      [zh.workbenchStudio.allHostEnvironments, undefined],
-    ] as const) {
-      fireEvent.keyDown(
-        screen.getByRole('combobox', {
-          name: zh.workbenchStudio.hostEnvironment,
-        }),
-        {key: 'Enter'},
-      );
-      fireEvent.click(await screen.findByRole('option', {name: label}));
-      await waitFor(() =>
-        expect(getHostsSafe).toHaveBeenLastCalledWith(
-          expect.objectContaining({environment: value}),
-        ),
-      );
-    }
+    fireEvent.keyDown(
+      screen.getByRole('combobox', {
+        name: zh.workbenchStudio.hostEnvironment,
+      }),
+      {key: 'Enter'},
+    );
+    const options = await screen.findAllByRole('option');
+    expect(options.map((el) => el.textContent)).toEqual([
+      zh.workbenchStudio.allHostEnvironments,
+      zh.workbenchStudio.production,
+      zh.workbenchStudio.testEnv,
+      zh.workbenchStudio.developmentEnv,
+    ]);
+    fireEvent.click(options[3]);
+    await waitFor(() =>
+      expect(getHostsSafe).toHaveBeenLastCalledWith(
+        expect.objectContaining({environment: 'dev'}),
+      ),
+    );
+    fireEvent.keyDown(
+      screen.getByRole('combobox', {
+        name: zh.workbenchStudio.hostEnvironment,
+      }),
+      {key: 'Enter'},
+    );
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: zh.workbenchStudio.allHostEnvironments,
+      }),
+    );
+    await waitFor(() =>
+      expect(getHostsSafe).toHaveBeenLastCalledWith(
+        expect.objectContaining({environment: undefined}),
+      ),
+    );
   });
 
   it('批量删除部分失败时保留失败项勾选并弹出 warning', async () => {

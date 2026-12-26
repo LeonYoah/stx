@@ -59,7 +59,7 @@ func TestHostEnvironmentUpgrade(t *testing.T) {
 				require.NoError(t, database.Create(row).Error)
 				t.Cleanup(func() { require.NoError(t, database.Delete(row).Error) })
 			}
-			for _, expected := range []string{"", "prod"} {
+			for _, expected := range []string{"dev", "prod"} {
 				require.NoError(t, database.AutoMigrate(&host.Host{}))
 				require.True(t, database.Migrator().HasIndex(&host.Host{}, "idx_hosts_environment"))
 				for _, row := range old {

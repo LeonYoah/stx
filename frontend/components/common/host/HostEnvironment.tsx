@@ -56,7 +56,6 @@ export function HostEnvironmentFilter({
         ...[...variableEnvironments]
           .reverse()
           .map((env) => ({value: env, label: t(environmentLabelKey(env))})),
-        {value: 'none', label: t('unsetEnv')},
       ]}
     />
   );

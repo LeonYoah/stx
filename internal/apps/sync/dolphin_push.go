@@ -62,10 +62,10 @@ func (s *Service) CreateSchedulerConnectionForActor(ctx context.Context, actor e
 	if err != nil {
 		return nil, err
 	}
-	if item.Environment != "" && !environment.CanManageInfraEnv(actor.IsAdmin) {
+	if productionEnvironment(item.Environment) && !environment.CanManageProdEnv(actor.IsAdmin) {
 		return nil, fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
-			"仅管理员可设置调度器连接环境",
-			"only administrators can set scheduler connection environment",
+			"仅管理员可将调度器连接环境设为 prod",
+			"only administrators can set scheduler connection environment to prod",
 		))
 	}
 	if strings.TrimSpace(item.Token) == "" {
@@ -103,15 +103,17 @@ func (s *Service) UpdateSchedulerConnectionForActor(ctx context.Context, actor e
 			"only administrators can modify a production scheduler connection",
 		))
 	}
+	if req != nil && req.Environment != nil && !environment.CanManageInfraEnv(actor.IsAdmin) {
+		if nextEnv, parseErr := environment.Parse(*req.Environment); parseErr == nil && nextEnv != curEnv {
+			return nil, "", fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
+				"仅管理员可修改或清空调度器连接环境",
+				"only administrators can change or clear scheduler connection environment",
+			))
+		}
+	}
 	item, err := normalizeSchedulerConnection(existing, req)
 	if err != nil {
 		return nil, "", err
-	}
-	if req.Environment != nil && item.Environment != curEnv && !environment.CanManageInfraEnv(actor.IsAdmin) {
-		return nil, "", fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
-			"仅管理员可修改或清空调度器连接环境",
-			"only administrators can change or clear scheduler connection environment",
-		))
 	}
 	item.Token, err = secretbox.Encrypt(strings.TrimSpace(item.Token))
 	if err != nil {
@@ -792,15 +794,27 @@ func normalizeSchedulerConnection(existing *SchedulerConnection, req *SchedulerC
 	if item.Kind == "" {
 		item.Kind = SchedulerKindDolphin
 	}
-	if req.Environment != nil {
-		env, err := environment.Parse(*req.Environment)
+	if existing == nil {
+		rawEnv := ""
+		if req.Environment != nil {
+			rawEnv = *req.Environment
+		}
+		env, err := environment.ParseResource(rawEnv)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSchedulerConnectionInvalid, err)
 		}
 		item.Environment = env
-	} else if existing != nil {
-		if parsed, err := environment.Parse(existing.Environment); err == nil {
+	} else if req.Environment != nil {
+		env, err := environment.ParseRequired(*req.Environment)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSchedulerConnectionInvalid, err)
+		}
+		item.Environment = env
+	} else {
+		if parsed, err := environment.ParseResource(existing.Environment); err == nil {
 			item.Environment = parsed
+		} else {
+			item.Environment = environment.Default
 		}
 	}
 	if baseURL := strings.TrimSpace(req.BaseURL); baseURL != "" {

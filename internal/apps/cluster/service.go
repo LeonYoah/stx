@@ -328,7 +328,7 @@ func (s *Service) Create(ctx context.Context, req *CreateClusterRequest) (*Clust
 }
 
 func (s *Service) create(ctx context.Context, req *CreateClusterRequest, fromHostDiscovery bool) (*Cluster, error) {
-	env, envErr := environment.Parse(req.Environment)
+	env, envErr := environment.ParseResource(req.Environment)
 	if envErr != nil {
 		return nil, envErr
 	}
@@ -734,10 +734,12 @@ func (s *Service) Update(ctx context.Context, id uint, req *UpdateClusterRequest
 	}
 
 	if req.Environment != nil {
-		cluster.Environment, err = environment.Parse(*req.Environment)
+		cluster.Environment, err = environment.ParseRequired(*req.Environment)
 		if err != nil {
 			return nil, err
 		}
+	} else if strings.TrimSpace(cluster.Environment) == "" {
+		cluster.Environment = environment.Default
 	}
 	if req.Description != nil {
 		cluster.Description = *req.Description

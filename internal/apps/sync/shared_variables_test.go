@@ -257,6 +257,7 @@ func TestSharedVariableLegacyConflictsAndBundle(t *testing.T) {
 	require.NoError(t, db.Create(host).Error)
 	target := &clusterapp.Cluster{K8sHostID: &host.ID, Name: "unassigned", Config: clusterapp.ClusterConfig{"env": "prod"}}
 	require.NoError(t, db.Create(target).Error)
+	require.NoError(t, db.Model(target).UpdateColumn("environment", "").Error)
 	for k, envs := range map[string][]string{"MIXED": {"", "prod"}, "OLD": {"staging"}, "DUPE": {"production", "prd"}, "EXACT": {"prod"}, "BUSINESS": {"test"}} {
 		for _, e := range envs {
 			require.NoError(t, db.Create(&GlobalVariable{Key: k, Env: e, Value: "unchanged"}).Error)

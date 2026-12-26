@@ -21,6 +21,7 @@ import {
   inferredEnvironment,
   ProductionHosts,
 } from '@/components/common/host/HostEnvironment';
+import {normalizeEnvironment} from './ClusterEnvironment';
 import {isProduction} from '@/components/common/sync/environment';
 import type {HostInfo} from '@/lib/services/host/types';
 import React, {useState, useCallback, useEffect, useMemo, useRef} from 'react';
@@ -102,6 +103,11 @@ import {
 
 type DeployInfraTarget = 'bare_metal' | 'kubernetes';
 
+const INITIAL_K8S_WIZARD_STATE: K8sWizardFormState = {
+  ...INITIAL_K8S_WIZARD_FORM,
+  environment: 'dev',
+};
+
 export interface ClusterDeployWizardProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -118,7 +124,7 @@ export function ClusterDeployWizard({
   const [infraTarget, setInfraTarget] =
     useState<DeployInfraTarget>('bare_metal');
   const [k8sForm, setK8sForm] = useState<K8sWizardFormState>(
-    INITIAL_K8S_WIZARD_FORM,
+    INITIAL_K8S_WIZARD_STATE,
   );
   const [k8sDeploying, setK8sDeploying] = useState(false);
   const [selectedK8sHost, setSelectedK8sHost] = useState<HostInfo | null>(null);
@@ -140,10 +146,11 @@ export function ClusterDeployWizard({
     () => ({
       ...rawConfig,
       environment:
-        manualEnvironment ??
+        normalizeEnvironment(manualEnvironment) ||
         inferredEnvironment(
           hostsWithRole.filter((h) => h.selected).map((h) => h.host),
-        ),
+        ) ||
+        'dev',
     }),
     [manualEnvironment, rawConfig, hostsWithRole],
   );
@@ -1295,21 +1302,25 @@ export function ClusterDeployWizard({
     if (infraTarget === 'kubernetes') {
       return (
         k8sForm.name.trim().length > 0 ||
-        Boolean(k8sForm.environment) || k8sForm.description.trim().length > 0
+        Boolean(k8sForm.environmentManual) ||
+        k8sForm.description.trim().length > 0
       );
     }
     return (
       config.name.trim().length > 0 ||
-      Boolean(config.environment) || config.description.trim().length > 0 ||
+      manualEnvironment !== undefined ||
+      config.description.trim().length > 0 ||
       selectedHosts.length > 0 ||
       config.selectedPlugins.length > 0
     );
   }, [
     infraTarget,
     k8sForm.name,
-    k8sForm.environment, k8sForm.description,
+    k8sForm.environmentManual,
+    k8sForm.description,
     config.name,
-    config.environment, config.description,
+    manualEnvironment,
+    config.description,
     selectedHosts.length,
     config.selectedPlugins.length,
   ]);
@@ -1327,7 +1338,7 @@ export function ClusterDeployWizard({
   const closeNow = useCallback(() => {
     setInfraTarget('bare_metal');
     k8sEventChannelUserSet.current = false;
-    setK8sForm(INITIAL_K8S_WIZARD_FORM);
+    setK8sForm(INITIAL_K8S_WIZARD_STATE);
     setSelectedK8sHost(null);
     setK8sDeploying(false);
     versionUserTouchedRef.current = false;
@@ -1466,7 +1477,14 @@ export function ClusterDeployWizard({
   const renderStepContent = () => {
     if (infraTarget === 'kubernetes') {
       const patchK8s = (partial: Partial<K8sWizardFormState>) =>
-        setK8sForm((prev) => ({...prev, ...partial}));
+        setK8sForm((prev) => {
+          const next = {...prev, ...partial};
+          if (partial.environment !== undefined && !partial.environmentManual) {
+            next.environment =
+              normalizeEnvironment(partial.environment) || 'dev';
+          }
+          return next;
+        });
       switch (currentStep.id) {
         case 'basic':
           return (

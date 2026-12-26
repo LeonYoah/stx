@@ -255,7 +255,7 @@ func isAdminUser(c *gin.Context) bool {
 }
 
 func (h *Handler) checkCreateEnvironmentAdmin(c *gin.Context, rawEnv string) bool {
-	env, err := environment.Parse(rawEnv)
+	env, err := environment.ParseResource(rawEnv)
 	if err != nil {
 		return true
 	}
@@ -1305,7 +1305,9 @@ func (h *Handler) getStatusCodeForError(err error) int {
 	case errors.Is(err, ErrClusterNameDuplicate):
 		return http.StatusConflict
 	case errors.Is(err, ErrClusterNameEmpty),
-		errors.Is(err, environment.ErrInvalid), errors.Is(err, ErrInvalidDeploymentMode),
+		errors.Is(err, environment.ErrInvalid),
+		errors.Is(err, environment.ErrRequired),
+		errors.Is(err, ErrInvalidDeploymentMode),
 		errors.Is(err, ErrInvalidClusterScope),
 		errors.Is(err, ErrInvalidNodeRole):
 		return http.StatusBadRequest

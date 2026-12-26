@@ -86,7 +86,7 @@ func TestEnvironmentBackfillAndPreservation(t *testing.T) {
 			tx := database.Begin()
 			require.NoError(t, tx.Error)
 			defer tx.Rollback()
-			require.NoError(t, tx.Where("name = ?", "cluster_environment_v1").Delete(&SchemaFlag{}).Error)
+			require.NoError(t, tx.Where("name IN ?", []string{"cluster_environment_v1", "resource_environment_default_dev_v1"}).Delete(&SchemaFlag{}).Error)
 			entries := []cluster.Cluster{
 				{Name: "legacy-primary", Config: cluster.ClusterConfig{"env": "test", "environment": " PRD "}},
 				{Name: "legacy-dev", Config: cluster.ClusterConfig{"env": "development"}},
@@ -96,7 +96,11 @@ func TestEnvironmentBackfillAndPreservation(t *testing.T) {
 				{Name: "prior-choice", Environment: "test", Config: cluster.ClusterConfig{"environment": "prod"}},
 			}
 			for i := range entries {
+				origEnv := entries[i].Environment
 				require.NoError(t, tx.Create(&entries[i]).Error)
+				if origEnv == "" {
+					require.NoError(t, tx.Model(&entries[i]).UpdateColumn("environment", "").Error)
+				}
 			}
 			var old []syncapp.GlobalVariable
 			for i, env := range []string{"", "production", "prd", "staging"} {
@@ -110,8 +114,15 @@ func TestEnvironmentBackfillAndPreservation(t *testing.T) {
 				require.NoError(t, tx.First(&got, entries[i].ID).Error)
 				require.Equal(t, want, got.Environment)
 			}
+			require.NoError(t, migrateResourceEnvironmentDefaultDev(tx))
+			for i, want := range []string{"prod", "dev", "test", "dev", "dev", "test"} {
+				var got cluster.Cluster
+				require.NoError(t, tx.First(&got, entries[i].ID).Error)
+				require.Equal(t, want, got.Environment)
+			}
 			require.NoError(t, tx.Model(&entries[0]).UpdateColumn("environment", "").Error)
 			require.NoError(t, migrateClusterEnvironment(tx))
+			require.NoError(t, migrateResourceEnvironmentDefaultDev(tx))
 			var cleared cluster.Cluster
 			require.NoError(t, tx.First(&cleared, entries[0].ID).Error)
 			require.Empty(t, cleared.Environment)

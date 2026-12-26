@@ -48,8 +48,8 @@ func TestClusterEnvironmentLifecycle(t *testing.T) {
 	target, err := svc.Create(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, "prod", target.Environment)
-	for _, name := range []string{"production", "开发", "测试", ""} {
-		want, err := environment.Parse(name)
+	for _, name := range []string{"production", "开发", "测试"} {
+		want, err := environment.ParseRequired(name)
 		require.NoError(t, err)
 		_, err = svc.Update(ctx, target.ID, &UpdateClusterRequest{Environment: &name})
 		require.NoError(t, err)
@@ -63,6 +63,12 @@ func TestClusterEnvironmentLifecycle(t *testing.T) {
 		require.Len(t, list, 1)
 		require.Equal(t, want, list[0].Environment)
 	}
+	empty := ""
+	_, err = svc.Update(ctx, target.ID, &UpdateClusterRequest{Environment: &empty})
+	require.ErrorIs(t, err, environment.ErrRequired)
+	defaulted, err := svc.Create(ctx, &CreateClusterRequest{Name: "env-default", DeploymentMode: DeploymentModeHybrid, Version: "2.3.13"})
+	require.NoError(t, err)
+	require.Equal(t, environment.Default, defaulted.Environment)
 	bad := "preproduction"
 	_, err = svc.Update(ctx, target.ID, &UpdateClusterRequest{Environment: &bad})
 	require.ErrorIs(t, err, environment.ErrInvalid)
@@ -151,6 +157,7 @@ func TestClusterEnvironmentAdminGuard(t *testing.T) {
 	require.Equal(t, 200, emptyResp.Code)
 	var emptyOut CreateClusterResponse
 	require.NoError(t, json.Unmarshal(emptyResp.Body.Bytes(), &emptyOut))
+	require.Equal(t, "dev", emptyOut.Data.Environment)
 
 	prodResp := doReq("POST", "/api/v1/clusters", "admin", `{"name":"c-prod","deployment_mode":"hybrid","version":"2.3.13","environment":"prod"}`)
 	require.Equal(t, 200, prodResp.Code)
@@ -163,8 +170,9 @@ func TestClusterEnvironmentAdminGuard(t *testing.T) {
 
 	require.Equal(t, 403, doReq("PUT", prodPath, "member", `{"environment":"dev"}`).Code)
 	require.Equal(t, 403, doReq("PUT", devPath, "member", `{"environment":"prod"}`).Code)
-	require.Equal(t, 403, doReq("PUT", emptyPath, "member", `{"environment":"dev"}`).Code)
+	require.Equal(t, 403, doReq("PUT", emptyPath, "member", `{"environment":"test"}`).Code)
 	require.Equal(t, 403, doReq("PUT", devPath, "member", `{"environment":""}`).Code)
+	require.Equal(t, 400, doReq("PUT", devPath, "admin", `{"environment":""}`).Code)
 
 	require.Equal(t, 403, doReq("PUT", prodPath, "member", `{"description":"non-env-edit"}`).Code)
 	require.Equal(t, 403, doReq("PUT", prodPath, "member", `{"environment":"production","description":"same-env-edit"}`).Code)
@@ -237,4 +245,6 @@ func TestClusterEnvironmentAdminGuard(t *testing.T) {
 		`{"name":"tpl-existing-prod","host_id":1,"namespace":"ns","image":"apache/seatunnel:3.1.1","service_account":"sa","environment":"dev"}`).Code)
 	require.Equal(t, 403, doReq("PUT", tplPath, "member",
 		`{"name":"tpl-existing-prod-renamed","host_id":1,"namespace":"ns","image":"apache/seatunnel:3.1.1","service_account":"sa"}`).Code)
+	require.Equal(t, 400, doReq("PUT", tplPath, "admin",
+		`{"name":"tpl-existing-prod","host_id":1,"namespace":"ns","image":"apache/seatunnel:3.1.1","service_account":"sa","environment":""}`).Code)
 }

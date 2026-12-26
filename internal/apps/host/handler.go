@@ -234,7 +234,7 @@ func isAdminUser(c *gin.Context) bool {
 }
 
 func (h *Handler) checkCreateEnvironmentAdmin(c *gin.Context, rawEnv string) bool {
-	env, err := environment.Parse(rawEnv)
+	env, err := environment.ParseResource(rawEnv)
 	if err != nil {
 		return true
 	}
@@ -470,6 +470,7 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		errors.Is(err, ErrHostNameEmpty),
 		errors.Is(err, ErrHostTypeInvalid),
 		errors.Is(err, environment.ErrInvalid),
+		errors.Is(err, environment.ErrRequired),
 		errors.Is(err, ErrDockerAPIURLInvalid),
 		errors.Is(err, ErrK8sAPIURLInvalid),
 		errors.Is(err, ErrK8sCredentialsRequired),

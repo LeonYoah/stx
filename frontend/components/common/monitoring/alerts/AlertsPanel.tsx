@@ -169,7 +169,7 @@ export interface AlertFilters {
 }
 
 function readEnvironmentFilter(raw: string | null): EnvironmentFilterValue {
-  if (raw === 'prod' || raw === 'test' || raw === 'dev' || raw === 'unset') {
+  if (raw === 'prod' || raw === 'test' || raw === 'dev') {
     return raw;
   }
   return 'all';

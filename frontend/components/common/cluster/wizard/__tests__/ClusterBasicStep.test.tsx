@@ -116,7 +116,6 @@ describe('ClusterBasicStep version selection', () => {
       /clusterEnvironment/,
     ) as HTMLSelectElement;
     expect(Array.from(env.options).map((option) => option.value)).toEqual([
-      'none',
       'dev',
       'test',
       'prod',

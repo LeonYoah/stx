@@ -65,7 +65,7 @@ const INITIAL_FORM_DATA: CreateHostRequest = {
   name: '',
   host_type: HostType.BARE_METAL,
   description: '',
-  environment: '',
+  environment: 'dev',
   ip_address: '',
   ssh_port: 22,
   docker_api_url: '',
@@ -315,7 +315,7 @@ export function CreateHostDialog({
         name: formData.name.trim(),
         host_type: formData.host_type,
         description: formData.description,
-        environment: formData.environment,
+        environment: formData.environment || 'dev',
         ...(formData.host_type === HostType.DOCKER
           ? {
               docker_api_url: formData.docker_api_url?.trim(),
@@ -365,7 +365,7 @@ export function CreateHostDialog({
           ? {
               name: formData.name.trim(),
               host_type: HostType.KUBERNETES,
-              environment: formData.environment,
+              environment: formData.environment || 'dev',
               description: formData.description?.trim() || '',
               k8s_auth_mode: 'kubeconfig',
               k8s_access_mode: k8sAccessMode,
@@ -379,7 +379,7 @@ export function CreateHostDialog({
           : {
               name: formData.name.trim(),
               host_type: HostType.KUBERNETES,
-              environment: formData.environment,
+              environment: formData.environment || 'dev',
               description: formData.description?.trim() || '',
               k8s_auth_mode: 'token',
               k8s_access_mode: k8sAccessMode,

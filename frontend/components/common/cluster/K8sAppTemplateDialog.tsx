@@ -21,7 +21,10 @@ import {
   HostEnvironmentSummary,
   useHostFilter,
 } from '@/components/common/host/HostEnvironment';
-import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
+import {
+  EnvironmentPicker,
+  normalizeEnvironment,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {useAuth} from '@/hooks/use-auth';
 import {withAppBasePath} from '@/lib/app-path';
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
@@ -350,8 +353,11 @@ export function K8sAppTemplateDialog({
     [hostId, k8sHosts],
   );
   const environment =
-    manualEnvironment ??
-    (template ? template.environment || '' : selectedHost?.environment || '');
+    normalizeEnvironment(manualEnvironment) ||
+    normalizeEnvironment(
+      template ? template.environment : selectedHost?.environment,
+    ) ||
+    'dev';
   const effectiveAccessMode: 'in_cluster' | 'external' =
     selectedHost?.k8s_access_mode === 'external' ? 'external' : 'in_cluster';
 
@@ -631,10 +637,11 @@ export function K8sAppTemplateDialog({
       const initProxyNodePort = rawNodePort > 0 ? String(rawNodePort) : '';
       const initProxyExtUrl = String(jpCfg['external_url'] || '');
 
+      const initEnv = normalizeEnvironment(template.environment) || 'dev';
       setName(initName);
       setClusterCode(initCode);
       setCodeTouched(true);
-      setEnvironment(template.environment || '');
+      setEnvironment(initEnv);
       setDescription(initDesc);
       setHostId(template.k8s_host_id || 0);
       setNamespace(initNs);
@@ -686,7 +693,7 @@ export function K8sAppTemplateDialog({
       initialSnapshotRef.current = JSON.stringify({
         name: initName,
         clusterCode: initCode,
-        environment: template.environment || '',
+        environment: initEnv,
         description: initDesc,
         namespace: initNs,
         image: initImg,
@@ -791,7 +798,7 @@ export function K8sAppTemplateDialog({
     initialSnapshotRef.current = JSON.stringify({
       name: '',
       clusterCode: '',
-      environment: '',
+      environment: 'dev',
       description: '',
       namespace: 'seatunnel',
       image: '',

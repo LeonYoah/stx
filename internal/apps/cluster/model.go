@@ -138,7 +138,7 @@ func (o *NodeOverrides) Scan(value interface{}) error {
 }
 
 type Cluster struct {
-	Environment         string         `json:"environment" gorm:"size:32;not null;default:'';index"`
+	Environment         string         `json:"environment" gorm:"size:32;not null;default:'dev';index"`
 	ID                  uint           `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name                string         `json:"name" gorm:"size:100;uniqueIndex;not null"`
 	ClusterCode         string         `json:"cluster_code" gorm:"column:cluster_code;size:64;index"`

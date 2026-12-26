@@ -20,6 +20,7 @@
 import {
   EnvironmentBadge,
   EnvironmentPicker,
+  normalizeEnvironment,
 } from '../cluster/ClusterEnvironment';
 import {ProductionTLSWarning} from './HostEnvironment';
 import {useEffect, useMemo, useRef, useState} from 'react';
@@ -139,7 +140,7 @@ function buildEditForm(host: HostInfo | null): UpdateHostRequest {
   }
   return {
     name: host.name,
-    environment: host.environment || '',
+    environment: normalizeEnvironment(host.environment) || 'dev',
     description: host.description || '',
     ip_address: host.ip_address || '',
     docker_api_url: host.docker_api_url || '',
@@ -460,8 +461,9 @@ export function HostDetail({
         }
       }
 
-      if (formData.environment !== (host.environment || '')) {
-        payload.environment = formData.environment;
+      const nextEnvironment = normalizeEnvironment(formData.environment) || 'dev';
+      if (nextEnvironment !== (host.environment || '')) {
+        payload.environment = nextEnvironment;
       }
       const result = await services.host.updateHostSafe(host.id, payload);
       if (result.success) {

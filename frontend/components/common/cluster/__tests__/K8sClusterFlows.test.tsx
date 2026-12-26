@@ -346,11 +346,11 @@ describe('Unified Kubernetes Cluster Flows', () => {
       }),
     );
     await toggle(3);
-    await check(unsetEnv);
+    await check(developmentEnv);
     await toggle(3);
     await check(developmentEnv);
     await toggle(4);
-    await check(unsetEnv);
+    await check(developmentEnv);
     await set(production);
     await toggle(1);
     await check(production);
@@ -360,9 +360,11 @@ describe('Unified Kubernetes Cluster Flows', () => {
     await set(testEnv);
     await toggle(4);
     await check(testEnv);
-    await set(unsetEnv);
+    fireEvent.keyDown(field(), {key: 'Enter'});
+    expect(screen.queryByRole('option', {name: unsetEnv})).toBeNull();
+    fireEvent.click(await screen.findByRole('option', {name: developmentEnv}));
     await toggle(1);
-    await check(unsetEnv);
+    await check(developmentEnv);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 

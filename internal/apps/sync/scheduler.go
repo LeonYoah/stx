@@ -35,7 +35,7 @@ type SchedulerConnection struct {
 	ID                 uint   `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name               string `json:"name" gorm:"size:120;not null"`
 	Kind               string `json:"kind" gorm:"size:32;not null;index;default:dolphin"`
-	Environment        string `json:"environment" gorm:"size:32;not null;default:'';index"`
+	Environment        string `json:"environment" gorm:"size:32;not null;default:'dev';index"`
 	BaseURL            string `json:"base_url" gorm:"size:512;not null"`
 	Token              string `json:"-" gorm:"type:text"`
 	TokenSet           bool   `json:"token_set" gorm:"-"`

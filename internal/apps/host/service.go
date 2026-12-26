@@ -125,7 +125,7 @@ func (s *Service) Create(ctx context.Context, req *CreateHostRequest) (*Host, er
 		return nil, ErrHostTypeInvalid
 	}
 
-	env, err := environment.Parse(req.Environment)
+	env, err := environment.ParseResource(req.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -329,10 +329,12 @@ func (s *Service) Update(ctx context.Context, id uint, req *UpdateHostRequest) (
 	}
 
 	if req.Environment != nil {
-		host.Environment, err = environment.Parse(*req.Environment)
+		host.Environment, err = environment.ParseRequired(*req.Environment)
 		if err != nil {
 			return nil, err
 		}
+	} else if strings.TrimSpace(host.Environment) == "" {
+		host.Environment = environment.Default
 	}
 	if req.Description != nil {
 		host.Description = *req.Description

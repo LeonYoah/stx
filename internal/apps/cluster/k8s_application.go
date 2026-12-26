@@ -406,13 +406,13 @@ func (s *Service) verifyK8sAppTemplateServiceAccount(ctx context.Context, appMgr
 }
 
 func (s *Service) CreateK8sApplicationTemplate(ctx context.Context, req *K8sAppTemplateRequest) (*K8sAppTemplateResult, error) {
-	var env string
+	rawEnv := ""
 	if req.Environment != nil {
-		value, err := environment.Parse(*req.Environment)
-		if err != nil {
-			return nil, err
-		}
-		env = value
+		rawEnv = *req.Environment
+	}
+	env, envErr := environment.ParseResource(rawEnv)
+	if envErr != nil {
+		return nil, envErr
 	}
 	if s.k8sManager == nil {
 		return nil, errors.New("cluster: k8s dependencies not configured")
@@ -559,10 +559,12 @@ func (s *Service) UpdateK8sApplicationTemplate(ctx context.Context, id uint, req
 		return nil, err
 	}
 	if req.Environment != nil {
-		existing.Environment, err = environment.Parse(*req.Environment)
+		existing.Environment, err = environment.ParseRequired(*req.Environment)
 		if err != nil {
 			return nil, err
 		}
+	} else if strings.TrimSpace(existing.Environment) == "" {
+		existing.Environment = environment.Default
 	}
 	if req.Name != "" && req.Name != existing.Name {
 		if dup, dupErr := s.repo.GetByName(ctx, req.Name); dupErr == nil && dup != nil && dup.ID != existing.ID {

@@ -75,6 +75,15 @@ const AUDIT_SOURCES = ['web', 'cli', 'system'] as const;
 
 const DEFAULT_PAGE_SIZE = 20;
 const ALL_VALUE = 'all';
+const ENV_FILTERS: readonly EnvironmentFilterValue[] = ['prod', 'test', 'dev'];
+
+function normalizeAuditEnvFilter(raw?: string): EnvironmentFilterValue {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  if ((ENV_FILTERS as readonly string[]).includes(normalized)) {
+    return normalized as EnvironmentFilterValue;
+  }
+  return ALL_VALUE;
+}
 
 type AuditFilters = {
   username: string;
@@ -125,6 +134,8 @@ export function AuditLogMain() {
     [filters.startDate, filters.endDate],
   );
 
+  const effectiveEnvironment = normalizeAuditEnvFilter(filters.environment);
+
   const loadLogs = useCallback(async () => {
     const requestId = listRequestIdRef.current + 1;
     listRequestIdRef.current = requestId;
@@ -147,9 +158,7 @@ export function AuditLogMain() {
           filters.actionGroup !== ALL_VALUE ? filters.actionGroup : undefined,
         resource_type:
           filters.resourceType !== ALL_VALUE ? filters.resourceType : undefined,
-        environment: environmentFilterToParam(
-          filters.environment as EnvironmentFilterValue,
-        ),
+        environment: environmentFilterToParam(effectiveEnvironment),
         start_time: startTime,
         end_time: endTime,
       };
@@ -175,7 +184,7 @@ export function AuditLogMain() {
         setLoading(false);
       }
     }
-  }, [page, pageSize, filters, t]);
+  }, [page, pageSize, filters, effectiveEnvironment, t]);
 
   useEffect(() => {
     void loadLogs();
@@ -203,7 +212,7 @@ export function AuditLogMain() {
     filters.source !== ALL_VALUE ||
     filters.actionGroup !== ALL_VALUE ||
     filters.resourceType !== ALL_VALUE ||
-    filters.environment !== ALL_VALUE ||
+    effectiveEnvironment !== ALL_VALUE ||
     Boolean(filters.startDate) ||
     Boolean(filters.endDate);
 
@@ -212,13 +221,9 @@ export function AuditLogMain() {
     if (filters.username) {
       parts.push(filters.username);
     }
-    if (filters.environment !== ALL_VALUE) {
+    if (effectiveEnvironment !== ALL_VALUE) {
       parts.push(
-        t(
-          `workbenchStudio.${environmentLabelKey(
-            filters.environment === 'unset' ? '' : filters.environment,
-          )}`,
-        ),
+        t(`workbenchStudio.${environmentLabelKey(effectiveEnvironment)}`),
       );
     }
     if (filters.source !== ALL_VALUE) {
@@ -240,7 +245,7 @@ export function AuditLogMain() {
       );
     }
     return parts.join(' · ');
-  }, [filters, t]);
+  }, [filters, effectiveEnvironment, t]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -293,7 +298,7 @@ export function AuditLogMain() {
         </div>
         <div className={cn(layout.filterCtrl, 'shrink-0')}>
           <EnvironmentFilterSelect
-            value={(filters.environment || ALL_VALUE) as EnvironmentFilterValue}
+            value={effectiveEnvironment}
             onValueChange={(v) => patchFilters({environment: v})}
             ariaLabel={t('audit.envFilter')}
             dataTestId='audit-env-filter'

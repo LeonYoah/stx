@@ -22,7 +22,12 @@ import (
 	"strings"
 )
 
-var ErrInvalid = errors.New("invalid environment: use dev, test, prod or an empty string")
+const Default = "dev"
+
+var (
+	ErrInvalid  = errors.New("invalid environment: use dev, test, prod or an empty string")
+	ErrRequired = errors.New("environment is required: use dev, test, or prod")
+)
 
 func Parse(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -36,6 +41,28 @@ func Parse(raw string) (string, error) {
 		return "prod", nil
 	}
 	return "", ErrInvalid
+}
+
+func ParseResource(raw string) (string, error) {
+	value, err := Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if value == "" {
+		return Default, nil
+	}
+	return value, nil
+}
+
+func ParseRequired(raw string) (string, error) {
+	value, err := Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if value == "" {
+		return "", ErrRequired
+	}
+	return value, nil
 }
 
 func Legacy(config map[string]any) string {

@@ -80,7 +80,7 @@ func TestSchedulerEnvironmentUpgrade(t *testing.T) {
 				require.NoError(t, database.Create(row).Error)
 				t.Cleanup(func() { require.NoError(t, database.Delete(row).Error) })
 			}
-			for _, expected := range []string{"", "prod"} {
+			for _, expected := range []string{"dev", "prod"} {
 				require.NoError(t, database.AutoMigrate(&syncapp.SchedulerConnection{}))
 				require.True(t, database.Migrator().HasColumn(&syncapp.SchedulerConnection{}, "Environment"))
 				require.True(t, database.Migrator().HasIndex(&syncapp.SchedulerConnection{}, "idx_sync_scheduler_connections_environment"))

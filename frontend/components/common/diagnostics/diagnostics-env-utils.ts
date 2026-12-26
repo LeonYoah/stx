@@ -36,8 +36,7 @@ export function parseEnvironmentFilter(
   if (
     normalized === 'prod' ||
     normalized === 'test' ||
-    normalized === 'dev' ||
-    normalized === 'unset'
+    normalized === 'dev'
   ) {
     return normalized;
   }

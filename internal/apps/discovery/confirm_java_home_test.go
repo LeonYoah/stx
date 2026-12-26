@@ -130,6 +130,31 @@ func TestConfirmDiscoveryEmptyJavaHomeLeavesAuto(t *testing.T) {
 	if matcher.created[0].JavaHome != "" {
 		t.Fatalf("expected empty cluster JavaHome for auto, got %q", matcher.created[0].JavaHome)
 	}
+	if matcher.created[0].Environment != "dev" {
+		t.Fatalf("expected default dev environment, got %q", matcher.created[0].Environment)
+	}
+}
+
+func TestConfirmDiscoveryInheritsHostEnvironment(t *testing.T) {
+	matcher := &recordingMatcher{}
+	svc := NewService()
+	svc.SetHostProvider(&fakeHostProvider{host: &HostInfo{ID: 11, Name: "h11", AgentID: "ag11", AgentStatus: "online", Environment: "test"}})
+	svc.SetAgentDiscoverer(&fakeAgentDiscoverer{clusters: []*DiscoveredCluster{{
+		Name: "c3", InstallDir: "/opt/inherit", IsNew: true,
+		Nodes: []*DiscoveredNode{{PID: 3, Role: "hybrid"}},
+	}}})
+	svc.SetClusterMatcher(matcher)
+
+	_, err := svc.ConfirmDiscovery(context.Background(), &ConfirmDiscoveryRequest{
+		HostID:      11,
+		InstallDirs: []string{"/opt/inherit"},
+	})
+	if err != nil {
+		t.Fatalf("ConfirmDiscovery: %v", err)
+	}
+	if matcher.created[0].Environment != "test" {
+		t.Fatalf("expected inherited test environment, got %q", matcher.created[0].Environment)
+	}
 }
 
 // TestBuildClustersFromProcessesGroupsByInstallDir 覆盖进程聚合为发现集群且带上进程 JDK。

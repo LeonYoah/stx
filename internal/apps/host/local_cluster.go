@@ -122,7 +122,7 @@ func (s *Service) EnsureLocalCluster(ctx context.Context, explicit bool) (*Host,
 }
 
 func (s *Service) ensureLocalCluster(ctx context.Context, explicit bool, rawEnv string) (*Host, error) {
-	env, err := environment.Parse(rawEnv)
+	env, err := environment.ParseResource(rawEnv)
 	if err != nil {
 		return nil, err
 	}

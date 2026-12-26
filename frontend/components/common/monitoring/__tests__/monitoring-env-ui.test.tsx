@@ -316,8 +316,14 @@ describe('AlertsPanel environment filter and prod confirmations', () => {
     },
     {
       search: 'environment=unset',
-      expected: ['unset-empty-1', 'unset-undef-1'],
-      excluded: ['prod-st-1', 'test-st-1', 'dev-st-1'],
+      expected: [
+        'prod-st-1',
+        'test-st-1',
+        'dev-st-1',
+        'unset-empty-1',
+        'unset-undef-1',
+      ],
+      excluded: [] as string[],
     },
   ])(
     'narrows cluster combobox options for filter "$search"',
@@ -417,7 +423,7 @@ describe('AlertsPanel environment filter and prod confirmations', () => {
     );
   });
 
-  it('keeps unset cluster_id for unset filter and clears it for prod filter', async () => {
+  it('omits unset option from env filter and clears legacy cluster_id for prod filter', async () => {
     currentSearch = 'cluster_id=9&page=2';
     getClusters.mockResolvedValue({
       clusters: [
@@ -441,14 +447,14 @@ describe('AlertsPanel environment filter and prod confirmations', () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('alerts-env-filter'));
-    fireEvent.click(await screen.findByRole('option', {name: '未设置'}));
-    expect(mockReplace).toHaveBeenLastCalledWith(
-      '/monitoring?environment=unset&cluster_id=9',
-      {scroll: false},
-    );
-
-    fireEvent.click(screen.getByTestId('alerts-env-filter'));
-    fireEvent.click(await screen.findByRole('option', {name: '生产'}));
+    const envOptions = await screen.findAllByRole('option');
+    expect(envOptions.map((el) => el.textContent)).toEqual([
+      '全部环境',
+      '生产',
+      '测试',
+      '开发',
+    ]);
+    fireEvent.click(envOptions[1]);
     expect(mockReplace).toHaveBeenLastCalledWith(
       '/monitoring?environment=prod',
       {scroll: false},

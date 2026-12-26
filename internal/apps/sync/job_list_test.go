@@ -884,8 +884,14 @@ func TestListJobsEnvironmentFilterAndStatusCounts(t *testing.T) {
 		{Name: "c-unknown", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: "staging"},
 	}
 	for _, c := range clusters {
+		origEnv := c.Environment
 		if err := db.WithContext(ctx).Create(c).Error; err != nil {
 			t.Fatalf("create cluster %s: %v", c.Name, err)
+		}
+		if origEnv == "" {
+			if err := db.WithContext(ctx).Model(c).UpdateColumn("environment", "").Error; err != nil {
+				t.Fatalf("clear legacy cluster %s env: %v", c.Name, err)
+			}
 		}
 	}
 	task := &Task{NodeType: TaskNodeTypeFile, Name: "env-task", ClusterID: clusters[0].ID, Mode: TaskModeStreaming, CreatedBy: 1}

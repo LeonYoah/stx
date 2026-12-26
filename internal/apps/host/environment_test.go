@@ -52,13 +52,16 @@ func TestHostEnvironmentLifecycle(t *testing.T) {
 		item, err := svc.Create(ctx, &req)
 		require.NoError(t, err)
 		require.Equal(t, "prod", item.Environment)
-		for _, v := range []string{"测试", "development", "", "production"} {
-			want, err := environment.Parse(v)
+		for _, v := range []string{"测试", "development", "production"} {
+			want, err := environment.ParseRequired(v)
 			require.NoError(t, err)
 			_, err = svc.Update(ctx, item.ID, &UpdateHostRequest{Environment: &v})
 			require.NoError(t, err)
 			_, err = svc.Update(ctx, item.ID, &UpdateHostRequest{})
 			require.NoError(t, err)
+			empty := ""
+			_, err = svc.Update(ctx, item.ID, &UpdateHostRequest{Environment: &empty})
+			require.ErrorIs(t, err, environment.ErrRequired)
 			bad := "staging"
 			_, err = svc.Update(ctx, item.ID, &UpdateHostRequest{Environment: &bad})
 			require.ErrorIs(t, err, environment.ErrInvalid)
@@ -71,10 +74,11 @@ func TestHostEnvironmentLifecycle(t *testing.T) {
 			require.Equal(t, want, hostWriteAuditDetails("host.update", got.Environment)["environment"])
 		}
 	}
-	_, err := svc.Create(ctx, &CreateHostRequest{Name: "prod-untagged", IPAddress: "192.0.2.6"})
+	defaulted, err := svc.Create(ctx, &CreateHostRequest{Name: "default-env-host", IPAddress: "192.0.2.6"})
 	require.NoError(t, err)
+	require.Equal(t, environment.Default, defaulted.Environment)
 	handler := NewHandler(svc, nil)
-	for query, count := range map[string]int{"": 4, "?environment=": 1, "?environment=prd": 3, "?environment=dev": 0, "?environment=staging": -1} {
+	for query, count := range map[string]int{"": 4, "?environment=": 0, "?environment=prd": 3, "?environment=dev": 1, "?environment=staging": -1} {
 		writer := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(writer)
 		c.Request = httptest.NewRequest("GET", "/api/v1/hosts"+query, nil)
@@ -89,8 +93,8 @@ func TestHostEnvironmentLifecycle(t *testing.T) {
 		require.EqualValues(t, count, out.Data.Total)
 		require.Len(t, out.Data.Hosts, count)
 		for _, item := range out.Data.Hosts {
-			if item.Name == "prod-untagged" {
-				require.Empty(t, item.Environment)
+			if item.Name == "default-env-host" {
+				require.Equal(t, environment.Default, item.Environment)
 			} else {
 				require.Equal(t, "prod", item.Environment)
 			}
@@ -193,6 +197,7 @@ func TestHostEnvironmentAdminGuard(t *testing.T) {
 	require.Equal(t, 200, emptyResp.Code)
 	var emptyOut CreateHostResponse
 	require.NoError(t, json.Unmarshal(emptyResp.Body.Bytes(), &emptyOut))
+	require.Equal(t, "dev", emptyOut.Data.Environment)
 
 	prodResp := doReq("POST", "/api/v1/hosts", "admin", `{"name":"p-ok","ip_address":"192.0.2.16","environment":"prod"}`)
 	require.Equal(t, 200, prodResp.Code)
@@ -205,8 +210,9 @@ func TestHostEnvironmentAdminGuard(t *testing.T) {
 
 	require.Equal(t, 403, doReq("PUT", prodPath, "member", `{"environment":"dev"}`).Code)
 	require.Equal(t, 403, doReq("PUT", devPath, "member", `{"environment":"prod"}`).Code)
-	require.Equal(t, 403, doReq("PUT", emptyPath, "member", `{"environment":"dev"}`).Code)
+	require.Equal(t, 403, doReq("PUT", emptyPath, "member", `{"environment":"test"}`).Code)
 	require.Equal(t, 403, doReq("PUT", devPath, "member", `{"environment":""}`).Code)
+	require.Equal(t, 400, doReq("PUT", devPath, "admin", `{"environment":""}`).Code)
 
 	require.Equal(t, 403, doReq("PUT", prodPath, "member", `{"description":"blocked-omitted"}`).Code)
 	require.Equal(t, 403, doReq("PUT", prodPath, "member", `{"environment":"PRD","description":"blocked-same"}`).Code)

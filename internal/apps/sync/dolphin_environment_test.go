@@ -78,11 +78,19 @@ func TestSchedulerConnectionEnvironmentFilterRBACAndAudit(t *testing.T) {
 		`{"name":"ds-staging","base_url":"http://ds.local","token":"secret-tok-1","environment":"staging"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 
-	for _, env := range []string{"dev", "test", "prod"} {
+	for _, env := range []string{"dev", "test"} {
 		rec = doReq(userRouter, http.MethodPost, "/api/v1/sync/scheduler-connections",
-			fmt.Sprintf(`{"name":"ds-%s","base_url":"http://ds.local","token":"secret-tok","environment":"%s"}`, env, env))
-		require.Equal(t, http.StatusForbidden, rec.Code, "env=%s", env)
+			fmt.Sprintf(`{"name":"ds-user-%s","base_url":"http://ds-%s.local","token":"secret-tok","environment":"%s"}`, env, env, env))
+		require.Equal(t, http.StatusOK, rec.Code, "env=%s body=%s", env, rec.Body.String())
+		var created SchedulerConnectionResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+		require.Equal(t, env, created.Data.Environment)
+		rec = doReq(userRouter, http.MethodDelete, fmt.Sprintf("/api/v1/sync/scheduler-connections/%d", created.Data.ID), "")
+		require.Equal(t, http.StatusOK, rec.Code, "env=%s", env)
 	}
+	rec = doReq(userRouter, http.MethodPost, "/api/v1/sync/scheduler-connections",
+		`{"name":"ds-prod-blocked","base_url":"http://ds.local","token":"secret-tok","environment":"prod"}`)
+	require.Equal(t, http.StatusForbidden, rec.Code)
 
 	rec = doReq(userRouter, http.MethodPost, "/api/v1/sync/scheduler-connections",
 		`{"name":"ds-unset","base_url":"http://ds-unset.local","token":"unset-raw-secret"}`)
@@ -90,7 +98,7 @@ func TestSchedulerConnectionEnvironmentFilterRBACAndAudit(t *testing.T) {
 	var unsetResp SchedulerConnectionResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &unsetResp))
 	require.NotNil(t, unsetResp.Data)
-	require.Equal(t, "", unsetResp.Data.Environment)
+	require.Equal(t, "dev", unsetResp.Data.Environment)
 	require.True(t, unsetResp.Data.TokenSet)
 
 	rec = doReq(adminRouter, http.MethodPost, "/api/v1/sync/scheduler-connections",
@@ -122,8 +130,11 @@ func TestSchedulerConnectionEnvironmentFilterRBACAndAudit(t *testing.T) {
 
 	code, unsetOnly := listByQuery("?environment=")
 	require.Equal(t, http.StatusOK, code)
-	require.Len(t, unsetOnly, 1)
-	require.Equal(t, "ds-unset", unsetOnly[0].Name)
+	require.Empty(t, unsetOnly)
+
+	code, devOnly := listByQuery("?environment=dev")
+	require.Equal(t, http.StatusOK, code)
+	require.Len(t, devOnly, 2)
 
 	code, prodOnly := listByQuery("?environment=prod")
 	require.Equal(t, http.StatusOK, code)
@@ -153,7 +164,7 @@ func TestSchedulerConnectionEnvironmentFilterRBACAndAudit(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	rec = doReq(adminRouter, http.MethodPut, fmt.Sprintf("/api/v1/sync/scheduler-connections/%d", devResp.Data.ID),
 		`{"name":"ds-dev-renamed","base_url":"http://ds-dev2.local","environment":""}`)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 
 	rec = doReq(userRouter, http.MethodDelete, fmt.Sprintf("/api/v1/sync/scheduler-connections/%d", prodResp.Data.ID), "")
 	require.Equal(t, http.StatusForbidden, rec.Code)
@@ -174,7 +185,7 @@ func TestSchedulerConnectionEnvironmentFilterRBACAndAudit(t *testing.T) {
 
 	var logs []audit.AuditLog
 	require.NoError(t, db.Where("resource_type = ?", "sync_scheduler_connection").Order("id ASC").Find(&logs).Error)
-	require.Len(t, logs, 9)
+	require.Len(t, logs, 12)
 	rawLogs, err := json.Marshal(logs)
 	require.NoError(t, err)
 	for _, secret := range []string{"unset-raw-secret", "dev-raw-secret", "prod-raw-secret", "updated-raw-secret"} {
@@ -186,15 +197,18 @@ func TestSchedulerConnectionEnvironmentFilterRBACAndAudit(t *testing.T) {
 		risk   string
 		env    string
 	}{
-		{"create", "sync.scheduler_connection.create", "R1", ""},
+		{"create", "sync.scheduler_connection.create", "R1", "dev"},
+		{"delete", "sync.scheduler_connection.delete", "R1", "dev"},
+		{"create", "sync.scheduler_connection.create", "R1", "test"},
+		{"delete", "sync.scheduler_connection.delete", "R1", "test"},
+		{"create", "sync.scheduler_connection.create", "R1", "dev"},
 		{"create", "sync.scheduler_connection.create", "R1", "dev"},
 		{"create", "sync.scheduler_connection.create", "R2", "prod"},
 		{"update", "sync.scheduler_connection.update", "R1", "dev"},
 		{"update", "sync.scheduler_connection.update", "R2", "prod"},
-		{"update", "sync.scheduler_connection.update", "R2", ""},
 		{"update", "sync.scheduler_connection.update", "R2", "prod"},
 		{"delete", "sync.scheduler_connection.delete", "R2", "prod"},
-		{"delete", "sync.scheduler_connection.delete", "R1", ""},
+		{"delete", "sync.scheduler_connection.delete", "R1", "dev"},
 	}
 	for i, want := range expected {
 		require.Equal(t, want.action, logs[i].Action, "log[%d]", i)
@@ -289,8 +303,8 @@ func TestPushDolphinProductionPublishGuardAndEnvironmentMismatch(t *testing.T) {
 		Mode: "new", ConnectionID: unsetConn.ID, ProjectCode: 7, WorkflowName: "orders", DryRun: true,
 	})
 	require.NoError(t, err)
-	require.False(t, unsetRes.EnvironmentMismatch)
+	require.True(t, unsetRes.EnvironmentMismatch)
 	require.Equal(t, "prod", unsetRes.TaskEnvironment)
-	require.Equal(t, "", unsetRes.ConnectionEnvironment)
-	require.Empty(t, unsetRes.Warning)
+	require.Equal(t, "dev", unsetRes.ConnectionEnvironment)
+	require.NotEmpty(t, unsetRes.Warning)
 }

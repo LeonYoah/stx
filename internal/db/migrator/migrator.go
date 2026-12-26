@@ -111,6 +111,9 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 	if err := migrateClusterEnvironment(database.WithContext(ctx)); err != nil {
 		return fmt.Errorf("migrate cluster environment: %w", err)
 	}
+	if err := migrateResourceEnvironmentDefaultDev(database.WithContext(ctx)); err != nil {
+		return fmt.Errorf("migrate resource environment default dev: %w", err)
+	}
 	if err := migrateSQLiteUnixTimes(database.WithContext(ctx), models); err != nil {
 		return fmt.Errorf("migrate SQLite Unix timestamps failed: %w", err)
 	}

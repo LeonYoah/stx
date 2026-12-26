@@ -243,6 +243,25 @@ func splitCLILogLines(chunk string) []string {
 	return out
 }
 
+func pullFailureTailLogs(ctx context.Context, client *cliClient.Client, events *clioutput.EventWriter, operationID string, jobID uint) error {
+	if client == nil || jobID == 0 {
+		return nil
+	}
+	var payload syncJobLogsPayload
+	requestID, err := client.Request(ctx, http.MethodGet, jobLogsPath(jobID, "", jobLogFollowChunkBytes), nil, &payload)
+	if err != nil {
+		return err
+	}
+	raw := payload.Logs
+	if len(raw) > jobLogFollowChunkBytes {
+		raw = raw[len(raw)-jobLogFollowChunkBytes:]
+	}
+	if strings.TrimSpace(raw) != "" {
+		emitNormalizedLogChunk(events, operationID, requestID, jobID, payload.NextOffset, raw)
+	}
+	return nil
+}
+
 func emitLogNotices(events *clioutput.EventWriter, operationID, requestID string, jobID uint, state *jobLogFollowState, payload syncJobLogsPayload) {
 	if events == nil || state == nil {
 		return

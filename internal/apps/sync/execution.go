@@ -69,23 +69,55 @@ func (s *Service) getJobInstanceForActor(ctx context.Context, actor executionapp
 	return instance, nil
 }
 
-// GetJobForActor 按当前用户归属或任务可见性读取一个作业。
-// GetJobForActor loads one job under the current user's ownership or task view scope.
-func (s *Service) GetJobForActor(ctx context.Context, actor executionapp.Actor, id uint, fresh bool) (*JobInstance, error) {
-	if err := s.enforceSchedulerScope(ctx, 0, id); err != nil {
-		return nil, err
+func (s *Service) getJobInstanceForActorCached(ctx context.Context, actor executionapp.Actor, id uint) (*JobInstance, error) {
+	if cached, ok := s.jobStatusCache.get(id); ok {
+		perms := s.loadJobPermissions(ctx, actor, cached)
+		if !perms.CanView {
+			return nil, ErrJobInstanceNotFound
+		}
+		applyJobPermissions(cached, perms)
+		return cached, nil
 	}
-	instance, err := s.getJobInstanceForActor(ctx, actor, id)
+	instance, err := s.repo.GetJobInstanceByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	// 有人在读这条作业（网页轮询或 CLI --wait），自适应轮询对它保持高频。
-	// Someone is reading this job (web polling or CLI --wait); adaptive polling keeps it at full frequency.
-	s.markJobWatched(instance.ID)
+	s.jobStatusCache.set(instance)
+	perms := s.loadJobPermissions(ctx, actor, instance)
+	if !perms.CanView {
+		return nil, ErrJobInstanceNotFound
+	}
+	applyJobPermissions(instance, perms)
+	return instance, nil
+}
+
+func (s *Service) GetJobForActor(ctx context.Context, actor executionapp.Actor, id uint, fresh bool, watchOpts ...bool) (*JobInstance, error) {
+	if err := s.enforceSchedulerScope(ctx, 0, id); err != nil {
+		return nil, err
+	}
+	watch := true
+	if len(watchOpts) > 0 {
+		watch = watchOpts[0]
+	}
+	var (
+		instance *JobInstance
+		err      error
+	)
+	if !fresh && !watch {
+		instance, err = s.getJobInstanceForActorCached(ctx, actor, id)
+	} else {
+		instance, err = s.getJobInstanceForActor(ctx, actor, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if watch {
+		s.markJobWatched(instance.ID)
+	}
 	if fresh {
-		refreshed, err := s.refreshJobInstance(ctx, instance)
+		refreshed, refreshErr := s.refreshJobInstance(ctx, instance)
 		s.decorateJobRuntime(refreshed)
-		return refreshed, err
+		return refreshed, refreshErr
 	}
 	s.decorateJobRuntime(instance)
 	return instance, nil

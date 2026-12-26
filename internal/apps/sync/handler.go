@@ -763,6 +763,19 @@ func (h *Handler) GetJobSparklines(c *gin.Context) {
 	c.JSON(http.StatusOK, JobSparklinesResponse{Data: data})
 }
 
+func parseWatchQuery(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	switch strings.ToLower(trimmed) {
+	case "0", "false", "no", "n", "off":
+		return false
+	default:
+		return true
+	}
+}
+
 func (h *Handler) GetJob(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -771,12 +784,22 @@ func (h *Handler) GetJob(c *gin.Context) {
 	}
 	fresh := strings.EqualFold(strings.TrimSpace(c.Query("fresh")), "1") ||
 		strings.EqualFold(strings.TrimSpace(c.Query("fresh")), "true")
-	job, err := h.service.GetJobForActor(c.Request.Context(), currentExecutionActor(c), id, fresh)
+	watch := parseWatchQuery(c.Query("watch"))
+	job, err := h.service.GetJobForActor(c.Request.Context(), currentExecutionActor(c), id, fresh, watch)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorMsg: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
+	sanitized := sanitizeJobForResponse(job)
+	etag := computeJobETag(sanitized)
+	if etag != "" {
+		c.Header("ETag", etag)
+		if etagMatches(c.GetHeader("If-None-Match"), etag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, JobResponse{Data: sanitized})
 }
 
 // @Summary 获取作业实时指标与瓶颈提示

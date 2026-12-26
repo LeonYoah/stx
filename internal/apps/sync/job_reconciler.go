@@ -21,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	gosync "sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/config"
@@ -35,6 +37,8 @@ const (
 	jobTerminalMetricsBackfillWindow = 24 * time.Hour
 	appFastReconcileInterval         = 2500 * time.Millisecond
 	appFastReconcileWindow           = 60 * time.Second
+	reconcileActiveJobsPageSize      = 500
+	reconcileDetailWorkerLimit       = 8
 )
 
 func (s *Service) StartJobReconciler(ctx context.Context) {
@@ -140,13 +144,42 @@ func (s *Service) reconcileYoungApplicationJobs(ctx context.Context) error {
 	return nil
 }
 
+func (s *Service) listAllActiveJobInstances(ctx context.Context, pageSize int) ([]*JobInstance, error) {
+	if s == nil || s.repo == nil {
+		return nil, nil
+	}
+	if pageSize <= 0 {
+		pageSize = reconcileActiveJobsPageSize
+	}
+	var (
+		all    []*JobInstance
+		cursor uint
+	)
+	for {
+		page, err := s.repo.ListNonTerminalJobInstancesAfterID(ctx, cursor, pageSize)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		all = append(all, page...)
+		lastID := page[len(page)-1].ID
+		if len(page) < pageSize || lastID <= cursor {
+			break
+		}
+		cursor = lastID
+	}
+	return all, nil
+}
+
 func (s *Service) reconcileActiveJobs(ctx context.Context) error {
 	startedAt := time.Now()
 	defer func() {
 		s.observeReconcilerRound(time.Since(startedAt))
 	}()
 	s.backfillFailedJobErrors(ctx, time.Now())
-	jobs, err := s.listActiveJobInstances(ctx, 500)
+	jobs, err := s.listAllActiveJobInstances(ctx, reconcileActiveJobsPageSize)
 	if err != nil {
 		s.observeReconcilerError()
 		return err
@@ -484,7 +517,22 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 		return endpoint
 	}
 
-	for i, job := range jobs {
+	type reconcileDetailKind uint8
+	const (
+		reconcileDetailRunning reconcileDetailKind = iota
+		reconcileDetailFinished
+		reconcileDetailOrphanCheck
+	)
+	type reconcileDetailTask struct {
+		kind        reconcileDetailKind
+		job         *JobInstance
+		listItem    *EngineJobListItem
+		engineJobID string
+		endpoint    *EngineEndpoint
+	}
+
+	var detailTasks []reconcileDetailTask
+	for _, job := range jobs {
 		if job == nil {
 			continue
 		}
@@ -493,97 +541,148 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 			continue
 		}
 		if item, ok := runningMap[engineJobID]; ok {
-			if item.Metrics != nil {
+			if item.Metrics != nil || !s.jobWatchedRecently(job.ID) {
 				if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(item)); err != nil {
 					s.recordJobSyncFailure(ctx, job)
 				}
 				continue
 			}
-			detail, detailErr := s.engineClient.GetJobInfo(ctx, jobDetailEndpoint(job), engineJobID)
-			if detailErr != nil {
-				if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(item)); err != nil {
-					s.recordJobSyncFailure(ctx, job)
-				}
-				if isEngineTransportError(detailErr) {
-					s.recordRemainingSyncFailures(ctx, jobs[i+1:])
-					return detailErr
-				}
-				continue
-			}
-			if _, err := s.applyEngineJobInfoUpdate(ctx, job, detail); err != nil {
-				s.recordJobSyncFailure(ctx, job)
-			}
+			detailTasks = append(detailTasks, reconcileDetailTask{
+				kind:        reconcileDetailRunning,
+				job:         job,
+				listItem:    item,
+				engineJobID: engineJobID,
+				endpoint:    jobDetailEndpoint(job),
+			})
 			continue
 		}
 		if item, ok := finishedMap[engineJobID]; ok {
-			info := engineListItemToInfo(item)
 			if item.Metrics != nil {
-				if _, err := s.applyEngineJobInfoUpdate(ctx, job, info); err != nil {
+				if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(item)); err != nil {
 					s.recordJobSyncFailure(ctx, job)
 				}
 				continue
 			}
-			detail, detailErr := s.engineClient.GetJobInfo(ctx, jobDetailEndpoint(job), engineJobID)
-			if detailErr != nil {
-				s.recordJobSyncFailure(ctx, job)
-				giveUp := hasFinalMetricsLog(job.ResultPreview) ||
-					job.SyncFailCount >= jobFinalMetricsGiveUpFails ||
-					time.Since(job.UpdatedAt) >= jobFinalMetricsGiveUpAge
-				if giveUp {
-					if _, err := s.applyEngineJobInfoUpdate(ctx, job, info); err != nil {
-						s.recordJobSyncFailure(ctx, job)
-					}
-				}
-				if isEngineTransportError(detailErr) {
-					s.recordRemainingSyncFailures(ctx, jobs[i+1:])
-					return detailErr
-				}
-				continue
-			}
-			if _, err := s.applyEngineJobInfoUpdate(ctx, job, detail); err != nil {
-				s.recordJobSyncFailure(ctx, job)
-			}
+			detailTasks = append(detailTasks, reconcileDetailTask{
+				kind:        reconcileDetailFinished,
+				job:         job,
+				listItem:    item,
+				engineJobID: engineJobID,
+				endpoint:    jobDetailEndpoint(job),
+			})
 			continue
 		}
 		if time.Since(job.UpdatedAt) < 15*time.Second {
 			continue
 		}
-		detail, detailErr := s.engineClient.GetJobInfo(ctx, jobDetailEndpoint(job), engineJobID)
-		if detailErr != nil {
-			s.recordJobSyncFailure(ctx, job)
-			if isEngineTransportError(detailErr) {
-				s.recordRemainingSyncFailures(ctx, jobs[i+1:])
-				return detailErr
-			}
-			continue
+		detailTasks = append(detailTasks, reconcileDetailTask{
+			kind:        reconcileDetailOrphanCheck,
+			job:         job,
+			engineJobID: engineJobID,
+			endpoint:    jobDetailEndpoint(job),
+		})
+	}
+	if len(detailTasks) == 0 {
+		return nil
+	}
+
+	workers := reconcileDetailWorkerLimit
+	if len(detailTasks) < workers {
+		workers = len(detailTasks)
+	}
+	poolCtx, cancelPool := context.WithCancel(ctx)
+	defer cancelPool()
+
+	var (
+		nextIdx        atomic.Int64
+		aborted        atomic.Bool
+		transportErrMu gosync.Mutex
+		transportErr   error
+		wg             gosync.WaitGroup
+	)
+	recordTransportAbort := func(err error) {
+		transportErrMu.Lock()
+		if transportErr == nil {
+			transportErr = err
 		}
-		if engineJobInfoLooksOrphaned(detail) {
-			if submitOutcomeIsUnknown(job) {
-				if submitOutcomePending(job, time.Now()) {
+		transportErrMu.Unlock()
+		aborted.Store(true)
+		cancelPool()
+	}
+
+	wg.Add(workers)
+	for worker := 0; worker < workers; worker++ {
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(nextIdx.Add(1) - 1)
+				if idx >= len(detailTasks) {
+					return
+				}
+				task := detailTasks[idx]
+				if aborted.Load() {
+					s.recordJobSyncFailure(ctx, task.job)
 					continue
 				}
-				s.expireUnknownSubmit(ctx, job, engineJobID)
-				continue
+				detail, detailErr := s.engineClient.GetJobInfo(poolCtx, task.endpoint, task.engineJobID)
+				if detailErr != nil {
+					if aborted.Load() && errors.Is(detailErr, context.Canceled) && ctx.Err() == nil {
+						s.recordJobSyncFailure(ctx, task.job)
+						continue
+					}
+					switch task.kind {
+					case reconcileDetailRunning:
+						if _, err := s.applyEngineJobInfoUpdate(ctx, task.job, engineListItemToInfo(task.listItem)); err != nil {
+							s.recordJobSyncFailure(ctx, task.job)
+						}
+					case reconcileDetailFinished:
+						s.recordJobSyncFailure(ctx, task.job)
+						giveUp := hasFinalMetricsLog(task.job.ResultPreview) ||
+							task.job.SyncFailCount >= jobFinalMetricsGiveUpFails ||
+							time.Since(task.job.UpdatedAt) >= jobFinalMetricsGiveUpAge
+						if giveUp {
+							if _, err := s.applyEngineJobInfoUpdate(ctx, task.job, engineListItemToInfo(task.listItem)); err != nil {
+								s.recordJobSyncFailure(ctx, task.job)
+							}
+						}
+					case reconcileDetailOrphanCheck:
+						s.recordJobSyncFailure(ctx, task.job)
+					}
+					if isEngineTransportError(detailErr) {
+						recordTransportAbort(detailErr)
+					}
+					continue
+				}
+				if task.kind == reconcileDetailOrphanCheck && engineJobInfoLooksOrphaned(detail) {
+					if submitOutcomeIsUnknown(task.job) {
+						if submitOutcomePending(task.job, time.Now()) {
+							continue
+						}
+						s.expireUnknownSubmit(ctx, task.job, task.engineJobID)
+						continue
+					}
+					if time.Since(task.job.CreatedAt) < 30*time.Second {
+						continue
+					}
+					orphaned := &EngineJobInfo{
+						JobID:        task.engineJobID,
+						JobStatus:    "FAILED",
+						ErrorMsg:     locale.Pick(ctx, "引擎已无此作业（集群重启或历史过期）", "engine no longer has this job (cluster restart or history expired)"),
+						FinishedTime: time.Now().UTC().Format(time.RFC3339),
+					}
+					if _, err := s.applyEngineJobInfoUpdate(ctx, task.job, orphaned); err != nil {
+						s.recordJobSyncFailure(ctx, task.job)
+					}
+					continue
+				}
+				if _, err := s.applyEngineJobInfoUpdate(ctx, task.job, detail); err != nil {
+					s.recordJobSyncFailure(ctx, task.job)
+				}
 			}
-			if time.Since(job.CreatedAt) < 30*time.Second {
-				continue
-			}
-			orphaned := &EngineJobInfo{
-				JobID:        engineJobID,
-				JobStatus:    "FAILED",
-				ErrorMsg:     locale.Pick(ctx, "引擎已无此作业（集群重启或历史过期）", "engine no longer has this job (cluster restart or history expired)"),
-				FinishedTime: time.Now().UTC().Format(time.RFC3339),
-			}
-			if _, err := s.applyEngineJobInfoUpdate(ctx, job, orphaned); err != nil {
-				s.recordJobSyncFailure(ctx, job)
-			}
-			continue
-		}
-		if _, err := s.applyEngineJobInfoUpdate(ctx, job, detail); err != nil {
-			s.recordJobSyncFailure(ctx, job)
-		}
+		}()
 	}
-	return nil
+	wg.Wait()
+	return transportErr
 }
 
 func (s *Service) listFinishedJobsOnce(ctx context.Context, endpoint *EngineEndpoint) ([]*EngineJobListItem, error) {

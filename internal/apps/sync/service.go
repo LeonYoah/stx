@@ -104,6 +104,7 @@ type Service struct {
 	appEndpointProbe    appEndpointProber
 	appFastReconcile    appFastReconcileTracker
 	activeJobs          activeJobSnapshotState
+	jobStatusCache      jobStatusCache
 	appJobFailureHookMu gosync.RWMutex
 	appJobFailureHook   AppJobFailureHook
 	resultPreviewMu     gosync.Mutex
@@ -198,7 +199,18 @@ const (
 )
 
 func NewService(repo *Repository) *Service {
-	return &Service{repo: repo, jobIDGenerator: NewJobIDGenerator()}
+	svc := &Service{repo: repo, jobIDGenerator: NewJobIDGenerator()}
+	if repo != nil {
+		repo.SetOnJobMutated(svc.notifyJobStateChanged)
+	}
+	return svc
+}
+
+func (s *Service) notifyJobStateChanged(jobID uint) {
+	if s == nil || jobID == 0 {
+		return
+	}
+	s.jobStatusCache.invalidate(jobID)
 }
 
 func (s *Service) SetDolphinHTTPClient(client *http.Client) {

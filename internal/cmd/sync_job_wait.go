@@ -20,6 +20,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,7 +34,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var jobWaitPollInterval = 5 * time.Second
+const defaultJobWaitPollInterval = 5 * time.Second
+
+var jobWaitPollInterval = defaultJobWaitPollInterval
+
+var jobWaitPollDelayFn func(elapsed time.Duration) time.Duration
 
 var jobLogFollowInterval = 3 * time.Second
 
@@ -44,6 +49,12 @@ var jobMetricsLogInterval = 30 * time.Second
 const defaultJobObservationTimeout = 3 * time.Minute
 
 const maxDrainJobLogAttempts = 8
+
+const (
+	cliLogModeStream    = "stream"
+	cliLogModeOnFailure = "on-failure"
+	cliLogModeSummary   = "summary"
+)
 
 type syncJobWaitResult struct {
 	ID               uint                   `json:"id"`
@@ -94,8 +105,94 @@ type syncJobWaitConfig struct {
 	ObservationTimeout time.Duration
 	CloseJob           bool
 	FollowLogs         bool
+	LogMode            string
 	EventsJSON         bool
 	Pipe               *os.File
+}
+
+func resolveCLILogMode(command *cobra.Command, rawMode string, noFollowLogs bool) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(rawMode))
+	logModeChanged := command != nil && command.Flags().Changed("log-mode")
+	if noFollowLogs && !logModeChanged {
+		return cliLogModeSummary, nil
+	}
+	if mode == "" {
+		if noFollowLogs {
+			return cliLogModeSummary, nil
+		}
+		return cliLogModeStream, nil
+	}
+	switch mode {
+	case cliLogModeStream, cliLogModeOnFailure, cliLogModeSummary:
+		return mode, nil
+	default:
+		return "", clioutput.NewError(clioutput.CodeUsage, "--log-mode must be one of stream, on-failure, or summary", clioutput.ExitUsage, false)
+	}
+}
+
+func effectiveWaitLogMode(cfg syncJobWaitConfig) string {
+	mode := strings.ToLower(strings.TrimSpace(cfg.LogMode))
+	switch mode {
+	case cliLogModeStream, cliLogModeOnFailure, cliLogModeSummary:
+		return mode
+	}
+	if cfg.FollowLogs {
+		return cliLogModeStream
+	}
+	return cliLogModeSummary
+}
+
+func steppedPollBaseInterval(elapsed time.Duration) time.Duration {
+	switch {
+	case elapsed < 30*time.Second:
+		return 3 * time.Second
+	case elapsed < 5*time.Minute:
+		return 10 * time.Second
+	default:
+		return 20 * time.Second
+	}
+}
+
+func applyJitter(base time.Duration, fraction float64, unitRand float64) time.Duration {
+	if base <= 0 || fraction <= 0 {
+		return base
+	}
+	if unitRand < 0 {
+		unitRand = 0
+	} else if unitRand > 1 {
+		unitRand = 1
+	}
+	multiplier := 1.0 + (unitRand*2.0-1.0)*fraction
+	delay := time.Duration(float64(base) * multiplier)
+	if delay <= 0 {
+		return time.Millisecond
+	}
+	return delay
+}
+
+func nextJobWaitPollDelay(elapsed time.Duration) time.Duration {
+	if jobWaitPollDelayFn != nil {
+		return jobWaitPollDelayFn(elapsed)
+	}
+	if jobWaitPollInterval != defaultJobWaitPollInterval {
+		return jobWaitPollInterval
+	}
+	return applyJitter(steppedPollBaseInterval(elapsed), 0.20, rand.Float64())
+}
+
+func buildSTXJobDetailLink(server string, taskID, jobID uint) string {
+	base := strings.TrimRight(strings.TrimSpace(server), "/")
+	base = strings.TrimSuffix(base, "/api")
+	if base == "" {
+		if taskID > 0 {
+			return fmt.Sprintf("/sync?task=%d&job=%d", taskID, jobID)
+		}
+		return fmt.Sprintf("/sync?job=%d", jobID)
+	}
+	if taskID > 0 {
+		return fmt.Sprintf("%s/sync?task=%d&job=%d", base, taskID, jobID)
+	}
+	return fmt.Sprintf("%s/sync?job=%d", base, jobID)
 }
 
 func parseCLIWaitTimeout(raw string) (time.Duration, error) {
@@ -143,15 +240,27 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 	} else {
 		events = clioutput.NewTextEventWriter(command.ErrOrStderr())
 	}
+	logMode := effectiveWaitLogMode(cfg)
 	logState := newJobLogFollowState()
 	var staleSince time.Time
 	var lastMetricsAt time.Time
 	var lastMetricsBlock string
+	waitStartedAt := time.Now()
 	writeGuardGeneration(cfg.Pipe, job.AttachGeneration)
+
+	if logMode == cliLogModeOnFailure {
+		_ = events.Emit(clioutput.Event{
+			Event:       "log_notice",
+			OperationID: operationID,
+			Level:       "info",
+			JobID:       job.ID,
+			Message:     fmt.Sprintf("log-mode=on-failure: streaming logs disabled while running; view details at %s", buildSTXJobDetailLink(client.Server(), job.TaskID, job.ID)),
+		})
+	}
 
 	for {
 		var latest syncJobWaitResult
-		requestID, err := client.Request(signalCtx, http.MethodGet, jobPath(job.ID), nil, &latest)
+		requestID, err := client.Request(signalCtx, http.MethodGet, jobPollPath(job.ID), nil, &latest)
 		if err != nil {
 			if signalCtx.Err() != nil && cfg.CloseJob {
 				_ = cancelSyncJob(command.Context(), client, job.ID)
@@ -174,7 +283,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 		job = latest
 		writeGuardGeneration(cfg.Pipe, job.AttachGeneration)
 
-		if cfg.FollowLogs {
+		if logMode == cliLogModeStream {
 			_ = followJobLogsOnce(signalCtx, client, events, operationID, job.ID, logState)
 		}
 		lastMetricsAt, lastMetricsBlock = maybeEmitJobMetricsLog(events, operationID, requestID, job, lastMetricsAt, lastMetricsBlock, false)
@@ -201,7 +310,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 			return clioutput.NewError(clioutput.CodeTimeout, message, clioutput.ExitTimeout, true)
 		}
 		if streaming && status == "running" {
-			if cfg.FollowLogs {
+			if logMode == cliLogModeStream {
 				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, maxDrainJobLogAttempts)
 			}
 			lastMetricsAt, lastMetricsBlock = maybeEmitJobMetricsLog(events, operationID, requestID, job, lastMetricsAt, lastMetricsBlock, false)
@@ -212,8 +321,13 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 			return nil
 		}
 		if isSyncJobTerminal(status) {
-			if cfg.FollowLogs {
+			switch logMode {
+			case cliLogModeStream:
 				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, maxDrainJobLogAttempts)
+			case cliLogModeOnFailure:
+				if status == "failed" {
+					_ = pullFailureTailLogs(signalCtx, client, events, operationID, job.ID)
+				}
 			}
 			_, lastMetricsBlock = maybeEmitJobMetricsLog(events, operationID, requestID, job, lastMetricsAt, lastMetricsBlock, true)
 			writeGuardDone(cfg.Pipe)
@@ -230,7 +344,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 			return clioutput.NewError(clioutput.CodeExecution, message, clioutput.ExitExecution, false)
 		}
 
-		timer := time.NewTimer(jobWaitPollInterval)
+		timer := time.NewTimer(nextJobWaitPollDelay(time.Since(waitStartedAt)))
 		select {
 		case <-signalCtx.Done():
 			timer.Stop()
@@ -285,6 +399,10 @@ func cancelSyncJob(ctx context.Context, client *cliClient.Client, jobID uint) er
 
 func jobPath(id uint) string {
 	return "/api/v1/sync/jobs/" + itoaUint(id)
+}
+
+func jobPollPath(id uint) string {
+	return jobPath(id) + "?watch=0"
 }
 
 func jobLogsPath(id uint, offset string, limitBytes int) string {

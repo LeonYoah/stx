@@ -460,10 +460,10 @@ func TestReconcileAndBackfill_MergeProtocolHintsAndCachePerPass(t *testing.T) {
 		t.Fatalf("create running job: %v", err)
 	}
 	capture.runningItems = []*EngineJobListItem{{JobID: "run-v1", JobStatus: "RUNNING"}}
+	service.markJobWatched(runningJob.ID)
 	if err := service.reconcileClusterPass(ctx, 11, []*JobInstance{runningJob}, false); err != nil {
 		t.Fatalf("reconcileClusterPass: %v", err)
 	}
-	service.markJobWatched(runningJob.ID)
 	if err := service.reconcileClusterJobsLight(ctx, 11, []*JobInstance{runningJob}); err != nil {
 		t.Fatalf("reconcileClusterJobsLight: %v", err)
 	}

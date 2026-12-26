@@ -29,6 +29,7 @@ const createSchedulerConnection = vi.fn();
 const updateSchedulerConnection = vi.fn();
 const deleteSchedulerConnection = vi.fn();
 const listDolphinProjects = vi.fn();
+const listDolphinTenants = vi.fn();
 const pushDolphin = vi.fn();
 
 globalThis.ResizeObserver ??= class {
@@ -56,6 +57,7 @@ vi.mock('@/lib/services/sync/sync.service', () => ({
     deleteSchedulerConnection: (...args: unknown[]) =>
       deleteSchedulerConnection(...args),
     listDolphinProjects: (...args: unknown[]) => listDolphinProjects(...args),
+    listDolphinTenants: (...args: unknown[]) => listDolphinTenants(...args),
     listDolphinWorkflows: vi.fn().mockResolvedValue([]),
     getDolphinWorkflow: vi.fn().mockResolvedValue(null),
     pushDolphin: (...args: unknown[]) => pushDolphin(...args),
@@ -94,6 +96,9 @@ describe('DolphinPushDialog environment governance & mismatch warnings', () => {
     vi.clearAllMocks();
     authState.isAdmin = false;
     listDolphinProjects.mockResolvedValue([{code: 10, name: 'Demo'}]);
+    listDolphinTenants.mockResolvedValue([
+      {id: 1, tenant_code: 'default', description: 'default tenant'},
+    ]);
     listSchedulerConnections.mockResolvedValue({
       items: [
         {
@@ -256,9 +261,12 @@ describe('DolphinPushDialog environment governance & mismatch warnings', () => {
     const adminEditBtn = await screen.findByTestId(
       'dolphin-edit-connection-btn',
     );
-    const adminDeleteBtn = await screen.findByTestId(
-      'dolphin-delete-connection-btn',
+    const deleteMorphHost = screen.getByTestId(
+      'dolphin-delete-connection-confirm',
     );
+    const adminDeleteBtn = within(deleteMorphHost).getByRole('button', {
+      name: zh.workbenchStudio.deleteConnection,
+    });
     expect(adminEditBtn).not.toHaveAttribute('aria-disabled');
     expect(adminDeleteBtn).not.toHaveAttribute('aria-disabled');
 
@@ -283,12 +291,12 @@ describe('DolphinPushDialog environment governance & mismatch warnings', () => {
     );
 
     fireEvent.click(adminDeleteBtn);
-    const confirmDialog = await screen.findByTestId(
-      'dolphin-delete-connection-confirm',
-    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 320));
+    });
     await act(async () => {
       fireEvent.click(
-        within(confirmDialog).getByRole('button', {
+        within(deleteMorphHost).getByRole('button', {
           name: zh.workbenchStudio.delete,
         }),
       );

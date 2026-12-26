@@ -78,6 +78,7 @@ import type {
   SchedulerConnection,
   SchedulerConnectionRequest,
   DolphinProject,
+  DolphinTenant,
   DolphinWorkflowSummary,
   DolphinWorkflowDetail,
   DolphinScriptResult,
@@ -836,6 +837,15 @@ export class SyncService extends BaseService {
   ): Promise<DolphinProject[]> {
     const data = await this.get<DolphinProject[]>(
       `/scheduler-connections/${connectionId}/projects`,
+    );
+    return data ?? [];
+  }
+
+  static async listDolphinTenants(
+    connectionId: number,
+  ): Promise<DolphinTenant[]> {
+    const data = await this.get<DolphinTenant[]>(
+      `/scheduler-connections/${connectionId}/tenants`,
     );
     return data ?? [];
   }

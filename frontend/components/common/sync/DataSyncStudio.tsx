@@ -6162,6 +6162,7 @@ export function DataSyncStudio() {
                 extractTaskScheduleValue(editor.definition || {}),
               )}
               taskId={editor.id}
+              taskName={editor.name}
               taskClusterEnv={currentCluster?.environment}
               canEdit={editor.canEdit ?? true}
               onOpenAdvanced={() => {
@@ -6578,6 +6579,7 @@ export function DataSyncStudio() {
               onChange={handleScheduleDraftChange}
               hasUnsavedChanges={isScheduleUnsaved(scheduleDraft)}
               taskId={editor.id}
+              taskName={editor.name}
               taskClusterEnv={currentCluster?.environment}
               canEdit={editor.canEdit ?? true}
               className='mx-auto w-full max-w-6xl'

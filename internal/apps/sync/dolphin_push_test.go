@@ -243,11 +243,8 @@ func TestPushDolphinNewWorkflowOn31And32UsesProcessPaths(t *testing.T) {
 			if !fake.saw("POST /projects/7/process-definition") {
 				t.Fatalf("%s push missed create: %v", version, fake.paths)
 			}
-			if version == "3.1.9" && !strings.Contains(result.Binding.ConsoleURL, "process-definition") {
-				t.Fatalf("3.1 console url = %s", result.Binding.ConsoleURL)
-			}
-			if version == "3.2.2" && !strings.Contains(result.Binding.ConsoleURL, "workflow-definition") {
-				t.Fatalf("3.2 console url = %s", result.Binding.ConsoleURL)
+			if !strings.Contains(result.Binding.ConsoleURL, "/dolphinscheduler/ui/projects/7/workflow/definitions/") {
+				t.Fatalf("%s console url = %s", version, result.Binding.ConsoleURL)
 			}
 		})
 	}
@@ -268,7 +265,7 @@ func TestPushDolphinNewWorkflowOn33UsesWorkflowPaths(t *testing.T) {
 	if !fake.saw("POST /projects/7/workflow-definition") {
 		t.Fatalf("3.3 push missed create: %v", fake.paths)
 	}
-	if !strings.Contains(result.Binding.ConsoleURL, "workflow-definition") {
+	if !strings.Contains(result.Binding.ConsoleURL, "/dolphinscheduler/ui/projects/7/workflow/definitions/") {
 		t.Fatalf("console url = %s", result.Binding.ConsoleURL)
 	}
 }
@@ -834,4 +831,153 @@ func TestDolphinCrontab(t *testing.T) {
 	if w := domDowWarning(context.Background(), "0 9 * * 3"); w != "" {
 		t.Fatalf("unexpected warning %q", w)
 	}
+}
+
+func TestPushDolphinUpdateLocksBoundConnectionAndProject(t *testing.T) {
+	server, _ := newDolphinFakeServer(t, dolphinFakeProcess)
+	service, task, boundConnID := newPushServiceWithDolphin(t, server, "3.1.9", SchedulerAPIStyleAuto)
+	ctx := context.Background()
+	otherConn := &SchedulerConnection{
+		Name: "ds-other", Kind: SchedulerKindDolphin, BaseURL: server.URL, Token: "secret2", APIStyle: SchedulerAPIStyleProcess,
+	}
+	if err := service.repo.CreateSchedulerConnection(ctx, otherConn); err != nil {
+		t.Fatalf("create other connection: %v", err)
+	}
+	if err := service.repo.SaveSchedulerBinding(ctx, &TaskSchedulerBinding{
+		TaskID: task.ID, Kind: SchedulerKindDolphin, ConnectionID: boundConnID, ProjectCode: 7, WorkflowCode: 9, TaskCode: 88,
+	}); err != nil {
+		t.Fatalf("save binding: %v", err)
+	}
+
+	_, err := service.PushDolphin(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+		Mode: "update", ConnectionID: otherConn.ID, DryRun: true,
+	})
+	if !errors.Is(err, ErrDolphinPushInvalid) {
+		t.Fatalf("expected ErrDolphinPushInvalid for mismatched connection, got %v", err)
+	}
+
+	_, err = service.PushDolphin(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+		Mode: "update", ConnectionID: boundConnID, ProjectCode: 99, DryRun: true,
+	})
+	if !errors.Is(err, ErrDolphinPushInvalid) {
+		t.Fatalf("expected ErrDolphinPushInvalid for mismatched project, got %v", err)
+	}
+
+	preview, err := service.PushDolphin(ctx, executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+		Mode: "update", DryRun: true,
+	})
+	if err != nil || !preview.DryRun {
+		t.Fatalf("expected dry-run with omitted connection/project to use binding, got %+v err=%v", preview, err)
+	}
+}
+
+func TestPushDolphinNewWorkflowTenantResolution(t *testing.T) {
+	t.Run("uses explicit tenant code", func(t *testing.T) {
+		var createdTenant string
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			switch {
+			case strings.Contains(request.URL.Path, "gen-task-codes"):
+				writeDolphinOK(writer, []int64{88001})
+			case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/process-definition"):
+				body, _ := io.ReadAll(request.Body)
+				form, _ := url.ParseQuery(string(body))
+				createdTenant = form.Get("tenantCode")
+				writeDolphinOK(writer, map[string]any{"code": 90001, "version": 1})
+			case strings.HasSuffix(request.URL.Path, "/schedules") && request.Method == http.MethodGet:
+				writeDolphinOK(writer, map[string]any{"totalList": []any{}})
+			default:
+				writeDolphinOK(writer, true)
+			}
+		}))
+		defer server.Close()
+		service, task, connID := newBoundPushService(t, server)
+		if _, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode: "new", ConnectionID: connID, ProjectCode: 7, WorkflowName: "wf-explicit", TenantCode: "biz_team",
+		}); err != nil {
+			t.Fatalf("push with explicit tenant: %v", err)
+		}
+		if createdTenant != "biz_team" {
+			t.Fatalf("tenantCode = %q, want biz_team", createdTenant)
+		}
+	})
+
+	t.Run("picks first available tenant when default does not exist", func(t *testing.T) {
+		var createdTenant string
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			switch {
+			case strings.HasSuffix(request.URL.Path, "/tenants/list"):
+				writeDolphinOK(writer, []map[string]any{{"id": 2, "tenantCode": "biz_team", "description": "biz"}})
+			case strings.Contains(request.URL.Path, "gen-task-codes"):
+				writeDolphinOK(writer, []int64{88001})
+			case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/process-definition"):
+				body, _ := io.ReadAll(request.Body)
+				form, _ := url.ParseQuery(string(body))
+				createdTenant = form.Get("tenantCode")
+				writeDolphinOK(writer, map[string]any{"code": 90002, "version": 1})
+			case strings.HasSuffix(request.URL.Path, "/schedules") && request.Method == http.MethodGet:
+				writeDolphinOK(writer, map[string]any{"totalList": []any{}})
+			default:
+				writeDolphinOK(writer, true)
+			}
+		}))
+		defer server.Close()
+		service, task, connID := newBoundPushService(t, server)
+		if _, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode: "new", ConnectionID: connID, ProjectCode: 7, WorkflowName: "wf-auto-first",
+		}); err != nil {
+			t.Fatalf("push auto tenant: %v", err)
+		}
+		if createdTenant != "biz_team" {
+			t.Fatalf("tenantCode = %q, want biz_team", createdTenant)
+		}
+	})
+
+	t.Run("rejects with 400 when Dolphin has zero tenants", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if strings.HasSuffix(request.URL.Path, "/tenants/list") {
+				writeDolphinOK(writer, []any{})
+				return
+			}
+			writeDolphinOK(writer, map[string]any{})
+		}))
+		defer server.Close()
+		service, task, connID := newBoundPushService(t, server)
+		_, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode: "new", ConnectionID: connID, ProjectCode: 7, WorkflowName: "wf-empty-tenants",
+		})
+		if !errors.Is(err, ErrDolphinPushInvalid) {
+			t.Fatalf("expected ErrDolphinPushInvalid for empty tenant list, got %v", err)
+		}
+	})
+
+	t.Run("falls back to default when tenant listing fails", func(t *testing.T) {
+		var createdTenant string
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			switch {
+			case strings.HasSuffix(request.URL.Path, "/tenants/list"):
+				http.Error(writer, "forbidden", http.StatusForbidden)
+			case strings.Contains(request.URL.Path, "gen-task-codes"):
+				writeDolphinOK(writer, []int64{88001})
+			case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/process-definition"):
+				body, _ := io.ReadAll(request.Body)
+				form, _ := url.ParseQuery(string(body))
+				createdTenant = form.Get("tenantCode")
+				writeDolphinOK(writer, map[string]any{"code": 90003, "version": 1})
+			case strings.HasSuffix(request.URL.Path, "/schedules") && request.Method == http.MethodGet:
+				writeDolphinOK(writer, map[string]any{"totalList": []any{}})
+			default:
+				writeDolphinOK(writer, true)
+			}
+		}))
+		defer server.Close()
+		service, task, connID := newBoundPushService(t, server)
+		if _, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode: "new", ConnectionID: connID, ProjectCode: 7, WorkflowName: "wf-fallback",
+		}); err != nil {
+			t.Fatalf("push fallback tenant: %v", err)
+		}
+		if createdTenant != "default" {
+			t.Fatalf("tenantCode = %q, want default", createdTenant)
+		}
+	})
 }

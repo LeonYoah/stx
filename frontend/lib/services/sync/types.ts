@@ -949,6 +949,12 @@ export interface DolphinProject {
   name: string;
 }
 
+export interface DolphinTenant {
+  id: number;
+  tenant_code: string;
+  description?: string;
+}
+
 export interface DolphinWorkflowSummary {
   code: number;
   name: string;
@@ -1020,6 +1026,7 @@ export interface DolphinPushRequest {
   mode: 'new' | 'reuse' | 'update';
   connection_id: number;
   project_code?: number;
+  tenant_code?: string;
   workflow_name?: string;
   workflow_code?: number;
   upstreams?: number[];

@@ -40,15 +40,15 @@ export function DolphinScheduleNotice({
 
   return (
     <div
-      className='space-y-2.5 rounded-lg border border-border/50 bg-muted/10 p-3 text-xs'
+      className='space-y-2.5 rounded-[var(--radius-panel)] bg-muted/30 p-3.5 text-xs'
       data-testid='dolphin-schedule-notice'
     >
-      <div className='flex items-center gap-1.5 font-medium'>
+      <div className='flex items-center gap-1.5 font-medium text-foreground'>
         <CalendarClock className='size-3.5 shrink-0' />
         {t('dolphinScheduleNoticeTitle')}
       </div>
 
-      <div className='flex items-start gap-2 rounded-[var(--radius-control)] border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-sky-800 dark:text-sky-300'>
+      <div className='flex items-start gap-2 rounded-lg bg-sky-500/10 px-2.5 py-2 text-sky-800 dark:text-sky-300'>
         <Info className='mt-0.5 size-3.5 shrink-0' />
         <span>
           {online
@@ -57,8 +57,8 @@ export function DolphinScheduleNotice({
         </span>
       </div>
 
-      <div className='space-y-1'>
-        <div className='text-[11px] text-muted-foreground'>
+      <div className='space-y-1.5'>
+        <div className='text-[11px] font-medium text-muted-foreground'>
           {t('dolphinWorkflowSchedules')}
         </div>
         {workflow.schedule_error ? (
@@ -77,9 +77,9 @@ export function DolphinScheduleNotice({
               return (
                 <li
                   key={item.id}
-                  className='flex items-center gap-1.5 rounded-[var(--radius-control)] border border-border/60 px-1.5 py-0.5 tabular-nums'
+                  className='flex items-center gap-1.5 rounded-md bg-background/80 px-2 py-0.5 tabular-nums'
                 >
-                  <code className='whitespace-nowrap font-mono text-[11px]'>
+                  <code className='whitespace-nowrap font-mono text-[11px] text-foreground'>
                     {item.crontab}
                   </code>
                   {item.timezone ? (
@@ -90,7 +90,7 @@ export function DolphinScheduleNotice({
                   <span
                     className={
                       scheduleOnline
-                        ? 'whitespace-nowrap text-[11px] text-green-700 dark:text-green-400'
+                        ? 'whitespace-nowrap text-[11px] font-medium text-green-700 dark:text-green-400'
                         : 'whitespace-nowrap text-[11px] text-muted-foreground'
                     }
                   >
@@ -108,7 +108,7 @@ export function DolphinScheduleNotice({
       <div
         className={
           noSchedule
-            ? 'flex items-start gap-2 rounded-[var(--radius-control)] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-300'
+            ? 'flex items-start gap-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-amber-800 dark:text-amber-300'
             : 'flex items-start gap-2 text-muted-foreground'
         }
       >

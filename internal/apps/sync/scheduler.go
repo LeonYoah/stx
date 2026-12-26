@@ -111,6 +111,7 @@ type DolphinPushRequest struct {
 	Mode               string  `json:"mode"`
 	ConnectionID       uint    `json:"connection_id"`
 	ProjectCode        int64   `json:"project_code"`
+	TenantCode         string  `json:"tenant_code"`
 	WorkflowName       string  `json:"workflow_name"`
 	WorkflowCode       int64   `json:"workflow_code"`
 	Upstreams          []int64 `json:"upstreams"`
@@ -206,6 +207,12 @@ type DolphinTaskStatus struct {
 type DolphinProject struct {
 	Code int64  `json:"code"`
 	Name string `json:"name"`
+}
+
+type DolphinTenant struct {
+	ID          int64  `json:"id"`
+	TenantCode  string `json:"tenant_code"`
+	Description string `json:"description,omitempty"`
 }
 
 // DolphinWorkflowSummary 是复用工作流时的候选列表项。

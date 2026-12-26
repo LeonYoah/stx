@@ -88,6 +88,7 @@ var (
 	ErrSchedulerBindingExists                 = errors.New("sync: task already has a scheduler binding")
 	ErrDolphinCycle                           = errors.New("sync: adding the selected upstream/downstream edges would create a cycle")
 	ErrDolphinVersionConflict                 = errors.New("sync: DolphinScheduler workflow version changed")
+	ErrDolphinWorkflowExists                  = errors.New("sync: DolphinScheduler workflow name already exists")
 	ErrDolphinNodeMissing                     = errors.New("sync: bound DolphinScheduler task node is missing; use first-time push")
 	ErrDolphinPushInvalid                     = errors.New("sync: invalid DolphinScheduler push request")
 	ErrDolphinPushNoNewVersion                = errors.New("sync: dolphin push requires a new published version")

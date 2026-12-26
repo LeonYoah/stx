@@ -15,20 +15,13 @@
  * limitations under the License.
  */
 
-/**
- * 全局时区感知的时间格式化工具。
- * Global timezone-aware time formatting helpers.
- *
- * 后端统一返回 RFC3339（UTC，带 Z）时间；展示时按用户偏好时区转换：
- * 用户时区为空表示“跟随浏览器”。
- * The backend returns RFC3339 (UTC, with Z); display converts to the user's preferred
- * timezone, where an empty preference means "follow the browser".
- */
-
 export const TIMEZONE_STORAGE_KEY = 'stx.user.timezone';
 
-/** 空串表示跟随浏览器 / Empty string means follow the browser. */
 export const FOLLOW_BROWSER_TIMEZONE = '';
+
+const DAY_MS = 86_400_000;
+const MONTH_SPAN_MS = 30 * DAY_MS;
+const YEAR_SPAN_MS = 365 * DAY_MS;
 
 let userTimezone: string | null = null;
 
@@ -48,7 +41,6 @@ const FALLBACK_TIMEZONES = [
   'Australia/Sydney',
 ];
 
-/** 校验 IANA 时区名 / Validate an IANA timezone name. */
 export function isValidTimezone(value: string | null | undefined): value is string {
   if (!value) {
     return false;
@@ -61,7 +53,6 @@ export function isValidTimezone(value: string | null | undefined): value is stri
   }
 }
 
-/** 浏览器时区 / Browser timezone. */
 export function getBrowserTimezone(): string {
   try {
     return new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -82,7 +73,6 @@ function readStoredTimezone(): string {
   }
 }
 
-/** 当前用户时区偏好（空=跟随浏览器）/ Current user preference ('' = follow browser). */
 export function getUserTimezonePreference(): string {
   if (userTimezone === null) {
     userTimezone = readStoredTimezone();
@@ -90,7 +80,6 @@ export function getUserTimezonePreference(): string {
   return userTimezone;
 }
 
-/** 设置用户时区偏好并持久化到本地 / Set the user preference and persist locally. */
 export function setUserTimezonePreference(value: string | null | undefined): void {
   const next = isValidTimezone(value) ? value : FOLLOW_BROWSER_TIMEZONE;
   userTimezone = next;
@@ -102,17 +91,15 @@ export function setUserTimezonePreference(value: string | null | undefined): voi
         window.localStorage.removeItem(TIMEZONE_STORAGE_KEY);
       }
     } catch {
-      // ignore storage errors
+      return;
     }
   }
 }
 
-/** 实际用于展示的时区 / Effective display timezone. */
 export function resolveDisplayTimezone(): string {
   return getUserTimezonePreference() || getBrowserTimezone();
 }
 
-/** 可选 IANA 时区列表 / Selectable IANA timezones. */
 export function listTimezones(): string[] {
   const intl = Intl as unknown as {supportedValuesOf?: (key: string) => string[]};
   let values: string[] = [];
@@ -129,10 +116,6 @@ type TimeInput = string | number | Date | null | undefined;
 
 const NAIVE_DATETIME = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 
-/**
- * 解析时间输入；无偏移的旧格式字符串按 UTC 解释（后端存储为 UTC）。
- * Parse a time input; legacy naive strings are interpreted as UTC (backend storage is UTC).
- */
 export function parseTime(value: TimeInput): Date | null {
   if (value === null || value === undefined || value === '') {
     return null;
@@ -159,12 +142,21 @@ export interface FormatTimeOptions {
   fallback?: string;
 }
 
+export interface FormatAxisTickOptions extends FormatTimeOptions {
+  sameDay?: boolean;
+  crossYear?: boolean;
+}
+
+function resolveZone(timeZone?: string): string {
+  return isValidTimezone(timeZone) ? timeZone : resolveDisplayTimezone();
+}
+
 function format(value: TimeInput, parts: Intl.DateTimeFormatOptions, options: FormatTimeOptions = {}): string {
   const date = parseTime(value);
   if (!date) {
     return options.fallback ?? '-';
   }
-  const timeZone = isValidTimezone(options.timeZone) ? options.timeZone : resolveDisplayTimezone();
+  const timeZone = resolveZone(options.timeZone);
   try {
     return new Intl.DateTimeFormat(options.locale ?? 'zh-CN', {hour12: false, ...parts, timeZone}).format(date);
   } catch {
@@ -172,7 +164,6 @@ function format(value: TimeInput, parts: Intl.DateTimeFormatOptions, options: Fo
   }
 }
 
-/** yyyy/MM/dd HH:mm:ss */
 export function formatDateTimeTz(value: TimeInput, options?: FormatTimeOptions): string {
   return format(
     value,
@@ -181,37 +172,28 @@ export function formatDateTimeTz(value: TimeInput, options?: FormatTimeOptions):
   );
 }
 
-/** yyyy/MM/dd HH:mm */
 export function formatDateTimeMinuteTz(value: TimeInput, options?: FormatTimeOptions): string {
   return format(value, {year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'}, options);
 }
 
-/** yyyy/MM/dd */
 export function formatDateTz(value: TimeInput, options?: FormatTimeOptions): string {
   return format(value, {year: 'numeric', month: '2-digit', day: '2-digit'}, options);
 }
 
-/** HH:mm:ss */
 export function formatTimeTz(value: TimeInput, options?: FormatTimeOptions): string {
   return format(value, {hour: '2-digit', minute: '2-digit', second: '2-digit'}, options);
 }
 
 let systemTimezone = '';
 
-/** 记录系统默认展示时区（来自用户信息 system_timezone）/ Record the system display timezone from user info. */
 export function setSystemTimezone(value: string | null | undefined): void {
   systemTimezone = isValidTimezone(value) ? value : '';
 }
 
-/**
- * 系统默认展示时区（app.display_timezone）；未知时返回空串。与后端一致，用于未设置时区的 cron。
- * System display timezone (app.display_timezone), '' when unknown. Mirrors the backend fallback for cron without a timezone.
- */
 export function getSystemTimezone(): string {
   return systemTimezone;
 }
 
-/** 解析 cron 任务实际使用的时区：任务时区 > 系统时区 > 浏览器 / Effective cron timezone: task > system > browser. */
 export function resolveCronTimezone(taskTimezone?: string | null): string {
   if (isValidTimezone(taskTimezone)) {
     return taskTimezone;
@@ -221,7 +203,16 @@ export function resolveCronTimezone(taskTimezone?: string | null): string {
 
 const pad2 = (value: number) => String(value).padStart(2, '0');
 
-function wallFieldsInZone(date: Date, timeZone: string) {
+export interface ZonedDateParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+function wallFieldsInZone(date: Date, timeZone: string): ZonedDateParts {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hourCycle: 'h23',
@@ -243,42 +234,129 @@ function wallFieldsInZone(date: Date, timeZone: string) {
   };
 }
 
-/** 某时刻在时区下的 UTC 偏移（毫秒）/ UTC offset (ms) of the zone at the given instant. */
+export function getZonedDateParts(value: TimeInput, timeZone?: string): ZonedDateParts | null {
+  const date = parseTime(value);
+  if (!date) {
+    return null;
+  }
+  return wallFieldsInZone(date, resolveZone(timeZone));
+}
+
+export function isSameDayInZone(startMs: number, endMs: number, timeZone?: string): boolean {
+  const start = parseTime(startMs);
+  const end = parseTime(endMs);
+  if (!start || !end) {
+    return false;
+  }
+  const zone = resolveZone(timeZone);
+  const a = wallFieldsInZone(start, zone);
+  const b = wallFieldsInZone(end, zone);
+  return a.year === b.year && a.month === b.month && a.day === b.day;
+}
+
+export function isSameYearInZone(startMs: number, endMs: number, timeZone?: string): boolean {
+  const start = parseTime(startMs);
+  const end = parseTime(endMs);
+  if (!start || !end) {
+    return true;
+  }
+  const zone = resolveZone(timeZone);
+  return wallFieldsInZone(start, zone).year === wallFieldsInZone(end, zone).year;
+}
+
+export function formatAxisTick(
+  ts: number,
+  spanMs: number,
+  options: FormatAxisTickOptions = {},
+): string {
+  const date = parseTime(ts);
+  if (!date) {
+    return options.fallback ?? '-';
+  }
+  const zone = resolveZone(options.timeZone);
+  const f = wallFieldsInZone(date, zone);
+  const safeSpan = Number.isFinite(spanMs) ? Math.max(0, spanMs) : 0;
+  const crossYear = options.crossYear ?? safeSpan >= YEAR_SPAN_MS;
+  if (crossYear) {
+    return `${f.year}/${pad2(f.month)}/${pad2(f.day)}`;
+  }
+  if (safeSpan >= MONTH_SPAN_MS) {
+    return `${pad2(f.month)}/${pad2(f.day)}`;
+  }
+  const sameDay = options.sameDay ?? safeSpan < DAY_MS;
+  if (sameDay && safeSpan < DAY_MS) {
+    return `${pad2(f.hour)}:${pad2(f.minute)}`;
+  }
+  return `${pad2(f.month)}/${pad2(f.day)} ${pad2(f.hour)}:${pad2(f.minute)}`;
+}
+
+export function createAxisTickFormatter(
+  window?: {startMs?: number; endMs?: number} | null,
+  options: FormatTimeOptions = {},
+): (ts: number) => string {
+  const hasWindow =
+    window !== null &&
+    window !== undefined &&
+    typeof window.startMs === 'number' &&
+    typeof window.endMs === 'number' &&
+    Number.isFinite(window.startMs) &&
+    Number.isFinite(window.endMs) &&
+    window.endMs > window.startMs;
+  if (!hasWindow) {
+    return (ts: number) => formatAxisTick(ts, 0, {...options, sameDay: true});
+  }
+  const startMs = window.startMs as number;
+  const endMs = window.endMs as number;
+  const spanMs = endMs - startMs;
+  return (ts: number) =>
+    formatAxisTick(ts, spanMs, {
+      ...options,
+      sameDay: isSameDayInZone(startMs, endMs, options.timeZone),
+      crossYear: !isSameYearInZone(startMs, endMs, options.timeZone),
+    });
+}
+
 export function timezoneOffsetMs(date: Date, timeZone: string): number {
   const f = wallFieldsInZone(date, timeZone);
   const asUTC = Date.UTC(f.year, f.month - 1, f.day, f.hour, f.minute, f.second);
   return asUTC - Math.floor(date.getTime() / 1000) * 1000;
 }
 
+export function zonedMidnightMs(
+  year: number,
+  month: number,
+  day: number,
+  timeZone?: string,
+): number {
+  const zone = resolveZone(timeZone);
+  const wallAsUTC = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
+  let instant = wallAsUTC - timezoneOffsetMs(new Date(wallAsUTC), zone);
+  instant = wallAsUTC - timezoneOffsetMs(new Date(instant), zone);
+  return instant;
+}
+
 const WALL_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/;
 
-/**
- * 把无偏移的墙上时间（datetime-local / date 输入值）按时区解释为绝对时刻；默认用户有效时区。
- * Interpret a naive wall time (datetime-local / date input value) in a timezone; defaults to the effective user zone.
- */
 export function zonedWallTimeToDate(value: string, timeZone?: string): Date | null {
   const match = WALL_TIME.exec((value || '').trim());
   if (!match) {
     return null;
   }
-  const zone = isValidTimezone(timeZone) ? timeZone : resolveDisplayTimezone();
+  const zone = resolveZone(timeZone);
   const [, y, mo, d, h = '0', mi = '0', s = '0', ms = '0'] = match;
   const wallAsUTC = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s), Number(ms.padEnd(3, '0')));
-  // 两次修正以处理夏令时边界 / two passes to settle DST boundaries
   let instant = wallAsUTC - timezoneOffsetMs(new Date(wallAsUTC), zone);
   instant = wallAsUTC - timezoneOffsetMs(new Date(instant), zone);
   return new Date(instant);
 }
 
-/** 墙上时间转 RFC3339（UTC，Z）；无效返回 undefined / Wall time to RFC3339 UTC, undefined when invalid. */
 export function wallTimeToRFC3339(value: string, timeZone?: string): string | undefined {
   const date = zonedWallTimeToDate(value, timeZone);
   return date ? date.toISOString() : undefined;
 }
 
-/** 绝对时刻转 datetime-local 输入值 YYYY-MM-DDTHH:mm（默认用户有效时区）/ Instant to datetime-local input value. */
 export function formatDateTimeLocalInput(date: Date, timeZone?: string): string {
-  const zone = isValidTimezone(timeZone) ? timeZone : resolveDisplayTimezone();
+  const zone = resolveZone(timeZone);
   const f = wallFieldsInZone(date, zone);
   return `${f.year}-${pad2(f.month)}-${pad2(f.day)}T${pad2(f.hour)}:${pad2(f.minute)}`;
 }

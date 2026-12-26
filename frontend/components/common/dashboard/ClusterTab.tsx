@@ -45,12 +45,13 @@ import {
   StudioTableScroll,
 } from '@/components/common/sync/StudioDataTable';
 import {
-  TREND_COLORS,
   colorByName,
   toLineChartData,
+  type LineChartWindow,
   type NamedSeries,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {
+  allocateMemorySeriesColors,
   buildMemoryBytesChart,
   formatByteTick,
   formatCoresTick,
@@ -66,7 +67,7 @@ import {
   type HomeClusterDashboard,
   type HomeDashboardSeries,
 } from '@/lib/services/dashboard';
-import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {createAxisTickFormatter, formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {formatBytes, formatDurationSeconds} from './dashboard-format';
 import {
@@ -92,9 +93,68 @@ import {usePolledResource} from './use-polled-resource';
 const CLUSTER_POLL_MS = 30_000;
 const HEAP_REFERENCE = 85;
 const MAX_COMPOSITION_PERIODS = 24;
+const MAX_AVAILABILITY_CELLS = 96;
 
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
-const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
+
+export function buildAvailabilityCells(
+  points: [number, number][],
+  startMs?: number,
+  endMs?: number,
+  cellSeconds?: number,
+): {id: string; label: string; status: 'up' | 'down' | 'unknown'}[] {
+  if (
+    startMs !== undefined &&
+    endMs !== undefined &&
+    Number.isFinite(startMs) &&
+    Number.isFinite(endMs) &&
+    endMs > startMs &&
+    cellSeconds !== undefined &&
+    Number.isFinite(cellSeconds) &&
+    cellSeconds > 0
+  ) {
+    const spanMs = endMs - startMs;
+    const cellMs = cellSeconds * 1000;
+    const cellCount = Math.max(
+      1,
+      Math.min(MAX_AVAILABILITY_CELLS, Math.round(spanMs / cellMs)),
+    );
+    const stepMs = spanMs / cellCount;
+    const states: ('up' | 'down' | 'unknown')[] = Array.from(
+      {length: cellCount},
+      () => 'unknown',
+    );
+    for (const [ts, value] of points) {
+      if (!Number.isFinite(ts) || !Number.isFinite(value)) {
+        continue;
+      }
+      if (ts < startMs - stepMs / 2 || ts > endMs + stepMs / 2) {
+        continue;
+      }
+      const idx = Math.min(
+        cellCount - 1,
+        Math.max(0, Math.floor((ts - startMs) / stepMs)),
+      );
+      const nextStatus: 'up' | 'down' = value >= 1 ? 'up' : 'down';
+      if (states[idx] === 'unknown' || nextStatus === 'down') {
+        states[idx] = nextStatus;
+      }
+    }
+    return states.map((status, index) => {
+      const cellTs = Math.round(startMs + index * stepMs);
+      return {
+        id: `${index}-${cellTs}`,
+        label: formatDateTimeMinuteTz(cellTs),
+        status,
+      };
+    });
+  }
+  return points.map((point) => ({
+    id: String(point[0]),
+    label: formatDateTimeMinuteTz(point[0]),
+    status: point[1] >= 1 ? 'up' : 'down',
+  }));
+}
 
 const JOB_STATE_COLORS: Record<string, string> = {
   running: 'var(--info)',
@@ -230,6 +290,20 @@ export function ClusterTab({
     },
     [clusterNames, nodeColors],
   );
+  const chartWindow = useMemo<LineChartWindow | undefined>(() => {
+    if (!data || !Number.isFinite(data.start_ms) || !Number.isFinite(data.end_ms) || data.end_ms <= data.start_ms) {
+      return undefined;
+    }
+    return {
+      startMs: data.start_ms,
+      endMs: data.end_ms,
+      stepSeconds: data.step_seconds,
+    };
+  }, [data]);
+  const formatAxis = useMemo(
+    () => createAxisTickFormatter(chartWindow),
+    [chartWindow],
+  );
   const nodeFilter = (query.node ?? '').trim();
   const [memMode, setMemMode] = useState<MemoryDisplayMode>('percent');
   const lineFor = (key: string, reference?: {label: string; value: number}) => {
@@ -239,7 +313,13 @@ export function ClusterTab({
       (item) => item.label,
     );
     const named = disambiguate(items);
-    const chart = toLineChartData(named, formatLabel, formatAxis);
+    const chart = toLineChartData(
+      named,
+      formatLabel,
+      formatAxis,
+      undefined,
+      chartWindow,
+    );
     if (reference && chart.data.length > 0) {
       chart.series.push({
         key: '__reference',
@@ -269,21 +349,40 @@ export function ClusterTab({
     if (containerItems.length === 0) {
       return lineFor('heap', {label: t('charts.heapLine'), value: HEAP_REFERENCE});
     }
+    const containerKeys = containerItems.map(
+      (item, idx) => `container:${item.label}#${item.cluster_id ?? idx}`,
+    );
+    const heapKeys = heapItems.map(
+      (item, idx) => `heap:${item.label}#${item.cluster_id ?? idx}`,
+    );
+    const colors = allocateMemorySeriesColors([...containerKeys, ...heapKeys]);
     const named: NamedSeries[] = [
-      ...containerItems.map((item, idx) => ({
-        key: `container:${item.label}#${item.cluster_id ?? idx}`,
-        name: `${item.label} · ${tObs('charts.containerMemSeries')}`,
-        points: item.points,
-        color: TREND_COLORS.memory,
-      })),
-      ...heapItems.map((item, idx) => ({
-        key: `heap:${item.label}#${item.cluster_id ?? idx}`,
-        name: `${item.label} · ${tObs('charts.jvmHeapSeries')}`,
-        points: item.points,
-        color: nodeColors.get(item.label) ?? TREND_COLORS.cpu,
-      })),
+      ...containerItems.map((item, idx) => {
+        const key = containerKeys[idx];
+        return {
+          key,
+          name: `${item.label} · ${tObs('charts.containerMemSeries')}`,
+          points: item.points,
+          color: colors.get(key),
+        };
+      }),
+      ...heapItems.map((item, idx) => {
+        const key = heapKeys[idx];
+        return {
+          key,
+          name: `${item.label} · ${tObs('charts.jvmHeapSeries')}`,
+          points: item.points,
+          color: colors.get(key),
+        };
+      }),
     ];
-    const chart = toLineChartData(named, formatLabel, formatAxis);
+    const chart = toLineChartData(
+      named,
+      formatLabel,
+      formatAxis,
+      undefined,
+      chartWindow,
+    );
     if (chart.data.length > 0) {
       chart.series.push({
         key: '__reference',
@@ -298,7 +397,7 @@ export function ClusterTab({
     }
     return chart;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- derived from filtered series
-  }, [byKey, nodeFilter, nodeColors, t, tObs]);
+  }, [byKey, chartWindow, formatAxis, nodeFilter, nodeColors, t, tObs]);
 
   const memBytesChart = useMemo(
     () =>
@@ -332,14 +431,74 @@ export function ClusterTab({
         formatLabel,
         formatAxis,
         nodeColors,
+        window: chartWindow,
       }),
-    [byKey, nodeFilter, nodeColors, tObs],
+    [byKey, chartWindow, formatAxis, nodeFilter, nodeColors, tObs],
   );
 
   const composition = useMemo(() => {
     const items = byKey.get('job_state') ?? [];
+    const activeItems = items.filter((item) =>
+      item.points.some((point) => point[1] > 0),
+    );
+    if (activeItems.length === 0) {
+      return {series: [] as CompositionChartSeries[], periods: [] as string[]};
+    }
+    const order = Object.keys(JOB_STATE_COLORS);
+    const sortedItems = [...activeItems].sort(
+      (a, b) => order.indexOf(a.label) - order.indexOf(b.label),
+    );
+
+    if (chartWindow) {
+      const spanMs = chartWindow.endMs - chartWindow.startMs;
+      const stepMs =
+        chartWindow.stepSeconds && chartWindow.stepSeconds > 0
+          ? chartWindow.stepSeconds * 1000
+          : 0;
+      const maxByMinutes = Math.max(2, Math.floor(spanMs / 60_000) + 1);
+      const maxByStep =
+        stepMs > 0 ? Math.max(2, Math.floor(spanMs / stepMs) + 1) : MAX_COMPOSITION_PERIODS;
+      const periodCount = Math.min(MAX_COMPOSITION_PERIODS, maxByMinutes, maxByStep);
+      const intervals = Math.max(1, periodCount - 1);
+      const slotStepMs = spanMs / intervals;
+      const slotTimestamps = Array.from({length: periodCount}, (_, index) =>
+        index === intervals
+          ? chartWindow.endMs
+          : Math.round(chartWindow.startMs + (spanMs * index) / intervals),
+      );
+      const series: CompositionChartSeries[] = sortedItems.map((item) => {
+        const bucketed = new Map<number, {value: number; distance: number}>();
+        for (const [ts, value] of item.points) {
+          if (!Number.isFinite(ts) || !Number.isFinite(value)) {
+            continue;
+          }
+          if (ts < chartWindow.startMs - slotStepMs || ts > chartWindow.endMs + slotStepMs) {
+            continue;
+          }
+          const slotIndex = Math.min(
+            intervals,
+            Math.max(0, Math.round((ts - chartWindow.startMs) / slotStepMs)),
+          );
+          const distance = Math.abs(ts - slotTimestamps[slotIndex]);
+          const existing = bucketed.get(slotIndex);
+          if (!existing || distance <= existing.distance) {
+            bucketed.set(slotIndex, {value, distance});
+          }
+        }
+        return {
+          id: item.label,
+          name: t.has(`jobStates.${item.label}`)
+            ? t(`jobStates.${item.label}`)
+            : item.label,
+          color: JOB_STATE_COLORS[item.label] ?? 'var(--series-2)',
+          values: slotTimestamps.map((_, idx) => bucketed.get(idx)?.value ?? null),
+        };
+      });
+      return {series, periods: slotTimestamps.map(formatAxis)};
+    }
+
     const timestamps = Array.from(
-      new Set(items.flatMap((item) => item.points.map((point) => point[0]))),
+      new Set(sortedItems.flatMap((item) => item.points.map((point) => point[0]))),
     ).sort((a, b) => a - b);
     const stride = Math.max(
       1,
@@ -348,25 +507,19 @@ export function ClusterTab({
     const picked = timestamps.filter(
       (_, index) => index % stride === 0 || index === timestamps.length - 1,
     );
-    const order = Object.keys(JOB_STATE_COLORS);
-    const series: CompositionChartSeries[] = items
-      .filter((item) => item.points.some((point) => point[1] > 0))
-      .sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label))
-      .map((item) => {
-        const values = new Map(
-          item.points.map((point) => [point[0], point[1]]),
-        );
-        return {
-          id: item.label,
-          name: t.has(`jobStates.${item.label}`)
-            ? t(`jobStates.${item.label}`)
-            : item.label,
-          color: JOB_STATE_COLORS[item.label] ?? 'var(--series-2)',
-          values: picked.map((ts) => values.get(ts) ?? null),
-        };
-      });
+    const series: CompositionChartSeries[] = sortedItems.map((item) => {
+      const values = new Map(item.points.map((point) => [point[0], point[1]]));
+      return {
+        id: item.label,
+        name: t.has(`jobStates.${item.label}`)
+          ? t(`jobStates.${item.label}`)
+          : item.label,
+        color: JOB_STATE_COLORS[item.label] ?? 'var(--series-2)',
+        values: picked.map((ts) => values.get(ts) ?? null),
+      };
+    });
     return {series, periods: picked.map(formatAxis)};
-  }, [byKey, t]);
+  }, [byKey, chartWindow, formatAxis, t]);
 
   const cards = (data?.clusters ?? []).filter(
     (card) => getClusterCapabilities(card.infra_type).hasPersistentNodes,
@@ -639,11 +792,12 @@ export function ClusterTab({
                                 color: 'var(--text-muted)',
                               },
                             ]}
-                            data={item.points.map((point) => ({
-                              id: String(point[0]),
-                              label: formatDateTimeMinuteTz(point[0]),
-                              status: point[1] >= 1 ? 'up' : 'down',
-                            }))}
+                            data={buildAvailabilityCells(
+                              item.points,
+                              data.start_ms,
+                              data.end_ms,
+                              data.cell_seconds,
+                            )}
                           >
                             <StatusBarPlot />
                             <StatusBarTooltip />

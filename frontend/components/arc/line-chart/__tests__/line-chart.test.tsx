@@ -17,10 +17,13 @@
 
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
-import {LineChart, type LineChartDatum, type LineChartSeries} from '../line-chart';
+import {
+  LineChart,
+  segmentsFor,
+  type LineChartDatum,
+  type LineChartSeries,
+} from '../line-chart';
 
-// JSDOM 环境兜底 IntersectionObserver 与 ResizeObserver，避免 Motion useInView 报错。
-// Stub IntersectionObserver and ResizeObserver in JSDOM so Motion useInView runs safely.
 if (typeof globalThis.IntersectionObserver === 'undefined') {
   globalThis.IntersectionObserver = class {
     observe() {}
@@ -71,7 +74,6 @@ describe('LineChart multi-series legend', () => {
 
     const slider = screen.getByRole('slider');
     const legendGroup = screen.getByRole('group', {name: 'Buffer Pool series'});
-    // 图例 DOM 顺序应位于绘图区滑块之后。/ Legend group must follow plot slider in DOM order.
     const pos = slider.compareDocumentPosition(legendGroup);
     expect(pos & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -96,7 +98,6 @@ describe('LineChart multi-series legend', () => {
     );
 
     const legendGroup = screen.getByRole('group', {name: 'Non-heap series'});
-    // 行内只渲染前 4 条开关，不渲染第 5 条及之后。/ Only first 4 toggles appear inline.
     expect(
       within(legendGroup).getByRole('button', {name: 'Series 4'}),
     ).toBeInTheDocument();
@@ -108,8 +109,6 @@ describe('LineChart multi-series legend', () => {
     expect(moreBtn).toHaveTextContent('+4 更多');
 
     fireEvent.click(moreBtn);
-    // 弹层里应完整列出全部 8 条，并可切换第 7 条的隐藏状态。
-    // Popover lists all 8 series and toggles series 7 when clicked.
     const item7 = screen.getByRole('button', {name: 'Series 7'});
     fireEvent.click(item7);
     expect(onHiddenSeriesChange).toHaveBeenCalledWith(['s7']);
@@ -129,8 +128,6 @@ describe('LineChart multi-series legend', () => {
       />,
     );
 
-    // 唯一序列被隐藏时图例仍保留，否则没有任何恢复入口。
-    // The legend must survive a hidden single series or nothing can bring it back.
     const legendGroup = screen.getByRole('group', {name: 'Classes series'});
     const toggle = within(legendGroup).getByRole('button', {
       name: "mapped - 'non-volatile memory'",
@@ -166,5 +163,80 @@ describe('LineChart multi-series legend', () => {
     await waitFor(() =>
       expect(screen.queryByText('请至少选择一条曲线')).not.toBeInTheDocument(),
     );
+  });
+});
+
+describe('LineChart gaps, tooltips, and single-point markers', () => {
+  it('splits segments on undefined/null gaps and keeps isolated points as single-point segments', () => {
+    expect(segmentsFor([42], true)).toEqual([[[0.5, 42]]]);
+    expect(segmentsFor([undefined, undefined, 42, undefined], true)).toEqual([
+      [[2 / 3, 42]],
+    ]);
+    const split = segmentsFor([10, 20, undefined, null, 30, 40], false);
+    expect(split).toHaveLength(2);
+    expect(split[0]).toEqual([[0, 10], [0.2, 20]]);
+    expect(split[1]).toEqual([[0.8, 30], [1, 40]]);
+  });
+
+  it('renders a point marker without a full-width horizontal path for a single valid point', () => {
+    const originalClientWidth = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'clientWidth',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 400,
+    });
+    try {
+      const {container} = render(
+        <LineChart
+          label='Single Point'
+          series={[{key: 'v', label: 'Value'}]}
+          data={[
+            {key: '0', label: '10:00', axisLabel: '10:00', values: {v: undefined}},
+            {key: '1', label: '10:05', axisLabel: '10:05', values: {v: 64}},
+            {key: '2', label: '10:10', axisLabel: '10:10', values: {v: undefined}},
+          ]}
+        />,
+      );
+      const markers = container.querySelectorAll('circle[data-point-marker="true"]');
+      expect(markers).toHaveLength(1);
+      const linePath = container.querySelector('path[data-series="v"]:not([class*="area"])');
+      expect(linePath?.getAttribute('d')).toBe('');
+    } finally {
+      if (originalClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+      } else {
+        delete (HTMLElement.prototype as {clientWidth?: number}).clientWidth;
+      }
+    }
+  });
+
+  it('displays "-" in tooltip and marks hover dot missing for undefined staggered series values', () => {
+    const series: LineChartSeries[] = [
+      {key: 'a', label: 'Node A'},
+      {key: 'b', label: 'Node B'},
+    ];
+    const data: LineChartDatum[] = [
+      {key: '0', label: '10:00', axisLabel: '10:00', values: {a: 50, b: undefined}},
+      {key: '1', label: '10:05', axisLabel: '10:05', values: {a: undefined, b: 80}},
+    ];
+    const {container} = render(
+      <LineChart label='Staggered' series={series} data={data} unit='%' />,
+    );
+    const slider = screen.getByRole('slider');
+    fireEvent.keyDown(slider, {key: 'Home'});
+    expect(slider.getAttribute('aria-valuetext')).toContain('Node A 50%');
+    expect(slider.getAttribute('aria-valuetext')).toContain('Node B -');
+    const dotA = container.querySelector('circle[data-hover-dot="true"][data-series="a"]');
+    const dotB = container.querySelector('circle[data-hover-dot="true"][data-series="b"]');
+    expect(dotA?.getAttribute('data-missing')).toBeNull();
+    expect(dotB?.getAttribute('data-missing')).toBe('true');
+
+    fireEvent.keyDown(slider, {key: 'End'});
+    expect(slider.getAttribute('aria-valuetext')).toContain('Node A -');
+    expect(slider.getAttribute('aria-valuetext')).toContain('Node B 80%');
+    expect(dotA?.getAttribute('data-missing')).toBe('true');
+    expect(dotB?.getAttribute('data-missing')).toBeNull();
   });
 });

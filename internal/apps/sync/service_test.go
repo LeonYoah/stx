@@ -194,7 +194,7 @@ func newTestSyncService(t *testing.T) *Service {
 	t.Helper()
 
 	database, _ := dbtest.Open(t, dbtest.WithPrefix("sync_svc"))
-	if err := database.AutoMigrate(&auth.User{}, &Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
+	if err := database.AutoMigrate(&auth.User{}, &Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}, &SyncClusterReconcileLease{}); err != nil {
 		t.Fatalf("failed to migrate sync models: %v", err)
 	}
 

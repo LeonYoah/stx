@@ -457,6 +457,7 @@ func managedModels() []interface{} {
 		&syncapp.PreviewSchemaEvent{},
 		&syncapp.SchedulerConnection{},
 		&syncapp.TaskSchedulerBinding{},
+		&syncapp.SyncClusterReconcileLease{},
 	}
 }
 

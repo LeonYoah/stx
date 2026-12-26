@@ -52,6 +52,7 @@ func newSchedulerHandlerRouter(h *Handler, actor *auth.User) *gin.Engine {
 	g.POST("", h.CreateSchedulerConnection)
 	g.PUT("/:id", h.UpdateSchedulerConnection)
 	g.DELETE("/:id", h.DeleteSchedulerConnection)
+	g.GET("/:id/tenants", h.ListDolphinTenants)
 	r.POST("/api/v1/sync/tasks/:id/dolphin/push", h.PushDolphin)
 	return r
 }
@@ -307,4 +308,64 @@ func TestPushDolphinProductionPublishGuardAndEnvironmentMismatch(t *testing.T) {
 	require.Equal(t, "prod", unsetRes.TaskEnvironment)
 	require.Equal(t, "dev", unsetRes.ConnectionEnvironment)
 	require.NotEmpty(t, unsetRes.Warning)
+}
+
+func TestDolphinTenantsHandlerAndDuplicateWorkflowConflict409(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case strings.HasSuffix(request.URL.Path, "/tenants/list"):
+			writeDolphinOK(writer, []map[string]any{
+				{"id": 1, "tenantCode": "default", "description": "default tenant"},
+				{"id": 2, "tenantCode": "biz_team", "description": "business tenant"},
+			})
+		case strings.Contains(request.URL.Path, "gen-task-codes"):
+			writeDolphinOK(writer, []int64{88001})
+		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/process-definition"):
+			writer.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": 10114,
+				"msg":  "process definition name dup-wf already exists",
+				"data": nil,
+			})
+		default:
+			writeDolphinOK(writer, map[string]any{})
+		}
+	}))
+	defer server.Close()
+
+	service := newTestSyncService(t)
+	service.SetDolphinHTTPClient(server.Client())
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	conn, err := service.CreateSchedulerConnectionForActor(ctx, admin, &SchedulerConnectionRequest{
+		Name: "ds-319", BaseURL: server.URL, Token: "tok-319", APIStyle: SchedulerAPIStyleProcess,
+	})
+	require.NoError(t, err)
+
+	folder, err := service.CreateTask(ctx, &CreateTaskRequest{NodeType: string(TaskNodeTypeFolder), Name: "root", ContentFormat: string(ContentFormatHOCON)}, 1)
+	require.NoError(t, err)
+	task, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID: uintPtr(folder.ID), NodeType: string(TaskNodeTypeFile), Name: "dup-wf", Mode: string(TaskModeBatch), ContentFormat: string(ContentFormatHOCON), Content: "env {}",
+	}, 1)
+	require.NoError(t, err)
+	task, _, err = service.PublishTask(ctx, task.ID, "v1", 1)
+	require.NoError(t, err)
+
+	h := NewHandler(service)
+	router := newSchedulerHandlerRouter(h, &auth.User{ID: 1, Username: "admin", IsAdmin: true})
+
+	tenantsRec := doReq(router, http.MethodGet, fmt.Sprintf("/api/v1/sync/scheduler-connections/%d/tenants", conn.ID), "")
+	require.Equal(t, http.StatusOK, tenantsRec.Code, tenantsRec.Body.String())
+	var tenantsResp DolphinTenantListResponse
+	require.NoError(t, json.Unmarshal(tenantsRec.Body.Bytes(), &tenantsResp))
+	require.Len(t, tenantsResp.Data, 2)
+	require.Equal(t, "default", tenantsResp.Data[0].TenantCode)
+	require.Equal(t, "biz_team", tenantsResp.Data[1].TenantCode)
+
+	dupRec := doReq(router, http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/dolphin/push", task.ID),
+		fmt.Sprintf(`{"mode":"new","connection_id":%d,"project_code":7,"workflow_name":"dup-wf"}`, conn.ID))
+	require.Equal(t, http.StatusConflict, dupRec.Code, dupRec.Body.String())
+	var dupResp DolphinPushResponse
+	require.NoError(t, json.Unmarshal(dupRec.Body.Bytes(), &dupResp))
+	require.Contains(t, dupResp.ErrorMsg, "already exists")
 }

@@ -91,6 +91,8 @@ type SyncConfig struct {
 	JobReconcilerClusterConcurrency       int   `mapstructure:"job_reconciler_cluster_concurrency"`
 	JobReconcilerMaxBackoffSeconds        int   `mapstructure:"job_reconciler_max_backoff_seconds"`
 	EngineRequestTimeoutSeconds           int   `mapstructure:"engine_request_timeout_seconds"`
+	SubmitRateLimitPerCluster             int   `mapstructure:"submit_rate_limit_per_cluster"`
+	SubmitBurstPerCluster                 int   `mapstructure:"submit_burst_per_cluster"`
 }
 
 type authConfig struct {

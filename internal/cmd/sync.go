@@ -627,7 +627,7 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var rowLimit, timeoutMinutes int
 	var wait, noFollowLogs, eventsJSON bool
-	var timeoutRaw, previewMode string
+	var timeoutRaw, previewMode, logMode string
 	var observationTimeout time.Duration
 
 	command := &cobra.Command{
@@ -638,6 +638,10 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
 			taskID, err := parseTaskID(args[0])
+			if err != nil {
+				return err
+			}
+			resolvedLogMode, err := resolveCLILogMode(command, logMode, noFollowLogs)
 			if err != nil {
 				return err
 			}
@@ -686,7 +690,8 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 					Timeout:            timeout,
 					ObservationTimeout: observationTimeout,
 					CloseJob:           false,
-					FollowLogs:         !noFollowLogs,
+					FollowLogs:         resolvedLogMode == cliLogModeStream,
+					LogMode:            resolvedLogMode,
 					EventsJSON:         eventsJSON,
 				})
 			}
@@ -701,7 +706,8 @@ func newSyncTaskPreviewCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().BoolVar(&wait, "wait", false, "Poll GET /api/v1/sync/jobs/{id} until the preview job finishes")
 	command.Flags().StringVar(&timeoutRaw, "timeout", "", "Optional --wait ceiling such as 30m; omit to use preview defaults")
 	command.Flags().DurationVar(&observationTimeout, "observation-timeout", defaultJobObservationTimeout, "Fail --wait when sync_state stays stale longer than this; 0 disables")
-	command.Flags().BoolVar(&noFollowLogs, "no-follow-logs", false, "Disable incremental job log streaming on stderr while --wait is active")
+	command.Flags().StringVar(&logMode, "log-mode", cliLogModeStream, "Job log mode while --wait is active: stream, on-failure, or summary")
+	command.Flags().BoolVar(&noFollowLogs, "no-follow-logs", false, "Disable incremental job log streaming on stderr while --wait is active (alias of --log-mode summary)")
 	command.Flags().BoolVar(&eventsJSON, "events-json", false, "Emit --wait progress/logs as NDJSON events on stderr (default: plain human-readable text)")
 	return command
 }
@@ -759,7 +765,7 @@ func newSyncTaskPreviewSaveModeCommand(storeProvider authStoreProvider) *cobra.C
 func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var wait, closeJobFlag, noFollowLogs, eventsJSON bool
-	var timeoutRaw, externalRef, scheduleTime, appOverridesFile string
+	var timeoutRaw, externalRef, scheduleTime, appOverridesFile, logMode string
 	var observationTimeout time.Duration
 	var varFlags []string
 
@@ -771,6 +777,10 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
 			taskID, err := parseTaskID(args[0])
+			if err != nil {
+				return err
+			}
+			resolvedLogMode, err := resolveCLILogMode(command, logMode, noFollowLogs)
 			if err != nil {
 				return err
 			}
@@ -830,7 +840,7 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 			}
 
 			var data syncJobWaitResult
-			requestID, err := client.RequestWithHeaders(command.Context(), http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/submit", taskID), body, headers, &data)
+			requestID, err := submitTaskWithRateLimitRetry(command, client, operationID, taskID, body, headers, &data)
 			if err != nil {
 				return handleSecureWriteError(command, operationID, err)
 			}
@@ -861,7 +871,8 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 					Timeout:            timeout,
 					ObservationTimeout: observationTimeout,
 					CloseJob:           closeJob,
-					FollowLogs:         !noFollowLogs,
+					FollowLogs:         resolvedLogMode == cliLogModeStream,
+					LogMode:            resolvedLogMode,
 					EventsJSON:         eventsJSON,
 					Pipe:               pipe,
 				})
@@ -875,7 +886,8 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().BoolVar(&closeJobFlag, "close-job", false, "Cancel the job when this CLI exits; defaults to true with --wait")
 	command.Flags().StringVar(&timeoutRaw, "timeout", "", "Optional --wait ceiling such as 6h; omit to wait until the job ends")
 	command.Flags().DurationVar(&observationTimeout, "observation-timeout", defaultJobObservationTimeout, "Fail --wait when sync_state stays stale longer than this; 0 disables")
-	command.Flags().BoolVar(&noFollowLogs, "no-follow-logs", false, "Disable incremental job log streaming on stderr while --wait is active")
+	command.Flags().StringVar(&logMode, "log-mode", cliLogModeStream, "Job log mode while --wait is active: stream, on-failure, or summary")
+	command.Flags().BoolVar(&noFollowLogs, "no-follow-logs", false, "Disable incremental job log streaming on stderr while --wait is active (alias of --log-mode summary)")
 	command.Flags().BoolVar(&eventsJSON, "events-json", false, "Emit --wait progress/logs as NDJSON events on stderr (default: plain human-readable text)")
 	command.Flags().StringVar(&externalRef, "external-ref", "", "External scheduler reference such as ds:{workflowInstance}:{taskCode}")
 	command.Flags().StringVar(&scheduleTime, "schedule-time", "", "Reference time as RFC3339 or yyyyMMddHHmmss")
@@ -997,7 +1009,7 @@ func newSyncJobForceStopCommand(storeProvider authStoreProvider) *cobra.Command 
 func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var wait, noFollowLogs, eventsJSON bool
-	var timeoutRaw, restoreMode string
+	var timeoutRaw, restoreMode, logMode string
 	var observationTimeout time.Duration
 
 	command := &cobra.Command{
@@ -1008,6 +1020,10 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
 			jobID, err := parseTaskID(args[0])
+			if err != nil {
+				return err
+			}
+			resolvedLogMode, err := resolveCLILogMode(command, logMode, noFollowLogs)
 			if err != nil {
 				return err
 			}
@@ -1061,7 +1077,8 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 					Timeout:            timeout,
 					ObservationTimeout: observationTimeout,
 					CloseJob:           false,
-					FollowLogs:         !noFollowLogs,
+					FollowLogs:         resolvedLogMode == cliLogModeStream,
+					LogMode:            resolvedLogMode,
 					EventsJSON:         eventsJSON,
 				})
 			}
@@ -1074,7 +1091,8 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().BoolVar(&wait, "wait", false, "Poll GET /api/v1/sync/jobs/{id} until the recovery job finishes")
 	command.Flags().StringVar(&timeoutRaw, "timeout", "", "Optional --wait ceiling such as 6h; omit to use recovery defaults")
 	command.Flags().DurationVar(&observationTimeout, "observation-timeout", defaultJobObservationTimeout, "Fail --wait when sync_state stays stale longer than this; 0 disables")
-	command.Flags().BoolVar(&noFollowLogs, "no-follow-logs", false, "Disable incremental job log streaming on stderr while --wait is active")
+	command.Flags().StringVar(&logMode, "log-mode", cliLogModeStream, "Job log mode while --wait is active: stream, on-failure, or summary")
+	command.Flags().BoolVar(&noFollowLogs, "no-follow-logs", false, "Disable incremental job log streaming on stderr while --wait is active (alias of --log-mode summary)")
 	command.Flags().BoolVar(&eventsJSON, "events-json", false, "Emit --wait progress/logs as NDJSON events on stderr (default: plain human-readable text)")
 	return command
 }

@@ -45,6 +45,11 @@ type DolphinProjectListResponse struct {
 	Data     []DolphinProject `json:"data"`
 }
 
+type DolphinTenantListResponse struct {
+	ErrorMsg string          `json:"error_msg"`
+	Data     []DolphinTenant `json:"data"`
+}
+
 type DolphinWorkflowListResponse struct {
 	ErrorMsg string                   `json:"error_msg"`
 	Data     []DolphinWorkflowSummary `json:"data"`
@@ -232,6 +237,27 @@ func (h *Handler) ListDolphinProjects(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, DolphinProjectListResponse{Data: items})
+}
+
+// @Summary 列出 Dolphin 租户
+// @Tags Sync
+// @Produce json
+// @Param id path int true "连接 ID"
+// @Success 200 {object} DolphinTenantListResponse
+// @Failure 400 {object} DolphinTenantListResponse
+// @Router /api/v1/sync/scheduler-connections/{id}/tenants [get]
+func (h *Handler) ListDolphinTenants(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, DolphinTenantListResponse{ErrorMsg: "invalid connection id"})
+		return
+	}
+	items, err := h.service.ListDolphinTenants(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), DolphinTenantListResponse{ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, DolphinTenantListResponse{Data: items})
 }
 
 // @Summary 列出 Dolphin 工作流

@@ -86,6 +86,8 @@ func (f *dolphinFake) serve(writer http.ResponseWriter, request *http.Request) {
 	switch {
 	case request.Method == http.MethodGet && strings.HasSuffix(path, "/projects"):
 		writeDolphinOK(writer, map[string]any{"totalList": []any{map[string]any{"code": 7, "name": "stg"}}})
+	case request.Method == http.MethodGet && strings.HasSuffix(path, "/tenants/list"):
+		writeDolphinOK(writer, []map[string]any{{"id": 1, "tenantCode": "default", "description": "default tenant"}})
 	case strings.Contains(path, "gen-task-codes"):
 		writeDolphinOK(writer, []int64{f.nextTask})
 	case strings.Contains(path, "/schedules"):

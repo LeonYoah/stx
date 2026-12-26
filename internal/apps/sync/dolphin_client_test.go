@@ -312,17 +312,52 @@ func TestNormalizeSchedulerConnectionRejectsNon3xVersion(t *testing.T) {
 }
 
 func TestDolphinConsoleURLByFamily(t *testing.T) {
-	hashURL := dolphinConsoleURL("http://ds:12345/dolphinscheduler", 7, 9, SchedulerAPIStyleProcess, "3.1.9")
-	if !strings.Contains(hashURL, "/#/projects/7/process-definition/list/9") {
-		t.Fatalf("3.1 console url = %s", hashURL)
+	v31URL := dolphinConsoleURL("http://ds:12345/dolphinscheduler", 7, 9, SchedulerAPIStyleProcess, "3.1.9")
+	if v31URL != "http://ds:12345/dolphinscheduler/ui/projects/7/workflow/definitions/9" {
+		t.Fatalf("3.1 console url = %s", v31URL)
 	}
-	process32URL := dolphinConsoleURL("http://ds:12345/dolphinscheduler", 7, 9, SchedulerAPIStyleProcess, "3.2.2")
-	if !strings.Contains(process32URL, "/projects/7/workflow-definition/9") {
-		t.Fatalf("3.2 console url = %s", process32URL)
+	v32URL := dolphinConsoleURL("http://ds:12345/dolphinscheduler", 7, 9, SchedulerAPIStyleProcess, "3.2.2")
+	if v32URL != "http://ds:12345/dolphinscheduler/ui/projects/7/workflow/definitions/9" {
+		t.Fatalf("3.2 console url = %s", v32URL)
 	}
-	workflowURL := dolphinConsoleURL("http://ds:12345/dolphinscheduler", 7, 9, SchedulerAPIStyleWorkflow, "3.3.1")
-	if !strings.Contains(workflowURL, "/projects/7/workflow-definition/9") {
-		t.Fatalf("workflow console url = %s", workflowURL)
+	v33URL := dolphinConsoleURL("http://ds:12345/dolphinscheduler", 7, 9, SchedulerAPIStyleWorkflow, "3.3.1")
+	if v33URL != "http://ds:12345/dolphinscheduler/ui/projects/7/workflow/definitions/9" {
+		t.Fatalf("3.3 console url = %s", v33URL)
+	}
+	autoURL := dolphinConsoleURL("http://ds:12345/dolphinscheduler/", 7, 9, SchedulerAPIStyleAuto, "")
+	if autoURL != "http://ds:12345/dolphinscheduler/ui/projects/7/workflow/definitions/9" {
+		t.Fatalf("auto console url = %s", autoURL)
+	}
+}
+
+func TestDolphinClientListTenantsSupportsArrayAndTotalList(t *testing.T) {
+	t.Parallel()
+	arrayItems, err := decodeTenantList(json.RawMessage(`[{"id":1,"tenantCode":"default","description":"d"},{"id":2,"tenantCode":"biz_team","description":"b"}]`))
+	if err != nil || len(arrayItems) != 2 || arrayItems[0].TenantCode != "default" || arrayItems[1].TenantCode != "biz_team" {
+		t.Fatalf("array decode = %+v err=%v", arrayItems, err)
+	}
+	pageItems, err := decodeTenantList(json.RawMessage(`{"totalList":[{"id":3,"tenantCode":"etl","description":"etl tenant"}]}`))
+	if err != nil || len(pageItems) != 1 || pageItems[0].TenantCode != "etl" {
+		t.Fatalf("page decode = %+v err=%v", pageItems, err)
+	}
+	emptyItems, err := decodeTenantList(json.RawMessage(`[]`))
+	if err != nil || len(emptyItems) != 0 {
+		t.Fatalf("empty decode = %+v err=%v", emptyItems, err)
+	}
+}
+
+func TestDecodeDolphinEnvelopeMapsWorkflowAlreadyExists(t *testing.T) {
+	t.Parallel()
+	cases := []string{
+		`{"code":10114,"msg":"process definition name orders already exists","data":null}`,
+		`{"code":50003,"msg":"workflow definition name orders already exists","data":null}`,
+		`{"code":10007,"msg":"workflow name already exists","data":null}`,
+	}
+	for _, raw := range cases {
+		_, err := decodeDolphinEnvelope(200, []byte(raw))
+		if !errors.Is(err, ErrDolphinWorkflowExists) {
+			t.Fatalf("payload %s: expected ErrDolphinWorkflowExists, got %v", raw, err)
+		}
 	}
 }
 

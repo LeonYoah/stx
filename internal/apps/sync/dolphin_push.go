@@ -159,6 +159,21 @@ func (s *Service) ListDolphinProjects(ctx context.Context, connectionID uint) ([
 	return items, nil
 }
 
+func (s *Service) ListDolphinTenants(ctx context.Context, connectionID uint) ([]DolphinTenant, error) {
+	client, _, err := s.dolphinClient(ctx, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := client.ListTenants(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []DolphinTenant{}
+	}
+	return items, nil
+}
+
 func (s *Service) ListDolphinWorkflows(ctx context.Context, connectionID uint, projectCode int64) ([]DolphinWorkflowSummary, error) {
 	client, _, err := s.dolphinClient(ctx, connectionID)
 	if err != nil {
@@ -326,10 +341,23 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 	script := BuildDolphinShellScript(task, req.Variables, req.WorkerGroup, req.Environment)
 	result := &DolphinPushResult{DryRun: req.DryRun, Mode: mode, Script: script, Cycle: false, Schedules: []DolphinScheduleInfo{}, SchedulesRestored: []int64{}}
 
-	if req.ConnectionID == 0 && binding != nil {
-		req.ConnectionID = binding.ConnectionID
+	connectionID := req.ConnectionID
+	if binding != nil {
+		if connectionID != 0 && connectionID != binding.ConnectionID {
+			return nil, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+				"已绑定任务只能更新当前绑定的调度器连接，切换连接请先解除绑定",
+				"bound task can only update its bound scheduler connection; unbind before switching connections",
+			))
+		}
+		connectionID = binding.ConnectionID
+		if req.ProjectCode != 0 && req.ProjectCode != binding.ProjectCode {
+			return nil, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+				"已绑定任务只能更新当前绑定的项目，切换项目请先解除绑定",
+				"bound task can only update its bound project; unbind before switching projects",
+			))
+		}
 	}
-	client, conn, err := s.dolphinClient(ctx, req.ConnectionID)
+	client, conn, err := s.dolphinClient(ctx, connectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -344,11 +372,11 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 		))
 	}
 	projectCode := req.ProjectCode
+	if binding != nil {
+		projectCode = binding.ProjectCode
+	}
 	if projectCode == 0 {
 		projectCode = conn.DefaultProjectCode
-	}
-	if projectCode == 0 && binding != nil {
-		projectCode = binding.ProjectCode
 	}
 	if projectCode == 0 && mode != "update" {
 		return nil, fmt.Errorf("%w: project_code is required", ErrDolphinPushInvalid)
@@ -392,8 +420,18 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 		return nil, fmt.Errorf("%w: workflow_name is required", ErrDolphinPushInvalid)
 	}
 	if req.DryRun {
-		result.Message = "create a one-node SHELL workflow"
+		if _, err := resolveNewWorkflowTenant(ctx, client, req.TenantCode); err != nil {
+			return nil, err
+		}
+		result.Message = locale.Pick(ctx,
+			"预演通过：将新建单节点 SHELL 工作流",
+			"Dry run passed: will create a one-node SHELL workflow",
+		)
 		return result, nil
+	}
+	tenantCode, err := resolveNewWorkflowTenant(ctx, client, req.TenantCode)
+	if err != nil {
+		return nil, err
 	}
 	codes, err := client.GenTaskCodes(ctx, projectCode, 1)
 	if err != nil {
@@ -411,7 +449,7 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 		Name:          name,
 		Description:   strings.TrimSpace(task.Description),
 		ExecutionType: "PARALLEL",
-		TenantCode:    "default",
+		TenantCode:    tenantCode,
 		GlobalParams:  "[]",
 		Locations:     fmt.Sprintf(`[{"taskCode":%d,"x":240,"y":160}]`, shell.Code),
 		Tasks:         []json.RawMessage{marshalRaw(shell)},
@@ -504,7 +542,10 @@ func (s *Service) pushReuseWorkflow(ctx context.Context, actor executionapp.Acto
 		return nil, err
 	}
 	if req.DryRun {
-		result.Message = "add a SHELL node and selected edges"
+		result.Message = locale.Pick(ctx,
+			"预演通过：将向已有工作流追加 SHELL 节点及所选连线",
+			"Dry run passed: will add a SHELL node and selected edges to the workflow",
+		)
 		return result, nil
 	}
 
@@ -604,7 +645,10 @@ func (s *Service) pushUpdateNode(ctx context.Context, actor executionapp.Actor, 
 		return nil, err
 	}
 	if req.DryRun {
-		result.Message = "overwrite the bound SHELL node without changing edges"
+		result.Message = locale.Pick(ctx,
+			"预演通过：将覆盖已绑定 SHELL 节点并保留现有连线",
+			"Dry run passed: will overwrite the bound SHELL node and keep existing edges",
+		)
 		return result, nil
 	}
 
@@ -748,6 +792,28 @@ func (s *Service) saveBindingAfterPush(ctx context.Context, taskID uint, conn *S
 		return nil, err
 	}
 	return item, nil
+}
+
+func resolveNewWorkflowTenant(ctx context.Context, client *DolphinClient, requested string) (string, error) {
+	if trimmed := strings.TrimSpace(requested); trimmed != "" {
+		return trimmed, nil
+	}
+	tenants, err := client.ListTenants(ctx)
+	if err != nil {
+		return "default", nil
+	}
+	if len(tenants) == 0 {
+		return "", fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+			"目标 DolphinScheduler 尚未创建任何租户，请先在 DolphinScheduler 安全中心创建租户后再推送",
+			"no tenant exists in target DolphinScheduler; create a tenant in DolphinScheduler Security Center before pushing",
+		))
+	}
+	for _, item := range tenants {
+		if strings.EqualFold(item.TenantCode, "default") {
+			return item.TenantCode, nil
+		}
+	}
+	return tenants[0].TenantCode, nil
 }
 
 func (s *Service) dolphinClient(ctx context.Context, connectionID uint) (*DolphinClient, *SchedulerConnection, error) {

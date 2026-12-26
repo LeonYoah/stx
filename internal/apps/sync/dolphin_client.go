@@ -166,6 +166,14 @@ func (c *DolphinClient) ListProjects(ctx context.Context) ([]DolphinProject, err
 	return decodeNamedCodeList(raw), nil
 }
 
+func (c *DolphinClient) ListTenants(ctx context.Context) ([]DolphinTenant, error) {
+	raw, err := c.do(ctx, http.MethodGet, "/tenants/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeTenantList(raw)
+}
+
 func (c *DolphinClient) ListWorkflows(ctx context.Context, projectCode int64) ([]DolphinWorkflowSummary, error) {
 	if err := c.ensureStyle(ctx, projectCode); err != nil {
 		return nil, err
@@ -423,9 +431,54 @@ func decodeDolphinEnvelope(status int, content []byte) (json.RawMessage, error) 
 		if msg == "" {
 			msg = fmt.Sprintf("dolphin code %d", envelope.Code)
 		}
+		if isDolphinWorkflowExistsError(envelope.Code, msg) {
+			return nil, fmt.Errorf("%w: %s", ErrDolphinWorkflowExists, msg)
+		}
 		return nil, fmt.Errorf("sync: %s", msg)
 	}
 	return envelope.Data, nil
+}
+
+func isDolphinWorkflowExistsError(code int, msg string) bool {
+	if code == 10114 || code == 50003 {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	return strings.Contains(lower, "already exists")
+}
+
+func decodeTenantList(raw json.RawMessage) ([]DolphinTenant, error) {
+	type rawTenant struct {
+		ID          int64  `json:"id"`
+		TenantCode  string `json:"tenantCode"`
+		Description string `json:"description"`
+	}
+	convert := func(items []rawTenant) []DolphinTenant {
+		result := make([]DolphinTenant, 0, len(items))
+		for _, item := range items {
+			code := strings.TrimSpace(item.TenantCode)
+			if code == "" {
+				continue
+			}
+			result = append(result, DolphinTenant{
+				ID:          item.ID,
+				TenantCode:  code,
+				Description: strings.TrimSpace(item.Description),
+			})
+		}
+		return result
+	}
+	var list []rawTenant
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return convert(list), nil
+	}
+	var page struct {
+		TotalList *[]rawTenant `json:"totalList"`
+	}
+	if err := json.Unmarshal(raw, &page); err == nil && page.TotalList != nil {
+		return convert(*page.TotalList), nil
+	}
+	return nil, fmt.Errorf("sync: dolphin tenants/list returned unexpected payload")
 }
 
 // looksLikeJSON 判断响应是不是 JSON 对象/数组，用来挡住 3.2 的 HTML 回退页。
@@ -668,16 +721,9 @@ func edgeRelation(fromCode int64, fromVersion int, to dolphinTaskDef) dolphinRel
 	}
 }
 
-func dolphinConsoleURL(baseURL string, projectCode, workflowCode int64, style, version string) string {
+func dolphinConsoleURL(baseURL string, projectCode, workflowCode int64, _, _ string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
 	trimmed = strings.TrimSuffix(trimmed, "/dolphinscheduler")
 	origin := trimmed + "/dolphinscheduler/ui"
-	major, minor, _, _ := parseDolphinVersion(version)
-	// 3.0/3.1 控制台仍是 hash 的 process-definition；3.2 起 UI 已改成 history 的 workflow-definition，尽管 API 在 3.3 前仍是 process-definition。
-	// 3.0/3.1 console still uses hash process-definition; from 3.2 the UI is history workflow-definition even while the API stays process-definition until 3.3.
-	useHashProcess := style == SchedulerAPIStyleProcess && major == 3 && minor < 2
-	if useHashProcess {
-		return fmt.Sprintf("%s/#/projects/%d/process-definition/list/%d", origin, projectCode, workflowCode)
-	}
-	return fmt.Sprintf("%s/projects/%d/workflow-definition/%d", origin, projectCode, workflowCode)
+	return fmt.Sprintf("%s/projects/%d/workflow/definitions/%d", origin, projectCode, workflowCode)
 }

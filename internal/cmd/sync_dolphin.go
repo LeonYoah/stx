@@ -36,7 +36,7 @@ func newSyncTaskDolphinPushCommand(storeProvider authStoreProvider) *cobra.Comma
 	var newWorkflow, dryRun, useBuiltinSchedule bool
 	var connectionID, projectCode, workflowCode uint64
 	var expectedVersion int
-	var workflowName, workerGroup, environment string
+	var workflowName, tenantCode, workerGroup, environment string
 	var upstreams, downstreams, varFlags []string
 
 	command := &cobra.Command{
@@ -80,6 +80,9 @@ func newSyncTaskDolphinPushCommand(storeProvider authStoreProvider) *cobra.Comma
 			if expectedVersion > 0 {
 				body["expected_version"] = expectedVersion
 			}
+			if strings.TrimSpace(tenantCode) != "" {
+				body["tenant_code"] = strings.TrimSpace(tenantCode)
+			}
 			if len(variables) > 0 {
 				body["variables"] = variables
 			}
@@ -97,6 +100,7 @@ func newSyncTaskDolphinPushCommand(storeProvider authStoreProvider) *cobra.Comma
 	command.Flags().Uint64Var(&connectionID, "connection-id", 0, "Scheduler connection ID")
 	command.Flags().Uint64Var(&projectCode, "project-code", 0, "DolphinScheduler project code")
 	command.Flags().StringVar(&workflowName, "workflow-name", "", "Name for a newly created workflow")
+	command.Flags().StringVar(&tenantCode, "tenant-code", "", "DolphinScheduler tenant code for a newly created workflow")
 	command.Flags().StringArrayVar(&upstreams, "upstream", nil, "Upstream task codes when reusing a workflow")
 	command.Flags().StringArrayVar(&downstreams, "downstream", nil, "Downstream task codes when reusing a workflow")
 	command.Flags().BoolVar(&useBuiltinSchedule, "use-builtin-schedule", false, "Copy the STX built-in cron onto a new workflow (ignored for existing workflows, which keep their own schedule)")

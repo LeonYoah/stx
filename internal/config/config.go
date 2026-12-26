@@ -71,7 +71,7 @@ func loadConfig() (*configModel, error) {
 
 	if err := loader.ReadInConfig(); err != nil {
 		fallback := &configModel{}
-		setDefaults(fallback, false, false)
+		setDefaults(fallback, false, false, false, false)
 		applyEnvironmentOverrides(fallback)
 		return fallback, fmt.Errorf("read server config %q: %w", configPath, err)
 	}
@@ -81,12 +81,17 @@ func loadConfig() (*configModel, error) {
 	var c configModel
 	if err := loader.Unmarshal(&c); err != nil {
 		fallback := &configModel{}
-		setDefaults(fallback, false, false)
+		setDefaults(fallback, false, false, false, false)
 		applyEnvironmentOverrides(fallback)
 		return fallback, fmt.Errorf("parse server config %q: %w", configPath, err)
 	}
 
-	setDefaults(&c, loader.IsSet("observability.enabled"), loader.IsSet("observability.storage.max_size"))
+	setDefaults(&c,
+		loader.IsSet("observability.enabled"),
+		loader.IsSet("observability.storage.max_size"),
+		loader.IsSet("sync.submit_rate_limit_per_cluster"),
+		loader.IsSet("sync.submit_burst_per_cluster"),
+	)
 	applyEnvironmentOverrides(&c)
 
 	if os.Getenv("GO_TEST") != "1" && !isTestEnvironment() {
@@ -184,7 +189,7 @@ func isTestEnvironment() bool {
 	return false
 }
 
-func setDefaults(c *configModel, observabilityEnabledSet bool, storageMaxSizeSet bool) {
+func setDefaults(c *configModel, observabilityEnabledSet bool, storageMaxSizeSet bool, submitRateLimitSet bool, submitBurstSet bool) {
 	if strings.TrimSpace(c.App.DisplayTimezone) == "" {
 		c.App.DisplayTimezone = timex.DefaultDisplayTimezone
 	}
@@ -225,6 +230,12 @@ func setDefaults(c *configModel, observabilityEnabledSet bool, storageMaxSizeSet
 	}
 	if c.Sync.EngineRequestTimeoutSeconds <= 0 {
 		c.Sync.EngineRequestTimeoutSeconds = 15
+	}
+	if !submitRateLimitSet && c.Sync.SubmitRateLimitPerCluster == 0 {
+		c.Sync.SubmitRateLimitPerCluster = 30
+	}
+	if !submitBurstSet && c.Sync.SubmitBurstPerCluster == 0 {
+		c.Sync.SubmitBurstPerCluster = 60
 	}
 
 	if c.Auth.DefaultAdminUsername == "" {

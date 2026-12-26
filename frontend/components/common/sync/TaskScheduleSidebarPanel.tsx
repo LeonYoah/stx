@@ -69,6 +69,7 @@ export function TaskScheduleSidebarPanel({
   onOpenAdvanced,
   className,
   taskId,
+  taskName,
   taskClusterEnv,
   canEdit = true,
   hasUnsavedChanges = false,
@@ -80,6 +81,7 @@ export function TaskScheduleSidebarPanel({
   onOpenAdvanced?: () => void;
   className?: string;
   taskId?: number;
+  taskName?: string;
   taskClusterEnv?: string;
   canEdit?: boolean;
 
@@ -436,6 +438,7 @@ export function TaskScheduleSidebarPanel({
           open={pushOpen}
           onOpenChange={setPushOpen}
           taskId={taskId}
+          taskName={taskName}
           taskClusterEnv={taskClusterEnv}
           status={dolphin}
           onPushed={() => void reloadDolphin()}

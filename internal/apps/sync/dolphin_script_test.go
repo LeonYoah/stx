@@ -38,7 +38,7 @@ func TestBuildDolphinShellScriptLeavesLoginTokenToOperator(t *testing.T) {
 
 func TestBuildDolphinShellScriptOmitsVarWithoutOverrides(t *testing.T) {
 	script := BuildDolphinShellScript(&Task{ID: 42, Name: "orders_sync"}, nil, "", "")
-	if !strings.Contains(script.Script, "exec stx sync task submit 42 --wait --confirm") {
+	if !strings.Contains(script.Script, "exec stx sync task submit 42 --wait --log-mode on-failure --confirm") {
 		t.Fatalf("missing exec submit: %s", script.Script)
 	}
 	if strings.Contains(script.Script, "--close-job=false") {
@@ -100,7 +100,7 @@ func TestPatchShellTaskRawPreservesExistingTimeout(t *testing.T) {
 
 func TestBuildDolphinShellScriptDisablesCloseJobForStreaming(t *testing.T) {
 	script := BuildDolphinShellScript(&Task{ID: 9, Name: "stream", Mode: TaskModeStreaming}, nil, "", "")
-	if !strings.Contains(script.Script, "--wait --close-job=false --confirm") {
+	if !strings.Contains(script.Script, "--wait --log-mode on-failure --close-job=false --confirm") {
 		t.Fatalf("streaming script should disable close-job: %s", script.Script)
 	}
 }

@@ -141,6 +141,11 @@ func newGroupCommand(name, path string) *cobra.Command {
 }
 
 func configureLeaf(command *cobra.Command, spec operation.OperationSpec, clientFactory ClientFactory) {
+	discovery := spec.ID == "host.discovery.process.list" || spec.ID == "host.k8s-discover"
+	var fullJSON bool
+	if discovery {
+		command.Flags().BoolVar(&fullJSON, "json", false, "Show the complete discovery JSON including per-file checks")
+	}
 	pathInputs := inputsAt(spec, operation.InputPath)
 	queryInputs := inputsAt(spec, operation.InputQuery)
 	bodyInputs := inputsAt(spec, operation.InputBody)
@@ -242,6 +247,13 @@ func configureLeaf(command *cobra.Command, spec operation.OperationSpec, clientF
 		options, err := clioutput.OptionsFromCommand(command)
 		if err != nil {
 			return err
+		}
+		if discovery {
+			if fullJSON {
+				options.Format = clioutput.FormatJSON
+			} else {
+				summarizeDiscovery(data)
+			}
 		}
 		result := clioutput.NewResult(spec.ID, requestID, data)
 		renderer := clioutput.NewRenderer(command.OutOrStdout(), clioutput.NewEventWriter(command.ErrOrStderr()))
@@ -745,5 +757,51 @@ func exactArgs(expected int) cobra.PositionalArgs {
 			return clioutput.NewError(clioutput.CodeUsage, fmt.Sprintf("accepts %d arg(s), received %d", expected, len(args)), clioutput.ExitUsage, false)
 		}
 		return nil
+	}
+}
+
+func summarizeDiscovery(data any) {
+	summarize := func(row map[string]any) {
+		checks, _ := row["config_checks"].([]any)
+		status := "ok"
+		if len(checks) != 2 {
+			status = "unchecked"
+		} else {
+			for _, raw := range checks {
+				check, _ := raw.(map[string]any)
+				switch check["status"] {
+				case "ok":
+				case "warning":
+					if status == "ok" {
+						status = "warning"
+					}
+				case "missing":
+					if status != "unreadable" {
+						status = "missing"
+					}
+				default:
+					status = "unreadable"
+				}
+			}
+		}
+		if row != nil {
+			row["config_summary"] = status
+		}
+	}
+	if result, ok := data.(map[string]any); ok {
+		processes, _ := result["processes"].([]any)
+		for _, p := range processes {
+			row, _ := p.(map[string]any)
+			summarize(row)
+		}
+		return
+	}
+	clusters, _ := data.([]any)
+	for _, raw := range clusters {
+		cluster, _ := raw.(map[string]any)
+		for _, role := range []string{"master", "worker", "hybrid"} {
+			row, _ := cluster[role].(map[string]any)
+			summarize(row)
+		}
 	}
 }

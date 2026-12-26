@@ -120,6 +120,68 @@ describe('ClusterConfigs', () => {
     });
   });
 
+  it('focuses the file and host for a unique worker without opening an editor', async () => {
+    const file = ConfigType.HAZELCAST_WORKER;
+    const host = '192.0.2.23';
+    const node = {id: 8, host_id: 102, host_ip: host, role: 'worker'};
+    const template = makeTemplateConfig(file, 'hazelcast: {}');
+    getNodesSafe.mockResolvedValue({success: true, data: [node, {...node, id: 7, role: 'master'}]});
+    getClusterConfigs.mockResolvedValue([
+      template,
+      {...template, id: 4, host_id: 101, is_template: false},
+      {...template, id: 5, host_id: 102, host_ip: host, is_template: false},
+    ]);
+    const clear = vi.fn();
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs clusterId={31} deploymentMode='separated' readOnly
+          focus={{file, role: 'worker', host}} onClearFocus={clear} />
+      </NextIntlClientProvider>,
+    );
+    const row = (await screen.findByText(host)).closest('tr');
+    expect(row).toHaveFocus();
+    expect(row).toHaveTextContent('worker');
+    expect(row).toHaveTextContent(file);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId(`cluster-configs-file-${file}`)).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByTestId('cluster-configs-file-seatunnel.yaml'));
+    expect(clear).toHaveBeenCalledOnce();
+  });
+
+  it('avoids guessing the host when an alert is ambiguous and honors an explicit node ID', async () => {
+    const file = ConfigType.SEATUNNEL;
+    const host = '192.0.2.24';
+    const node = {id: 8, host_id: 102, host_ip: host, role: 'worker'};
+    const template = makeTemplateConfig(file, 'seatunnel: {}');
+    getNodesSafe.mockResolvedValue({success: true, data: [node, {...node, id: 9, host_id: 103}]});
+    getClusterConfigs.mockResolvedValue([template, {...template, id: 5, host_id: 102, host_ip: host, is_template: false}]);
+    const page = (nodeId?: number) => (
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs clusterId={31} deploymentMode='separated' readOnly
+          focus={{file, host, nodeId, role: 'worker'}} />
+      </NextIntlClientProvider>
+    );
+    const {rerender} = render(page());
+    expect(await screen.findByText(zhMessages.configCheck.nodeUnavailable)).toBeVisible();
+    expect(screen.getByText(host).closest('tr')).not.toHaveFocus();
+    rerender(page(8));
+    expect(screen.getByText(host).closest('tr')).toHaveFocus();
+    rerender(page(999));
+    expect(screen.getByText(zhMessages.configCheck.nodeUnavailable)).toBeVisible();
+  });
+
+  it('reports a missing mounted file without opening a write action', async () => {
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs clusterId={31} deploymentMode='separated' isKubernetes readOnly
+          focus={{file: ConfigType.HAZELCAST_WORKER, pod: 'session-1', role: 'worker'}} />
+      </NextIntlClientProvider>,
+    );
+    const notice = await screen.findByText(zhMessages.configCheck.fileUnavailable);
+    expect(notice).toHaveTextContent('session-1');
+    expect(updateK8sConfigMapFile).not.toHaveBeenCalled();
+  });
+
   it('hides the bare-metal log4j2 job log mode switcher on Kubernetes clusters', async () => {
     render(
       <NextIntlClientProvider locale='zh' messages={zhMessages}>

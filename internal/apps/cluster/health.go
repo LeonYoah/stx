@@ -27,8 +27,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
+	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 )
 
 const memberProbeTTL = 10 * time.Second
@@ -253,6 +255,57 @@ func (s *Service) probeNodeMembers(ctx context.Context, node *ClusterNode, hostI
 	return result
 }
 
+func (c ClusterConfig) httpDisabled() bool {
+	runtime, _ := c["runtime"].(map[string]interface{})
+	enabled, ok := runtime["enable_http"].(bool)
+	return ok && !enabled
+}
+
+type MetricsEndpoint struct {
+	Port int
+	Path string
+}
+
+func (e MetricsEndpoint) DiagnosticPath() string {
+	if idx := strings.IndexAny(e.Path, "?#"); idx >= 0 {
+		return e.Path[:idx]
+	}
+	return e.Path
+}
+
+func (c *Cluster) StandaloneMetricsEndpoint(node *NodeInfo) MetricsEndpoint {
+	const legacyPath = "/hazelcast/rest/instance/metrics"
+	path := strings.TrimSpace(config.Config.Observability.SeatunnelMetric.Path)
+	if path == "" {
+		path = legacyPath
+	} else if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	fallback := MetricsEndpoint{Port: node.HazelcastPort, Path: path}
+	if node.Role == NodeRoleWorker && fallback.Port <= 0 {
+		fallback.Port = node.WorkerPort
+	}
+	if node.Role != NodeRoleMaster && node.Role != NodeRoleMasterWorker {
+		return fallback
+	}
+	if c.Config.httpDisabled() || !seatunnelmeta.IsParseableVersion(c.Version) || !seatunnelmeta.CapabilitiesForVersion(c.Version).SupportsHTTPService {
+		return fallback
+	}
+	port := node.APIPort
+	if port == 0 {
+		if ports := c.Config.GetPortConfig(); ports != nil {
+			port = ports.MasterAPIPort
+		}
+	}
+	if validateRequiredPort(port, ErrInvalidAPIPort) != nil {
+		return fallback
+	}
+	if path == legacyPath {
+		path = "/metrics"
+	}
+	return MetricsEndpoint{Port: port, Path: path}
+}
+
 func (s *Service) checkEngineReadiness(ctx context.Context, cluster *Cluster, runningNodes []*NodeStatusInfo) ([]string, []ClusterHealthReason) {
 	if s.agentSender == nil || s.hostProvider == nil || cluster == nil {
 		return nil, nil
@@ -276,7 +329,11 @@ func (s *Service) checkEngineReadiness(ctx context.Context, cluster *Cluster, ru
 			continue
 		}
 		reasons = append(reasons, locale.Pick(ctx, fmt.Sprintf("节点 %s 的 SeaTunnel 引擎未就绪：%s", nodeLabel(info), probe.reason), fmt.Sprintf("SeaTunnel engine on node %s is not ready: %s", nodeLabel(info), probe.reason)))
-		details = append(details, ClusterHealthReason{Code: ClusterHealthReasonEngineNotReady, Node: nodeLabel(info), Detail: probe.reason})
+		endpoint := cluster.StandaloneMetricsEndpoint(buildNodeInfo(node))
+		details = append(details, ClusterHealthReason{
+			Code: ClusterHealthReasonEngineNotReady, Node: nodeLabel(info), Detail: probe.reason,
+			NodeID: node.ID, MetricsPort: endpoint.Port, MetricsPath: endpoint.DiagnosticPath(),
+		})
 	}
 	return reasons, details
 }

@@ -574,6 +574,74 @@ write_sha256() {
   fi
 }
 
+write_upgrade_manifest() {
+  local stage_dir="$1"
+  local version="$2"
+  local arch="$3"
+  python3 - "$stage_dir" "$version" "$arch" <<'PY'
+import hashlib
+import json
+import os
+import sys
+from datetime import datetime, timezone
+
+root, version, arch = sys.argv[1:]
+assets = []
+
+def add_file(role, rel, required=True):
+    path = os.path.join(root, rel)
+    if not os.path.isfile(path):
+        if required:
+            raise SystemExit(f"missing required self-upgrade asset: {rel}")
+        return
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    assets.append({"role": role, "path": rel.replace(os.sep, "/"), "kind": "file", "required": required, "sha256": digest.hexdigest(), "size": os.path.getsize(path)})
+
+def add_dir(role, rel, required=True):
+    path = os.path.join(root, rel)
+    if not os.path.isdir(path):
+        if required:
+            raise SystemExit(f"missing required self-upgrade directory: {rel}")
+        return
+    assets.append({"role": role, "path": rel.replace(os.sep, "/"), "kind": "dir", "required": required})
+
+add_file("control_plane", "stx")
+add_file("agent", f"lib/agent/stx-agent-linux-{arch}")
+proxy_paths = sorted(name for name in os.listdir(os.path.join(root, "lib")) if name.startswith("stx-java-proxy-") and name.endswith(".jar"))
+if not proxy_paths:
+    raise SystemExit("missing required self-upgrade proxy assets")
+for name in proxy_paths:
+    add_file("proxy", f"lib/{name}")
+preview_paths = sorted(name for name in os.listdir(os.path.join(root, "lib")) if name.startswith("stx-preview-sink") and name.endswith(".jar"))
+if not preview_paths:
+    raise SystemExit("missing required self-upgrade preview sink assets")
+for name in preview_paths:
+    add_file("preview_sink", f"lib/{name}")
+add_dir("frontend", "frontend")
+if not os.path.isfile(os.path.join(root, "frontend", "server.js")):
+    raise SystemExit("missing required self-upgrade frontend/server.js")
+for name in ("start.sh", "stop.sh", "status.sh"):
+    add_file("bin_script", f"bin/{name}")
+add_file("proxy_script", "scripts/stx-java-proxy.sh")
+manifest = {
+    "schema_version": 1,
+    "bundle_kind": "self-upgrade",
+    "version": version.lstrip("vV"),
+    "os": "linux",
+    "arch": arch,
+    "min_upgrader_version": "",
+    "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+    "assets": assets,
+}
+with open(os.path.join(root, "UPGRADE_MANIFEST.json"), "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, ensure_ascii=False, indent=2)
+    handle.write("\n")
+PY
+}
+
 # Emit reusable Node deps tarballs. / 产出可复用的 Node deps 包。
 emit_deps_packages() {
   local arch="$1"
@@ -746,6 +814,7 @@ version=$APP_VERSION_SAFE
 arch=$arch
 created_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 EOF
+    write_upgrade_manifest "$upgrade_stage" "$APP_VERSION_SAFE" "$arch"
     upgrade_name="stx-upgrade-${APP_VERSION_SAFE}-linux-${arch}.tar.gz"
     upgrade_alias="stx-upgrade-linux-${arch}.tar.gz"
     echo "creating $upgrade_name"

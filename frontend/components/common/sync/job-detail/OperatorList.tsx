@@ -131,7 +131,7 @@ export function OperatorList({
 
   return (
     <div ref={scrollRef} className='h-full overflow-auto'>
-      <Table className='text-xs' data-testid='dag-operator-list'>
+      <Table className='font-sans text-xs tabular-nums' data-testid='dag-operator-list'>
       <TableHeader className='sticky top-0 z-10 bg-background'>
         <TableRow className='hover:bg-transparent'>
           {header('vertexId', t('col.name'), 'sticky left-0 z-10 bg-background min-w-[240px]')}
@@ -163,6 +163,7 @@ export function OperatorList({
             <TableRow
               key={row.vertex.vertexId}
               ref={virtualizer.measureElement}
+              data-icon-hover=''
               data-index={virtualRow.index}
               className={cn('cursor-pointer', selected && 'bg-primary/5')}
               onClick={() => onSelectVertex(selected ? null : row.vertex.vertexId)}
@@ -181,24 +182,24 @@ export function OperatorList({
               </TableCell>
               <TableCell className='whitespace-nowrap px-2 py-1.5'>
                 <span className='inline-flex items-center gap-1 uppercase text-muted-foreground'>
-                  <OperatorIcon type={row.vertex.type} className='size-3.5' />
+                  <OperatorIcon type={row.vertex.type} animated />
                   {row.vertex.type}
                 </span>
               </TableCell>
-              <TableCell className='px-2 py-1.5 font-mono'>{row.vertex.tablePaths.length}</TableCell>
+              <TableCell className='px-2 py-1.5'>{row.vertex.tablePaths.length}</TableCell>
               {runtime ? (
                 <>
-                  <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.stats?.readCount)}</TableCell>
-                  <TableCell className='px-2 py-1.5 font-mono'>{formatBytes(row.stats?.readBytes)}</TableCell>
-                  <TableCell className='px-2 py-1.5 font-mono'>{formatCount(row.stats?.writeCount)}</TableCell>
-                  <TableCell className='px-2 py-1.5 font-mono'>{formatBytes(row.stats?.writeBytes)}</TableCell>
-                  <TableCell className='px-2 py-1.5 font-mono'>
+                  <TableCell className='px-2 py-1.5'>{formatCount(row.stats?.readCount)}</TableCell>
+                  <TableCell className='px-2 py-1.5'>{formatBytes(row.stats?.readBytes)}</TableCell>
+                  <TableCell className='px-2 py-1.5'>{formatCount(row.stats?.writeCount)}</TableCell>
+                  <TableCell className='px-2 py-1.5'>{formatBytes(row.stats?.writeBytes)}</TableCell>
+                  <TableCell className='px-2 py-1.5'>
                     {typeof row.qps === 'number' && Number.isFinite(row.qps)
                       ? `${formatCount(row.qps)} ${tStudio('metricFlowRowsPerSecondUnit')}`
                       : '-'}
                   </TableCell>
-                  <TableCell className='px-2 py-1.5 font-mono'>{formatPercent(row.busy)}</TableCell>
-                  <TableCell className={cn('px-2 py-1.5 font-mono', backpressureTone(row.backpressured ?? 0))}>
+                  <TableCell className='px-2 py-1.5'>{formatPercent(row.busy)}</TableCell>
+                  <TableCell className={cn('px-2 py-1.5', backpressureTone(row.backpressured ?? 0))}>
                     {formatPercent(row.backpressured)}
                   </TableCell>
                 </>

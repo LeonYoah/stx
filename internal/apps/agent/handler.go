@@ -22,16 +22,15 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/LeonYoah/stx/internal/apps/host"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
 	"github.com/gin-gonic/gin"
@@ -572,8 +571,8 @@ func (h *Handler) resolveScriptEndpoints(c *gin.Context) (string, string) {
 	grpcAddr := h.getGRPCAddr()
 	if h.endpointResolver != nil && c != nil {
 		resolvedHTTP, resolvedGRPC := h.endpointResolver(c.Request.Context(), extractRequestOrigin(c.Request))
-		if strings.TrimSpace(resolvedHTTP) != "" {
-			controlPlaneURL = strings.TrimRight(strings.TrimSpace(resolvedHTTP), "/")
+		if base := controlplaneurl.NormalizeBaseURL(resolvedHTTP); base != "" {
+			controlPlaneURL = base
 		}
 		if strings.TrimSpace(resolvedGRPC) != "" {
 			grpcAddr = strings.TrimSpace(resolvedGRPC)
@@ -583,42 +582,21 @@ func (h *Handler) resolveScriptEndpoints(c *gin.Context) (string, string) {
 }
 
 func extractRequestOrigin(req *http.Request) string {
-	return host.ExtractRequestOriginFromHeaders(req)
+	return controlplaneurl.ExtractRequestBaseURL(req)
 }
 
 func (h *Handler) getControlPlaneURL() string {
-	addr := strings.TrimRight(strings.TrimSpace(h.controlPlaneAddr), "/")
-	if addr == "" {
-		addr = "localhost:8080"
+	if addr := controlplaneurl.NormalizeBaseURL(h.controlPlaneAddr); addr != "" {
+		return addr
 	}
-	if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
-		addr = "http://" + addr
-	}
-	return addr
+	return "http://localhost:8080"
 }
 
 func (h *Handler) getGRPCAddr() string {
 	if h.grpcExternalAddr != "" {
 		return h.grpcExternalAddr
 	}
-	raw := strings.TrimSpace(h.controlPlaneAddr)
-	if raw == "" {
-		return fmt.Sprintf(":%s", h.grpcPort)
-	}
-	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
-		raw = "http://" + raw
-	}
-	if parsed, err := url.Parse(raw); err == nil && parsed.Hostname() != "" {
-		return net.JoinHostPort(parsed.Hostname(), h.grpcPort)
-	}
-	addr := strings.TrimPrefix(strings.TrimPrefix(h.controlPlaneAddr, "http://"), "https://")
-	if idx := strings.Index(addr, "/"); idx != -1 {
-		addr = addr[:idx]
-	}
-	if idx := strings.Index(addr, ":"); idx != -1 {
-		addr = addr[:idx]
-	}
-	return fmt.Sprintf("%s:%s", addr, h.grpcPort)
+	return net.JoinHostPort(controlplaneurl.Hostname(h.controlPlaneAddr), h.grpcPort)
 }
 
 const uninstallScriptTemplate = `#!/bin/bash

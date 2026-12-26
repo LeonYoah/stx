@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-// 顶层任务共享与协作组件单元测试
-// Unit tests for StudioSharePopover component
-
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -52,14 +49,14 @@ describe('StudioSharePopover', () => {
       />,
     );
 
-    // 触发器小标 title 展示当前共享级别，协作者数照常计数。
-    // The trigger glyph title reflects the current sharing level; collaborator count stays.
     const trigger = screen.getByRole('button', {name: 'shareTask'});
     expect(trigger).toBeInTheDocument();
     expect(
       trigger.querySelector('span[title="accessLevelPublicReadOnly"]'),
     ).not.toBeNull();
-    expect(screen.getByText('+2')).toBeInTheDocument();
+    expect(screen.getByText('+2')).toHaveClass(
+      'font-sans', 'text-xs', 'tabular-nums',
+    );
   });
 
   it('falls back to isPublic when accessLevel is absent', () => {
@@ -68,6 +65,15 @@ describe('StudioSharePopover', () => {
     expect(
       trigger.querySelector('span[title="accessLevelPrivate"]'),
     ).not.toBeNull();
+  });
+
+  it('shows zero collaborators in the popover without a +0 badge', () => {
+    render(<StudioSharePopover {...baseProps} collaboratorIds={[]} />);
+    expect(screen.queryByText('+0')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'shareTask'}));
+    expect(screen.getByText('(0)')).toHaveClass(
+      'font-sans', 'text-xs', 'tabular-nums',
+    );
   });
 
   it('selects access level through the vertical radiogroup and keeps collaborator list', () => {
@@ -124,8 +130,6 @@ describe('StudioSharePopover', () => {
     );
     fireEvent.click(screen.getByRole('button', {name: 'shareTask'}));
     expect(screen.getByText('teamCollaborator')).toBeInTheDocument();
-    // 非管理员普通成员不可管理共享，但无 cursor-not-allowed 残留。
-    // Regular members cannot manage sharing; no cursor-not-allowed styling remains.
     expect(document.querySelector('.cursor-not-allowed')).toBeNull();
   });
 
@@ -142,8 +146,6 @@ describe('StudioSharePopover', () => {
     );
     fireEvent.click(screen.getByRole('button', {name: 'shareTask'}));
     expect(screen.getByText('readOnly')).toBeInTheDocument();
-    // 只读用户的单选项禁用且无法触发切换。
-    // Viewers get disabled radios and cannot switch levels.
     for (const radio of screen.getAllByRole('radio')) {
       expect(radio).toBeDisabled();
     }

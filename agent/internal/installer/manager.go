@@ -38,6 +38,7 @@ import (
 	"github.com/LeonYoah/stx/agent/internal/logger"
 	"github.com/LeonYoah/stx/internal/clustermembers"
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
+	"github.com/LeonYoah/stx/internal/seatunnel/precheck"
 	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
 )
@@ -2237,9 +2238,9 @@ func (m *InstallerManager) modifyHazelcastConfig(filePath string, params *Instal
 		}
 	}
 
-	_ = setYAMLValueCreate(&root, []string{"hazelcast", "network", "rest-api", "enabled"}, true)
-	_ = setYAMLValueCreate(&root, []string{"hazelcast", "network", "rest-api", "endpoint-groups", "CLUSTER_WRITE", "enabled"}, true)
-	_ = setYAMLValueCreate(&root, []string{"hazelcast", "network", "rest-api", "endpoint-groups", "DATA", "enabled"}, true)
+	_ = setYAMLValueCreate(&root, strings.Split(precheck.RESTEnabled, "."), true)
+	_ = setYAMLValueCreate(&root, strings.Split(precheck.ClusterWriteEnabled, "."), true)
+	_ = setYAMLValueCreate(&root, strings.Split(precheck.DataEnabled, "."), true)
 
 	output, err := yaml.Marshal(&root)
 	if err != nil {
@@ -2353,10 +2354,10 @@ func (m *InstallerManager) modifySeaTunnelConfig(filePath string, params *Instal
 		if params.EnableHTTP != nil {
 			enableHTTP = *params.EnableHTTP
 		}
-		_ = setYAMLValueCreate(&root, []string{"seatunnel", "engine", "http", "enable-http"}, enableHTTP)
+		_ = setYAMLValueCreate(&root, strings.Split(precheck.HTTPEnabled, "."), enableHTTP)
 		if params.HTTPPort > 0 {
-			_ = setYAMLValueCreate(&root, []string{"seatunnel", "engine", "http", "port"}, params.HTTPPort)
-			_ = setYAMLValueCreate(&root, []string{"seatunnel", "engine", "http", "enable-dynamic-port"}, false)
+			_ = setYAMLValueCreate(&root, strings.Split(precheck.HTTPPort, "."), params.HTTPPort)
+			_ = setYAMLValueCreate(&root, strings.Split(precheck.DynamicPort, "."), false)
 		}
 	}
 
@@ -2398,7 +2399,7 @@ func (m *InstallerManager) modifySeaTunnelConfig(filePath string, params *Instal
 		_ = setYAMLValueCreate(&root, []string{"seatunnel", "engine", "history-job-expire-minutes"}, historyJobExpireMinutes)
 	}
 
-	_ = setYAMLValueCreate(&root, []string{"seatunnel", "engine", "telemetry", "metric", "enabled"}, true)
+	_ = setYAMLValueCreate(&root, strings.Split(precheck.MetricEnabled, "."), true)
 	if capabilities.SupportsScheduledDeletionEnable {
 		scheduledDeletionEnable := capabilities.DefaultScheduledDeletionEnable
 		if params.ScheduledDeletionEnable != nil {

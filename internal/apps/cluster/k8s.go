@@ -24,9 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	urlpkg "net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +35,7 @@ import (
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	pluginapp "github.com/LeonYoah/stx/internal/apps/plugin"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
@@ -304,12 +303,8 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 	if err != nil {
 		return nil, localizeMaskedSecretRestoreError(ctx, err)
 	}
-	if resolvedReq.EnableEventChannel && strings.TrimSpace(resolvedReq.STXCallbackURL) != "" {
-		override := strings.TrimSpace(resolvedReq.STXCallbackURL)
-		parsed, parseErr := urlpkg.Parse(override)
-		if parseErr != nil || parsed == nil || IsLoopbackCallbackHost(parsed.Hostname()) {
-			return nil, ErrEventCallbackLoopback
-		}
+	if err := validateAppEventCallbackURL(resolvedReq.EnableEventChannel, resolvedReq.STXCallbackURL); err != nil {
+		return nil, err
 	}
 
 	effectiveVersion := strings.TrimSpace(resolvedReq.Version)
@@ -1295,17 +1290,7 @@ func (s *Service) WriteK8sConfigMapFile(ctx context.Context, cluster *Cluster, f
 }
 
 func IsLoopbackCallbackHost(host string) bool {
-	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
-	if host == "" || host == "localhost" || host == "::1" || host == "0.0.0.0" || host == "::" {
-		return true
-	}
-	if strings.HasPrefix(host, "127.") {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
-		return true
-	}
-	return false
+	return controlplaneurl.IsLoopbackHost(host)
 }
 
 func (s *Service) requireK8sSession(cluster *Cluster) (*k8s.SessionConfig, error) {

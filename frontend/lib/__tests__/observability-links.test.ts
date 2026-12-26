@@ -28,6 +28,8 @@ import {
   normalizeFocusMetric,
   normalizeNodeParam,
   parsePositiveIntId,
+  clearConfigFocus,
+  readConfigFocus,
 } from '../observability-links';
 
 describe('observability-links', () => {
@@ -71,6 +73,18 @@ describe('observability-links', () => {
     );
     expect(buildClusterDetailHref(8, 'nodes')).toBe('/clusters/8?tab=nodes');
     expect(buildHostDetailHref(3)).toBe('/hosts/3');
+  });
+
+  it('preserves diagnostic context only on the config tab and rejects arbitrary files', () => {
+    const focus = {file: 'hazelcast.yaml', nodeId: 13, role: 'master/worker'};
+    const href = buildClusterDetailHref(8, 'configs', focus);
+    const params = new URLSearchParams(href.split('?')[1]);
+    expect(readConfigFocus(params)).toMatchObject(focus);
+    expect(buildClusterDetailHref(8, 'nodes', focus)).toBe('/clusters/8?tab=nodes');
+    params.set('configFile', '../../secret.yaml');
+    expect(readConfigFocus(params)).toBeUndefined();
+    clearConfigFocus(params);
+    expect(params.toString()).toBe('tab=configs');
   });
 
   it('computes alert and job time windows safely', () => {

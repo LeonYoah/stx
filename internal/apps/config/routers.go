@@ -22,17 +22,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RegisterRoutes 注册配置管理路由
 func RegisterRoutes(router *gin.RouterGroup, handler *Handler) {
-	// 集群配置路由
 	clusters := router.Group("/clusters", auth.LoginRequired())
 	{
 		clusters.GET("/:id/configs", handler.GetClusterConfigs)
 		clusters.POST("/:id/configs/init", handler.InitClusterConfigs)
 		clusters.POST("/:id/configs/sync-all", handler.SyncTemplateToAllNodes)
+		clusters.POST("/:id/configs/repair", auth.AdminRequired(), handler.RepairNodeConfig)
 	}
 
-	// 配置操作路由
 	configs := router.Group("/configs", auth.LoginRequired())
 	{
 		configs.POST("/normalize", handler.NormalizeConfig)

@@ -29,7 +29,29 @@ export type EngineEventLabelKey =
   | 'lifecycleRunning'
   | 'lifecycleFinished'
   | 'lifecycleFailed'
+  | 'lifecycleEnumeratorOpen'
+  | 'lifecycleEnumeratorClose'
+  | 'lifecycleReaderOpen'
+  | 'lifecycleReaderClose'
+  | 'lifecycleWriterOpen'
+  | 'lifecycleWriterClose'
   | 'other';
+
+export type JobStatusLabelKey =
+  | 'running'
+  | 'finished'
+  | 'failed'
+  | 'failing'
+  | 'canceled'
+  | 'cancelRequested'
+  | 'cancelling'
+  | 'doingSavepoint'
+  | 'savepointDone'
+  | 'savepointFailed'
+  | 'scheduled'
+  | 'pending'
+  | 'other';
+
 
 export function engineEventLabelKey(eventType: string): EngineEventLabelKey {
   const value = eventType.trim().toUpperCase();
@@ -51,6 +73,24 @@ export function engineEventLabelKey(eventType: string): EngineEventLabelKey {
   if (value === 'LIFECYCLE_FAILED') {
     return 'lifecycleFailed';
   }
+  if (value === 'LIFECYCLE_ENUMERATOR_OPEN') {
+    return 'lifecycleEnumeratorOpen';
+  }
+  if (value === 'LIFECYCLE_ENUMERATOR_CLOSE') {
+    return 'lifecycleEnumeratorClose';
+  }
+  if (value === 'LIFECYCLE_READER_OPEN') {
+    return 'lifecycleReaderOpen';
+  }
+  if (value === 'LIFECYCLE_READER_CLOSE') {
+    return 'lifecycleReaderClose';
+  }
+  if (value === 'LIFECYCLE_WRITER_OPEN') {
+    return 'lifecycleWriterOpen';
+  }
+  if (value === 'LIFECYCLE_WRITER_CLOSE') {
+    return 'lifecycleWriterClose';
+  }
   if (value.startsWith('LIFECYCLE_')) {
     return 'lifecycle';
   }
@@ -64,6 +104,8 @@ export function engineEventLabelKey(eventType: string): EngineEventLabelKey {
     value === 'SCHEMA_CHANGE_UPDATE_COLUMN' ||
     value === 'UPDATE_COLUMN' ||
     value.endsWith('UPDATE_COLUMNS') ||
+    value.endsWith('MODIFY_COLUMN') ||
+    value.endsWith('MODIFY_COLUMNS') ||
     value.includes('ALTER')
   ) {
     return 'schemaUpdate';
@@ -88,7 +130,7 @@ export function dashboardAnnotationLabelKey(kind: string, title = ''): EngineEve
   return 'other';
 }
 
-export function jobStatusLabelKey(value: string): 'running' | 'finished' | 'failed' | 'canceled' | 'pending' | 'other' {
+export function jobStatusLabelKey(value: string): JobStatusLabelKey {
   const normalized = value.trim().toUpperCase();
   if (normalized === 'RUNNING') {
     return 'running';
@@ -99,14 +141,45 @@ export function jobStatusLabelKey(value: string): 'running' | 'finished' | 'fail
   if (normalized === 'FAILED' || normalized === 'ERROR') {
     return 'failed';
   }
+  if (normalized === 'FAILING') {
+    return 'failing';
+  }
   if (normalized === 'CANCELED' || normalized === 'CANCELLED') {
     return 'canceled';
+  }
+  if (normalized === 'CANCEL_REQUESTED') {
+    return 'cancelRequested';
+  }
+  if (normalized === 'CANCELLING' || normalized === 'CANCELING') {
+    return 'cancelling';
+  }
+  if (normalized === 'DOING_SAVEPOINT') {
+    return 'doingSavepoint';
+  }
+  if (normalized === 'SAVEPOINT_DONE') {
+    return 'savepointDone';
+  }
+  if (normalized === 'SAVEPOINT_FAILED') {
+    return 'savepointFailed';
+  }
+  if (normalized === 'SCHEDULED') {
+    return 'scheduled';
   }
   if (normalized === 'PENDING' || normalized === 'CREATED' || normalized === 'SUBMITTED') {
     return 'pending';
   }
   return 'other';
 }
+
+export function delayMilliseconds(payload: unknown): number | null {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+  const value = (payload as Record<string, unknown>).delay_ms;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
 
 export function checkpointStatusLabelKey(value: string): 'completed' | 'failed' | 'running' | 'other' {
   const normalized = value.trim().toUpperCase();

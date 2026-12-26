@@ -63,6 +63,7 @@ import (
 	grpcServer "github.com/LeonYoah/stx/internal/grpc"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/otel_trace"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/debugpprof"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
@@ -268,7 +269,7 @@ func Serve() {
 			})
 			if extURL := config.GetExternalURL(); extURL == "" {
 				logger.Info(context.Background(), "app.external_url is empty; using automatic runtime endpoint detection (set STX_EXTERNAL_URL or confirm in Web UI for remote hosts and async callbacks)")
-			} else if host.IsLoopbackURL(extURL) {
+			} else if controlplaneurl.IsLoopbackURL(extURL) {
 				logger.WarnF(context.Background(), "app.external_url is set to loopback (%s); remote hosts and containers cannot reach it; set STX_EXTERNAL_URL or confirm in Web UI", extURL)
 			}
 			hostHandler := host.NewHandler(hostService, auditRepo)
@@ -1212,6 +1213,7 @@ func Serve() {
 			configService.SetK8sConfigMapSource(clusterService)
 			configHandler := appconfig.NewHandler(configService)
 			configHandler.SetExecutionService(executionService)
+			configHandler.SetRepairer(clusterService)
 
 			syncService.SetEventReportConfigApplier(&syncEventReportConfigAdapter{configService: configService})
 
@@ -2347,20 +2349,10 @@ func (a *discoveryAgentDiscovererAdapter) DiscoverProcesses(ctx context.Context,
 
 func parseDiscoveredProcessesJSON(output string) ([]*discovery.DiscoveredProcess, error) {
 
-	type ProcessInfo struct {
-		PID           int    `json:"pid"`
-		Role          string `json:"role"`
-		InstallDir    string `json:"install_dir"`
-		Version       string `json:"version"`
-		HazelcastPort int    `json:"hazelcast_port"`
-		APIPort       int    `json:"api_port"`
-		ClusterName   string `json:"cluster_name,omitempty"`
-		JavaHome      string `json:"java_home,omitempty"`
-	}
 	type DiscoveryResult struct {
-		Success   bool          `json:"success"`
-		Message   string        `json:"message"`
-		Processes []ProcessInfo `json:"processes"`
+		Success   bool                          `json:"success"`
+		Message   string                        `json:"message"`
+		Processes []discovery.DiscoveredProcess `json:"processes"`
 	}
 
 	var result DiscoveryResult
@@ -2375,16 +2367,7 @@ func parseDiscoveredProcessesJSON(output string) ([]*discovery.DiscoveredProcess
 
 	processes := make([]*discovery.DiscoveredProcess, 0, len(result.Processes))
 	for _, p := range result.Processes {
-		processes = append(processes, &discovery.DiscoveredProcess{
-			PID:           p.PID,
-			Role:          p.Role,
-			InstallDir:    p.InstallDir,
-			Version:       p.Version,
-			HazelcastPort: p.HazelcastPort,
-			APIPort:       p.APIPort,
-			ClusterName:   p.ClusterName,
-			JavaHome:      p.JavaHome,
-		})
+		processes = append(processes, &p)
 	}
 
 	return processes, nil

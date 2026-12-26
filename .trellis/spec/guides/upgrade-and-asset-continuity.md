@@ -39,7 +39,26 @@
      - 缺失或 SHA256 不一致时，以 `.new` 临时文件原子替换到 STX 服务端 `./lib/`。
      - 仅当本次确实发生补拷后，异步触发 K8s 零重启对账，以及向当前在线的裸机 Agent 补推新增 JAR（禁止在已同步情况下重复触发）。
 
-### 3.2 运行期组件全链路同步清单（7 处必填）
+### 3.2 UPGRADE_MANIFEST.json 契约与版本兼容
+
+自升级整合包根目录必须包含 `UPGRADE_MANIFEST.json`。`MANIFEST.json` 只属于 `stx-offline` 全新安装包，不能作为自升级包的协议文件。
+
+清单至少包含以下字段：
+
+- `schema_version` 为整数，当前值为 `1`。
+- `bundle_kind` 固定为 `self-upgrade`。
+- `version`、`os`、`arch`、`min_upgrader_version`、UTC RFC3339 的 `created_at`。
+- `assets` 数组。每个资产有 `role`、相对 `path`、`kind`、`required`。普通文件还必须有 `sha256` 和 `size`。前端目录必须存在 `server.js`。
+
+旧升级器只读取自己认识的字段和资产，未知字段、未知文件和新增可选资产默认忽略。控制面、Agent、Proxy、Preview Sink、前端和 `bin` 脚本等当前执行链路需要的角色必须保持 `required=true`，不能用包内状态文件把必需资产降为可选。
+
+校验器先检查安装包误传、归档格式、目标版本和架构，再按清单核验必需资产的普通文件属性、大小、SHA-256 和 Linux ELF 架构。`min_upgrader_version` 高于当前升级器时，必须拒绝并提示先升级到中间版本。Linux 自升级包只接受 `.tar.gz` 和 `.tgz`。
+
+没有 `UPGRADE_MANIFEST.json` 的历史包只能走严格兼容路径。历史包必须提供 `BUILD_INFO`，其中的 `version` 和 `arch` 参与版本与架构判断，且所有当前必需资产仍需逐项校验。解压必须先进入临时目录，验证成功后再切换到 `data/self-upgrade/v<version>/`。失败时保留之前已验证的目录和状态。
+
+`.staged-state.json` 由升级器在验证成功后原子写入，记录目标版本、导入方式、时间、清单摘要和已验证资产。服务重启时只恢复状态文件存在且重新验证通过、并且目标版本高于当前版本的目录。
+
+### 3.3 运行期组件全链路同步清单（7 处必填）
 
 新增任何运行期组件（Proxy 和 Preview Sink 等）时，必须在同一个变更中核对以下 7 处（缺一不可）：
 

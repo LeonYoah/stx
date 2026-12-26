@@ -101,7 +101,7 @@ function HealthBar({label, value, color, hint}: {label: string; value?: number; 
           <div className='h-full rounded-full transition-[width] duration-500' style={{width: `${Math.max(ratio * 100, 2)}%`, backgroundColor: color ?? 'var(--muted-foreground)'}} />
         ) : null}
       </div>
-      <span className='w-8 shrink-0 text-right font-mono text-[10px] text-foreground/80'>{formatPercent(value)}</span>
+      <span className='min-w-9 shrink-0 text-right font-sans text-xs text-foreground/80 tabular-nums'>{formatPercent(value)}</span>
     </div>
   );
 }
@@ -126,12 +126,13 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
         dimmed && 'opacity-35',
       )}
       style={{borderColor: surface.border, backgroundColor: surface.background}}
+      data-icon-hover=''
       data-testid={`dag-node-${vertex.vertexId}`}
     >
       <Handle type='target' position={Position.Left} isConnectable={false} className='!size-1.5 !border-0 !bg-muted-foreground/40' />
       <div className='flex flex-col gap-1 px-3 pt-2.5'>
         <div className='flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground'>
-          <OperatorIcon type={vertex.type} className='size-3.5' />
+          <OperatorIcon type={vertex.type} animated />
           <span className='truncate uppercase tracking-wide'>{vertex.metricPrefix ?? vertex.type}</span>
           <span className='text-muted-foreground/50'>·</span>
           <span>#{vertex.vertexId}</span>
@@ -162,7 +163,7 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
                 mono
                 className='min-w-0'
               />
-              {moreTables > 0 ? <span className='shrink-0 rounded bg-muted px-1 font-mono text-[10px]'>+{moreTables}</span> : null}
+              {moreTables > 0 ? <span className='shrink-0 rounded bg-muted px-1 font-sans text-xs tabular-nums'>+{moreTables}</span> : null}
               <button
                 type='button'
                 className='nodrag ml-auto shrink-0 rounded p-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100'
@@ -183,7 +184,7 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
       </div>
       {runtime ? (
         <div className='mt-auto space-y-1.5 border-t border-border/60 px-3 pb-2.5 pt-2'>
-          <div className='flex items-center gap-2 font-mono text-[11px] text-muted-foreground'>
+          <div className='flex items-center gap-2 font-sans text-xs text-foreground/80 tabular-nums'>
             <span>{isSink ? t('writeShort', {value: formatCount(stats?.writeCount)}) : t('readShort', {value: formatCount(stats?.readCount)})}</span>
             <span className='ml-auto'>
               {typeof qps === 'number' && Number.isFinite(qps)
@@ -225,7 +226,7 @@ function OperatorEdge({id, sourceX, sourceY, targetX, targetY, sourcePosition, t
         <EdgeLabelRenderer>
           <div
             className={cn(
-              'pointer-events-none absolute rounded border bg-background px-1 py-px font-mono text-[10px] shadow-sm',
+              'pointer-events-none absolute rounded border bg-background px-1 py-px font-sans text-xs whitespace-nowrap tabular-nums shadow-sm',
               backpressureTone(bp),
               data?.dimmed && 'opacity-30',
             )}
@@ -369,7 +370,7 @@ function JobDagCanvasInner({graph, mode, metricIndex, overlay, selectedVertexId,
           pannable
           zoomable
           position='bottom-right'
-          nodeColor={(node) => operatorAccent((node.data as OperatorNodeData).vertex.type)}
+          nodeColor={(node) => operatorAccent((node.data as OperatorNodeData).vertex.type, theme)}
         />
       ) : null}
     </ReactFlow>

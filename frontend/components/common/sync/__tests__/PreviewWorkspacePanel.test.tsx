@@ -289,6 +289,12 @@ describe('PreviewWorkspacePanel', () => {
       selectedDatasetName: 'db.only_ddl',
     });
 
+    const dataCount = within(screen.getByTestId('preview-view-data')).getByText('0');
+    const ddlCount = within(screen.getByTestId('preview-view-ddl')).getByText('1');
+    for (const count of [dataCount, ddlCount]) {
+      expect(count).toHaveClass('font-sans', 'text-xs', 'tabular-nums');
+      expect(count).not.toHaveClass('font-mono');
+    }
     expect(screen.getByText('删除列')).toBeTruthy();
     expect(screen.getByText('legacy_flag')).toBeTruthy();
     expect(screen.getByText(zh.workbenchStudio.previewDdlBeforeFirstRow)).toBeTruthy();

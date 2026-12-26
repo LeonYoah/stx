@@ -108,6 +108,7 @@ type TaskActionRequest struct {
 }
 
 type PreviewTaskRequest struct {
+	requestBaseURL  string
 	RowLimit        int               `json:"row_limit"`
 	TimeoutMinutes  int               `json:"timeout_minutes"`
 	SourceNodeID    string            `json:"source_node_id,omitempty"`

@@ -17,13 +17,14 @@
 
 'use client';
 
+import {ConfigChecks, RegistrationHint} from '../cluster/ConfigChecks';
+import Link from 'next/link';
 import { useState, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import {CircleAlert, CircleCheck, FolderOpen, Loader2, Search, Tag} from 'lucide-react';
 import {AnimatedServerIcon as Server} from '@/components/icons/animated';
 import { JavaHomePicker } from '@/components/common/java/JavaHomePicker';
@@ -54,6 +55,7 @@ export function DiscoverClusterDialog({
 }: DiscoverClusterDialogProps) {
   const t = useTranslations();
   const [state, setState] = useState<DiscoveryState>('idle');
+  const [registered, setRegistered] = useState<number[]>([]);
   const [result, setResult] = useState<DiscoveryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedDirs, setSelectedDirs] = useState<Set<string>>(new Set());
@@ -112,17 +114,13 @@ export function DiscoverClusterDialog({
         java_homes: Object.keys(homes).length > 0 ? homes : undefined,
       });
 
+      setRegistered(response.cluster_ids || []);
       setState('confirmed');
       toast.success(t('discovery.importSuccess', {count: response.count}));
 
       if (onSuccess) {
         onSuccess(response.cluster_ids);
       }
-
-      setTimeout(() => {
-        onOpenChange(false);
-        resetState();
-      }, 1500);
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -131,7 +129,7 @@ export function DiscoverClusterDialog({
       );
       setState('error');
     }
-  }, [hostId, selectedDirs, javaHomes, t, onSuccess, onOpenChange]);
+  }, [hostId, selectedDirs, javaHomes, t, onSuccess]);
 
   const resetState = () => {
     setState('idle');
@@ -160,6 +158,17 @@ export function DiscoverClusterDialog({
     });
   };
 
+  const clusterChecks = (cluster: DiscoveredCluster) => {
+    const name = cluster.name || cluster.install_dir;
+    return cluster.nodes?.length
+      ? cluster.nodes.map(node => ({
+          label: `${name} · ${node.role} · PID ${node.pid}`,
+          role: node.role,
+          checks: node.config_checks,
+        }))
+      : [{label: name}];
+  };
+
   const renderClusterCard = (cluster: DiscoveredCluster) => {
     const isSelected = selectedDirs.has(cluster.install_dir);
     const isNew = cluster.is_new;
@@ -174,16 +183,17 @@ export function DiscoverClusterDialog({
         <div className="flex items-start gap-3">
           {isNew && (
             <Checkbox
+              aria-label={cluster.name || cluster.install_dir}
               checked={isSelected}
               onCheckedChange={() => toggleCluster(cluster.install_dir)}
               className="mt-1"
             />
           )}
-          <div className="flex-1 space-y-2">
+          <div className="min-w-0 flex-1 space-y-2">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Server className="h-4 w-4 text-muted-foreground" />
-                <span className="font-medium">{cluster.name || t('discovery.unknownCluster')}</span>
+              <div className="flex min-w-0 items-center gap-2">
+                <Server className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="font-medium [overflow-wrap:anywhere]">{cluster.name || t('discovery.unknownCluster')}</span>
               </div>
               {isNew ? (
                 <Badge variant="default">{t('discovery.new')}</Badge>
@@ -193,9 +203,9 @@ export function DiscoverClusterDialog({
             </div>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <FolderOpen className="size-3.5" />
-              <span className="font-mono">{cluster.install_dir}</span>
+              <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{cluster.install_dir}</span>
             </div>
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               {cluster.version && (
                 <div className="flex items-center gap-1">
                   <Tag className="size-3.5" />
@@ -203,13 +213,16 @@ export function DiscoverClusterDialog({
                 </div>
               )}
               {cluster.deployment_mode && (
-                <Badge variant="outline">{cluster.deployment_mode}</Badge>
+                <span>{t.has(`cluster.modes.${cluster.deployment_mode}`)
+                  ? t(`cluster.modes.${cluster.deployment_mode}`)
+                  : cluster.deployment_mode}</span>
               )}
               {cluster.nodes && (
                 <span className="text-muted-foreground">
                   {t('discovery.nodesCount', { count: cluster.nodes.length })}
                 </span>
               )}
+              <ConfigChecks rows={clusterChecks(cluster)} />
             </div>
             {!isNew && cluster.existing_id > 0 && (
               <p className="text-xs text-muted-foreground">
@@ -245,10 +258,10 @@ export function DiscoverClusterDialog({
       <DialogContent
         title={t('discovery.title')}
         description={t('discovery.description', { host: hostName })}
-        className="w-[min(calc(100vw-2rem),896px)]!"
-        bodyClassName="max-h-[min(85dvh,720px)] overflow-y-auto"
+        className="arc-compact w-[min(calc(100vw-2rem),760px)]!"
+        bodyClassName="flex max-h-[min(85dvh,720px)] flex-col"
       >
-        <div>
+        <div className="min-h-0 overflow-y-auto">
           {state === 'idle' && (
             <div className="flex flex-col items-center justify-center py-8 text-center">
               <Search className="h-12 w-12 text-muted-foreground mb-4" />
@@ -268,27 +281,19 @@ export function DiscoverClusterDialog({
 
           {state === 'discovered' && result && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <p className="text-sm text-muted-foreground">
                   {t('discovery.foundClusters', {
                     total: result.clusters?.length || 0,
                     new: result.new_count,
-                    existing: result.exist_count,
                   })}
                 </p>
-                {result.new_count > 0 && (
-                  <p className="text-sm">
-                    {t('discovery.selectedCount', { count: selectedDirs.size })}
-                  </p>
-                )}
               </div>
 
               {result.clusters && result.clusters.length > 0 ? (
-                <ScrollArea className="h-[300px] pr-4">
-                  <div className="space-y-3">
-                    {result.clusters.map(renderClusterCard)}
-                  </div>
-                </ScrollArea>
+                <div className="space-y-3">
+                  {result.clusters.map(renderClusterCard)}
+                </div>
               ) : (
                 <div className="flex flex-col items-center justify-center py-8 text-center">
                   <CircleAlert className="h-12 w-12 text-muted-foreground mb-4" />
@@ -309,6 +314,11 @@ export function DiscoverClusterDialog({
             <div className="flex flex-col items-center justify-center py-8">
               <CircleCheck className="h-12 w-12 text-green-500 mb-4" />
               <p className="text-green-600">{t('discovery.importComplete')}</p>
+              {registered.map(id => (
+                <Link key={id} href={`/clusters/${id}?tab=configs`} className="mt-3 text-sm text-primary underline">
+                  {t('configCheck.view')} #{id}
+                </Link>
+              ))}
             </div>
           )}
 
@@ -323,18 +333,23 @@ export function DiscoverClusterDialog({
           )}
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2 border-t border-border/70 pt-4">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-4">
           {state === 'discovered' && result && result.new_count > 0 && (
             <>
-              <Button variant="outline" onClick={() => handleOpenChange(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button onClick={handleConfirm} disabled={selectedDirs.size === 0}>
-                {t('discovery.importSelected', { count: selectedDirs.size })}
-              </Button>
+              <RegistrationHint importing rows={(result.clusters ?? [])
+                .filter(cluster => selectedDirs.has(cluster.install_dir))
+                .flatMap(clusterChecks)} />
+              <div className="flex shrink-0 items-center gap-2">
+                <Button variant="outline" onClick={() => handleOpenChange(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button onClick={handleConfirm} disabled={selectedDirs.size === 0}>
+                  {t('discovery.importSelected', { count: selectedDirs.size })}
+                </Button>
+              </div>
             </>
           )}
-          {(state === 'idle' ||
+          {(state === 'idle' || state === 'confirmed' ||
             state === 'error' ||
             (state === 'discovered' && result?.new_count === 0)) && (
             <Button variant="outline" onClick={() => handleOpenChange(false)}>

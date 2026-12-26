@@ -184,6 +184,18 @@ assert_file "install stages stx-java-proxy.sh" "$inst/scripts/stx-java-proxy.sh"
 assert_file "install stages stx-java-proxy-v2.jar" "$inst/lib/stx-java-proxy-v2.jar"
 assert_file "install stages stx-java-proxy-v3.jar" "$inst/lib/stx-java-proxy-v3.jar"
 
+# ---------- 2a1. sibling stx directory does not change the offline bundle root ----------
+mkdir -p "$T/sibling-parent/stx" "$T/sibling-parent/bundle"
+cp -a "$A64"/. "$T/sibling-parent/bundle/"
+if PATH="$NONODE" bash "$T/sibling-parent/bundle/install.sh" -y --install-dir "$T/inst-sibling" \
+  --no-start --no-systemd --without-observability >"$T/install-sibling.log" 2>&1; then
+  ok "install ignores sibling stx directory"
+else
+  bad "install misread sibling stx directory"; sed 's/^/    | /' "$T/install-sibling.log"
+fi
+assert_grep "sibling install prints bundle variant" "离线包 / bundle: variant=" "$T/install-sibling.log"
+assert_no_grep "sibling install does not report missing payload" "package payload missing: bin/start.sh" "$T/install-sibling.log"
+
 # ---------- 2b. bundled node is preferred even if host has node ----------
 make_fake_node "$T/hostnode" v20.11.1
 inst="$T/inst-prefer"

@@ -172,13 +172,40 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  upgrade-gate:
-    name: Upgrade gate (latest stable -> tag)
+  resolve-upgrade-baselines:
+    name: Resolve upgrade baselines
+    runs-on: ubuntu-latest
     needs: [package-release]
+    outputs:
+      baselines: ${{ steps.resolve.outputs.baselines }}
+    steps:
+      - name: Checkout resolver
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/resolve-upgrade-baselines.sh
+          sparse-checkout-cone-mode: false
+      - name: Resolve fixed and latest baselines
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          baselines="$(bash scripts/resolve-upgrade-baselines.sh --latest-tag "$latest_tag" v1.8.0 latest)"
+          echo "baselines=${baselines}" >> "$GITHUB_OUTPUT"
+
+  upgrade-gate:
+    name: Upgrade gate (${{ matrix.from_version }} -> tag)
+    needs: [package-release, resolve-upgrade-baselines]
+    strategy:
+      fail-fast: false
+      matrix:
+        from_version: ${{ fromJSON(needs.resolve-upgrade-baselines.outputs.baselines) }}
     uses: ./.github/workflows/upgrade-from-latest.yml
     with:
+      from_version: ${{ matrix.from_version }}
       target_version: ${{ github.ref_name }}
       packages_artifact_name: stx-packages-${{ github.ref_name }}
+      run_helm: true
 
   publish-github-release:
     name: Publish GitHub Release Assets

@@ -55,6 +55,8 @@ const backendServer =
         timeout: 30_000,
       };
 
+const useExternalServers = process.env.E2E_EXTERNAL_SERVERS === '1';
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -99,27 +101,29 @@ export default defineConfig({
       dependencies: ['setup'],
     },
   ],
-  webServer: [
-    backendServer,
-    ...(installerRealMode
-      ? [
-          {
-            command: 'node ./scripts/e2e/real-agent-supervisor.mjs',
-            url: `http://127.0.0.1:${process.env.E2E_AGENT_SUPERVISOR_PORT ?? '18181'}/health`,
-            reuseExistingServer: false,
-            timeout: 300_000,
-          },
-        ]
-      : []),
-    {
-      command:
-        `BACKEND_BASE_URL=${backendBaseURL} ` +
-        `NEXT_PUBLIC_BACKEND_BASE_URL=${backendBaseURL} ` +
-        `NEXT_PUBLIC_FRONTEND_BASE_URL=${frontendBaseURL} ` +
-        `pnpm exec next dev --hostname ${frontendHost} --port ${frontendPort}`,
-      url: `${frontendBaseURL}/login`,
-      reuseExistingServer: installerRealMode ? false : !process.env.CI,
-      timeout: installerRealMode ? 300_000 : 120_000,
-    },
-  ],
+  webServer: useExternalServers
+    ? undefined
+    : [
+        backendServer,
+        ...(installerRealMode
+          ? [
+              {
+                command: 'node ./scripts/e2e/real-agent-supervisor.mjs',
+                url: `http://127.0.0.1:${process.env.E2E_AGENT_SUPERVISOR_PORT ?? '18181'}/health`,
+                reuseExistingServer: false,
+                timeout: 300_000,
+              },
+            ]
+          : []),
+        {
+          command:
+            `BACKEND_BASE_URL=${backendBaseURL} ` +
+            `NEXT_PUBLIC_BACKEND_BASE_URL=${backendBaseURL} ` +
+            `NEXT_PUBLIC_FRONTEND_BASE_URL=${frontendBaseURL} ` +
+            `pnpm exec next dev --hostname ${frontendHost} --port ${frontendPort}`,
+          url: `${frontendBaseURL}/login`,
+          reuseExistingServer: installerRealMode ? false : !process.env.CI,
+          timeout: installerRealMode ? 300_000 : 120_000,
+        },
+      ],
 });

@@ -98,7 +98,7 @@ func TestValidateRejectsRepeatedNonQueryInput(t *testing.T) {
 }
 
 func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
-	require.Len(t, Registry(), 348)
+	require.Len(t, Registry(), 349)
 
 	expected := map[string]struct{}{
 		"auth.user-info.get": {}, "auth.profile.update": {}, "admin.user.list": {}, "admin.user.get": {}, "admin.token.list": {}, "admin.retention.get": {}, "admin.retention.set": {},
@@ -157,7 +157,7 @@ func TestRegistryContainsGeneratedCLIReadBatches(t *testing.T) {
 		"host.k8s-local": {}, "host.k8s-local-register": {},
 		"cluster.k8s-scale": {}, "cluster.k8s-rollout-restart": {}, "cluster.k8s-upgrade-image": {},
 		"cluster.k8s-java-proxy-retry": {}, "cluster.k8s-pods": {}, "cluster.k8s-configmap": {},
-		"cluster.k8s-workload-spec": {},
+		"cluster.k8s-workload-spec":   {},
 		"cluster.k8s-config-defaults": {}, "cluster.k8s-applications": {},
 	}
 	actual := make(map[string]struct{})
@@ -189,12 +189,14 @@ func TestRegistryContainsConfigWriteOperations(t *testing.T) {
 	for _, spec := range Registry() {
 		byID[spec.ID] = spec
 	}
-	for _, operationID := range []string{"config.normalize", "config.update", "config.rollback", "config.promote", "config.sync", "config.push", "config.cluster.init", "config.cluster.sync-all"} {
+	for _, operationID := range []string{"config.cluster.repair", "config.normalize", "config.update", "config.rollback", "config.promote", "config.sync", "config.push", "config.cluster.init", "config.cluster.sync-all"} {
 		spec, exists := byID[operationID]
 		require.True(t, exists, operationID)
 		require.False(t, spec.GeneratedCLI, operationID)
 		require.NotEmpty(t, spec.CommandPath, operationID)
 	}
+	require.True(t, byID["config.cluster.repair"].AdminOnly)
+	require.Equal(t, RiskR2, byID["config.cluster.repair"].Risk)
 	require.Equal(t, RiskR0, byID["config.normalize"].Risk)
 	require.Equal(t, RiskR2, byID["config.promote"].Risk)
 	require.Equal(t, RiskR2, byID["config.push"].Risk)
@@ -512,33 +514,33 @@ func TestK8sOperationsRegistered(t *testing.T) {
 		route  string
 		risk   RiskLevel
 	}{
-		"host.test-connection":            {"POST", "/api/v1/hosts/:id/test-connection", RiskR0},
-		"host.k8s-test-draft":             {"POST", "/api/v1/hosts/k8s/test-connection", RiskR0},
-		"host.k8s-inspect-kubeconfig":     {"POST", "/api/v1/hosts/k8s/inspect-kubeconfig", RiskR0},
-		"host.k8s-namespaces":             {"GET", "/api/v1/hosts/:id/k8s/namespaces", RiskR0},
-		"host.k8s-namespace-objects":      {"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects", RiskR0},
-		"host.k8s-node-scheduling":        {"GET", "/api/v1/hosts/:id/k8s/node-scheduling", RiskR0},
-		"host.k8s-discover":               {"GET", "/api/v1/hosts/:id/k8s/discover", RiskR0},
-		"cluster.kubernetes-create":       {"POST", "/api/v1/clusters/kubernetes", RiskR1},
-		"cluster.k8s-scale":               {"POST", "/api/v1/clusters/:id/k8s/scale", RiskR1},
-		"cluster.k8s-rollout-restart":     {"POST", "/api/v1/clusters/:id/k8s/rollout-restart", RiskR1},
+		"host.test-connection":             {"POST", "/api/v1/hosts/:id/test-connection", RiskR0},
+		"host.k8s-test-draft":              {"POST", "/api/v1/hosts/k8s/test-connection", RiskR0},
+		"host.k8s-inspect-kubeconfig":      {"POST", "/api/v1/hosts/k8s/inspect-kubeconfig", RiskR0},
+		"host.k8s-namespaces":              {"GET", "/api/v1/hosts/:id/k8s/namespaces", RiskR0},
+		"host.k8s-namespace-objects":       {"GET", "/api/v1/hosts/:id/k8s/namespaces/:namespace/objects", RiskR0},
+		"host.k8s-node-scheduling":         {"GET", "/api/v1/hosts/:id/k8s/node-scheduling", RiskR0},
+		"host.k8s-discover":                {"GET", "/api/v1/hosts/:id/k8s/discover", RiskR0},
+		"cluster.kubernetes-create":        {"POST", "/api/v1/clusters/kubernetes", RiskR1},
+		"cluster.k8s-scale":                {"POST", "/api/v1/clusters/:id/k8s/scale", RiskR1},
+		"cluster.k8s-rollout-restart":      {"POST", "/api/v1/clusters/:id/k8s/rollout-restart", RiskR1},
 		"cluster.k8s-upgrade-image":        {"POST", "/api/v1/clusters/:id/k8s/upgrade-image", RiskR1},
 		"cluster.k8s-workload-spec":        {"GET", "/api/v1/clusters/:id/k8s/workload-spec", RiskR0},
 		"cluster.k8s-workload-spec-update": {"PUT", "/api/v1/clusters/:id/k8s/workload-spec", RiskR1},
-		"cluster.k8s-pods":                {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
-		"cluster.k8s-pod-logs":            {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
-		"cluster.k8s-pod-logs-download":   {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs/download", RiskR0},
-		"cluster.k8s-java-proxy-retry":    {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
-		"cluster.k8s-configmap":           {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
-		"cluster.k8s-configmap-update":    {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
-		"cluster.k8s-app-config-reset":    {"POST", "/api/v1/clusters/:id/k8s/configmap/reset", RiskR1},
-		"cluster.k8s-app-template-create": {"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1},
-		"cluster.k8s-app-template-update": {"PUT", "/api/v1/clusters/:id/k8s/application-template", RiskR1},
-		"cluster.k8s-app-precheck":        {"POST", "/api/v1/clusters/k8s/application-precheck", RiskR0},
-		"cluster.k8s-config-defaults":     {"GET", "/api/v1/clusters/:id/k8s/config-defaults", RiskR0},
-		"cluster.k8s-applications":        {"GET", "/api/v1/clusters/:id/k8s/applications", RiskR0},
-		"cluster.k8s-ephemeral-cleanup":   {"POST", "/api/v1/clusters/k8s/ephemeral/cleanup", RiskR1},
-		"sync.job.k8s-events":             {"GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0},
+		"cluster.k8s-pods":                 {"GET", "/api/v1/clusters/:id/k8s/pods", RiskR0},
+		"cluster.k8s-pod-logs":             {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs", RiskR0},
+		"cluster.k8s-pod-logs-download":    {"GET", "/api/v1/clusters/:id/k8s/pods/:pod/logs/download", RiskR0},
+		"cluster.k8s-java-proxy-retry":     {"POST", "/api/v1/clusters/:id/k8s/java-proxy/retry", RiskR1},
+		"cluster.k8s-configmap":            {"GET", "/api/v1/clusters/:id/k8s/configmap", RiskR0},
+		"cluster.k8s-configmap-update":     {"PUT", "/api/v1/clusters/:id/k8s/configmap/:file", RiskR1},
+		"cluster.k8s-app-config-reset":     {"POST", "/api/v1/clusters/:id/k8s/configmap/reset", RiskR1},
+		"cluster.k8s-app-template-create":  {"POST", "/api/v1/clusters/kubernetes/application-templates", RiskR1},
+		"cluster.k8s-app-template-update":  {"PUT", "/api/v1/clusters/:id/k8s/application-template", RiskR1},
+		"cluster.k8s-app-precheck":         {"POST", "/api/v1/clusters/k8s/application-precheck", RiskR0},
+		"cluster.k8s-config-defaults":      {"GET", "/api/v1/clusters/:id/k8s/config-defaults", RiskR0},
+		"cluster.k8s-applications":         {"GET", "/api/v1/clusters/:id/k8s/applications", RiskR0},
+		"cluster.k8s-ephemeral-cleanup":    {"POST", "/api/v1/clusters/k8s/ephemeral/cleanup", RiskR1},
+		"sync.job.k8s-events":              {"GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0},
 	}
 	byID := map[string]OperationSpec{}
 	for _, spec := range Registry() {

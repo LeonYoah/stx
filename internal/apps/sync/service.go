@@ -28,6 +28,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -42,6 +43,7 @@ import (
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
@@ -56,20 +58,20 @@ import (
 var safeTaskNamePattern = regexp.MustCompile(`^[\p{L}\p{N}._-]+$`)
 
 type Service struct {
-	repo                       *Repository
-	defaultRetentionDays       func(context.Context) (int, error)
-	engineClient               EngineClient
-	runtimeResolver            ClusterRuntimeResolver
-	configToolClient           ConfigToolClient
-	configToolResolver         ConfigToolResolver
-	jobIDGenerator             *JobIDGenerator
-	analysesOnce               gosync.Once
-	analyses                   *analysisRegistry
-	agentSender                AgentCommandSender
-	executionTargetResolver    ExecutionTargetResolver
-	clusterLogProvider         ClusterLogProvider
-	clusterVersionProvider            ClusterVersionProvider
-	clusterK8sCallbackProvider        ClusterK8sCallbackProvider
+	repo                                *Repository
+	defaultRetentionDays                func(context.Context) (int, error)
+	engineClient                        EngineClient
+	runtimeResolver                     ClusterRuntimeResolver
+	configToolClient                    ConfigToolClient
+	configToolResolver                  ConfigToolResolver
+	jobIDGenerator                      *JobIDGenerator
+	analysesOnce                        gosync.Once
+	analyses                            *analysisRegistry
+	agentSender                         AgentCommandSender
+	executionTargetResolver             ExecutionTargetResolver
+	clusterLogProvider                  ClusterLogProvider
+	clusterVersionProvider              ClusterVersionProvider
+	clusterK8sCallbackProvider          ClusterK8sCallbackProvider
 	controlPlaneCallbackBaseURLProvider func(ctx context.Context, isK8s bool) string
 
 	installedPluginProvider InstalledPluginProvider
@@ -221,16 +223,19 @@ func (s *Service) SetControlPlaneCallbackBaseURLProvider(fn func(ctx context.Con
 	s.controlPlaneCallbackBaseURLProvider = fn
 }
 
-func (s *Service) resolveDefaultCallbackBaseURL(ctx context.Context, isK8s bool) string {
-	if s != nil && s.controlPlaneCallbackBaseURLProvider != nil {
-		if base := strings.TrimRight(strings.TrimSpace(s.controlPlaneCallbackBaseURLProvider(ctx, isK8s)), "/"); base != "" {
-			return base
-		}
+func (s *Service) resolveCallbackBaseURL(ctx context.Context, isK8s bool, override string) string {
+	input := controlplaneurl.CallbackBaseInput{
+		Override:       override,
+		ExternalURL:    config.GetExternalURL(),
+		EnvExternalURL: os.Getenv("STX_EXTERNAL_URL"),
 	}
-	if config.Config != nil {
-		return strings.TrimRight(strings.TrimSpace(config.GetExternalURL()), "/")
+	if !isK8s {
+		input.PublicURL = config.GetPublicURL()
 	}
-	return ""
+	if override == "" && s != nil && s.controlPlaneCallbackBaseURLProvider != nil {
+		input.PersistedOverride = s.controlPlaneCallbackBaseURLProvider(ctx, isK8s)
+	}
+	return controlplaneurl.ResolveCallbackBase(input)
 }
 
 func (s *Service) classifySubmitError(ctx context.Context, clusterID uint, err error) error {
@@ -1421,7 +1426,7 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 	instance.SubmitSpec["preview_format"] = previewFormat
 	if taskExecutionMode(task) == "local" {
 		if len(previewPayload) == 0 {
-			return nil, ErrPreviewHTTPSinkEmpty
+			return nil, ErrLocalExecutionUnavailable
 		}
 		instance, err := s.submitLocalTaskInstance(ctx, task, createdBy, RunTypePreview, previewPlatformJobID, previewPayload, previewFormat, s.previewJobName(task), nil)
 		if err != nil {
@@ -1437,7 +1442,10 @@ func (s *Service) PreviewTask(ctx context.Context, id uint, createdBy uint, opts
 		return instance, nil
 	}
 	if len(previewPayload) == 0 {
-		instance.ResultPreview["note"] = "preview placeholder created; configure preview_http_sink to enable engine-backed debug preview"
+		instance.ResultPreview["note"] = locale.Pick(ctx,
+			"预览配置工具不可用，已创建预览记录，未向引擎提交任务。",
+			"The preview configuration tool is unavailable. A preview record was created without submitting a job to the engine.",
+		)
 		instance.FinishedAt = &now
 	} else {
 		instance.PlatformJobID = previewPlatformJobID
@@ -3120,75 +3128,31 @@ func isConfigToolNotFoundError(err error) bool {
 }
 
 func (s *Service) resolveClusterCallbackBaseURL(ctx context.Context, clusterID uint) string {
-	base := ""
-	isK8s := s.clusterIsKubernetes(ctx, clusterID)
-	if s.clusterK8sCallbackProvider != nil && s.clusterK8sCallbackProvider.IsKubernetesCluster(ctx, clusterID) {
-		isK8s = true
-		if override, err := s.clusterK8sCallbackProvider.GetK8sSTXCallbackURL(ctx, clusterID); err == nil {
-			base = strings.TrimRight(strings.TrimSpace(override), "/")
-		}
+	isK8s := s.isKubernetesClusterForEvents(ctx, clusterID)
+	var override string
+	if isK8s {
+		override = s.resolveK8sCallbackOverride(ctx, clusterID)
 	}
-	if base == "" && isK8s {
-		if c := s.getClusterByID(ctx, clusterID); c != nil {
-			if spec := c.K8sCompanionProxyConfig(); spec != nil && strings.TrimSpace(spec.STXCallbackURL) != "" {
-				base = strings.TrimRight(strings.TrimSpace(spec.STXCallbackURL), "/")
-			}
-		}
-	}
-	if base == "" {
-		base = s.resolveDefaultCallbackBaseURL(ctx, isK8s)
-	}
-	if base == "" {
-		return ""
-	}
-	return normalizeCallbackBase(base)
+	return s.resolveCallbackBaseURL(ctx, isK8s, override)
 }
 
-func (s *Service) rewritePreviewHTTPSinkForCluster(ctx context.Context, clusterID uint, httpSink map[string]interface{}) map[string]interface{} {
-	if len(httpSink) == 0 {
-		return httpSink
-	}
-	cloned := cloneAnyMap(httpSink)
-	rawURL, _ := cloned["url"].(string)
+func (s *Service) resolvePreviewCollectURL(ctx context.Context, clusterID uint, rawURL string, opts *PreviewTaskRequest) string {
 	rawURL = strings.TrimSpace(rawURL)
-	var parsedRaw *url.URL
-	needsRewrite := rawURL == ""
-	if !needsRewrite {
-		parsed, err := url.Parse(rawURL)
-		if err != nil {
-			return cloned
-		}
-		parsedRaw = parsed
-		needsRewrite = strings.TrimSpace(parsed.Host) == "" || isLoopbackCallbackHost(parsed.Hostname())
+	if rawURL != "" && !controlplaneurl.IsLoopbackURL(rawURL) && !controlplaneurl.IsPlatformCallbackPath(rawURL, controlplaneurl.PreviewCollectPath) {
+		return rawURL
 	}
-	if !needsRewrite {
-		return cloned
+	base := s.resolveClusterCallbackBaseURL(ctx, clusterID)
+	if base != "" && !controlplaneurl.IsLoopbackURL(base) {
+		return controlplaneurl.BuildCallbackURL(base, controlplaneurl.PreviewCollectPath)
 	}
-	callbackBase := s.resolveClusterCallbackBaseURL(ctx, clusterID)
-	if callbackBase == "" {
-		return cloned
+	if rawURL != "" || opts == nil {
+		return rawURL
 	}
-	parsedBase, err := url.Parse(callbackBase)
-	if err != nil || strings.TrimSpace(parsedBase.Host) == "" || isLoopbackCallbackHost(parsedBase.Hostname()) {
-		return cloned
-	}
-	path := "/api/v1/sync/preview/collect"
-	rawQuery := ""
-	if parsedRaw != nil {
-		if trimmedPath := strings.TrimSpace(parsedRaw.Path); trimmedPath != "" && trimmedPath != "/" {
-			if strings.HasPrefix(trimmedPath, "/") {
-				path = trimmedPath
-			} else {
-				path = "/" + trimmedPath
-			}
-		}
-		rawQuery = parsedRaw.RawQuery
-	}
-	parsedBase.Path = strings.TrimRight(parsedBase.Path, "/") + path
-	parsedBase.RawQuery = rawQuery
-	parsedBase.Fragment = ""
-	cloned["url"] = parsedBase.String()
-	return cloned
+	base = controlplaneurl.ResolveCallbackBase(controlplaneurl.CallbackBaseInput{
+		RequestBaseURL:       opts.requestBaseURL,
+		AllowRequestFallback: true,
+	})
+	return controlplaneurl.BuildCallbackURL(base, controlplaneurl.PreviewCollectPath)
 }
 
 func (s *Service) buildConfigToolPreviewRequest(ctx context.Context, task *Task, platformJobID string, opts *PreviewTaskRequest) (*ConfigToolPreviewRequest, error) {
@@ -3201,10 +3165,14 @@ func (s *Service) buildConfigToolPreviewRequestWithSink(ctx context.Context, tas
 	if err != nil {
 		return nil, resolvedPreviewSinkSpec{}, err
 	}
-	httpSink := mapValue(task.Definition, "preview_http_sink", "http_sink")
-	httpSink = s.rewritePreviewHTTPSinkForCluster(ctx, task.ClusterID, httpSink)
-	if len(httpSink) == 0 {
+	httpSink := cloneAnyMap(mapValue(task.Definition, "preview_http_sink", "http_sink"))
+	collectURL := s.resolvePreviewCollectURL(ctx, task.ClusterID, stringValue(httpSink, "url"), opts)
+	if collectURL == "" {
 		return nil, resolvedPreviewSinkSpec{}, ErrPreviewHTTPSinkEmpty
+	}
+	httpSink["url"] = collectURL
+	if _, ok := httpSink["array_mode"]; !ok {
+		httpSink["array_mode"] = false
 	}
 	rowLimit := normalizePreviewRowLimit(intValueOrZero(task.Definition, "preview_row_limit"))
 	if opts != nil && opts.RowLimit > 0 {

@@ -28,6 +28,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -678,4 +679,244 @@ func TestTaskBundleProdOverwriteWarningAndScheduleDraftSafety(t *testing.T) {
 	cfg, err := parseTaskSchedule(reloaded.Definition)
 	require.NoError(t, err)
 	require.False(t, cfg.Enabled)
+}
+
+func TestTaskBundleImportNormalizesModeAndDropsK8sOverrides(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
+	standardCluster := &clusterapp.Cluster{Name: "std-cluster", Version: "2.3.13", Environment: "test"}
+	k8sTplCluster := &clusterapp.Cluster{Name: "k8s-tpl", Version: "2.3.13", Environment: "test", InfraType: string(infra.TypeK8sAppTemplate)}
+	require.NoError(t, db.Create(standardCluster).Error)
+	require.NoError(t, db.Create(k8sTplCluster).Error)
+
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+	folder := &Task{Name: "jobs", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(folder).Error)
+	file := &Task{
+		ParentID:      &folder.ID,
+		Name:          "k8s_local",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 1 }",
+		Definition: JSONMap{
+			"execution_mode": "local",
+			"k8s_application": JSONMap{
+				"worker_count": float64(2),
+			},
+		},
+	}
+	require.NoError(t, db.Create(file).Error)
+
+	bundle, err := s.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{file.ID}})
+	require.NoError(t, err)
+
+	stdTargetFolder := &Task{Name: "dst_std", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(stdTargetFolder).Error)
+	stdReq := BundleImport{Bundle: bundle, ClusterID: standardCluster.ID, ParentID: stdTargetFolder.ID, Conflict: "skip"}
+	stdPlan, err := s.ImportBundle(ctx, actor, stdReq, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"jobs/k8s_local"}, stdPlan.NormalizedExecutionModes)
+	require.Equal(t, []string{"jobs/k8s_local"}, stdPlan.DroppedK8sOverrides)
+
+	stdReq.Preflight = stdPlan.Preflight
+	stdReq.Confirm = true
+	stdDone, err := s.ImportBundle(ctx, actor, stdReq, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"jobs/k8s_local"}, stdDone.NormalizedExecutionModes)
+	require.Equal(t, []string{"jobs/k8s_local"}, stdDone.DroppedK8sOverrides)
+
+	var stdParent, stdChild Task
+	require.NoError(t, db.Where("parent_id = ?", stdTargetFolder.ID).First(&stdParent).Error)
+	require.NoError(t, db.Where("parent_id = ? AND name = ?", stdParent.ID, "k8s_local").First(&stdChild).Error)
+	require.Equal(t, "cluster", stdChild.Definition["execution_mode"])
+	_, hasK8s := stdChild.Definition["k8s_application"]
+	require.False(t, hasK8s)
+
+	tplTargetFolder := &Task{Name: "dst_tpl", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(tplTargetFolder).Error)
+	tplReq := BundleImport{Bundle: bundle, ClusterID: k8sTplCluster.ID, ParentID: tplTargetFolder.ID, Conflict: "skip"}
+	tplPlan, err := s.ImportBundle(ctx, actor, tplReq, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"jobs/k8s_local"}, tplPlan.NormalizedExecutionModes)
+	require.Empty(t, tplPlan.DroppedK8sOverrides)
+
+	tplReq.Preflight = tplPlan.Preflight
+	tplReq.Confirm = true
+	_, err = s.ImportBundle(ctx, actor, tplReq, true)
+	require.NoError(t, err)
+
+	var tplParent, tplChild Task
+	require.NoError(t, db.Where("parent_id = ?", tplTargetFolder.ID).First(&tplParent).Error)
+	require.NoError(t, db.Where("parent_id = ? AND name = ?", tplParent.ID, "k8s_local").First(&tplChild).Error)
+	require.Equal(t, "cluster", tplChild.Definition["execution_mode"])
+	k8sOverride, ok := tplChild.Definition["k8s_application"].(map[string]any)
+	require.True(t, ok)
+	require.EqualValues(t, 2, k8sOverride["worker_count"])
+}
+
+func TestTaskBundleOverwritePreservesScheduleDisabled(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
+	target := &clusterapp.Cluster{Name: "sched-cluster", Version: "2.3.13", Environment: "test"}
+	require.NoError(t, db.Create(target).Error)
+
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+	folder := &Task{Name: "sched", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(folder).Error)
+	existing := &Task{
+		ParentID:      &folder.ID,
+		Name:          "nightly",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     target.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+		Definition: JSONMap{
+			"schedule": JSONMap{
+				"enabled":   true,
+				"cron_expr": "*/5 * * * *",
+				"timezone":  "Asia/Shanghai",
+			},
+		},
+	}
+	require.NoError(t, db.Create(existing).Error)
+	_, _, err := s.PublishTask(ctx, existing.ID, "v1", 1)
+	require.NoError(t, err)
+
+	bundle, err := s.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{existing.ID}})
+	require.NoError(t, err)
+	bundle.Entries[1].Content = "env { parallelism = 4 }"
+
+	req := BundleImport{Bundle: bundle, ClusterID: target.ID, Conflict: "overwrite"}
+	plan, err := s.ImportBundle(ctx, actor, req, false)
+	require.NoError(t, err)
+	req.Preflight = plan.Preflight
+	req.Confirm = true
+	_, err = s.ImportBundle(ctx, actor, req, true)
+	require.NoError(t, err)
+
+	reloaded, err := s.repo.GetTaskByID(ctx, existing.ID)
+	require.NoError(t, err)
+	require.Equal(t, TaskStatusDraft, reloaded.Status)
+	cfg, err := parseTaskSchedule(reloaded.Definition)
+	require.NoError(t, err)
+	require.False(t, cfg.Enabled)
+	require.Equal(t, "*/5 * * * *", cfg.CronExpr)
+	require.Equal(t, "Asia/Shanghai", cfg.Timezone)
+}
+
+func TestTaskBundleReconcilesLocalSecrets(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
+	target := &clusterapp.Cluster{Name: "sec-cluster", Version: "2.3.13", Environment: "test"}
+	require.NoError(t, db.Create(target).Error)
+
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+	folder := &Task{Name: "secrets", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(folder).Error)
+	source := &Task{
+		ParentID:      &folder.ID,
+		Name:          "job",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     target.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `env { parallelism = 1 }`,
+		Definition: JSONMap{
+			"custom_variables": JSONMap{
+				"API_TOKEN":   "source-token",
+				"DB_PASSWORD": "source-pass",
+				"PLAIN":       "hello",
+			},
+			"custom_variable_types": JSONMap{
+				"API_TOKEN": "secret",
+				"PLAIN":     "string",
+			},
+		},
+	}
+	require.NoError(t, db.Create(source).Error)
+
+	bundle, err := s.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{source.ID}})
+	require.NoError(t, err)
+	require.Equal(t, maskedSecretValue, extractDefinitionVariables(bundle.Entries[1].Definition, "custom_variables")["API_TOKEN"])
+	require.Equal(t, maskedSecretValue, extractDefinitionVariables(bundle.Entries[1].Definition, "custom_variables")["DB_PASSWORD"])
+
+	createFolder := &Task{Name: "dst_create", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(createFolder).Error)
+	createReq := BundleImport{Bundle: bundle, ClusterID: target.ID, ParentID: createFolder.ID, Conflict: "skip"}
+	createPlan, err := s.ImportBundle(ctx, actor, createReq, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"API_TOKEN", "DB_PASSWORD"}, createPlan.MissingLocalSecrets)
+	createReq.Preflight = createPlan.Preflight
+	createReq.Confirm = true
+	_, err = s.ImportBundle(ctx, actor, createReq, true)
+	require.NoError(t, err)
+	var createParent, created Task
+	require.NoError(t, db.Where("parent_id = ?", createFolder.ID).First(&createParent).Error)
+	require.NoError(t, db.Where("parent_id = ? AND name = ?", createParent.ID, "job").First(&created).Error)
+	createdVars := created.Definition["custom_variables"].(map[string]any)
+	require.Equal(t, "", createdVars["API_TOKEN"])
+	require.Equal(t, "", createdVars["DB_PASSWORD"])
+	require.Equal(t, "hello", createdVars["PLAIN"])
+
+	require.NoError(t, db.Model(source).Update("definition", JSONMap{
+		"custom_variables": JSONMap{
+			"API_TOKEN":   "target-real-token",
+			"DB_PASSWORD": "target-real-pass",
+			"PLAIN":       "old",
+		},
+		"custom_variable_types": JSONMap{
+			"API_TOKEN": "secret",
+			"PLAIN":     "string",
+		},
+	}).Error)
+	owReq := BundleImport{Bundle: bundle, ClusterID: target.ID, Conflict: "overwrite"}
+	owPlan, err := s.ImportBundle(ctx, actor, owReq, false)
+	require.NoError(t, err)
+	require.Empty(t, owPlan.MissingLocalSecrets)
+	owReq.Preflight = owPlan.Preflight
+	owReq.Confirm = true
+	_, err = s.ImportBundle(ctx, actor, owReq, true)
+	require.NoError(t, err)
+	reloaded, err := s.repo.GetTaskByID(ctx, source.ID)
+	require.NoError(t, err)
+	reloadedVars := reloaded.Definition["custom_variables"].(map[string]any)
+	require.Equal(t, "target-real-token", reloadedVars["API_TOKEN"])
+	require.Equal(t, "target-real-pass", reloadedVars["DB_PASSWORD"])
+	require.Equal(t, "hello", reloadedVars["PLAIN"])
+
+	require.NoError(t, db.Model(source).Update("definition", JSONMap{
+		"custom_variables": JSONMap{
+			"API_TOKEN": "",
+			"PLAIN":     "old",
+		},
+		"custom_variable_types": JSONMap{
+			"API_TOKEN": "secret",
+			"PLAIN":     "string",
+		},
+	}).Error)
+	owMissingReq := BundleImport{Bundle: bundle, ClusterID: target.ID, Conflict: "overwrite"}
+	owMissingPlan, err := s.ImportBundle(ctx, actor, owMissingReq, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"API_TOKEN", "DB_PASSWORD"}, owMissingPlan.MissingLocalSecrets)
+	owMissingReq.Preflight = owMissingPlan.Preflight
+	owMissingReq.Confirm = true
+	_, err = s.ImportBundle(ctx, actor, owMissingReq, true)
+	require.NoError(t, err)
+	reloadedMissing, err := s.repo.GetTaskByID(ctx, source.ID)
+	require.NoError(t, err)
+	reloadedMissingVars := reloadedMissing.Definition["custom_variables"].(map[string]any)
+	require.Equal(t, "", reloadedMissingVars["API_TOKEN"])
+	require.Equal(t, "", reloadedMissingVars["DB_PASSWORD"])
+	require.Equal(t, "hello", reloadedMissingVars["PLAIN"])
 }

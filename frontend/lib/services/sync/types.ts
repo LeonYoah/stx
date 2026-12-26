@@ -56,6 +56,9 @@ export interface TaskBundleSummary {
   local_conflicts?: string[];
   ambiguous?: string[];
   unset_environment?: string[];
+  normalized_execution_modes?: string[];
+  dropped_k8s_overrides?: string[];
+  missing_local_secrets?: string[];
   preflight?: string;
   directories: string[];
   new_tasks: string[];

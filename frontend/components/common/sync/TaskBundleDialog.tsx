@@ -795,6 +795,27 @@ export function TaskBundleDialog({
                         </p>
                       )),
                     )}
+                    {summary.normalized_execution_modes?.length ? (
+                      <p className='text-amber-600 dark:text-amber-400'>
+                        {t('bundle_normalized_execution_modes', {
+                          count: summary.normalized_execution_modes.length,
+                        })}
+                      </p>
+                    ) : null}
+                    {summary.dropped_k8s_overrides?.length ? (
+                      <p className='text-amber-600 dark:text-amber-400'>
+                        {t('bundle_dropped_k8s_overrides', {
+                          count: summary.dropped_k8s_overrides.length,
+                        })}
+                      </p>
+                    ) : null}
+                    {summary.missing_local_secrets?.length ? (
+                      <p className='text-amber-600 dark:text-amber-400'>
+                        {t('bundle_missing_local_secrets', {
+                          names: summary.missing_local_secrets.join(', '),
+                        })}
+                      </p>
+                    ) : null}
                     {(['missing', 'missing_secrets'] as const).map(
                       (key) =>
                         summary[key].length > 0 && (

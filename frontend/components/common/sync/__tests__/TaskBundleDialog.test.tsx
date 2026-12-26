@@ -418,4 +418,80 @@ describe('TaskBundleDialog', () => {
     });
     expect(confirmBtn.className).toMatch(/danger/);
   });
+
+  it('renders scheme 1 amber notices when returned by preflight and hides them when omitted', async () => {
+    const baseSummary: TaskBundleSummary = {
+      directory_count: 0,
+      created: 2,
+      overwritten: 0,
+      skipped: 0,
+      directories: [],
+      new_tasks: ['etl/a', 'etl/b'],
+      conflicts: [],
+      missing: [],
+      missing_secrets: [],
+      preflight: 'scheme1-token',
+    };
+
+    sync.preflightBundle.mockResolvedValueOnce({
+      ...baseSummary,
+      normalized_execution_modes: ['etl/a', 'etl/b'],
+      dropped_k8s_overrides: ['etl/a'],
+      missing_local_secrets: ['LOCAL_API_TOKEN', 'LOCAL_DB_PASS'],
+    });
+
+    const {unmount} = render(
+      <TaskBundleDialog
+        clusters={[{id: 1, name: 'QA', environment: 'test'}]}
+        clusterId='1'
+        mode='import'
+        tree={[]}
+        onImported={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('bundleFile'), {
+      target: {files: [{size: 2, name: 'tasks.json', text: async () => '{}'}]},
+    });
+
+    const normalized = await screen.findByText(
+      'bundle_normalized_execution_modes:2',
+    );
+    const dropped = screen.getByText('bundle_dropped_k8s_overrides:1');
+    const localSecrets = screen.getByText('bundle_missing_local_secrets');
+    for (const el of [normalized, dropped, localSecrets]) {
+      expect(el.className).toContain('text-amber-600');
+      expect(el.className).toContain('dark:text-amber-400');
+    }
+
+    unmount();
+
+    sync.preflightBundle.mockResolvedValueOnce(baseSummary);
+    render(
+      <TaskBundleDialog
+        clusters={[{id: 1, name: 'QA', environment: 'test'}]}
+        clusterId='1'
+        mode='import'
+        tree={[]}
+        onImported={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('bundleFile'), {
+      target: {files: [{size: 2, name: 'tasks.json', text: async () => '{}'}]},
+    });
+
+    await screen.findByText('bundleCounts');
+    expect(
+      screen.queryByText(/bundle_normalized_execution_modes/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/bundle_dropped_k8s_overrides/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('bundle_missing_local_secrets'),
+    ).not.toBeInTheDocument();
+  });
 });

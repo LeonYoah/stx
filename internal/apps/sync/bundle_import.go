@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
@@ -57,17 +58,76 @@ type BundleVariableIssues struct {
 
 type BundleSummary struct {
 	BundleVariableIssues
-	Environment          string   `json:"environment"`
-	TargetEnvironment    string   `json:"target_environment"`
-	ProdOverwriteWarning bool     `json:"prod_overwrite_warning"`
-	Directories          []string `json:"directories"`
-	NewTasks             []string `json:"new_tasks"`
-	Conflicts            []string `json:"conflicts"`
-	DirectoryCount       int      `json:"directory_count"`
-	Created              int      `json:"created"`
-	Overwritten          int      `json:"overwritten"`
-	Skipped              int      `json:"skipped"`
-	Preflight            string   `json:"preflight,omitempty"`
+	Environment              string   `json:"environment"`
+	TargetEnvironment        string   `json:"target_environment"`
+	ProdOverwriteWarning     bool     `json:"prod_overwrite_warning"`
+	Directories              []string `json:"directories"`
+	NewTasks                 []string `json:"new_tasks"`
+	Conflicts                []string `json:"conflicts"`
+	NormalizedExecutionModes []string `json:"normalized_execution_modes,omitempty"`
+	DroppedK8sOverrides      []string `json:"dropped_k8s_overrides,omitempty"`
+	MissingLocalSecrets      []string `json:"missing_local_secrets,omitempty"`
+	DirectoryCount           int      `json:"directory_count"`
+	Created                  int      `json:"created"`
+	Overwritten              int      `json:"overwritten"`
+	Skipped                  int      `json:"skipped"`
+	Preflight                string   `json:"preflight,omitempty"`
+}
+
+func preserveTaskScheduleFields(original, updated JSONMap) JSONMap {
+	if updated == nil {
+		updated = JSONMap{}
+	}
+	cfg, err := parseTaskSchedule(original)
+	if err == nil && cfg != nil && strings.TrimSpace(cfg.CronExpr) != "" {
+		updated["schedule"] = JSONMap{
+			"enabled":   false,
+			"cron_expr": cfg.CronExpr,
+			"timezone":  cfg.Timezone,
+		}
+	}
+	return updated
+}
+
+func reconcileImportedLocalSecrets(original, updated JSONMap) []string {
+	if len(updated) == 0 {
+		return nil
+	}
+	var customVars map[string]any
+	switch raw := updated["custom_variables"].(type) {
+	case map[string]any:
+		customVars = raw
+	case JSONMap:
+		customVars = map[string]any(raw)
+	}
+	if len(customVars) == 0 {
+		return nil
+	}
+	varTypes := extractDefinitionVariables(updated, "custom_variable_types")
+	var origVars map[string]string
+	if original != nil {
+		origVars = extractDefinitionVariables(original, "custom_variables")
+	}
+	var missing []string
+	for key, rawVal := range customVars {
+		strVal, ok := rawVal.(string)
+		if !ok || strVal != maskedSecretValue {
+			continue
+		}
+		if normalizeGlobalVariableType(varTypes[key]) != GlobalVariableTypeSecret && !audit.IsSensitiveKey(key) {
+			continue
+		}
+		if origVal := origVars[key]; origVal != "" && origVal != maskedSecretValue && origVal != "<nil>" {
+			customVars[key] = origVal
+			continue
+		}
+		customVars[key] = ""
+		missing = append(missing, key)
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+	}
+	return missing
 }
 
 func (issues *BundleVariableIssues) checkReference(ref, env, declaredType string, group *variableGroup) {
@@ -191,6 +251,7 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 	}
 	var writes []bundleWrite
 	seen := map[string]bool{}
+	missingLocalSecrets := map[string]bool{}
 	mac := hmac.New(sha256.New, []byte(config.Config.App.SessionSecret))
 	encoder := json.NewEncoder(mac)
 	token := req.Preflight
@@ -293,13 +354,15 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 		definition := portableValue(map[string]any(e.Definition), false, nil).(map[string]any)
 		task := &Task{Name: e.Name, Description: e.Description, NodeType: e.NodeType, Definition: definition, CreatedBy: uid, Status: TaskStatusDraft}
 		task.Definition["access_level"] = string(TaskAccessLevelPrivate)
+		var origDef JSONMap
 		if old != nil {
+			origDef = old.Definition
 			task.ID = old.ID
 			task.CreatedBy = old.CreatedBy
 			task.CreatedAt = old.CreatedAt
 			task.CurrentVersion = old.CurrentVersion
 			task.SortOrder = old.SortOrder
-			task.Definition = preserveTaskPermissionFields(old.Definition, task.Definition)
+			task.Definition = preserveTaskPermissionFields(origDef, task.Definition)
 		}
 		actualPath := path.Join(actualParentPath, e.Name)
 		if e.NodeType == TaskNodeTypeFolder {
@@ -314,6 +377,30 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 			task.Mode = e.Mode
 			task.ContentFormat = e.ContentFormat
 			task.JobName = e.JobName
+			if rawMode, ok := task.Definition["execution_mode"].(string); ok && strings.EqualFold(strings.TrimSpace(rawMode), "local") {
+				task.Definition["execution_mode"] = "cluster"
+				summary.NormalizedExecutionModes = append(summary.NormalizedExecutionModes, actualPath)
+			}
+			if !c.IsK8sAppTemplate() {
+				switch k8sApp := task.Definition["k8s_application"].(type) {
+				case map[string]any:
+					if len(k8sApp) > 0 {
+						delete(task.Definition, "k8s_application")
+						summary.DroppedK8sOverrides = append(summary.DroppedK8sOverrides, actualPath)
+					}
+				case JSONMap:
+					if len(k8sApp) > 0 {
+						delete(task.Definition, "k8s_application")
+						summary.DroppedK8sOverrides = append(summary.DroppedK8sOverrides, actualPath)
+					}
+				}
+			}
+			if old != nil {
+				task.Definition = preserveTaskScheduleFields(origDef, task.Definition)
+			}
+			for _, secretKey := range reconcileImportedLocalSecrets(origDef, task.Definition) {
+				missingLocalSecrets[secretKey] = true
+			}
 			if old == nil {
 				summary.NewTasks = append(summary.NewTasks, actualPath)
 				summary.Created++
@@ -334,6 +421,13 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 		}
 		occupied[key] = task
 		writes = append(writes, bundleWrite{task, parent})
+	}
+	if len(missingLocalSecrets) > 0 {
+		summary.MissingLocalSecrets = make([]string, 0, len(missingLocalSecrets))
+		for secretKey := range missingLocalSecrets {
+			summary.MissingLocalSecrets = append(summary.MissingLocalSecrets, secretKey)
+		}
+		sort.Strings(summary.MissingLocalSecrets)
 	}
 	summary.ProdOverwriteWarning = productionEnvironment(targetEnv) && summary.Overwritten > 0
 	if err := encoder.Encode(summary); err != nil {

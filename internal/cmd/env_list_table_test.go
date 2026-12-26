@@ -153,6 +153,20 @@ func TestEnvironmentFilterAndTableColumnAcrossListCommands(t *testing.T) {
 			},
 			expectCell: "dev",
 		},
+		{
+			name:        "sync jobs",
+			operationID: "sync.job.list",
+			route:       "/api/v1/sync/jobs",
+			args:        []string{"sync", "job", "list"},
+			envValue:    "prod",
+			response: map[string]any{
+				"total": 1,
+				"items": []map[string]any{
+					{"id": 41, "cluster_environment": "prod", "cluster_id": 53, "status": "success", "mode": "batch", "source": "stx", "started_at": "2026-12-26T10:00:00Z"},
+				},
+			},
+			expectCell: "prod",
+		},
 	}
 
 	for _, tc := range cases {

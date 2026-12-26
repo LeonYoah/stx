@@ -394,6 +394,7 @@ type JobInstance struct {
 	RecoveredFromInstanceID *uint           `json:"recovered_from_instance_id,omitempty"`
 	Status                  JobStatus       `json:"status" gorm:"size:20;default:pending;index:idx_sync_jobs_status_updated,priority:1;index:idx_sync_jobs_status_finished,priority:1;index:idx_sync_jobs_task_status_id,priority:2;index:idx_sync_jobs_cluster_status_run,priority:2;index:idx_sync_jobs_extref_status,priority:2;index:idx_sync_jobs_status_sort_started_id,priority:1"`
 	ClusterID               uint            `json:"cluster_id" gorm:"index:idx_cluster_engine_job,priority:1;index:idx_sync_jobs_cluster_status_run,priority:1;index:idx_sync_jobs_cluster_sort_started_id,priority:1"`
+	ClusterEnvironment      string          `json:"cluster_environment,omitempty" gorm:"-"`
 	JobMode                 string          `json:"-" gorm:"size:20"`
 	Source                  JobSource       `json:"source" gorm:"size:20;not null;default:'stx';index:idx_sync_jobs_source_job_name_id,priority:1"`
 	JobName                 string          `json:"-" gorm:"size:255;index:idx_sync_jobs_source_job_name_id,priority:2"`

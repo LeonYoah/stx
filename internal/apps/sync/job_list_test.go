@@ -973,6 +973,17 @@ func TestListJobsEnvironmentFilterAndStatusCounts(t *testing.T) {
 					t.Fatalf("status_counts[%s] = %d, want %d (%+v)", group, data.StatusCounts[group], want, data.StatusCounts)
 				}
 			}
+			if tc.filter.Environment != "" {
+				wantEnv := tc.filter.Environment
+				if wantEnv == "unset" {
+					wantEnv = ""
+				}
+				for _, item := range data.Items {
+					if item.ClusterEnvironment != wantEnv {
+						t.Fatalf("job %d cluster_environment = %q, want %q", item.ID, item.ClusterEnvironment, wantEnv)
+					}
+				}
+			}
 		})
 	}
 

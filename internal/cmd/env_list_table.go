@@ -165,6 +165,22 @@ var envListTableSpecs = []envListTableSpec{
 			}
 		},
 	},
+	{
+		path:     []string{"sync", "job", "list"},
+		itemsKey: "items",
+		headers:  []string{"ID", "ENV", "CLUSTER_ID", "STATUS", "MODE", "SOURCE", "STARTED_AT"},
+		row: func(item map[string]any) []string {
+			return []string{
+				tableCellText(item["id"]),
+				envTableCell(item["cluster_environment"]),
+				tableCellText(item["cluster_id"]),
+				tableCellText(item["status"]),
+				tableCellText(item["mode"]),
+				tableCellText(item["source"]),
+				firstNonEmptyCLIString(tableCellText(item["started_at"]), tableCellText(item["created_at"])),
+			}
+		},
+	},
 }
 
 func attachEnvListTableRenderers(roots []*cobra.Command) {

@@ -207,6 +207,21 @@ func (s *Service) ListJobsWithOptions(ctx context.Context, actor executionapp.Ac
 	if err != nil {
 		return nil, err
 	}
+	if len(jobs) > 0 {
+		clusterIDs := make([]uint, 0, len(jobs))
+		for _, job := range jobs {
+			if job != nil && job.ClusterID > 0 {
+				clusterIDs = append(clusterIDs, job.ClusterID)
+			}
+		}
+		if envMap := s.repo.mapClusterEnvironments(ctx, clusterIDs); len(envMap) > 0 {
+			for _, job := range jobs {
+				if job != nil && job.ClusterID > 0 {
+					job.ClusterEnvironment = envMap[job.ClusterID]
+				}
+			}
+		}
+	}
 
 	out := &JobListData{Total: total, Items: jobs}
 	if opts.WithCounts {

@@ -615,6 +615,45 @@ func (r *Repository) listClusterIDsByEnvironment(ctx context.Context, env string
 	return ids, nil
 }
 
+func (r *Repository) mapClusterEnvironments(ctx context.Context, clusterIDs []uint) map[uint]string {
+	if r == nil || r.db == nil || len(clusterIDs) == 0 {
+		return nil
+	}
+	uniqueIDs := make([]uint, 0, len(clusterIDs))
+	seen := make(map[uint]struct{}, len(clusterIDs))
+	for _, id := range clusterIDs {
+		if id == 0 {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		return nil
+	}
+	var rows []struct {
+		ID          uint
+		Environment *string
+	}
+	if err := r.db.WithContext(ctx).Table("clusters").Select("id, environment").Where("id IN ?", uniqueIDs).Scan(&rows).Error; err != nil {
+		return nil
+	}
+	out := make(map[uint]string, len(rows))
+	for _, row := range rows {
+		if row.Environment == nil {
+			continue
+		}
+		parsed, err := environment.Parse(*row.Environment)
+		if err == nil && parsed != "" {
+			out[row.ID] = parsed
+		}
+	}
+	return out
+}
+
 func (r *Repository) resolveJobClusterFilter(ctx context.Context, filter *JobFilter) error {
 	if filter == nil {
 		return nil

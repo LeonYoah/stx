@@ -27,10 +27,50 @@ import {
 } from '@/components/icons/animated';
 import {STXLogo, STXLogoDark} from '@/components/icons/brand';
 
-function useInteractivePanel(panelRef: RefObject<HTMLElement | null>) {
+const POSITION_EPSILON = 0.05;
+const NORM_EPSILON = 0.0005;
+const OVERFLOW_THRESHOLD_PX = 2;
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncPreference = () => setReduced(mediaQuery.matches);
+    syncPreference();
+
+    mediaQuery.addEventListener('change', syncPreference);
+    return () => mediaQuery.removeEventListener('change', syncPreference);
+  }, []);
+
+  return reduced;
+}
+
+function useInteractivePanel(
+  panelRef: RefObject<HTMLElement | null>,
+  reducedMotion: boolean,
+) {
   useEffect(() => {
     const panel = panelRef.current;
-    if (!panel) {return;}
+    if (!panel) {
+      return undefined;
+    }
+
+    const resetCustomProperties = () => {
+      panel.style.setProperty('--mouse-x', '50%');
+      panel.style.setProperty('--mouse-y', '50%');
+      panel.style.setProperty('--mouse-x-norm', '0');
+      panel.style.setProperty('--mouse-y-norm', '0');
+    };
+
+    if (reducedMotion) {
+      resetCustomProperties();
+      return undefined;
+    }
 
     let raf = 0;
     const current = {x: 50, y: 50, nx: 0, ny: 0};
@@ -39,22 +79,53 @@ function useInteractivePanel(panelRef: RefObject<HTMLElement | null>) {
     const clamp = (value: number, min: number, max: number) =>
       Math.min(max, Math.max(min, value));
 
+    const applyValues = () => {
+      panel.style.setProperty('--mouse-x', `${current.x}%`);
+      panel.style.setProperty('--mouse-y', `${current.y}%`);
+      panel.style.setProperty('--mouse-x-norm', String(current.nx));
+      panel.style.setProperty('--mouse-y-norm', String(current.ny));
+    };
+
     const render = () => {
       current.x += (target.x - current.x) * 0.08;
       current.y += (target.y - current.y) * 0.08;
       current.nx += (target.nx - current.nx) * 0.08;
       current.ny += (target.ny - current.ny) * 0.08;
 
-      panel.style.setProperty('--mouse-x', `${current.x}%`);
-      panel.style.setProperty('--mouse-y', `${current.y}%`);
-      panel.style.setProperty('--mouse-x-norm', String(current.nx));
-      panel.style.setProperty('--mouse-y-norm', String(current.ny));
+      const settled =
+        Math.abs(target.x - current.x) < POSITION_EPSILON &&
+        Math.abs(target.y - current.y) < POSITION_EPSILON &&
+        Math.abs(target.nx - current.nx) < NORM_EPSILON &&
+        Math.abs(target.ny - current.ny) < NORM_EPSILON;
 
+      if (settled) {
+        current.x = target.x;
+        current.y = target.y;
+        current.nx = target.nx;
+        current.ny = target.ny;
+        applyValues();
+        raf = 0;
+        return;
+      }
+
+      applyValues();
       raf = window.requestAnimationFrame(render);
     };
 
+    const scheduleRender = () => {
+      if (raf === 0) {
+        raf = window.requestAnimationFrame(render);
+      }
+    };
+
     const onMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') {
+        return;
+      }
       const rect = panel.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return;
+      }
       const xPct = ((event.clientX - rect.left) / rect.width) * 100;
       const yPct = ((event.clientY - rect.top) / rect.height) * 100;
       const xNorm = xPct / 100 - 0.5;
@@ -64,6 +135,7 @@ function useInteractivePanel(panelRef: RefObject<HTMLElement | null>) {
       target.y = clamp(yPct, 0, 100);
       target.nx = clamp(xNorm, -0.18, 0.18);
       target.ny = clamp(yNorm, -0.18, 0.18);
+      scheduleRender();
     };
 
     const onLeave = () => {
@@ -71,18 +143,62 @@ function useInteractivePanel(panelRef: RefObject<HTMLElement | null>) {
       target.y = 50;
       target.nx = 0;
       target.ny = 0;
+      scheduleRender();
     };
 
-    raf = window.requestAnimationFrame(render);
     panel.addEventListener('pointermove', onMove, {passive: true});
     panel.addEventListener('pointerleave', onLeave, {passive: true});
 
     return () => {
-      if (raf) {window.cancelAnimationFrame(raf);}
+      if (raf !== 0) {
+        window.cancelAnimationFrame(raf);
+      }
       panel.removeEventListener('pointermove', onMove);
       panel.removeEventListener('pointerleave', onLeave);
     };
-  }, [panelRef]);
+  }, [panelRef, reducedMotion]);
+}
+
+function useHorizontalOverflowFade(rowRef: RefObject<HTMLDivElement | null>) {
+  const [overflow, setOverflow] = useState({left: false, right: false});
+
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) {
+      return undefined;
+    }
+
+    const updateOverflow = () => {
+      const canScrollLeft = row.scrollLeft > OVERFLOW_THRESHOLD_PX;
+      const canScrollRight =
+        row.scrollLeft + row.clientWidth <
+        row.scrollWidth - OVERFLOW_THRESHOLD_PX;
+
+      setOverflow((prev) =>
+        prev.left === canScrollLeft && prev.right === canScrollRight
+          ? prev
+          : {left: canScrollLeft, right: canScrollRight},
+      );
+    };
+
+    updateOverflow();
+    row.addEventListener('scroll', updateOverflow, {passive: true});
+    window.addEventListener('resize', updateOverflow, {passive: true});
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(updateOverflow);
+      resizeObserver.observe(row);
+    }
+
+    return () => {
+      row.removeEventListener('scroll', updateOverflow);
+      window.removeEventListener('resize', updateOverflow);
+      resizeObserver?.disconnect();
+    };
+  }, [rowRef]);
+
+  return overflow;
 }
 
 function useTypewriter(
@@ -92,6 +208,7 @@ function useTypewriter(
     deleteSpeed?: number;
     hold?: number;
     nextHold?: number;
+    reducedMotion?: boolean;
   } = {},
 ) {
   const {
@@ -99,18 +216,25 @@ function useTypewriter(
     deleteSpeed = 56,
     hold = 1000,
     nextHold = 180,
+    reducedMotion = false,
   } = options;
   const [wordIndex, setWordIndex] = useState(0);
   const [display, setDisplay] = useState('');
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    if (!words.length) {return;}
+    if (!words.length || reducedMotion) {
+      return undefined;
+    }
     const currentWord = words[wordIndex % words.length];
 
     let delay = deleting ? deleteSpeed : typingSpeed;
-    if (!deleting && display === currentWord) {delay = hold;}
-    if (deleting && display === '') {delay = nextHold;}
+    if (!deleting && display === currentWord) {
+      delay = hold;
+    }
+    if (deleting && display === '') {
+      delay = nextHold;
+    }
 
     const timer = window.setTimeout(() => {
       if (!deleting) {
@@ -134,10 +258,15 @@ function useTypewriter(
     display,
     hold,
     nextHold,
+    reducedMotion,
     typingSpeed,
     wordIndex,
     words,
   ]);
+
+  if (reducedMotion) {
+    return words[0] ?? '';
+  }
 
   return display;
 }
@@ -178,7 +307,11 @@ function SlideTunnel() {
 export function LoginBrandPanel() {
   const t = useTranslations();
   const panelRef = useRef<HTMLElement>(null);
-  useInteractivePanel(panelRef);
+  const pillRowRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+
+  useInteractivePanel(panelRef, reducedMotion);
+  const pillOverflow = useHorizontalOverflowFade(pillRowRef);
 
   const capabilityWords = useMemo(
     () => [
@@ -192,7 +325,7 @@ export function LoginBrandPanel() {
     ],
     [t],
   );
-  const typed = useTypewriter(capabilityWords);
+  const typed = useTypewriter(capabilityWords, {reducedMotion});
 
   const chips = [
     {icon: Package, label: t('auth.brand.chipInstall')},
@@ -233,7 +366,13 @@ export function LoginBrandPanel() {
           <h1 className='stx-brand-title'>{t('auth.brand.headline')}</h1>
           <p className='stx-brand-subtitle'>{t('auth.brand.subtitle')}</p>
 
-          <div className='stx-pill-row' aria-label={t('auth.brand.chipsLabel')}>
+          <div
+            ref={pillRowRef}
+            className='stx-pill-row'
+            aria-label={t('auth.brand.chipsLabel')}
+            data-overflow-left={pillOverflow.left ? 'true' : undefined}
+            data-overflow-right={pillOverflow.right ? 'true' : undefined}
+          >
             {chips.map(({icon: Icon, label}) => (
               <span key={label} className='stx-pill'>
                 <Icon className='stx-pill-icon' aria-hidden='true' />

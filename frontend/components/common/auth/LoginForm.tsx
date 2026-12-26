@@ -17,11 +17,15 @@
 
 'use client';
 
-import {useState, useEffect, FormEvent, type ReactNode} from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import {useSearchParams, useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
-import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {
   Accordion,
@@ -37,15 +41,22 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import {Github, LoaderCircle} from 'lucide-react';
-import {AnimatedLockIcon as Lock, AnimatedUserIcon as User} from '@/components/icons/animated';
+import {EyeOff, Github, LoaderCircle} from 'lucide-react';
+import {
+  AnimatedEyeIcon as Eye,
+  AnimatedLockIcon as Lock,
+  AnimatedUserIcon as User,
+} from '@/components/icons/animated';
 import {useAuth} from '@/hooks/use-auth';
+import {useDelayedBusy} from '@/hooks/use-delayed-busy';
 import {useThemeUtils} from '@/hooks/use-theme-utils';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import {LoginBrandPanel} from '@/components/common/auth/LoginBrandPanel';
 
 export type LoginFormProps = React.ComponentProps<'div'>;
+
+type OAuthProvider = 'github' | 'google';
 
 function GoogleIcon({className}: {className?: string}) {
   return (
@@ -55,6 +66,7 @@ function GoogleIcon({className}: {className?: string}) {
       width='20'
       height='20'
       xmlns='http://www.w3.org/2000/svg'
+      aria-hidden='true'
     >
       <path
         d='M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z'
@@ -102,6 +114,35 @@ function AuthField({
   );
 }
 
+function LegalDocumentDialog({
+  triggerLabel,
+  title,
+  description,
+  children,
+}: {
+  triggerLabel: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <button type='button'>{triggerLabel}</button>
+      </DialogTrigger>
+      <DialogContent className='flex max-h-[80vh] flex-col gap-0 overflow-hidden rounded-[var(--radius-panel)] p-0 sm:max-w-3xl'>
+        <DialogHeader className='shrink-0 border-b border-border px-6 py-4'>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <div className='min-h-0 flex-1 overflow-y-auto px-6 py-4'>
+          {children}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function AuthLegalLinks() {
   const t = useTranslations();
 
@@ -109,277 +150,246 @@ function AuthLegalLinks() {
     <div className='stx-terms'>
       <span>
         {t('terms.agreement')}{' '}
-        <Dialog>
-          <DialogTrigger asChild>
-            <button type='button'>{t('terms.termsOfService')}</button>
-          </DialogTrigger>
+        <LegalDocumentDialog
+          triggerLabel={t('terms.termsOfService')}
+          title={t('terms.termsDialog.title')}
+          description={t('terms.termsDialog.description')}
+        >
+          <Accordion type='single' collapsible className='w-full'>
+            <AccordionItem value='general'>
+              <AccordionTrigger>
+                {t('terms.termsDialog.general.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.termsDialog.general.content1')}</p>
+                  <p>{t('terms.termsDialog.general.content2')}</p>
+                  <p>{t('terms.termsDialog.general.content3')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-          <DialogContent className='sm:max-w-3xl max-h-[80vh] overflow-y-auto'>
-            <DialogHeader>
-              <DialogTitle>{t('terms.termsDialog.title')}</DialogTitle>
-              <DialogDescription>
-                {t('terms.termsDialog.description')}
-              </DialogDescription>
-            </DialogHeader>
-            <div className='mt-4'>
-              <Accordion type='single' collapsible className='w-full'>
-                <AccordionItem value='general'>
-                  <AccordionTrigger>
-                    {t('terms.termsDialog.general.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.termsDialog.general.content1')}</p>
-                      <p>{t('terms.termsDialog.general.content2')}</p>
-                      <p>{t('terms.termsDialog.general.content3')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='usage'>
+              <AccordionTrigger>
+                {t('terms.termsDialog.usage.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.termsDialog.usage.content1')}</p>
+                  <p>{t('terms.termsDialog.usage.content2')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.termsDialog.usage.prohibited1')}</li>
+                    <li>{t('terms.termsDialog.usage.prohibited2')}</li>
+                    <li>{t('terms.termsDialog.usage.prohibited3')}</li>
+                    <li>{t('terms.termsDialog.usage.prohibited4')}</li>
+                  </ul>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='usage'>
-                  <AccordionTrigger>
-                    {t('terms.termsDialog.usage.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.termsDialog.usage.content1')}</p>
-                      <p>{t('terms.termsDialog.usage.content2')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.termsDialog.usage.prohibited1')}</li>
-                        <li>{t('terms.termsDialog.usage.prohibited2')}</li>
-                        <li>{t('terms.termsDialog.usage.prohibited3')}</li>
-                        <li>{t('terms.termsDialog.usage.prohibited4')}</li>
-                      </ul>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='content'>
+              <AccordionTrigger>
+                {t('terms.termsDialog.content.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.termsDialog.content.intro')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>
+                      <strong>{t('terms.termsDialog.content.pornography')}</strong>
+                    </li>
+                    <li>
+                      <strong>{t('terms.termsDialog.content.promotion')}</strong>
+                    </li>
+                    <li>
+                      <strong>{t('terms.termsDialog.content.illegal')}</strong>
+                    </li>
+                    <li>
+                      <strong>{t('terms.termsDialog.content.harmful')}</strong>
+                    </li>
+                    <li>
+                      <strong>{t('terms.termsDialog.content.false')}</strong>
+                    </li>
+                    <li>
+                      <strong>{t('terms.termsDialog.content.infringement')}</strong>
+                    </li>
+                  </ul>
+                  <p>{t('terms.termsDialog.content.warning')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='content'>
-                  <AccordionTrigger>
-                    {t('terms.termsDialog.content.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.termsDialog.content.intro')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>
-                          <strong>
-                            {t('terms.termsDialog.content.pornography')}
-                          </strong>
-                        </li>
-                        <li>
-                          <strong>
-                            {t('terms.termsDialog.content.promotion')}
-                          </strong>
-                        </li>
-                        <li>
-                          <strong>
-                            {t('terms.termsDialog.content.illegal')}
-                          </strong>
-                        </li>
-                        <li>
-                          <strong>
-                            {t('terms.termsDialog.content.harmful')}
-                          </strong>
-                        </li>
-                        <li>
-                          <strong>
-                            {t('terms.termsDialog.content.false')}
-                          </strong>
-                        </li>
-                        <li>
-                          <strong>
-                            {t('terms.termsDialog.content.infringement')}
-                          </strong>
-                        </li>
-                      </ul>
-                      <p>{t('terms.termsDialog.content.warning')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='legal'>
+              <AccordionTrigger>
+                {t('terms.termsDialog.legal.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.termsDialog.legal.intro')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.termsDialog.legal.law1')}</li>
+                    <li>{t('terms.termsDialog.legal.law2')}</li>
+                    <li>{t('terms.termsDialog.legal.law3')}</li>
+                    <li>{t('terms.termsDialog.legal.law4')}</li>
+                    <li>{t('terms.termsDialog.legal.law5')}</li>
+                  </ul>
+                  <p>{t('terms.termsDialog.legal.compliance')}</p>
+                  <p>{t('terms.termsDialog.legal.cooperation')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='legal'>
-                  <AccordionTrigger>
-                    {t('terms.termsDialog.legal.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.termsDialog.legal.intro')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.termsDialog.legal.law1')}</li>
-                        <li>{t('terms.termsDialog.legal.law2')}</li>
-                        <li>{t('terms.termsDialog.legal.law3')}</li>
-                        <li>{t('terms.termsDialog.legal.law4')}</li>
-                        <li>{t('terms.termsDialog.legal.law5')}</li>
-                      </ul>
-                      <p>{t('terms.termsDialog.legal.compliance')}</p>
-                      <p>{t('terms.termsDialog.legal.cooperation')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='account'>
+              <AccordionTrigger>
+                {t('terms.termsDialog.account.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.termsDialog.account.content1')}</p>
+                  <p>{t('terms.termsDialog.account.content2')}</p>
+                  <p>{t('terms.termsDialog.account.content3')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='account'>
-                  <AccordionTrigger>
-                    {t('terms.termsDialog.account.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.termsDialog.account.content1')}</p>
-                      <p>{t('terms.termsDialog.account.content2')}</p>
-                      <p>{t('terms.termsDialog.account.content3')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='intellectual'>
+              <AccordionTrigger>
+                {t('terms.termsDialog.intellectual.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.termsDialog.intellectual.content1')}</p>
+                  <p>{t('terms.termsDialog.intellectual.content2')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='intellectual'>
-                  <AccordionTrigger>
-                    {t('terms.termsDialog.intellectual.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.termsDialog.intellectual.content1')}</p>
-                      <p>{t('terms.termsDialog.intellectual.content2')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
-
-                <AccordionItem value='limitation'>
-                  <AccordionTrigger>
-                    {t('terms.termsDialog.limitation.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.termsDialog.limitation.content1')}</p>
-                      <p>{t('terms.termsDialog.limitation.content2')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
-              </Accordion>
-            </div>
-          </DialogContent>
-        </Dialog>{' '}
+            <AccordionItem value='limitation'>
+              <AccordionTrigger>
+                {t('terms.termsDialog.limitation.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.termsDialog.limitation.content1')}</p>
+                  <p>{t('terms.termsDialog.limitation.content2')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </LegalDocumentDialog>{' '}
         {t('terms.and')}{' '}
-        <Dialog>
-          <DialogTrigger asChild>
-            <button type='button'>{t('terms.privacyPolicy')}</button>
-          </DialogTrigger>
-          <DialogContent className='sm:max-w-3xl max-h-[80vh] overflow-y-auto'>
-            <DialogHeader>
-              <DialogTitle>{t('terms.privacyDialog.title')}</DialogTitle>
-              <DialogDescription>
-                {t('terms.privacyDialog.description')}
-              </DialogDescription>
-            </DialogHeader>
-            <div className='mt-4'>
-              <Accordion type='single' collapsible className='w-full'>
-                <AccordionItem value='collection'>
-                  <AccordionTrigger>
-                    {t('terms.privacyDialog.collection.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.privacyDialog.collection.intro')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.privacyDialog.collection.item1')}</li>
-                        <li>{t('terms.privacyDialog.collection.item2')}</li>
-                        <li>{t('terms.privacyDialog.collection.item3')}</li>
-                        <li>{t('terms.privacyDialog.collection.item4')}</li>
-                      </ul>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+        <LegalDocumentDialog
+          triggerLabel={t('terms.privacyPolicy')}
+          title={t('terms.privacyDialog.title')}
+          description={t('terms.privacyDialog.description')}
+        >
+          <Accordion type='single' collapsible className='w-full'>
+            <AccordionItem value='collection'>
+              <AccordionTrigger>
+                {t('terms.privacyDialog.collection.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.privacyDialog.collection.intro')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.privacyDialog.collection.item1')}</li>
+                    <li>{t('terms.privacyDialog.collection.item2')}</li>
+                    <li>{t('terms.privacyDialog.collection.item3')}</li>
+                    <li>{t('terms.privacyDialog.collection.item4')}</li>
+                  </ul>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='usage-info'>
-                  <AccordionTrigger>
-                    {t('terms.privacyDialog.usage.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.privacyDialog.usage.intro')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.privacyDialog.usage.item1')}</li>
-                        <li>{t('terms.privacyDialog.usage.item2')}</li>
-                        <li>{t('terms.privacyDialog.usage.item3')}</li>
-                        <li>{t('terms.privacyDialog.usage.item4')}</li>
-                        <li>{t('terms.privacyDialog.usage.item5')}</li>
-                      </ul>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='usage-info'>
+              <AccordionTrigger>
+                {t('terms.privacyDialog.usage.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.privacyDialog.usage.intro')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.privacyDialog.usage.item1')}</li>
+                    <li>{t('terms.privacyDialog.usage.item2')}</li>
+                    <li>{t('terms.privacyDialog.usage.item3')}</li>
+                    <li>{t('terms.privacyDialog.usage.item4')}</li>
+                    <li>{t('terms.privacyDialog.usage.item5')}</li>
+                  </ul>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='sharing'>
-                  <AccordionTrigger>
-                    {t('terms.privacyDialog.sharing.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.privacyDialog.sharing.content1')}</p>
-                      <p>{t('terms.privacyDialog.sharing.content2')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.privacyDialog.sharing.item1')}</li>
-                        <li>{t('terms.privacyDialog.sharing.item2')}</li>
-                        <li>{t('terms.privacyDialog.sharing.item3')}</li>
-                        <li>{t('terms.privacyDialog.sharing.item4')}</li>
-                      </ul>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='sharing'>
+              <AccordionTrigger>
+                {t('terms.privacyDialog.sharing.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.privacyDialog.sharing.content1')}</p>
+                  <p>{t('terms.privacyDialog.sharing.content2')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.privacyDialog.sharing.item1')}</li>
+                    <li>{t('terms.privacyDialog.sharing.item2')}</li>
+                    <li>{t('terms.privacyDialog.sharing.item3')}</li>
+                    <li>{t('terms.privacyDialog.sharing.item4')}</li>
+                  </ul>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='security'>
-                  <AccordionTrigger>
-                    {t('terms.privacyDialog.security.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.privacyDialog.security.intro')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.privacyDialog.security.item1')}</li>
-                        <li>{t('terms.privacyDialog.security.item2')}</li>
-                        <li>{t('terms.privacyDialog.security.item3')}</li>
-                        <li>{t('terms.privacyDialog.security.item4')}</li>
-                      </ul>
-                      <p>{t('terms.privacyDialog.security.warning')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='security'>
+              <AccordionTrigger>
+                {t('terms.privacyDialog.security.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.privacyDialog.security.intro')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.privacyDialog.security.item1')}</li>
+                    <li>{t('terms.privacyDialog.security.item2')}</li>
+                    <li>{t('terms.privacyDialog.security.item3')}</li>
+                    <li>{t('terms.privacyDialog.security.item4')}</li>
+                  </ul>
+                  <p>{t('terms.privacyDialog.security.warning')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='retention'>
-                  <AccordionTrigger>
-                    {t('terms.privacyDialog.retention.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.privacyDialog.retention.intro')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.privacyDialog.retention.item1')}</li>
-                        <li>{t('terms.privacyDialog.retention.item2')}</li>
-                        <li>{t('terms.privacyDialog.retention.item3')}</li>
-                      </ul>
-                      <p>{t('terms.privacyDialog.retention.deletion')}</p>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
+            <AccordionItem value='retention'>
+              <AccordionTrigger>
+                {t('terms.privacyDialog.retention.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.privacyDialog.retention.intro')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.privacyDialog.retention.item1')}</li>
+                    <li>{t('terms.privacyDialog.retention.item2')}</li>
+                    <li>{t('terms.privacyDialog.retention.item3')}</li>
+                  </ul>
+                  <p>{t('terms.privacyDialog.retention.deletion')}</p>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-                <AccordionItem value='rights'>
-                  <AccordionTrigger>
-                    {t('terms.privacyDialog.rights.title')}
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <div className='space-y-3 text-sm'>
-                      <p>{t('terms.privacyDialog.rights.intro')}</p>
-                      <ul className='list-disc pl-6 space-y-1'>
-                        <li>{t('terms.privacyDialog.rights.item1')}</li>
-                        <li>{t('terms.privacyDialog.rights.item2')}</li>
-                        <li>{t('terms.privacyDialog.rights.item3')}</li>
-                        <li>{t('terms.privacyDialog.rights.item4')}</li>
-                      </ul>
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
-              </Accordion>
-            </div>
-          </DialogContent>
-        </Dialog>
+            <AccordionItem value='rights'>
+              <AccordionTrigger>
+                {t('terms.privacyDialog.rights.title')}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className='space-y-3 text-sm'>
+                  <p>{t('terms.privacyDialog.rights.intro')}</p>
+                  <ul className='list-disc space-y-1 pl-6'>
+                    <li>{t('terms.privacyDialog.rights.item1')}</li>
+                    <li>{t('terms.privacyDialog.rights.item2')}</li>
+                    <li>{t('terms.privacyDialog.rights.item3')}</li>
+                    <li>{t('terms.privacyDialog.rights.item4')}</li>
+                  </ul>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </LegalDocumentDialog>
       </span>
     </div>
   );
@@ -389,12 +399,15 @@ export function LoginForm({className, ...props}: LoginFormProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [isButtonLoading, setIsButtonLoading] = useState(false);
+  const [isCredentialsLoading, setIsCredentialsLoading] = useState(false);
+  const [loadingOAuthProvider, setLoadingOAuthProvider] =
+    useState<OAuthProvider | null>(null);
   const [enabledOAuthProviders, setEnabledOAuthProviders] = useState<string[]>(
     [],
   );
   const [logoutMessage, setLogoutMessage] = useState('');
   const [validationError, setValidationError] = useState('');
+  const submittingLockRef = useRef(false);
   const {
     loginWithCredentials,
     loginWithOAuth,
@@ -409,8 +422,22 @@ export function LoginForm({className, ...props}: LoginFormProps) {
   const themeUtils = useThemeUtils();
   const [themeMounted, setThemeMounted] = useState(false);
 
+  const isAuthSubmitting =
+    isCredentialsLoading || loadingOAuthProvider !== null;
+  const showCredentialsSpinner = useDelayedBusy(isCredentialsLoading);
+  const showOAuthSpinner = useDelayedBusy(loadingOAuthProvider !== null);
+
   useEffect(() => {
     setThemeMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const handlePageShow = () => {
+      submittingLockRef.current = false;
+      setLoadingOAuthProvider(null);
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
   }, []);
 
   useEffect(() => {
@@ -462,6 +489,13 @@ export function LoginForm({className, ...props}: LoginFormProps) {
   const showGoogleLogin = enabledOAuthProviders.includes('google');
   const hasEnabledOAuthProviders = showGitHubLogin || showGoogleLogin;
 
+  const resolveRedirectPath = () => {
+    const redirectPath = searchParams.get('redirect');
+    return redirectPath && redirectPath !== '/' && redirectPath !== '/login'
+      ? redirectPath
+      : '/dashboard';
+  };
+
   const validateForm = (): boolean => {
     if (!username.trim()) {
       setValidationError(t('auth.errors.emptyUsername'));
@@ -478,53 +512,59 @@ export function LoginForm({className, ...props}: LoginFormProps) {
   const handleCredentialsLogin = async (e: FormEvent) => {
     e.preventDefault();
 
-    if (!validateForm()) {
+    if (submittingLockRef.current || !validateForm()) {
       return;
     }
 
+    submittingLockRef.current = true;
     clearError();
     setLogoutMessage('');
-    setIsButtonLoading(true);
+    setIsCredentialsLoading(true);
 
     try {
-      const redirectPath = searchParams.get('redirect');
-      const validRedirectPath =
-        redirectPath && redirectPath !== '/' && redirectPath !== '/login'
-          ? redirectPath
-          : '/dashboard';
-
-      await loginWithCredentials(username, password, validRedirectPath);
+      await loginWithCredentials(username, password, resolveRedirectPath());
     } catch {
-
     } finally {
-      setIsButtonLoading(false);
+      submittingLockRef.current = false;
+      setIsCredentialsLoading(false);
     }
   };
 
-  const handleOAuthLogin = async (provider: string) => {
+  const handleOAuthLogin = async (provider: OAuthProvider) => {
+    if (submittingLockRef.current) {
+      return;
+    }
+
+    submittingLockRef.current = true;
     clearError();
     setLogoutMessage('');
     setValidationError('');
+    setLoadingOAuthProvider(provider);
 
     try {
-      const redirectPath = searchParams.get('redirect');
-      const validRedirectPath =
-        redirectPath && redirectPath !== '/' && redirectPath !== '/login'
-          ? redirectPath
-          : '/dashboard';
-
-      await loginWithOAuth(provider, validRedirectPath);
+      await loginWithOAuth(provider, resolveRedirectPath());
     } catch {
-
+      submittingLockRef.current = false;
+      setLoadingOAuthProvider(null);
     }
   };
 
   const alertMessage = validationError || error || logoutMessage;
-  const alertClass = logoutMessage
-    ? 'stx-alert stx-alert-success'
-    : alertMessage
-      ? 'stx-alert stx-alert-error'
-      : 'stx-alert';
+  const hasAlert = Boolean(alertMessage);
+  const alertClass = cn(
+    'stx-alert',
+    hasAlert && 'is-visible',
+    logoutMessage
+      ? 'stx-alert-success'
+      : hasAlert
+        ? 'stx-alert-error'
+        : undefined,
+  );
+  const passwordToggleLabel = showPassword
+    ? t('auth.login.hidePassword')
+    : t('auth.login.showPassword');
+  const isGithubLoading = loadingOAuthProvider === 'github';
+  const isGoogleLoading = loadingOAuthProvider === 'google';
 
   return (
     <div className={cn('stx-auth-body', className)} {...props}>
@@ -555,32 +595,35 @@ export function LoginForm({className, ...props}: LoginFormProps) {
                       : t('auth.login.toggleTheme')
                   }
                 >
-                  {themeMounted
-                    ? themeUtils.getIcon('h-4 w-4')
-                    : null}
+                  {themeMounted ? themeUtils.getIcon('h-4 w-4') : null}
                 </button>
               </div>
 
               <div className='stx-panel-inner'>
-                <div className='stx-panel-main'>
+                <div className='stx-panel-primary'>
                   <div className='stx-auth-header'>
                     <h2>{t('auth.login.title')}</h2>
-                  </div>
-
-                  <div className={alertClass} role='status'>
-                    {alertMessage || '\u00A0'}
+                    <div
+                      className={alertClass}
+                      role='status'
+                      aria-live='polite'
+                      aria-atomic='true'
+                    >
+                      {alertMessage}
+                    </div>
                   </div>
 
                   <form
                     className='stx-form-grid'
                     onSubmit={handleCredentialsLogin}
+                    aria-busy={isCredentialsLoading || undefined}
                   >
                     <AuthField
                       label={t('auth.login.username')}
                       htmlFor='username'
                       icon={<User className='h-4 w-4' />}
                     >
-                      <Input
+                      <input
                         id='username'
                         className='stx-auth-input'
                         type='text'
@@ -590,7 +633,7 @@ export function LoginForm({className, ...props}: LoginFormProps) {
                           setUsername(e.target.value);
                           setValidationError('');
                         }}
-                        disabled={isButtonLoading}
+                        disabled={isAuthSubmitting}
                         autoComplete='username'
                       />
                     </AuthField>
@@ -600,7 +643,7 @@ export function LoginForm({className, ...props}: LoginFormProps) {
                       htmlFor='password'
                       icon={<Lock className='h-4 w-4' />}
                     >
-                      <Input
+                      <input
                         id='password'
                         className='stx-auth-input stx-auth-input-with-toggle'
                         type={showPassword ? 'text' : 'password'}
@@ -610,45 +653,53 @@ export function LoginForm({className, ...props}: LoginFormProps) {
                           setPassword(e.target.value);
                           setValidationError('');
                         }}
-                        disabled={isButtonLoading}
+                        disabled={isAuthSubmitting}
                         autoComplete='current-password'
                       />
                       <button
                         type='button'
                         className='stx-toggle-pass'
                         onClick={() => setShowPassword((value) => !value)}
-                        aria-label={
-                          showPassword
-                            ? t('auth.login.hidePassword')
-                            : t('auth.login.showPassword')
-                        }
-                        disabled={isButtonLoading}
+                        aria-label={passwordToggleLabel}
+                        aria-pressed={showPassword}
+                        title={passwordToggleLabel}
+                        disabled={isAuthSubmitting}
                       >
-                        {showPassword
-                          ? t('auth.login.hidePasswordShort')
-                          : t('auth.login.showPasswordShort')}
+                        {showPassword ? (
+                          <EyeOff className='size-4' aria-hidden='true' />
+                        ) : (
+                          <Eye className='size-4' aria-hidden='true' />
+                        )}
                       </button>
                     </AuthField>
 
-                    <Button
+                    <button
                       type='submit'
                       className='stx-btn-primary'
-                      disabled={isButtonLoading}
+                      disabled={isAuthSubmitting}
+                      aria-busy={isCredentialsLoading || undefined}
                     >
-                      {isButtonLoading ? (
+                      {showCredentialsSpinner ? (
                         <>
-                          <LoaderCircle className='h-4 w-4 animate-spin' />
-                          {t('auth.login.loggingIn')}
+                          <LoaderCircle
+                            className='stx-spinner size-4'
+                            aria-hidden='true'
+                          />
+                          <span>{t('auth.login.loggingIn')}</span>
                         </>
                       ) : (
                         <>
                           <span>{t('auth.login.loginButton')}</span>
-                          <span aria-hidden='true'>→</span>
+                          <span className='stx-btn-arrow' aria-hidden='true'>
+                            →
+                          </span>
                         </>
                       )}
-                    </Button>
+                    </button>
                   </form>
+                </div>
 
+                <div className='stx-panel-secondary'>
                   {hasEnabledOAuthProviders ? (
                     <div className='stx-social-login'>
                       <div className='stx-divider'>
@@ -661,28 +712,42 @@ export function LoginForm({className, ...props}: LoginFormProps) {
                         )}
                       >
                         {showGitHubLogin ? (
-                          <Button
+                          <button
                             type='button'
-                            variant='outline'
                             className='stx-oauth-btn'
                             onClick={() => handleOAuthLogin('github')}
-                            disabled={isButtonLoading}
+                            disabled={isAuthSubmitting}
+                            aria-busy={isGithubLoading || undefined}
                           >
-                            <Github className='h-4 w-4' />
-                            GitHub
-                          </Button>
+                            {isGithubLoading && showOAuthSpinner ? (
+                              <LoaderCircle
+                                className='stx-spinner size-4'
+                                aria-hidden='true'
+                              />
+                            ) : (
+                              <Github className='size-4' aria-hidden='true' />
+                            )}
+                            <span>GitHub</span>
+                          </button>
                         ) : null}
                         {showGoogleLogin ? (
-                          <Button
+                          <button
                             type='button'
-                            variant='outline'
                             className='stx-oauth-btn'
                             onClick={() => handleOAuthLogin('google')}
-                            disabled={isButtonLoading}
+                            disabled={isAuthSubmitting}
+                            aria-busy={isGoogleLoading || undefined}
                           >
-                            <GoogleIcon className='h-4 w-4' />
-                            Google
-                          </Button>
+                            {isGoogleLoading && showOAuthSpinner ? (
+                              <LoaderCircle
+                                className='stx-spinner size-4'
+                                aria-hidden='true'
+                              />
+                            ) : (
+                              <GoogleIcon className='size-4' />
+                            )}
+                            <span>Google</span>
+                          </button>
                         ) : null}
                       </div>
                     </div>

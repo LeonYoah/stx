@@ -1,11 +1,12 @@
-/**
- * Copyright 2024 Apache Software Foundation
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *    http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -14,11 +15,10 @@
  * limitations under the License.
  */
 
-import {describe, it, expect, beforeEach, vi} from 'vitest';
-import {render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
+import {act, render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {LoginForm} from '../LoginForm';
 
-// Mock next/navigation
 vi.mock('next/navigation', () => ({
   useSearchParams: () => ({
     get: vi.fn().mockReturnValue(null),
@@ -28,7 +28,6 @@ vi.mock('next/navigation', () => ({
   }),
 }));
 
-// Mock next-intl
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => {
     const translations: Record<string, string> = {
@@ -70,8 +69,6 @@ vi.mock('next-intl', () => ({
       'auth.login.orLoginWith': '或使用以下方式登录',
       'auth.login.showPassword': '显示密码',
       'auth.login.hidePassword': '隐藏密码',
-      'auth.login.showPasswordShort': '显',
-      'auth.login.hidePasswordShort': '隐',
       'auth.login.toggleTheme': '切换主题',
       'auth.logout.success': '您已成功登出平台',
       'auth.errors.emptyUsername': '请输入用户名',
@@ -169,7 +166,6 @@ vi.mock('next-intl', () => ({
   },
 }));
 
-// Mock useAuth hook
 const {
   mockLoginWithCredentials,
   mockLoginWithOAuth,
@@ -216,6 +212,10 @@ describe('LoginForm', () => {
     mockGetEnabledOAuthProviders.mockResolvedValue(['github', 'google']);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   describe('表单渲染 (Requirements 8.1, 8.2)', () => {
     it('应该显示平台欢迎标题', () => {
       render(<LoginForm />);
@@ -232,6 +232,28 @@ describe('LoginForm', () => {
       render(<LoginForm />);
       expect(screen.getByLabelText('密码')).toBeInTheDocument();
       expect(screen.getByPlaceholderText('请输入密码')).toBeInTheDocument();
+    });
+
+    it('应该显示图标化密码显隐按钮并正确切换状态与无障碍属性', () => {
+      render(<LoginForm />);
+
+      const passwordInput = screen.getByLabelText('密码') as HTMLInputElement;
+      const toggleButton = screen.getByRole('button', {name: '显示密码'});
+
+      expect(passwordInput.type).toBe('password');
+      expect(toggleButton).toHaveAttribute('aria-pressed', 'false');
+      expect(toggleButton).toHaveAttribute('title', '显示密码');
+      expect(toggleButton.textContent).toBe('');
+      expect(toggleButton.querySelector('svg')).not.toBeNull();
+
+      fireEvent.click(toggleButton);
+
+      expect(passwordInput.type).toBe('text');
+      expect(toggleButton).toHaveAttribute('aria-label', '隐藏密码');
+      expect(toggleButton).toHaveAttribute('aria-pressed', 'true');
+      expect(toggleButton).toHaveAttribute('title', '隐藏密码');
+      expect(toggleButton.textContent).toBe('');
+      expect(toggleButton.querySelector('svg')).not.toBeNull();
     });
 
     it('应该显示登录按钮', () => {
@@ -278,8 +300,12 @@ describe('LoginForm', () => {
   });
 
   describe('表单验证 (Requirements 1.3)', () => {
-    it('当用户名为空时应该显示验证错误', async () => {
+    it('当用户名为空时应该显示验证错误且保持状态容器在流内', async () => {
       render(<LoginForm />);
+
+      const alertRegion = screen.getByRole('status');
+      expect(alertRegion).toHaveClass('stx-alert');
+      expect(alertRegion).not.toHaveClass('is-visible');
 
       const passwordInput = screen.getByPlaceholderText('请输入密码');
       fireEvent.change(passwordInput, {target: {value: 'password123'}});
@@ -289,6 +315,7 @@ describe('LoginForm', () => {
 
       await waitFor(() => {
         expect(screen.getByText('请输入用户名')).toBeInTheDocument();
+        expect(alertRegion).toHaveClass('is-visible', 'stx-alert-error');
       });
       expect(mockLoginWithCredentials).not.toHaveBeenCalled();
     });
@@ -351,8 +378,8 @@ describe('LoginForm', () => {
       });
     });
 
-    it('提交时应该显示加载状态', async () => {
-      // 创建一个永不 resolve 的 Promise 来保持加载状态
+    it('快响应不闪加载态，超过 300ms 才显示加载态并标记 aria-busy', async () => {
+      vi.useFakeTimers();
       mockLoginWithCredentials.mockImplementation(() => new Promise(() => {}));
 
       render(<LoginForm />);
@@ -366,12 +393,18 @@ describe('LoginForm', () => {
       const submitButton = screen.getByRole('button', {name: /进入控制台/});
       fireEvent.click(submitButton);
 
-      await waitFor(() => {
-        expect(screen.getByText('登录中...')).toBeInTheDocument();
+      expect(submitButton).toBeDisabled();
+      expect(submitButton).toHaveAttribute('aria-busy', 'true');
+      expect(screen.queryByText('登录中...')).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(300);
       });
+
+      expect(screen.getByText('登录中...')).toBeInTheDocument();
     });
 
-    it('加载时应该禁用输入框和按钮', async () => {
+    it('加载时应该禁用输入框和按钮并阻止重复提交', async () => {
       mockLoginWithCredentials.mockImplementation(() => new Promise(() => {}));
 
       render(<LoginForm />);
@@ -383,24 +416,50 @@ describe('LoginForm', () => {
       fireEvent.change(passwordInput, {target: {value: 'password123'}});
 
       const submitButton = screen.getByRole('button', {name: /进入控制台/});
+      fireEvent.click(submitButton);
       fireEvent.click(submitButton);
 
       await waitFor(() => {
         expect(usernameInput).toBeDisabled();
         expect(passwordInput).toBeDisabled();
+        expect(submitButton).toBeDisabled();
+        expect(mockLoginWithCredentials).toHaveBeenCalledTimes(1);
       });
     });
   });
 
   describe('OAuth 登录', () => {
-    it('点击 GitHub 按钮应该调用 loginWithOAuth', async () => {
+    it('点击 GitHub 按钮应该调用 loginWithOAuth 并锁定单按钮加载态防连点', async () => {
+      let rejectOAuth: ((err: Error) => void) | null = null;
+      mockLoginWithOAuth.mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectOAuth = reject;
+          }),
+      );
+
       render(<LoginForm />);
 
       const githubButton = await screen.findByRole('button', {name: /GitHub/});
+      const googleButton = await screen.findByRole('button', {name: /Google/});
+
+      fireEvent.click(githubButton);
       fireEvent.click(githubButton);
 
+      expect(mockLoginWithOAuth).toHaveBeenCalledTimes(1);
+      expect(mockLoginWithOAuth).toHaveBeenCalledWith('github', '/dashboard');
+      expect(githubButton).toHaveAttribute('aria-busy', 'true');
+      expect(githubButton).toBeDisabled();
+      expect(googleButton).toBeDisabled();
+      expect(googleButton).not.toHaveAttribute('aria-busy', 'true');
+
+      await act(async () => {
+        rejectOAuth?.(new Error('oauth failed'));
+      });
+
       await waitFor(() => {
-        expect(mockLoginWithOAuth).toHaveBeenCalledWith('github', '/dashboard');
+        expect(githubButton).not.toBeDisabled();
+        expect(googleButton).not.toBeDisabled();
       });
     });
 
@@ -420,7 +479,6 @@ describe('LoginForm', () => {
     it('输入时应该清除验证错误', async () => {
       render(<LoginForm />);
 
-      // 先触发验证错误
       const submitButton = screen.getByRole('button', {name: /进入控制台/});
       fireEvent.click(submitButton);
 
@@ -428,7 +486,6 @@ describe('LoginForm', () => {
         expect(screen.getByText('请输入用户名')).toBeInTheDocument();
       });
 
-      // 输入用户名后错误应该消失
       const usernameInput = screen.getByPlaceholderText('请输入用户名');
       fireEvent.change(usernameInput, {target: {value: 'admin'}});
 

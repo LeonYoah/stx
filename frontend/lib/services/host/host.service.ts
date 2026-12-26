@@ -52,6 +52,7 @@ export class HostService extends BaseService {
         size: params.size,
         name: params.name,
         host_type: params.host_type,
+        environment: params.environment,
         ip_address: params.ip_address,
         status: params.status,
         agent_status: params.agent_status,
@@ -516,13 +517,13 @@ export class HostService extends BaseService {
     }
   }
 
-  static async registerLocalCluster(): Promise<HostInfo> {
+  static async registerLocalCluster(environment?: string): Promise<HostInfo> {
     const executionHeaders = createWebExecutionHeaders(
       'host.k8s-local-register',
     );
     const response = await apiClient.post<CreateHostResponse>(
       `${this.basePath}/k8s/local`,
-      {},
+      {environment},
       {headers: executionHeaders.headers},
     );
     if (response.data.error_msg) {
@@ -531,13 +532,13 @@ export class HostService extends BaseService {
     return response.data.data;
   }
 
-  static async registerLocalClusterSafe(): Promise<{
+  static async registerLocalClusterSafe(environment?: string): Promise<{
     success: boolean;
     data?: HostInfo;
     error?: string;
   }> {
     try {
-      const result = await this.registerLocalCluster();
+      const result = await this.registerLocalCluster(environment);
       return {success: true, data: result};
     } catch (error) {
       const errorMessage =

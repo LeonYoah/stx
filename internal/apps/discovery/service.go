@@ -21,8 +21,10 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel/precheck"
 )
@@ -54,6 +56,7 @@ type ProcessDiscoveryResult struct {
 }
 
 type DiscoveredCluster struct {
+	Environment    string                 `json:"environment"`
 	Name           string                 `json:"name"`
 	InstallDir     string                 `json:"install_dir"`
 	Version        string                 `json:"version"`
@@ -85,7 +88,8 @@ type DiscoveryResult struct {
 }
 
 type ConfirmDiscoveryRequest struct {
-	HostID      uint              `json:"host_id" binding:"required"`
+	Environment string            `json:"environment"`
+	HostID      uint              `json:"host_id"`
 	ClusterIDs  []string          `json:"cluster_ids"`
 	InstallDirs []string          `json:"install_dirs"`
 	JavaHomes   map[string]string `json:"java_homes,omitempty"`
@@ -107,6 +111,7 @@ type HostInfo struct {
 	IPAddress   string
 	AgentID     string
 	AgentStatus string
+	Environment string
 }
 
 type ClusterMatcher interface {
@@ -253,6 +258,20 @@ func (s *Service) ConfirmDiscovery(ctx context.Context, req *ConfirmDiscoveryReq
 		return nil, err
 	}
 
+	var env string
+	if strings.TrimSpace(req.Environment) != "" {
+		env, err = environment.ParseResource(req.Environment)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		hostEnv, hostErr := environment.Parse(host.Environment)
+		if hostErr == nil && hostEnv != "" {
+			env = hostEnv
+		} else {
+			env = environment.Default
+		}
+	}
 	var createdIDs []uint
 	for _, cluster := range result.Clusters {
 		shouldImport := false
@@ -281,6 +300,7 @@ func (s *Service) ConfirmDiscovery(ctx context.Context, req *ConfirmDiscoveryReq
 				}
 			}
 		}
+		cluster.Environment = env
 		clusterID, err := s.clusterMatcher.CreateClusterFromDiscovery(ctx, host.ID, cluster)
 		if err != nil {
 			log.Printf("[Discovery] Failed to create cluster from %s: %v", cluster.InstallDir, err)

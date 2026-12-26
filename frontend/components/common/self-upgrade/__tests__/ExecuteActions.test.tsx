@@ -41,6 +41,7 @@ const agents: AgentVersionInfo[] = [
   {
     host_id: 1,
     host_name: 'w1',
+    host_environment: 'prod',
     version: '1.0.0',
     online: true,
     up_to_date: false,
@@ -121,23 +122,23 @@ describe('ExecuteActions', () => {
     expect(onExecute).not.toHaveBeenCalled();
 
     const dialog = screen.getByTestId('self-upgrade-confirm');
+    const prodAlert = within(dialog).getByRole('alert');
+    expect(prodAlert.textContent).toContain('w1 (#1)');
+    expect(prodAlert.closest('p')).toBeNull();
     expect(
       within(dialog).getByText('confirmTitle:{"version":"1.0.1"}'),
     ).toBeTruthy();
     expect(within(dialog).getByTestId('confirm-target').textContent).toBe(
       'v1.0.1',
     );
-    // 组件：控制面、Agent、Proxy，检测到随包前端时包含前端 / components incl. the bundled frontend when detected
     expect(within(dialog).getByTestId('confirm-components').textContent).toBe(
       'componentControlPlane · componentAgent · componentProxy · componentFrontend',
     );
-    // 节点数包含离线节点，并提示离线节点重连后升级 / node count includes offline nodes, which upgrade on reconnect
     const nodes = within(dialog).getByTestId('confirm-nodes').textContent ?? '';
     expect(nodes).toContain(
       'confirmNodesValue:{"total":4,"toUpgrade":3,"online":3,"offline":1}',
     );
     expect(nodes).toContain('confirmOfflineNote:{"count":1}');
-    // 将重启的进程与重启警告 / processes that restart and the restart warning
     const restarts =
       within(dialog).getByTestId('confirm-restarts').textContent ?? '';
     expect(restarts).toContain('restartControlPlane:{"strategy":"systemd"}');
@@ -194,7 +195,6 @@ describe('ExecuteActions disabled reason', () => {
     const dryRun = screen.getByTestId(
       'self-upgrade-dry-run',
     ) as HTMLButtonElement;
-    // 保持可聚焦，原因靠 Tooltip 说明 / stays focusable; the tooltip explains why
     expect(start.disabled).toBe(false);
     expect(start).toHaveAttribute('aria-disabled', 'true');
     expect(dryRun).toHaveAttribute('aria-disabled', 'true');

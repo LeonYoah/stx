@@ -71,6 +71,7 @@ export interface CommandLogInfo {
   agent_id: string;
   /** Host ID / 主机 ID */
   host_id: number | null;
+  host_environment?: string;
   /** Command type / 命令类型 */
   command_type: string;
   /** Redacted command actually executed by the Agent / Agent 实际执行且已脱敏的命令 */
@@ -124,6 +125,7 @@ export interface AuditLogInfo {
   trigger?: string;
   /** Client that issued the action: cli, web, api, or system / 发起端 */
   client_type?: string;
+  environment?: string;
   /** Additional details / 附加详情 */
   details: AuditDetails | null;
   /** Client IP address / 客户端 IP 地址 */
@@ -154,6 +156,7 @@ export interface ListCommandLogsRequest {
   agent_id?: string;
   /** Filter by host ID / 按主机 ID 过滤 */
   host_id?: number;
+  environment?: string;
   /** Filter by command type / 按命令类型过滤 */
   command_type?: string;
   /** Filter by the control-plane request ID / 按控制层请求编号过滤 */
@@ -192,6 +195,7 @@ export interface ListAuditLogsRequest {
   resource_id?: string;
   /** Filter by trigger: auto | manual / 按触发方式过滤 */
   trigger?: string;
+  environment?: string;
   /** Filter by start time (RFC3339 format) / 按开始时间过滤（RFC3339 格式） */
   start_time?: string;
   /** Filter by end time (RFC3339 format) / 按结束时间过滤（RFC3339 格式） */

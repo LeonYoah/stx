@@ -40,7 +40,7 @@
  */
 
 import { forwardRef, useEffect, useId, useRef, useState } from "react";
-import type { ComponentPropsWithoutRef } from "react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
@@ -63,6 +63,7 @@ export interface SelectProps extends Omit<ComponentPropsWithoutRef<typeof Select
   // 本地修改：透传 data-testid 到触发按钮，兼容 E2E 定位。
   // Local modification: forward data-testid onto the trigger button for E2E selectors.
   "data-testid"?: string;
+  empty?: ReactNode;
   options: { value: string; label: string; disabled?: boolean }[];
 }
 
@@ -76,7 +77,7 @@ const valueRoll: Variants = {
 const valueFade: Variants = { enter: { opacity: 0 }, center: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: motionTokens.duration.instant } }, exit: { opacity: 0, transition: { duration: motionTokens.duration.instant } } };
 
 export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select(
-  { label, "aria-label": ariaLabel, description, placeholder = "Select an option", displayValue, options, id, className, "data-testid": dataTestId, disabled, onValueChange, ...rootProps },
+  { label, "aria-label": ariaLabel, description, placeholder = "Select an option", displayValue, empty, options, id, className, "data-testid": dataTestId, disabled, onValueChange, ...rootProps },
   ref,
 ) {
   const generatedId = useId();
@@ -129,14 +130,20 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
               <ChevronUp size={16} strokeWidth={1.75} aria-hidden="true" />
             </SelectPrimitive.ScrollUpButton>
             <SelectPrimitive.Viewport className={styles.viewport}>
-              {options.map((option) => (
-                <SelectPrimitive.Item key={option.value} value={option.value} disabled={option.disabled} className={styles.item}>
-                  <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
-                  <SelectPrimitive.ItemIndicator className={styles.indicator}>
-                    <Check size={16} strokeWidth={1.75} aria-hidden="true" />
-                  </SelectPrimitive.ItemIndicator>
-                </SelectPrimitive.Item>
-              ))}
+              {options.length > 0 ? (
+                options.map((option) => (
+                  <SelectPrimitive.Item key={option.value} value={option.value} disabled={option.disabled} className={styles.item}>
+                    <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
+                    <SelectPrimitive.ItemIndicator className={styles.indicator}>
+                      <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+                    </SelectPrimitive.ItemIndicator>
+                  </SelectPrimitive.Item>
+                ))
+              ) : empty ? (
+                <div role="status" aria-live="polite" className="px-3 py-2 text-xs text-muted-foreground select-none">
+                  {empty}
+                </div>
+              ) : null}
             </SelectPrimitive.Viewport>
             <SelectPrimitive.ScrollDownButton className={styles.scrollButton}>
               <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" />

@@ -347,6 +347,7 @@ func submitSpecExecutionMode(spec JSONMap) string {
 func (s *Service) submitLocalTaskInstance(ctx context.Context, task *Task, createdBy uint, runType RunType, platformJobID string, body []byte, format, jobName string, opts *SubmitOptions) (result *JobInstance, submitErr error) {
 	defer func() {
 		if submitErr != nil {
+			submitErr = task.maskRuntimeError(submitErr)
 			s.reportSubmitFailed(ctx, task, &JobInstance{RunType: runType, SubmitSpec: JSONMap{"cluster_id": task.ClusterID, "trigger_source": triggerSourceForSubmit(runType, opts)}}, submitErr)
 		}
 	}()
@@ -399,7 +400,8 @@ func (s *Service) submitLocalTaskInstance(ctx context.Context, task *Task, creat
 			"target_agent_id":   target.AgentID,
 			"install_dir":       target.InstallDir,
 			"format":            normalizeSubmitFormat(format),
-			"submitted_content": string(body),
+			"submitted_content": task.maskRuntime(string(body)),
+			"uses_variables":    task.runtimeVariables,
 			"submitted_format":  normalizeSubmitFormat(format),
 			"job_name":          jobName,
 			"trigger_source":    triggerSourceForSubmit(runType, opts),

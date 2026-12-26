@@ -143,6 +143,7 @@ describe('DolphinPushDialog', () => {
         base_url: 'http://127.0.0.1:12345/dolphinscheduler',
         token: 'ds-open-api-token',
         dolphin_version: undefined,
+        environment: 'dev',
       });
     });
   });

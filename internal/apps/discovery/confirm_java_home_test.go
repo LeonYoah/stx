@@ -82,7 +82,7 @@ func TestConfirmDiscoveryAppliesJavaHomes(t *testing.T) {
 	svc.SetClusterMatcher(matcher)
 
 	ids, err := svc.ConfirmDiscovery(context.Background(), &ConfirmDiscoveryRequest{
-		HostID:      9,
+		HostID: 9, Environment: "production",
 		InstallDirs: []string{"/opt/st"},
 		JavaHomes:   map[string]string{"/opt/st": "/opt/custom-jdk"},
 	})
@@ -95,6 +95,10 @@ func TestConfirmDiscoveryAppliesJavaHomes(t *testing.T) {
 	if len(matcher.created) != 1 {
 		t.Fatalf("matcher calls = %d", len(matcher.created))
 	}
+	if matcher.created[0].Environment != "prod" {
+		t.Fatal("missing normalized environment")
+	}
+
 	got := matcher.created[0]
 	if got.JavaHome != "/opt/custom-jdk" {
 		t.Fatalf("cluster.JavaHome = %q", got.JavaHome)
@@ -125,6 +129,31 @@ func TestConfirmDiscoveryEmptyJavaHomeLeavesAuto(t *testing.T) {
 	}
 	if matcher.created[0].JavaHome != "" {
 		t.Fatalf("expected empty cluster JavaHome for auto, got %q", matcher.created[0].JavaHome)
+	}
+	if matcher.created[0].Environment != "dev" {
+		t.Fatalf("expected default dev environment, got %q", matcher.created[0].Environment)
+	}
+}
+
+func TestConfirmDiscoveryInheritsHostEnvironment(t *testing.T) {
+	matcher := &recordingMatcher{}
+	svc := NewService()
+	svc.SetHostProvider(&fakeHostProvider{host: &HostInfo{ID: 11, Name: "h11", AgentID: "ag11", AgentStatus: "online", Environment: "test"}})
+	svc.SetAgentDiscoverer(&fakeAgentDiscoverer{clusters: []*DiscoveredCluster{{
+		Name: "c3", InstallDir: "/opt/inherit", IsNew: true,
+		Nodes: []*DiscoveredNode{{PID: 3, Role: "hybrid"}},
+	}}})
+	svc.SetClusterMatcher(matcher)
+
+	_, err := svc.ConfirmDiscovery(context.Background(), &ConfirmDiscoveryRequest{
+		HostID:      11,
+		InstallDirs: []string{"/opt/inherit"},
+	})
+	if err != nil {
+		t.Fatalf("ConfirmDiscovery: %v", err)
+	}
+	if matcher.created[0].Environment != "test" {
+		t.Fatalf("expected inherited test environment, got %q", matcher.created[0].Environment)
 	}
 }
 

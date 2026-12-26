@@ -20,6 +20,7 @@ export type K8sAuthMode = 'kubeconfig' | 'token' | 'in_cluster';
 export type K8sAccessMode = 'in_cluster' | 'external';
 
 export interface LocalClusterInfo {
+  environment?: string;
   available: boolean;
   namespace?: string;
   service_account?: string;
@@ -123,6 +124,7 @@ export interface HostInfo {
   id: number;
   name: string;
   host_type: HostType;
+  environment?: string;
   description: string;
   status: HostStatus;
   cpu_usage: number;
@@ -165,6 +167,7 @@ export interface HostInfo {
 export interface CreateHostRequest {
   name: string;
   host_type?: HostType;
+  environment?: string;
   description?: string;
   ip_address?: string;
   ssh_port?: number;
@@ -230,6 +233,7 @@ export interface K8sDraftTestRequest {
 
 export interface UpdateHostRequest {
   name?: string;
+  environment?: string;
   description?: string;
   ip_address?: string;
   ssh_port?: number;
@@ -249,6 +253,7 @@ export interface UpdateHostRequest {
 }
 
 export interface ListHostsRequest {
+  environment?: string;
   current: number;
   size: number;
   name?: string;

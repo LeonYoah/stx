@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -27,6 +27,7 @@ const mockUpdate = vi.hoisted(() => vi.fn());
 const currentQuery = vi.hoisted<{current: DashboardQuery}>(() => ({
   current: {
     tab: 'cluster',
+    environment: 'all',
     clusterId: undefined,
     status: '',
     mode: '',
@@ -119,18 +120,72 @@ vi.mock('@/components/common/layout', () => ({
       <div>{actions}</div>
     </div>
   ),
+  SoftChip: ({
+    children,
+    className,
+  }: {
+    children: React.ReactNode;
+    className?: string;
+  }) => (
+    <span data-testid='soft-chip' className={className}>
+      {children}
+    </span>
+  ),
 }));
 
 vi.mock('@/components/common/layout/ArcDateRangePicker', () => ({
   ArcDateRangePicker: () => <div data-testid='date-range-stub' />,
 }));
 
+const lastComboboxOptions = vi.hoisted<{current: {value: string; label: string}[]}>(() => ({
+  current: [],
+}));
+
 vi.mock('@/components/arc/combobox/combobox', () => ({
-  Combobox: () => <div data-testid='combobox-stub' />,
+  Combobox: ({options}: {options: {value: string; label: string}[]}) => {
+    lastComboboxOptions.current = options;
+    return <div data-testid='combobox-stub' />;
+  },
+}));
+
+vi.mock('@/components/arc/select/select', () => ({
+  Select: ({
+    'aria-label': ariaLabel,
+    'data-testid': dataTestId,
+    value,
+    onValueChange,
+    options,
+  }: {
+    'aria-label'?: string;
+    'data-testid'?: string;
+    value?: string;
+    onValueChange?: (value: string) => void;
+    options: {value: string; label: string}[];
+  }) => (
+    <select
+      aria-label={ariaLabel}
+      data-testid={dataTestId}
+      value={value}
+      onChange={(e) => onValueChange?.(e.target.value)}
+    >
+      {options.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </select>
+  ),
+}));
+
+const lastSegmentedOptions = vi.hoisted<{current: {value: string}[]}>(() => ({
+  current: [],
 }));
 
 vi.mock('@/components/arc/segmented-control/segmented-control', () => ({
-  default: () => <div data-testid='seg-stub' />,
+  default: ({options}: {options: {value: string; label: string}[]}) => {
+    lastSegmentedOptions.current = options;
+    return <div data-testid='seg-stub' data-option-count={options.length} />;
+  },
 }));
 
 describe('HomeDashboard Hosts tab visibility', () => {
@@ -148,6 +203,8 @@ describe('HomeDashboard Hosts tab visibility', () => {
     currentQuery.current = {
       ...currentQuery.current,
       tab: 'cluster',
+      environment: 'all',
+      clusterId: undefined,
     };
     getClustersSafe.mockResolvedValue({
       success: true,
@@ -227,5 +284,155 @@ describe('HomeDashboard Hosts tab visibility', () => {
     expect(
       await screen.findByRole('tab', {name: zh.dashboard.home.tabs.hosts}),
     ).toBeInTheDocument();
+  });
+
+  it('renders a retryable error state without raw error text when summary fails', async () => {
+    getSummary.mockRejectedValueOnce(new Error('boom internal stack'));
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const errorCard = await screen.findByTestId('home-summary-error');
+    expect(errorCard).toHaveTextContent(zh.dashboard.home.loadError);
+    expect(errorCard).toHaveTextContent(zh.dashboard.home.loadErrorHint);
+    expect(errorCard.textContent).not.toContain('boom internal stack');
+
+    const retry = screen.getByTestId('home-summary-retry');
+    fireEvent.click(retry);
+    await waitFor(() => expect(getSummary).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByTestId('home-summary-error')).toBeNull(),
+    );
+  });
+
+  it('keeps SegmentedControl option count stable between cluster and list tabs and applies tabular-nums on updatedAt', async () => {
+    const view = render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const segCluster = await screen.findByTestId('seg-stub');
+    const clusterCount = Number(segCluster.getAttribute('data-option-count'));
+    const updatedAt = await screen.findByText(/更新于|Updated/);
+    expect(updatedAt.className).toContain('tabular-nums');
+
+    currentQuery.current = {...currentQuery.current, tab: 'list'};
+    view.rerender(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const segList = await screen.findByTestId('seg-stub');
+    expect(Number(segList.getAttribute('data-option-count'))).toBe(
+      clusterCount,
+    );
+  });
+
+  it('propagates environment filter, filters cluster options, and clears stale clusterId on env change', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 2,
+        clusters: [
+          {id: 1, name: 'prod-a', environment: 'prod'},
+          {id: 2, name: 'dev-b', environment: 'dev'},
+        ],
+      },
+    });
+    currentQuery.current = {
+      ...currentQuery.current,
+      environment: 'prod',
+      clusterId: 1,
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(getSummary).toHaveBeenCalledWith({
+        cluster_id: 1,
+        environment: 'prod',
+      }),
+    );
+    await waitFor(() =>
+      expect(getVolume).toHaveBeenCalledWith({
+        cluster_id: 1,
+        environment: 'prod',
+        range: '1h',
+      }),
+    );
+    await waitFor(() =>
+      expect(lastComboboxOptions.current.map((opt) => opt.value)).toEqual([
+        'all',
+        '1',
+      ]),
+    );
+
+    fireEvent.change(screen.getByTestId('home-env-filter'), {
+      target: {value: 'dev'},
+    });
+    expect(mockUpdate).toHaveBeenCalledWith({
+      environment: 'dev',
+      clusterId: undefined,
+      page: 1,
+    });
+  });
+
+  it('shows mismatch state when URL environment excludes the selected cluster', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [{id: 1, name: 'prod-a', environment: 'prod'}],
+      },
+    });
+    currentQuery.current = {
+      ...currentQuery.current,
+      environment: 'dev',
+      clusterId: 1,
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const mismatch = await screen.findByTestId('home-env-mismatch');
+    expect(mismatch).toHaveTextContent(zh.dashboard.home.envMismatchTitle);
+    expect(mismatch).toHaveTextContent(zh.dashboard.home.envMismatchDesc);
+  });
+
+  it('shows env empty state when no clusters match the selected environment', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [{id: 1, name: 'prod-a', environment: 'prod'}],
+      },
+    });
+    currentQuery.current = {
+      ...currentQuery.current,
+      environment: 'test',
+      clusterId: undefined,
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const empty = await screen.findByTestId('home-env-empty');
+    expect(empty).toHaveTextContent(zh.dashboard.home.envEmptyTitle);
+    expect(empty).toHaveTextContent(zh.dashboard.home.envEmptyDesc);
   });
 });

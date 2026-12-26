@@ -511,6 +511,7 @@ func (h *SyncAlertHub) dispatchEpisode(ctx context.Context, episode *SyncAlertEp
 		}
 	}
 	sourceKey := buildSyncAlertSourceKey(episode.ID)
+	clusterEnv := h.service.resolveClusterEnvironment(ctx, episode.ClusterID)
 	matchedAt := h.clock()
 	var errs []error
 	for _, policy := range policies {
@@ -521,7 +522,7 @@ func (h *SyncAlertHub) dispatchEpisode(ctx context.Context, episode *SyncAlertEp
 		if episode.Scope == SyncAlertEpisodeScopeTask && policy.NotifyTaskOwner {
 			extra = h.service.resolveUserEmails(ctx, episode.TaskCreatorID)
 		}
-		message := buildSyncAlertMessage(episode, policy, eventType, extra, h.clock(), reminder)
+		message := buildSyncAlertMessageForEnv(episode, policy, eventType, extra, h.clock(), reminder, clusterEnv)
 		summary, dispatchErr := h.service.dispatchAlertPolicyChannels(ctx, message, policy, channelMap, eventType, sourceKey, eventType == NotificationDeliveryEventTypeResolved)
 		if dispatchErr != nil {
 			errs = append(errs, dispatchErr)
@@ -636,6 +637,10 @@ func syncAlertSubject(episode *SyncAlertEpisode) string {
 }
 
 func buildSyncAlertTitle(episode *SyncAlertEpisode, eventType NotificationDeliveryEventType, reminder bool, now time.Time) string {
+	return buildSyncAlertTitleForEnv(episode, eventType, reminder, now, "")
+}
+
+func buildSyncAlertTitleForEnv(episode *SyncAlertEpisode, eventType NotificationDeliveryEventType, reminder bool, now time.Time, env string) string {
 	severity := strings.ToUpper(string(normalizeAlertPolicySeverity(episode.Severity)))
 	kind := "告警"
 	if eventType == NotificationDeliveryEventTypeResolved {
@@ -645,15 +650,20 @@ func buildSyncAlertTitle(episode *SyncAlertEpisode, eventType NotificationDelive
 	if episode.RuleKey == syncalert.RuleCDCDelayHigh {
 		title += cdcDelayTitleSuffix(episode, eventType, reminder, now)
 	}
-	return title
+	return prependEnvPrefixToTitle(title, env)
 }
 
 func buildSyncAlertFields(episode *SyncAlertEpisode, policy *AlertPolicy, eventType NotificationDeliveryEventType, link string, now time.Time) []localAlertMessageField {
+	return buildSyncAlertFieldsForEnv(episode, policy, eventType, link, now, "")
+}
+
+func buildSyncAlertFieldsForEnv(episode *SyncAlertEpisode, policy *AlertPolicy, eventType NotificationDeliveryEventType, link string, now time.Time, env string) []localAlertMessageField {
 	fields := []localAlertMessageField{
 		{Label: "状态", Value: resolveLocalAlertDeliveryStateLabel(eventType)},
 		{Label: "规则", Value: syncAlertRuleName(episode.RuleKey)},
 		{Label: "集群", Value: fmt.Sprintf("%s (%d)", firstNonEmpty(episode.ClusterName, "unknown"), episode.ClusterID)},
 	}
+	fields = insertEnvFieldAfterCluster(fields, env)
 	appendField := func(label, value string, multiline bool) {
 		if value = strings.TrimSpace(value); value != "" {
 			fields = append(fields, localAlertMessageField{Label: label, Value: value, Multiline: multiline})
@@ -692,10 +702,15 @@ func buildSyncAlertFields(episode *SyncAlertEpisode, policy *AlertPolicy, eventT
 }
 
 func buildSyncAlertMessage(episode *SyncAlertEpisode, policy *AlertPolicy, eventType NotificationDeliveryEventType, extraRecipients []string, now time.Time, reminder bool) *alertMessage {
+	return buildSyncAlertMessageForEnv(episode, policy, eventType, extraRecipients, now, reminder, "")
+}
+
+func buildSyncAlertMessageForEnv(episode *SyncAlertEpisode, policy *AlertPolicy, eventType NotificationDeliveryEventType, extraRecipients []string, now time.Time, reminder bool, env string) *alertMessage {
 	snapshot := *episode
+	normalizedEnv := normalizeClusterEnvironment(env)
 	link := syncAlertJobLink(snapshot.TaskID, snapshot.LastJobID)
-	title := buildSyncAlertTitle(&snapshot, eventType, reminder, now)
-	fields := buildSyncAlertFields(&snapshot, policy, eventType, link, now)
+	title := buildSyncAlertTitleForEnv(&snapshot, eventType, reminder, now, normalizedEnv)
+	fields := buildSyncAlertFieldsForEnv(&snapshot, policy, eventType, link, now, normalizedEnv)
 	renderHTML := func(note string) string {
 		severity := strings.ToUpper(string(normalizeAlertPolicySeverity(snapshot.Severity)))
 		return renderAlertMessageHTML(title, severity, resolveLocalAlertMessageVisual(eventType), fields, note)
@@ -718,7 +733,7 @@ func buildSyncAlertMessage(episode *SyncAlertEpisode, policy *AlertPolicy, event
 				return map[string]interface{}{
 					"title":   title,
 					"message": text,
-					"alert":   buildSyncAlertWebhookPayload(&snapshot, policy, eventType, link, reminder),
+					"alert":   buildSyncAlertWebhookPayloadForEnv(&snapshot, policy, eventType, link, reminder, normalizedEnv),
 					"sent_at": now.Format(time.RFC3339),
 				}, nil
 			case NotificationChannelTypeWeCom, NotificationChannelTypeDingTalk:
@@ -751,6 +766,10 @@ func renderAlertMessageText(title string, fields []localAlertMessageField) strin
 }
 
 func buildSyncAlertWebhookPayload(episode *SyncAlertEpisode, policy *AlertPolicy, eventType NotificationDeliveryEventType, link string, reminder bool) map[string]interface{} {
+	return buildSyncAlertWebhookPayloadForEnv(episode, policy, eventType, link, reminder, "")
+}
+
+func buildSyncAlertWebhookPayloadForEnv(episode *SyncAlertEpisode, policy *AlertPolicy, eventType NotificationDeliveryEventType, link string, reminder bool, env string) map[string]interface{} {
 	alert := map[string]interface{}{
 		"source_type":      syncEpisodeCategory(episode.RuleKey),
 		"source_key":       buildSyncAlertSourceKey(episode.ID),
@@ -765,6 +784,9 @@ func buildSyncAlertWebhookPayload(episode *SyncAlertEpisode, policy *AlertPolicy
 		"first_fired_at":   episode.FirstFiredAt.UTC().Format(time.RFC3339),
 		"last_occurred_at": episode.LastOccurredAt.UTC().Format(time.RFC3339),
 		"message":          syncalert.TruncateMessage(episode.LastMessage, syncAlertMessageDisplayLimit),
+	}
+	if normalizedEnv := normalizeClusterEnvironment(env); normalizedEnv != "" {
+		alert["environment"] = normalizedEnv
 	}
 	if episode.Scope == SyncAlertEpisodeScopeTask {
 		alert["task_id"] = episode.TaskID

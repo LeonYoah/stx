@@ -219,6 +219,7 @@ const detail = (group: string): HomeClusterDetail => ({
 
 const query: DashboardQuery = {
   tab: 'cluster',
+  environment: 'all',
   clusterId: undefined,
   status: '',
   mode: '',
@@ -270,6 +271,7 @@ describe('ClusterTab', () => {
     expect(await screen.findByTestId('home-availability')).toBeTruthy();
     expect(home.getClusters).toHaveBeenCalledWith({
       cluster_id: undefined,
+      environment: undefined,
       range: '1h',
     });
     expect(screen.getByTestId('status-bar').textContent).toBe(
@@ -325,6 +327,7 @@ describe('ClusterTab', () => {
     await waitFor(() => {
       expect(home.getClustersDetail).toHaveBeenCalledWith({
         cluster_id: undefined,
+        environment: undefined,
         group: 'jvm',
         range: '1h',
       });
@@ -669,5 +672,39 @@ describe('ClusterTab', () => {
     expect(within(scope).getAllByRole('radio')).toHaveLength(3);
     expect(within(scope).queryByText(/ui-e2e-app/)).toBeNull();
     expect(within(scope).queryByText(/ephemeral-run-1/)).toBeNull();
+  });
+
+  it('propagates environment to cluster queries and renders EnvironmentBadge on scope cards and node table', async () => {
+    const envDashboard: HomeClusterDashboard = {
+      ...dashboard('none'),
+      clusters: [
+        {
+          ...dashboard('none').clusters[0]!,
+          environment: 'prod',
+        },
+        {
+          ...dashboard('none').clusters[1]!,
+          environment: 'dev',
+        },
+      ],
+    };
+    home.getClusters.mockResolvedValue(envDashboard);
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <ClusterTab query={{...query, environment: 'prod'}} update={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+
+    const scope = await screen.findByTestId('home-cluster-scope');
+    expect(home.getClusters).toHaveBeenCalledWith({
+      cluster_id: undefined,
+      environment: 'prod',
+      range: '1h',
+    });
+    expect(within(scope).getByText('生产')).toBeInTheDocument();
+    expect(within(scope).getByText('开发')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('home-node-table')).getAllByText('生产').length,
+    ).toBeGreaterThan(0);
   });
 });

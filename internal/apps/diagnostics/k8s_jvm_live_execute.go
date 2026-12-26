@@ -329,6 +329,7 @@ func (s *Service) recordK8sPodExecAudit(ctx context.Context, clusterInfo *cluste
 		"risk_level":        riskLevel,
 		"result_status":     resultStatus,
 		"client_type":       metadata.ClientType,
+		"environment":       normalizeClusterEnvironment(clusterInfo.Environment),
 		"namespace":         namespace,
 		"pod_name":          podName,
 		"timeout_seconds":   int(timeout / time.Second),

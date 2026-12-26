@@ -36,7 +36,7 @@ import {
 } from 'react';
 import {useTheme} from 'next-themes';
 import {toast} from '@/lib/toast';
-import {Check, ChevronRight, CircleHelp, Cpu, FileCode2, Folder, Loader2} from 'lucide-react';
+import {Check, ChevronRight, CircleHelp, Cpu, Download, FileCode2, Folder, Loader2, Upload} from 'lucide-react';
 import {
   AnimatedActivityIcon as Activity,
   AnimatedBracesIcon as CurlyBracketsIcon,
@@ -87,6 +87,9 @@ import {useStableCallback} from '@/hooks/use-stable-callback';
 import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
+import {useProductionConfirmation} from './use-production-confirmation';
+import {TaskBundleDialog} from './TaskBundleDialog';
+import {clusterEnvironment, isProduction} from './environment';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
 import type {
@@ -177,7 +180,7 @@ import {GlobalVariablesSidebarPanel} from './GlobalVariablesSidebarPanel';
 import {
   CustomVariableDialog,
 } from './CustomVariableDialog';
-import type {CreateSyncGlobalVariableRequest} from '@/lib/services/sync';
+import type {ReplaceSharedVariableRequest} from '@/lib/services/sync';
 
 const JobTopology = dynamic(() => import('@/components/common/sync/job-detail/JobTopology'), {
   ssr: false,
@@ -414,8 +417,14 @@ export function DataSyncStudio() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 动态 schema JSON / dynamic schema JSON
     ) => Promise<Record<string, any>>
   >(async () => ({}));
+  const production = useProductionConfirmation();
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
-  const [taskTimeoutDefaults, setTaskTimeoutDefaults] = useState<SyncTaskTimeoutDefaults | null>(null);
+  const [taskTimeoutDefaults, setTaskTimeoutDefaults] =
+    useState<SyncTaskTimeoutDefaults | null>(null);
+  const [bundleDialog, setBundleDialog] = useState<{
+    mode: 'export' | 'import';
+    initialId?: number;
+  }>();
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
   const [treeFilterScope, setTreeFilterScope] =
@@ -471,19 +480,38 @@ export function DataSyncStudio() {
   );
 
   const [versions, setVersions] = useState<SyncTaskVersion[]>([]);
-  const [globalVariables, setGlobalVariables] = useState<SyncGlobalVariable[]>(
+  const [allVariables, setGlobalVariables] = useState<SyncGlobalVariable[]>(
     [],
   );
   const allGlobalVariablesRef = useRef<SyncGlobalVariable[]>([]);
   const [versionTotal, setVersionTotal] = useState(0);
-  const [globalVariableTotal, setGlobalVariableTotal] = useState(0);
+
   const [versionPage, setVersionPage] = useState(1);
+  const [envFilter, setEnvFilter] = useState('*');
+  const globalVariables = useMemo(() => {
+    const grouped = new Map<string, SyncGlobalVariable[]>();
+    for (const row of allVariables) {
+      const group = grouped.get(row.key) ?? [];
+      group.push(row);
+      grouped.set(row.key, group);
+    }
+    return Array.from(grouped.values())
+      .filter(
+        (rows) =>
+          envFilter === '*' ||
+          rows.some((row) => (row.env || '@') === envFilter),
+      )
+      .map((rows) => ({...rows[0], rows}));
+  }, [allVariables, envFilter]);
+  const variableLoadId = useRef(0);
   const [globalVariablePage, setGlobalVariablePage] = useState(1);
   const [rightSidebarTab, setRightSidebarTab] =
     useState<RightSidebarTab>('settings');
   const [globalVariablesDefaultTab, setGlobalVariablesDefaultTab] =
     useState<'all' | 'string' | 'time' | 'secret'>('all');
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [scheduleDiscardConfirmOpen, setScheduleDiscardConfirmOpen] =
+    useState(false);
   const [scheduleDraft, setScheduleDraft] = useState<TaskScheduleValue>(() =>
     extractTaskScheduleValue({}),
   );
@@ -830,6 +858,14 @@ export function DataSyncStudio() {
     (value.enabled !== savedScheduleValue.enabled ||
       value.cron_expr !== savedScheduleValue.cron_expr ||
       value.timezone !== savedScheduleValue.timezone);
+  const currentScheduleValue = useMemo(
+    () => extractTaskScheduleValue(editor.definition || {}),
+    [editor.definition],
+  );
+  const hasScheduleDraftDiff =
+    scheduleDraft.enabled !== currentScheduleValue.enabled ||
+    scheduleDraft.cron_expr !== currentScheduleValue.cron_expr ||
+    scheduleDraft.timezone !== currentScheduleValue.timezone;
 
   const dirtyNodeIds = useMemo(
     () =>
@@ -906,6 +942,22 @@ export function DataSyncStudio() {
   const [customVariableRows, setCustomVariableRows] = useState<VariableRow[]>(
     [],
   );
+  const [runtimeParameters, setRuntimeParameters] = useState<
+    Record<string, string>
+  >({});
+  useEffect(() => {
+    setRuntimeParameters({});
+  }, [editor.id, editor.clusterId]);
+  const localConflicts = customVariableRows
+    .filter((row) =>
+      allVariables.some((v) => v.env && v.key === row.key.trim()),
+    )
+    .map((row) => row.key.trim());
+  const warnLocalConflicts = () => {
+    for (const name of localConflicts) {
+      toast.warning(t('bundle_local_conflicts', {name}));
+    }
+  };
   const [customVariableDialogOpen, setCustomVariableDialogOpen] =
     useState(false);
   const [editingCustomVariable, setEditingCustomVariable] =
@@ -1270,10 +1322,13 @@ export function DataSyncStudio() {
       }
     });
   };
-  const confirmJobForceStop = () => {
+  const confirmJobForceStop = async () => {
     const targets = pendingJobForceStop;
     setPendingJobForceStop(null);
     if (!targets || targets.length === 0) {
+      return;
+    }
+    if (!(await production.confirmJobs('forceStop', targets))) {
       return;
     }
     targets.forEach(retainJob);
@@ -1335,6 +1390,19 @@ export function DataSyncStudio() {
   const currentCluster = useMemo(
     () => clusters.find((c) => c.id === Number(editor.clusterId)) || null,
     [clusters, editor.clusterId],
+  );
+  const suggestionEnv = useRef('');
+  useEffect(() => {
+    suggestionEnv.current = clusterEnvironment(currentCluster);
+  }, [currentCluster]);
+  const needsPublish =
+    isCurrentDirty ||
+    !!editor.unpublishedChanges ||
+    editor.status !== 'published' ||
+    !editor.currentVersion;
+  const productionBlocked = isProduction(currentCluster) && needsPublish;
+  const isRunEditorCurrent = useStableCallback(
+    (snapshot: EditorState) => !loading && editor === snapshot,
   );
   const currentClusterCaps = useMemo(
     () => getClusterCapabilitiesFromCluster(currentCluster),
@@ -1853,26 +1921,30 @@ export function DataSyncStudio() {
   );
 
   const loadGlobalVariables = useCallback(async () => {
+    const request = ++variableLoadId.current;
     try {
-      const [data, allData] = await Promise.all([
-        services.sync.listGlobalVariables({
-          current: globalVariablePage,
-          size: 8,
-        }),
-        services.sync.listGlobalVariables({
-          current: 1,
+      const rows: SyncGlobalVariable[] = [];
+      for (let current = 1; ; current++) {
+        const data = await services.sync.listGlobalVariables({
+          current,
           size: 1000,
-        }),
-      ]);
-      setGlobalVariables(data.items || []);
-      setGlobalVariableTotal(data.total || 0);
-      allGlobalVariablesRef.current = allData.items || [];
+        });
+        if (request !== variableLoadId.current) {
+          return;
+        }
+        rows.push(...(data.items ?? []));
+        if (!data.items?.length || rows.length >= data.total || !data.total) {
+          break;
+        }
+      }
+      setGlobalVariables(rows);
+      allGlobalVariablesRef.current = rows;
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : t('loadGlobalVariablesFailed'),
       );
     }
-  }, [globalVariablePage, t]);
+  }, [t]);
 
   const workspaceBootedRef = useRef(false);
   useEffect(() => {
@@ -2475,8 +2547,13 @@ export function DataSyncStudio() {
             monaco,
             varCtx,
             customVariableRowsRef.current,
-            allGlobalVariablesRef.current,
+            allGlobalVariablesRef.current.filter(
+              (variable) =>
+                !variable.needs_resolution &&
+                (!variable.env || variable.env === suggestionEnv.current),
+            ),
             position,
+            t,
           );
           return {suggestions};
         }
@@ -2814,7 +2891,7 @@ export function DataSyncStudio() {
         },
       },
     );
-  }, []);
+  }, [t]);
 
   const handleEditorBeforeMount = useCallback(
     (monaco: typeof Monaco) => {
@@ -3780,6 +3857,7 @@ export function DataSyncStudio() {
   };
 
   const handleOpenPublishDialog = () => {
+    warnLocalConflicts();
     if (editor.id && !editor.canEdit) {
       toast.error(t('readOnlySaveTooltip'));
       return;
@@ -4271,6 +4349,7 @@ export function DataSyncStudio() {
       toast.error(t('waitForActiveRun'));
       return;
     }
+    warnLocalConflicts();
     const actionLabel = recovery
       ? t('recoverActionLabel')
       : t('runActionLabel');
@@ -4286,13 +4365,69 @@ export function DataSyncStudio() {
       if (recovery && !recovery.sourceJobId) {
         throw new Error(t('noRecoverSource'));
       }
+      let draft: typeof actionContext.draft | undefined = actionContext.draft;
+      const saved = draft.cluster_id
+        ? null
+        : await services.sync.getTask(actionContext.taskId);
+      const targetId = draft.cluster_id || saved?.cluster_id;
+      const target = targetId
+        ? await services.cluster.getCluster(targetId).catch(() => null)
+        : null;
+      if (
+        !isRunEditorCurrent(editor) ||
+        (targetId && (target?.id !== targetId || target.config_error))
+      ) {
+        toast.error(t('targetCheckFailed'));
+        return;
+      }
+      if (target && isProduction(target)) {
+        const task = saved ?? (await services.sync.getTask(actionContext.taskId));
+        if (
+          !isRunEditorCurrent(editor) ||
+          needsPublish ||
+          task.cluster_id !== target.id ||
+          task.status !== 'published' ||
+          task.unpublished_changes ||
+          task.current_version !== editor.currentVersion
+        ) {
+          toast.error(t('publishBeforeRun'));
+          return;
+        }
+        if (
+          !(await production.confirm(recovery ? 'recover' : 'run', [
+            {
+              cluster: target.name,
+              id: task.id,
+              version: task.current_version,
+            },
+          ]))
+        ) {
+          return;
+        }
+        if (!isRunEditorCurrent(editor)) {
+          toast.error(t('targetCheckFailed'));
+          return;
+        }
+        draft = undefined;
+      }
+      const parameters = Object.fromEntries(
+        Object.entries(runtimeParameters).filter(
+          ([key]) =>
+            detectedVariables.includes(key) &&
+            !isReservedBuiltinVariableKey(key),
+        ),
+      );
+      if (!recovery) {
+        setRuntimeParameters({});
+      }
       const job = recovery
         ? await services.sync.recoverJob(
             recovery.sourceJobId,
-            buildRecoverRequest(recovery.restoreMode, actionContext.draft),
+            buildRecoverRequest(recovery.restoreMode, draft),
           )
         : await services.sync.submitTask(actionContext.taskId, {
-            draft: actionContext.draft,
+            draft,
+            ...(Object.keys(parameters).length ? {variables: parameters} : {}),
           });
       await loadJobs(actionContext.taskId);
       retainJob(job);
@@ -4384,11 +4519,29 @@ export function DataSyncStudio() {
     })();
   };
 
-  const confirmJobAction = (options?: JobBulkRunOptions) => {
+  const confirmJobAction = async (options?: JobBulkRunOptions) => {
     const pending = pendingJobAction;
     setPendingJobAction(null);
     if (!pending) {
       return;
+    }
+    if (pending.scope !== 'draft') {
+      const targets =
+        pending.scope === 'bulk'
+          ? pending.jobs.filter((job) =>
+              canApplyJobBulkAction(pending.action, job, options),
+            )
+          : pending.action === 'recover'
+            ? [pending.job]
+            : [pending.row ?? knownJobs.get(pending.jobId)].filter(
+                (row): row is SyncJobSummary => !!row,
+              );
+      if (
+        !targets.length ||
+        !(await production.confirmJobs(pending.action, targets))
+      ) {
+        return;
+      }
     }
     if (pending.scope === 'bulk') {
       pending.jobs.forEach(retainJob);
@@ -4677,7 +4830,7 @@ export function DataSyncStudio() {
 
   const handleSaveGlobalVariable = async (
     item: SyncGlobalVariable | null,
-    payload: CreateSyncGlobalVariableRequest,
+    payload: ReplaceSharedVariableRequest,
   ) => {
     try {
       if (isReservedBuiltinVariableKey(payload.key)) {
@@ -4685,13 +4838,8 @@ export function DataSyncStudio() {
           t('reservedBuiltinVariableKey', {key: `{{${payload.key.trim()}}}`}),
         );
       }
-      if (item) {
-        await services.sync.updateGlobalVariable(item.id, payload);
-        toast.success(t('globalVariableUpdated'));
-      } else {
-        await services.sync.createGlobalVariable(payload);
-        toast.success(t('globalVariableCreated'));
-      }
+      await services.sync.replaceSharedVariable(payload);
+      toast.success(t(item ? 'globalVariableUpdated' : 'globalVariableCreated'));
       setGlobalVariableDialogOpen(false);
       setEditingGlobalVariable(null);
       await loadGlobalVariables();
@@ -4734,9 +4882,8 @@ export function DataSyncStudio() {
         setEditingGlobalVariable(null);
         setGlobalVariableDialogOpen(false);
       }
-      if (globalVariables.length === 1 && globalVariablePage > 1) {
+      if (globalVariables.length === (globalVariablePage - 1) * 8 + 1 && globalVariablePage > 1) {
         setGlobalVariablePage((current) => Math.max(1, current - 1));
-        return;
       }
       await loadGlobalVariables();
     } catch (error) {
@@ -5019,6 +5166,11 @@ export function DataSyncStudio() {
                   alwaysTooltip={activeTaskBreadcrumbs.length > 1}
                   className='min-w-0 font-semibold text-foreground'
                 />
+                {isProduction(currentCluster) && (
+                  <span className='shrink-0 whitespace-nowrap text-xs font-medium text-destructive'>
+                    {productionBlocked ? t('productionDraft') : t('production')}
+                  </span>
+                )}
                 {isCurrentDirty ? (
                   <span
                     className='size-2 shrink-0 rounded-full bg-amber-500'
@@ -5265,6 +5417,8 @@ export function DataSyncStudio() {
                         icon: <Play />,
                         iconOnly: studioTopbarTier !== 'wide',
                         disabled:
+                          loading ||
+                          productionBlocked ||
                           saving ||
                           hasActiveRun ||
                           hasActivePreview ||
@@ -5511,7 +5665,7 @@ export function DataSyncStudio() {
                   {fileCount}
                 </span>
               </div>
-              <DropdownMenu>
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type='button'
@@ -5576,6 +5730,29 @@ export function DataSyncStudio() {
                       className={cn('size-3.5', loading && 'animate-spin')}
                     />
                     {t('refresh')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      skipExplorerMenuFocusRestoreRef.current = true;
+                      requestAnimationFrame(() =>
+                        setBundleDialog({mode: 'import'}),
+                      );
+                    }}
+                  >
+                    <Upload className='size-3.5' />
+                    {t('bundleImport')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      skipExplorerMenuFocusRestoreRef.current = true;
+                      requestAnimationFrame(() =>
+                        setBundleDialog({mode: 'export'}),
+                      );
+                    }}
+                  >
+                    <Download className='size-3.5' />
+                    {t('bundleExport')}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -5921,6 +6098,12 @@ export function DataSyncStudio() {
               clusterId={editor.clusterId}
               clusters={clusters}
               detectedVariables={detectedVariables}
+              localConflicts={localConflicts}
+              runtimeKeys={detectedVariables.filter(
+                (key) => !isReservedBuiltinVariableKey(key),
+              )}
+              runtimeParameters={runtimeParameters}
+              setRuntimeParameters={setRuntimeParameters}
               customVariableRows={customVariableRows}
               onExecutionModeChange={handleExecutionModeChange}
               onClusterChange={(value) => {
@@ -5979,6 +6162,7 @@ export function DataSyncStudio() {
                 extractTaskScheduleValue(editor.definition || {}),
               )}
               taskId={editor.id}
+              taskClusterEnv={currentCluster?.environment}
               canEdit={editor.canEdit ?? true}
               onOpenAdvanced={() => {
                 setScheduleDraft(
@@ -6005,8 +6189,13 @@ export function DataSyncStudio() {
             />
           ) : (
             <GlobalVariablesSidebarPanel
+              envFilter={envFilter}
+              onEnvChange={(env) => {
+                setEnvFilter(env);
+                setGlobalVariablePage(1);
+              }}
               variables={globalVariables}
-              total={globalVariableTotal}
+              total={globalVariables.length}
               page={globalVariablePage}
               pageSize={8}
               isAdmin={currentUser?.is_admin ?? false}
@@ -6337,6 +6526,8 @@ export function DataSyncStudio() {
           }
         }}
         variable={editingGlobalVariable}
+        isAdmin={currentUser?.is_admin ?? false}
+        onSaved={loadGlobalVariables}
         onSave={handleSaveGlobalVariable}
       />
 
@@ -6356,12 +6547,18 @@ export function DataSyncStudio() {
       <ArcDialog
         open={scheduleDialogOpen}
         onOpenChange={(open) => {
-          setScheduleDialogOpen(open);
           if (open) {
             setScheduleDraft(
               extractTaskScheduleValue(editor.definition || {}),
             );
+            setScheduleDialogOpen(true);
+            return;
           }
+          if (hasScheduleDraftDiff) {
+            setScheduleDiscardConfirmOpen(true);
+            return;
+          }
+          setScheduleDialogOpen(false);
         }}
       >
         <ArcDialogContent
@@ -6381,6 +6578,7 @@ export function DataSyncStudio() {
               onChange={handleScheduleDraftChange}
               hasUnsavedChanges={isScheduleUnsaved(scheduleDraft)}
               taskId={editor.id}
+              taskClusterEnv={currentCluster?.environment}
               canEdit={editor.canEdit ?? true}
               className='mx-auto w-full max-w-6xl'
             />
@@ -6391,6 +6589,10 @@ export function DataSyncStudio() {
               variant='secondary'
               size='sm'
               onClick={() => {
+                if (hasScheduleDraftDiff) {
+                  setScheduleDiscardConfirmOpen(true);
+                  return;
+                }
                 setScheduleDraft(
                   extractTaskScheduleValue(editor.definition || {}),
                 );
@@ -6410,6 +6612,22 @@ export function DataSyncStudio() {
           </div>
         </ArcDialogContent>
       </ArcDialog>
+
+      <ConfirmDialog
+        open={scheduleDiscardConfirmOpen}
+        onOpenChange={setScheduleDiscardConfirmOpen}
+        title={t('leaveUnsavedTitle')}
+        description={t('scheduleUnsavedHint')}
+        cancelLabel={t('leaveStay')}
+        confirmLabel={t('leaveDiscardAndLeave')}
+        confirmVariant='danger'
+        dialogTestId='schedule-discard-confirm'
+        onConfirm={() => {
+          setScheduleDiscardConfirmOpen(false);
+          setScheduleDraft(extractTaskScheduleValue(editor.definition || {}));
+          setScheduleDialogOpen(false);
+        }}
+      />
 
       <ArcDialog
         open={curatedReplaceDialogOpen}
@@ -7136,7 +7354,19 @@ export function DataSyncStudio() {
         </ArcDialogContent>
       </ArcDialog>
 
+      {production.dialog}
+      {bundleDialog && (
+        <TaskBundleDialog
+          {...bundleDialog}
+          clusters={clusters}
+          tree={tree}
+          clusterId={editor.clusterId}
+          onImported={() => void loadWorkspace(selectedNodeId)}
+          onClose={() => setBundleDialog(undefined)}
+        />
+      )}
       <StudioTreeContextMenu
+        onExport={(initialId) => setBundleDialog({mode: 'export', initialId})}
         menuState={treeMenu}
         onClose={() => setTreeMenu((prev) => ({ ...prev, open: false }))}
         onCreateFile={(parent) => {

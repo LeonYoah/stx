@@ -34,6 +34,11 @@ import {Textarea} from '@/components/ui/textarea';
 import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 export interface VariableDialogFormProps {
+  keyReadOnly?: boolean;
+  valueTypeDisabled?: boolean;
+  submitDisabled?: boolean;
+  valueFields?: React.ReactNode;
+  footerPrefix?: React.ReactNode;
   idPrefix: string;
   secretHintTestId: string;
   isEditing: boolean;
@@ -53,6 +58,11 @@ export interface VariableDialogFormProps {
 }
 
 export function VariableDialogForm({
+  keyReadOnly,
+  valueTypeDisabled = false,
+  submitDisabled = false,
+  valueFields,
+  footerPrefix,
   idPrefix,
   secretHintTestId,
   isEditing,
@@ -77,7 +87,6 @@ export function VariableDialogForm({
 
   return (
     <form onSubmit={onSubmit} className='space-y-4'>
-
       <div className='space-y-2'>
         <Label className='text-xs font-medium text-foreground/90'>
           {t('variableType')}
@@ -85,6 +94,7 @@ export function VariableDialogForm({
         <RadioCards
           layout='grid'
           minColumnWidth={180}
+          disabled={valueTypeDisabled}
           value={valueType}
           onValueChange={(next) =>
             onValueTypeChange(next === 'secret' ? 'secret' : 'string')
@@ -124,6 +134,7 @@ export function VariableDialogForm({
         <div className='[&_label]:sr-only'>
           <Input
             id={keyId}
+            readOnly={keyReadOnly}
             label={t('variableKey')}
             aria-label={t('variableKey')}
             value={variableKey}
@@ -139,87 +150,87 @@ export function VariableDialogForm({
         </p>
       </div>
 
-      <div className='space-y-1.5'>
-        <div className='flex items-center gap-2'>
-          <Label
-            htmlFor={valueId}
-            className='text-xs font-medium text-foreground/90'
-          >
-            {t('variableValue')}
+      {valueFields ?? (
+        <div className='space-y-1.5'>
+          <div className='flex items-center gap-2'>
+            <Label
+              htmlFor={valueId}
+              className='text-xs font-medium text-foreground/90'
+            >
+              {t('variableValue')}
+              {valueType === 'secret' && !isEditing ? (
+                <span className='text-destructive'> *</span>
+              ) : null}
+            </Label>
             {valueType === 'secret' && !isEditing ? (
-              <span className='text-destructive'> *</span>
-            ) : null}
-          </Label>
-          {valueType === 'secret' && !isEditing ? (
-            <HelpPopover
-              label={t('variableValue')}
-              content={t('secretProtectionNotice')}
-              data-testid={secretHintTestId}
-            />
-          ) : null}
-        </div>
-
-        {valueType === 'secret' ? (
-          <div className='space-y-2'>
-            {isEditing ? (
-
-              <div className='flex items-start gap-2 rounded-[var(--radius-control)] border border-amber-500/20 bg-amber-500/5 p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300/90'>
-                <ShieldCheck className='mt-0.5 size-4 shrink-0 text-amber-500' />
-                <div className='text-[11px]'>
-                  <span className='mb-0.5 block font-medium'>
-                    {t('secretMaskedLabel')}
-                  </span>
-                  {t('secretEditNotice')}
-                </div>
-              </div>
-            ) : null}
-
-            <div className='relative [&_label]:sr-only'>
-              <Input
-                id={valueId}
+              <HelpPopover
                 label={t('variableValue')}
-                aria-label={t('variableValue')}
-                type={showPassword ? 'text' : 'password'}
-                value={value}
-                onChange={(event) => onValueChange(event.target.value)}
-                placeholder={
-                  isEditing
-                    ? t('secretValueEditPlaceholder')
-                    : t('secretValueCreatePlaceholder')
-                }
-                className='pr-9 font-mono text-xs'
-                autoComplete='new-password'
+                content={t('secretProtectionNotice')}
+                data-testid={secretHintTestId}
               />
-              <button
-                type='button'
-                onClick={onTogglePassword}
-                aria-label={showPassword ? 'Hide value' : 'Show value'}
-                className='absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-muted-foreground hover:text-foreground'
-                tabIndex={-1}
-              >
-                {showPassword ? (
-                  <EyeOff className='size-3.5' />
-                ) : (
-                  <Eye className='size-3.5' />
-                )}
-              </button>
-            </div>
+            ) : null}
           </div>
-        ) : (
-          <Textarea
-            id={valueId}
-            value={value}
-            onChange={(event) => onValueChange(event.target.value)}
-            placeholder={t('variableValuePlaceholder')}
-            rows={2}
-            className='resize-none rounded-[var(--radius-control)] font-mono text-xs'
-          />
-        )}
-      </div>
+
+          {valueType === 'secret' ? (
+            <div className='space-y-2'>
+              {isEditing ? (
+                <div className='flex items-start gap-2 rounded-[var(--radius-control)] border border-amber-500/20 bg-amber-500/5 p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300/90'>
+                  <ShieldCheck className='mt-0.5 size-4 shrink-0 text-amber-500' />
+                  <div className='text-[11px]'>
+                    <span className='mb-0.5 block font-medium'>
+                      {t('secretMaskedLabel')}
+                    </span>
+                    {t('secretEditNotice')}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className='relative [&_label]:sr-only'>
+                <Input
+                  id={valueId}
+                  label={t('variableValue')}
+                  aria-label={t('variableValue')}
+                  type={showPassword ? 'text' : 'password'}
+                  value={value}
+                  onChange={(event) => onValueChange(event.target.value)}
+                  placeholder={
+                    isEditing
+                      ? t('secretValueEditPlaceholder')
+                      : t('secretValueCreatePlaceholder')
+                  }
+                  className='pr-9 font-mono text-xs'
+                  autoComplete='new-password'
+                />
+                <button
+                  type='button'
+                  onClick={onTogglePassword}
+                  aria-label={showPassword ? t('hideValue') : t('showValue')}
+                  className='absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-muted-foreground hover:text-foreground'
+                >
+                  {showPassword ? (
+                    <EyeOff className='size-3.5' />
+                  ) : (
+                    <Eye className='size-3.5' />
+                  )}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <Textarea
+              id={valueId}
+              value={value}
+              onChange={(event) => onValueChange(event.target.value)}
+              placeholder={t('variableValuePlaceholder')}
+              rows={2}
+              className='resize-none rounded-[var(--radius-control)] font-mono text-xs'
+            />
+          )}
+        </div>
+      )}
 
       <Input
         id={descId}
-        label={t('optionalDescription')}
+        label={t('optionalDescriptionLabel')}
         value={description}
         onChange={(event) => onDescriptionChange(event.target.value)}
         placeholder={t('optionalDescription')}
@@ -238,6 +249,8 @@ export function VariableDialogForm({
         </div>
       ) : null}
 
+      {footerPrefix ? <div className='space-y-2'>{footerPrefix}</div> : null}
+
       <div className='flex items-center justify-end gap-2 border-t border-border/50 pt-4'>
         <Button
           type='button'
@@ -253,7 +266,7 @@ export function VariableDialogForm({
           variant='primary'
           size='sm'
           loading={submitting}
-          disabled={submitting}
+          disabled={submitting || submitDisabled}
         >
           {submitting ? t('saving') : t('save')}
         </Button>

@@ -15,10 +15,6 @@
  * limitations under the License.
  */
 
-/**
- * 批量重启部分失败须用 batchRestartPartial（含 success/failed 计数），禁止单节点文案。
- * Batch restart partial failure must use batchRestartPartial (success/failed counts), not single-node copy.
- */
 import {
   fireEvent,
   render,
@@ -124,6 +120,7 @@ function nodesPayload() {
         cluster_id: 2,
         host_id: 1,
         host_name: 'n-a',
+        host_environment: 'prod',
         host_ip: '10.0.0.4',
         role: NodeRole.MASTER_WORKER,
         status: NodeStatus.RUNNING,
@@ -282,6 +279,23 @@ describe('batch restart partial toast', () => {
       within(screen.getByTestId('cluster-nodes-batch-bar')).getByRole(
         'button',
         {name: zh.cluster.restart},
+      ),
+    );
+    const prompt = await screen.findByRole('alertdialog');
+    expect(within(prompt).getByRole('alert')).toHaveTextContent('n-a');
+    expect(within(prompt).getByRole('alert')).not.toHaveTextContent('n-b');
+    expect(apiPost).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(prompt).getByRole('button', {name: zh.common.cancel}),
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(apiPost).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(screen.getByTestId('cluster-nodes-batch-bar')).getByRole(
+        'button',
+        {
+          name: zh.cluster.restart,
+        },
       ),
     );
     const dialog = await screen.findByRole('alertdialog');

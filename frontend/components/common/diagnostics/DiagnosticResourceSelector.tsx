@@ -32,6 +32,8 @@ import type {
 } from '@/lib/services/diagnostics';
 import {Badge} from '@/components/ui/badge';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {isProduction} from '@/components/common/sync/environment';
 import {
   DiagnosticResourceInlineFields,
   hasCustomResourceParams,
@@ -200,6 +202,8 @@ export function DiagnosticResourceSelector({
     );
   }
 
+  const isProdTarget = isProduction(clusterOption);
+
   return (
     <div className={cn('space-y-2', className)}>
       <div className='flex justify-end text-xs text-muted-foreground'>
@@ -215,6 +219,11 @@ export function DiagnosticResourceSelector({
             allowedSet && !allowedSet.has(resource.code),
           );
           const itemDisabled = disabled || adminLocked || clusterUnsupported;
+          const disabledReason = clusterUnsupported
+            ? t('unsupportedClusterTooltip')
+            : adminLocked
+              ? t('adminOnlyTooltip')
+              : undefined;
           const isChecked = checked && !clusterUnsupported;
           const showInlineParams =
             isChecked &&
@@ -237,12 +246,16 @@ export function DiagnosticResourceSelector({
             resourceParams,
           );
           const checkboxId = `diagnostic-resource-${resource.code}`;
-          return (
+          const cardContent = (
             <div
               key={resource.code}
               className={cn(
                 'rounded-lg border p-3 transition-colors',
                 isChecked && 'border-primary/50 bg-primary/5',
+                isChecked &&
+                  isProdTarget &&
+                  showRiskImpact &&
+                  'border-rose-300/80 bg-rose-50/40 dark:border-rose-800/70 dark:bg-rose-950/20',
                 showInlineParams && 'sm:col-span-2',
                 itemDisabled && 'opacity-60',
                 !itemDisabled && 'hover:bg-muted/30',
@@ -315,12 +328,14 @@ export function DiagnosticResourceSelector({
                     <span
                       className={cn(
                         'block text-[11px] leading-4',
-                        resource.code === 'jvm_dump'
+                        resource.code === 'jvm_dump' || isProdTarget
                           ? 'text-destructive'
                           : 'text-amber-700 dark:text-amber-300',
                       )}
                     >
-                      {effectiveImpact}
+                      {isProdTarget
+                        ? t('prodStwWarning')
+                        : effectiveImpact}
                     </span>
                   ) : null}
                 </label>
@@ -364,6 +379,14 @@ export function DiagnosticResourceSelector({
               ) : null}
             </div>
           );
+          if (disabledReason) {
+            return (
+              <DisabledReasonTooltip key={resource.code} reason={disabledReason}>
+                {cardContent}
+              </DisabledReasonTooltip>
+            );
+          }
+          return cardContent;
         })}
       </div>
     </div>

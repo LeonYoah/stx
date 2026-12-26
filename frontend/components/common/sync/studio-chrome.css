@@ -227,11 +227,13 @@ td.studio-data-table__empty {
 }
 
 [data-studio-left-sidebar] [data-slot='scroll-area-viewport'],
+[data-studio-right-sidebar] [data-slot='scroll-area-viewport'],
 .studio-preview-split__datasets [data-slot='scroll-area-viewport'] {
   overflow-x: hidden;
 }
 
 [data-studio-left-sidebar] [data-slot='scroll-area-viewport'] > div,
+[data-studio-right-sidebar] [data-slot='scroll-area-viewport'] > div,
 .studio-preview-split__datasets [data-slot='scroll-area-viewport'] > div {
   display: block !important;
   min-width: 0 !important;

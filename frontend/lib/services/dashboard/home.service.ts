@@ -26,6 +26,7 @@ export interface HomeAttentionItem {
   job_id?: number;
   task_id?: number;
   cluster_id?: string;
+  cluster_environment?: string;
   alert_id?: string;
   at: string;
   viewable: boolean;
@@ -54,6 +55,7 @@ export interface HomeJobSummary {
 export interface HomeSummary {
   generated_at: string;
   cluster_id?: number;
+  environment?: string;
   jobs: HomeJobSummary | null;
   clusters: {
     total: number;
@@ -71,6 +73,7 @@ export interface HomeSummary {
 export interface HomeClusterCard {
   id: number;
   name: string;
+  environment?: string;
   version: string;
   infra_type?: string;
   health_status: 'healthy' | 'degraded' | 'unhealthy' | 'unknown' | string;
@@ -136,6 +139,7 @@ export interface HomeDashboardSeries {
 export interface HomeClusterDashboard {
   source: 'prometheus' | 'none';
   reason?: string;
+  environment?: string;
   range: string;
   start_ms: number;
   end_ms: number;
@@ -152,6 +156,7 @@ export interface HomeJobRank {
   job_id: number;
   task_id?: number;
   cluster_id?: number;
+  cluster_environment?: string;
   name: string;
   value: number;
   viewable: boolean;
@@ -164,6 +169,7 @@ export interface HomeJobRank {
 export interface HomeJobDashboard {
   source: 'prometheus' | 'none';
   reason?: string;
+  environment?: string;
   range: string;
   start_ms: number;
   end_ms: number;
@@ -228,6 +234,7 @@ export interface HomeVolume {
   oldest_sample_ms: number;
   source: 'prometheus' | 'none';
   reason?: string;
+  environment?: string;
   range: string;
   start_ms: number;
   end_ms: number;
@@ -262,6 +269,7 @@ export interface HomeDetailEvent {
 export interface HomeClusterDetail {
   source: 'prometheus' | 'none';
   reason?: string;
+  environment?: string;
   range: string;
   start_ms: number;
   end_ms: number;
@@ -275,6 +283,7 @@ export interface HomeClusterDetail {
 export interface HomeHostEntry {
   id: number;
   name: string;
+  environment?: string;
   ip: string;
   host_type: string;
   status?: string;
@@ -292,6 +301,7 @@ export interface HomeHostEntry {
 export interface HomeHostDashboard {
   source: string;
   reason?: string;
+  environment?: string;
   range: string;
   step_seconds: number;
   start_ms: number;
@@ -306,6 +316,7 @@ export class HomeService extends BaseService {
 
   static async getClusters(params?: {
     cluster_id?: number;
+    environment?: string;
     range?: string;
     start?: number;
     end?: number;
@@ -325,6 +336,7 @@ export class HomeService extends BaseService {
 
   static async getJobs(params?: {
     cluster_id?: number;
+    environment?: string;
     range?: string;
     start?: number;
     end?: number;
@@ -348,6 +360,7 @@ export class HomeService extends BaseService {
 
   static async getVolume(params?: {
     cluster_id?: number;
+    environment?: string;
     range?: string;
     start?: number;
     end?: number;
@@ -370,6 +383,7 @@ export class HomeService extends BaseService {
 
   static async getClustersDetail(params: {
     cluster_id?: number;
+    environment?: string;
     range?: string;
     start?: number;
     end?: number;
@@ -392,6 +406,7 @@ export class HomeService extends BaseService {
 
   static async getHosts(params?: {
     cluster_id?: number;
+    environment?: string;
     range?: string;
     start?: number;
     end?: number;
@@ -415,6 +430,7 @@ export class HomeService extends BaseService {
 
   static async getSummary(params?: {
     cluster_id?: number;
+    environment?: string;
   }): Promise<HomeSummary> {
     const data = await this.get<HomeSummary>('/summary', params);
     return {

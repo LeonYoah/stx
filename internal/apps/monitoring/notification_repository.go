@@ -76,6 +76,12 @@ func (r *Repository) ListNotificationDeliveries(ctx context.Context, filter *Not
 	if filter.ClusterID != "" {
 		query = query.Where("cluster_id = ?", filter.ClusterID)
 	}
+	if len(filter.ClusterIDs) > 0 {
+		query = query.Where("cluster_id IN ?", filter.ClusterIDs)
+	}
+	if len(filter.ExcludeClusterIDs) > 0 {
+		query = query.Where("(cluster_id IS NULL OR cluster_id = '' OR cluster_id NOT IN ?)", filter.ExcludeClusterIDs)
+	}
 	if filter.StartTime != nil {
 		query = query.Where("updated_at >= ?", timex.BoundPtr(filter.StartTime))
 	}

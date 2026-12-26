@@ -37,6 +37,7 @@ import (
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -58,9 +59,15 @@ func (h *Handler) SetAuditRepository(repo *audit.Repository) {
 
 func (h *Handler) GetWorkspaceBootstrap(c *gin.Context) {
 	lang := diagnosticsLanguageFromRequest(c)
+	envFilter, ok := parseDiagnosticsEnvironmentFilter(c.Query("environment"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: invalidEnvironmentFilterMessage(c)})
+		return
+	}
 	req := &WorkspaceBootstrapRequest{
-		Source:  strings.TrimSpace(c.Query("source")),
-		AlertID: strings.TrimSpace(c.Query("alert_id")),
+		Environment: envFilter,
+		Source:      strings.TrimSpace(c.Query("source")),
+		AlertID:     strings.TrimSpace(c.Query("alert_id")),
 	}
 
 	if clusterIDStr := strings.TrimSpace(c.Query("cluster_id")); clusterIDStr != "" {
@@ -148,8 +155,35 @@ func (h *Handler) RunDiagnosticResource(c *gin.Context) {
 		},
 	)
 	if err != nil {
+		if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+			"diagnostics.resource.run", "diagnostic_resource", audit.UintID(req.ClusterID), string(code), audit.AuditDetails{
+				"cluster_id":    req.ClusterID,
+				"resource_code": string(code),
+				"environment":   h.service.resolveClusterEnvironment(c.Request.Context(), req.ClusterID),
+				"result_status": "failed",
+				"risk_level":    string(diagnosticResourceRiskLevel(code)),
+				"client_type":   auditClientTypeForDiagnostics(c),
+				"trigger":       "manual",
+				"error":         truncateDiagnosticAuditText(audit.RedactText(err.Error()), 300),
+			}); recordErr != nil {
+			logger.WarnF(c.Request.Context(), "[Diagnostics] 记录诊断资源运行审计失败: %v", recordErr)
+		}
 		h.writeDiagnosticsError(c, err)
 		return
+	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.resource.run", "diagnostic_resource", audit.UintID(task.ID), string(code), audit.AuditDetails{
+			"task_id":       task.ID,
+			"execution_id":  task.ExecutionID,
+			"cluster_id":    task.ClusterID,
+			"resource_code": string(code),
+			"environment":   h.service.resolveClusterEnvironment(c.Request.Context(), task.ClusterID),
+			"result_status": "succeeded",
+			"risk_level":    string(diagnosticTaskOptionsRiskLevel(task.Options)),
+			"client_type":   auditClientTypeForDiagnostics(c),
+			"trigger":       "manual",
+		}); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录诊断资源运行审计失败: %v", recordErr)
 	}
 	c.JSON(http.StatusCreated, Response{Data: localizeDiagnosticTask(task, diagnosticsLanguageFromRequest(c))})
 }
@@ -184,6 +218,7 @@ func (h *Handler) GetClusterTriage(c *gin.Context) {
 			"risk_level":    "R0",
 			"result_status": resultStatus,
 			"client_type":   auditClientTypeForDiagnostics(c),
+			"environment":   h.service.resolveClusterEnvironment(c.Request.Context(), clusterID),
 			"node_count":    nodeCount,
 			"firing_alerts": firingAlerts,
 			"degraded":      degraded,
@@ -296,6 +331,30 @@ func (h *Handler) StartInspection(c *gin.Context) {
 		resultRef = strconv.FormatUint(uint64(data.Report.ID), 10)
 	}
 	h.finishDiagnosticsSynchronousWrite(c, executionItem, resultRef, err)
+	inspectionEnv := h.service.resolveClusterEnvironment(c.Request.Context(), req.ClusterID)
+	inspectionAuditStatus := "succeeded"
+	if err != nil {
+		inspectionAuditStatus = "failed"
+	}
+	inspectionDetails := audit.AuditDetails{
+		"cluster_id":     req.ClusterID,
+		"environment":    inspectionEnv,
+		"trigger_source": string(req.TriggerSource),
+		"result_status":  inspectionAuditStatus,
+		"risk_level":     "R1",
+		"client_type":    auditClientTypeForDiagnostics(c),
+		"trigger":        "manual",
+	}
+	if resultRef != "" {
+		inspectionDetails["report_id"] = resultRef
+	}
+	if err != nil {
+		inspectionDetails["error"] = truncateDiagnosticAuditText(audit.RedactText(err.Error()), 300)
+	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.inspection.run", "inspection_report", resultRef, "", inspectionDetails); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录巡检运行审计失败: %v", recordErr)
+	}
 	if err != nil {
 		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
 		return
@@ -515,8 +574,35 @@ func (h *Handler) CreateDiagnosticTask(c *gin.Context) {
 		},
 	)
 	if err != nil {
+		if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+			"diagnostics.task.create", "diagnostic_task", audit.UintID(req.ClusterID), "", audit.AuditDetails{
+				"cluster_id":     req.ClusterID,
+				"environment":    h.service.resolveClusterEnvironment(c.Request.Context(), req.ClusterID),
+				"trigger_source": string(req.TriggerSource),
+				"result_status":  "failed",
+				"risk_level":     string(diagnosticTaskRiskLevel(&req)),
+				"client_type":    auditClientTypeForDiagnostics(c),
+				"trigger":        "manual",
+				"error":          truncateDiagnosticAuditText(audit.RedactText(err.Error()), 300),
+			}); recordErr != nil {
+			logger.WarnF(c.Request.Context(), "[Diagnostics] 记录诊断任务创建审计失败: %v", recordErr)
+		}
 		h.writeDiagnosticsError(c, err)
 		return
+	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.task.create", "diagnostic_task", audit.UintID(data.ID), "", audit.AuditDetails{
+			"task_id":        data.ID,
+			"execution_id":   data.ExecutionID,
+			"cluster_id":     data.ClusterID,
+			"environment":    h.service.resolveClusterEnvironment(c.Request.Context(), data.ClusterID),
+			"trigger_source": string(data.TriggerSource),
+			"result_status":  "succeeded",
+			"risk_level":     string(diagnosticTaskOptionsRiskLevel(data.Options)),
+			"client_type":    auditClientTypeForDiagnostics(c),
+			"trigger":        "manual",
+		}); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录诊断任务创建审计失败: %v", recordErr)
 	}
 	c.JSON(http.StatusCreated, Response{Data: localizeDiagnosticTask(data, lang)})
 }
@@ -651,6 +737,19 @@ func (h *Handler) StartDiagnosticTask(c *gin.Context) {
 	if err != nil {
 		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
 		return
+	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.task.start", "diagnostic_task", audit.UintID(data.ID), "", audit.AuditDetails{
+			"task_id":       data.ID,
+			"execution_id":  data.ExecutionID,
+			"cluster_id":    data.ClusterID,
+			"environment":   h.service.resolveClusterEnvironment(c.Request.Context(), data.ClusterID),
+			"result_status": "succeeded",
+			"risk_level":    string(diagnosticTaskOptionsRiskLevel(data.Options)),
+			"client_type":   auditClientTypeForDiagnostics(c),
+			"trigger":       "manual",
+		}); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录诊断任务启动审计失败: %v", recordErr)
 	}
 	c.JSON(http.StatusOK, Response{Data: localizeDiagnosticTask(data, lang)})
 }
@@ -925,6 +1024,7 @@ func (h *Handler) recordDiagnosticResourceAccessFailure(c *gin.Context, task *Di
 		audit.AuditDetails{
 			"task_id":       task.ID,
 			"execution_id":  task.ExecutionID,
+			"environment":   h.service.resolveClusterEnvironment(c.Request.Context(), task.ClusterID),
 			"file_type":     fileType,
 			"relative_path": audit.RedactText(relativePath),
 			"result_status": "failed",
@@ -943,6 +1043,7 @@ func (h *Handler) recordDiagnosticResourceAccess(c *gin.Context, task *Diagnosti
 	details := audit.AuditDetails{
 		"task_id":       task.ID,
 		"execution_id":  task.ExecutionID,
+		"environment":   h.service.resolveClusterEnvironment(c.Request.Context(), task.ClusterID),
 		"file_type":     fileType,
 		"relative_path": audit.RedactText(relativePath),
 		"result_status": "succeeded",
@@ -1058,9 +1159,14 @@ func parseErrorGroupFilter(c *gin.Context) (*SeatunnelErrorGroupFilter, error) {
 	if err != nil {
 		return nil, err
 	}
+	envFilter, ok := parseDiagnosticsEnvironmentFilter(c.Query("environment"))
+	if !ok {
+		return nil, errors.New(invalidEnvironmentFilterMessage(c))
+	}
 
 	return &SeatunnelErrorGroupFilter{
 		ClusterID:      clusterID,
+		Environment:    envFilter,
 		NodeID:         nodeID,
 		HostID:         hostID,
 		Role:           strings.TrimSpace(c.Query("role")),
@@ -1109,10 +1215,15 @@ func parseErrorEventFilter(c *gin.Context) (*SeatunnelErrorEventFilter, error) {
 	if err != nil {
 		return nil, err
 	}
+	envFilter, ok := parseDiagnosticsEnvironmentFilter(c.Query("environment"))
+	if !ok {
+		return nil, errors.New(invalidEnvironmentFilterMessage(c))
+	}
 
 	return &SeatunnelErrorEventFilter{
 		ErrorGroupID:   groupID,
 		ClusterID:      clusterID,
+		Environment:    envFilter,
 		NodeID:         nodeID,
 		HostID:         hostID,
 		Role:           strings.TrimSpace(c.Query("role")),
@@ -1151,9 +1262,14 @@ func parseInspectionReportFilter(c *gin.Context) (*ClusterInspectionReportFilter
 	if err != nil {
 		return nil, err
 	}
+	envFilter, ok := parseDiagnosticsEnvironmentFilter(c.Query("environment"))
+	if !ok {
+		return nil, errors.New(invalidEnvironmentFilterMessage(c))
+	}
 
 	return &ClusterInspectionReportFilter{
 		ClusterID:     clusterID,
+		Environment:   envFilter,
 		Status:        InspectionReportStatus(strings.TrimSpace(c.Query("status"))),
 		TriggerSource: InspectionTriggerSource(strings.TrimSpace(c.Query("trigger_source"))),
 		AutoPolicyID:  autoPolicyID,
@@ -1179,8 +1295,13 @@ func parseDiagnosticTaskFilter(c *gin.Context) (*DiagnosticTaskListFilter, error
 	if err != nil {
 		return nil, err
 	}
+	envFilter, ok := parseDiagnosticsEnvironmentFilter(c.Query("environment"))
+	if !ok {
+		return nil, errors.New(invalidEnvironmentFilterMessage(c))
+	}
 	return &DiagnosticTaskListFilter{
 		ClusterID:     clusterID,
+		Environment:   envFilter,
 		TriggerSource: DiagnosticTaskSourceType(strings.TrimSpace(c.Query("trigger_source"))),
 		Status:        DiagnosticTaskStatus(strings.TrimSpace(c.Query("status"))),
 		Page:          page,
@@ -1345,6 +1466,11 @@ func (h *Handler) ListAutoPolicies(c *gin.Context) {
 		}
 		clusterID = &parsed
 	}
+	envFilter, ok := parseDiagnosticsEnvironmentFilter(c.Query("environment"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: invalidEnvironmentFilterMessage(c)})
+		return
+	}
 	page, err := parseOptionalInt(c.Query("page"), 1)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
@@ -1356,7 +1482,7 @@ func (h *Handler) ListAutoPolicies(c *gin.Context) {
 		return
 	}
 
-	data, err := h.service.ListAutoPolicies(c.Request.Context(), clusterID, page, pageSize)
+	data, err := h.service.ListAutoPoliciesWithEnvironment(c.Request.Context(), clusterID, envFilter, page, pageSize)
 	if err != nil {
 		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
 		return
@@ -1364,10 +1490,43 @@ func (h *Handler) ListAutoPolicies(c *gin.Context) {
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
+func diagnosticResourceRiskLevel(code DiagnosticResourceCode) executionapp.RiskLevel {
+	if resource, err := GetDiagnosticResource(code); err == nil && resource != nil && resource.Risk != "" {
+		return executionapp.RiskLevel(resource.Risk)
+	}
+	return executionapp.RiskLevelR0
+}
+
+func (h *Handler) checkAutoPolicyProdAdmin(c *gin.Context, touchesProd bool) bool {
+	if !touchesProd || environment.CanManageProdEnv(isAdminUser(c)) {
+		return true
+	}
+	c.JSON(http.StatusForbidden, Response{
+		ErrorMsg: locale.Pick(c.Request.Context(),
+			"仅管理员可管理生产环境或全局自动巡检策略",
+			"Only administrators can manage production or global auto-inspection policies"),
+	})
+	return false
+}
+
 func (h *Handler) CreateAutoPolicy(c *gin.Context) {
 	var req CreateInspectionAutoPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	policyEnv, err := parseAutoPolicyEnvironment(c.Request.Context(), req.Environment)
+	if err != nil {
+		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
+		return
+	}
+	if req.ClusterID > 0 && policyEnv != "" {
+		conflictErr := autoPolicyScopeConflictError(c.Request.Context())
+		c.JSON(getDiagnosticsStatusCode(conflictErr), Response{ErrorMsg: conflictErr.Error()})
+		return
+	}
+	req.Environment = policyEnv
+	if !h.checkAutoPolicyProdAdmin(c, h.service.autoPolicyScopeTouchesProd(c.Request.Context(), req.ClusterID, policyEnv)) {
 		return
 	}
 	if err := validateAutoPolicyTaskOptionsForActor(currentDiagnosticActor(c), req.TaskOptions); err != nil {
@@ -1397,6 +1556,18 @@ func (h *Handler) CreateAutoPolicy(c *gin.Context) {
 	if err != nil {
 		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
 		return
+	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.auto-policy.create", "inspection_auto_policy", resultRef, data.Name, audit.AuditDetails{
+			"policy_id":     data.ID,
+			"cluster_id":    data.ClusterID,
+			"environment":   h.service.resolveAutoPolicyAuditEnvironment(c.Request.Context(), data.ClusterID, data.Environment),
+			"result_status": "succeeded",
+			"risk_level":    "R1",
+			"client_type":   auditClientTypeForDiagnostics(c),
+			"trigger":       "manual",
+		}); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录自动策略创建审计失败: %v", recordErr)
 	}
 	c.JSON(http.StatusCreated, Response{Data: data})
 }
@@ -1428,6 +1599,31 @@ func (h *Handler) UpdateAutoPolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	existingPolicy, err := h.service.GetAutoPolicy(c.Request.Context(), policyID)
+	if err != nil {
+		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
+		return
+	}
+	nextEnv := existingPolicy.Environment
+	if req.Environment != nil {
+		parsedEnv, parseErr := parseAutoPolicyEnvironment(c.Request.Context(), *req.Environment)
+		if parseErr != nil {
+			c.JSON(getDiagnosticsStatusCode(parseErr), Response{ErrorMsg: parseErr.Error()})
+			return
+		}
+		if existingPolicy.ClusterID > 0 && parsedEnv != "" {
+			conflictErr := autoPolicyScopeConflictError(c.Request.Context())
+			c.JSON(getDiagnosticsStatusCode(conflictErr), Response{ErrorMsg: conflictErr.Error()})
+			return
+		}
+		nextEnv = parsedEnv
+		req.Environment = &nextEnv
+	}
+	existingTouchesProd := h.service.autoPolicyScopeTouchesProd(c.Request.Context(), existingPolicy.ClusterID, existingPolicy.Environment)
+	targetTouchesProd := h.service.autoPolicyScopeTouchesProd(c.Request.Context(), existingPolicy.ClusterID, nextEnv)
+	if !h.checkAutoPolicyProdAdmin(c, existingTouchesProd || targetTouchesProd) {
+		return
+	}
 	if err := validateAutoPolicyTaskOptionsForActor(currentDiagnosticActor(c), req.TaskOptions); err != nil {
 		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
 		return
@@ -1455,6 +1651,18 @@ func (h *Handler) UpdateAutoPolicy(c *gin.Context) {
 		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
 		return
 	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.auto-policy.update", "inspection_auto_policy", resultRef, data.Name, audit.AuditDetails{
+			"policy_id":     data.ID,
+			"cluster_id":    data.ClusterID,
+			"environment":   h.service.resolveAutoPolicyAuditEnvironment(c.Request.Context(), data.ClusterID, data.Environment),
+			"result_status": "succeeded",
+			"risk_level":    "R1",
+			"client_type":   auditClientTypeForDiagnostics(c),
+			"trigger":       "manual",
+		}); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录自动策略更新审计失败: %v", recordErr)
+	}
 	c.JSON(http.StatusOK, Response{Data: data})
 }
 
@@ -1464,10 +1672,30 @@ func (h *Handler) DeleteAutoPolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
 		return
 	}
+	existingPolicy, err := h.service.GetAutoPolicy(c.Request.Context(), policyID)
+	if err != nil {
+		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
+		return
+	}
+	if !h.checkAutoPolicyProdAdmin(c, h.service.autoPolicyScopeTouchesProd(c.Request.Context(), existingPolicy.ClusterID, existingPolicy.Environment)) {
+		return
+	}
 
 	if err := h.service.DeleteAutoPolicy(c.Request.Context(), policyID); err != nil {
 		c.JSON(getDiagnosticsStatusCode(err), Response{ErrorMsg: err.Error()})
 		return
+	}
+	if recordErr := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"diagnostics.auto-policy.delete", "inspection_auto_policy", audit.UintID(existingPolicy.ID), existingPolicy.Name, audit.AuditDetails{
+			"policy_id":     existingPolicy.ID,
+			"cluster_id":    existingPolicy.ClusterID,
+			"environment":   h.service.resolveAutoPolicyAuditEnvironment(c.Request.Context(), existingPolicy.ClusterID, existingPolicy.Environment),
+			"result_status": "succeeded",
+			"risk_level":    "R1",
+			"client_type":   auditClientTypeForDiagnostics(c),
+			"trigger":       "manual",
+		}); recordErr != nil {
+		logger.WarnF(c.Request.Context(), "[Diagnostics] 记录自动策略删除审计失败: %v", recordErr)
 	}
 	c.JSON(http.StatusOK, Response{Data: nil})
 }

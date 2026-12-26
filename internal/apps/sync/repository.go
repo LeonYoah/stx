@@ -26,6 +26,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -581,8 +583,128 @@ func (r *Repository) listJobsByMetric(ctx context.Context, filter *JobFilter, co
 	return items, counts.Total, nil
 }
 
+func (r *Repository) listClusterIDsByEnvironment(ctx context.Context, env string) ([]uint, error) {
+	var rows []struct {
+		ID          uint
+		Environment *string
+	}
+	query := r.db.WithContext(ctx).Table("clusters").Select("id, environment")
+	if env == "unset" {
+		query = query.Where("environment = '' OR environment IS NULL")
+	}
+	if err := query.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]uint, 0, len(rows))
+	for _, row := range rows {
+		raw := ""
+		if row.Environment != nil {
+			raw = *row.Environment
+		}
+		if env == "unset" {
+			if strings.TrimSpace(raw) == "" {
+				ids = append(ids, row.ID)
+			}
+			continue
+		}
+		parsed, err := environment.Parse(raw)
+		if err == nil && parsed == env {
+			ids = append(ids, row.ID)
+		}
+	}
+	return ids, nil
+}
+
+func (r *Repository) mapClusterEnvironments(ctx context.Context, clusterIDs []uint) map[uint]string {
+	if r == nil || r.db == nil || len(clusterIDs) == 0 {
+		return nil
+	}
+	uniqueIDs := make([]uint, 0, len(clusterIDs))
+	seen := make(map[uint]struct{}, len(clusterIDs))
+	for _, id := range clusterIDs {
+		if id == 0 {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		return nil
+	}
+	var rows []struct {
+		ID          uint
+		Environment *string
+	}
+	if err := r.db.WithContext(ctx).Table("clusters").Select("id, environment").Where("id IN ?", uniqueIDs).Scan(&rows).Error; err != nil {
+		return nil
+	}
+	out := make(map[uint]string, len(rows))
+	for _, row := range rows {
+		if row.Environment == nil {
+			continue
+		}
+		parsed, err := environment.Parse(*row.Environment)
+		if err == nil && parsed != "" {
+			out[row.ID] = parsed
+		}
+	}
+	return out
+}
+
+func (r *Repository) resolveJobClusterFilter(ctx context.Context, filter *JobFilter) error {
+	if filter == nil {
+		return nil
+	}
+	env, err := parseJobEnvironmentFilter(filter.Environment)
+	if err != nil {
+		return err
+	}
+	filter.Environment = env
+	if env == "" || filter.EmptyClusterMatch || len(filter.ClusterIDs) > 0 {
+		return nil
+	}
+	ids, err := r.listClusterIDsByEnvironment(ctx, env)
+	if err != nil {
+		return err
+	}
+	if filter.ClusterID > 0 {
+		matched := false
+		for _, id := range ids {
+			if id == filter.ClusterID {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			filter.ClusterIDs = nil
+			filter.EmptyClusterMatch = true
+			return nil
+		}
+		filter.ClusterIDs = []uint{filter.ClusterID}
+		return nil
+	}
+	if len(ids) == 0 {
+		filter.ClusterIDs = nil
+		filter.EmptyClusterMatch = true
+		return nil
+	}
+	filter.ClusterIDs = ids
+	return nil
+}
+
 func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
 	if filter != nil {
+		clone := *filter
+		filter = &clone
+		if err := r.resolveJobClusterFilter(ctx, filter); err != nil {
+			return nil, 0, err
+		}
+		if filter.EmptyClusterMatch {
+			return []*JobInstance{}, 0, nil
+		}
 		if column := jobMetricSortColumn(filter.Sort); column != "" {
 			return r.listJobsByMetric(ctx, filter, column)
 		}
@@ -613,6 +735,16 @@ func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([
 }
 
 func (r *Repository) CountJobInstances(ctx context.Context, filter *JobFilter) (int64, error) {
+	if filter != nil {
+		clone := *filter
+		filter = &clone
+		if err := r.resolveJobClusterFilter(ctx, filter); err != nil {
+			return 0, err
+		}
+		if filter.EmptyClusterMatch {
+			return 0, nil
+		}
+	}
 	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -621,6 +753,16 @@ func (r *Repository) CountJobInstances(ctx context.Context, filter *JobFilter) (
 	return total, nil
 }
 func (r *Repository) CountJobInstancesByStatus(ctx context.Context, filter *JobFilter) (map[JobStatus]int64, error) {
+	if filter != nil {
+		clone := *filter
+		filter = &clone
+		if err := r.resolveJobClusterFilter(ctx, filter); err != nil {
+			return nil, err
+		}
+		if filter.EmptyClusterMatch {
+			return map[JobStatus]int64{}, nil
+		}
+	}
 	type row struct {
 		Status JobStatus
 		Total  int64
@@ -694,8 +836,14 @@ func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter 
 	if filter.Mode != "" {
 		query = query.Where("job_mode = ?", filter.Mode)
 	}
+	if filter.EmptyClusterMatch {
+		return query.Where("1 = 0")
+	}
 	if filter.ClusterID > 0 {
 		query = query.Where("cluster_id = ?", filter.ClusterID)
+	}
+	if len(filter.ClusterIDs) > 0 {
+		query = query.Where("cluster_id IN ?", filter.ClusterIDs)
 	}
 	if sinkTable := strings.TrimSpace(filter.SinkTable); sinkTable != "" {
 		query = r.applyJobTableFilter(query, JobTableSideSink, sinkTable, filter.ClusterID, filter.TaskID)
@@ -1351,8 +1499,11 @@ func (r *Repository) ListGlobalVariables(ctx context.Context) ([]*GlobalVariable
 	return items, err
 }
 
-func (r *Repository) ListGlobalVariablesPaginated(ctx context.Context, page, size int) ([]*GlobalVariable, int64, error) {
+func (r *Repository) ListGlobalVariablesPaginated(ctx context.Context, page, size int, env ...string) ([]*GlobalVariable, int64, error) {
 	query := r.db.WithContext(ctx).Model(&GlobalVariable{})
+	if len(env) > 0 {
+		query = query.Where("env = ?", normalizeEnvironment(env[0]))
+	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -1365,10 +1516,31 @@ func (r *Repository) ListGlobalVariablesPaginated(ctx context.Context, page, siz
 		}
 		query = query.Offset(offset).Limit(size)
 	}
-	if err := query.Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Find(&items).Error; err != nil {
+	if err := query.Order("env").Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+func (r *Repository) ListGlobalVariableCreatorNames(ctx context.Context, userIDs []uint) (map[uint]string, error) {
+	result := make(map[uint]string, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+	var users []auth.User
+	if err := r.db.WithContext(ctx).Select("id", "username", "nickname").Where("id IN ?", userIDs).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		name := strings.TrimSpace(user.Nickname)
+		if name == "" {
+			name = strings.TrimSpace(user.Username)
+		}
+		if name != "" {
+			result[uint(user.ID)] = name
+		}
+	}
+	return result, nil
 }
 
 func (r *Repository) GetGlobalVariableByID(ctx context.Context, id uint) (*GlobalVariable, error) {
@@ -1382,9 +1554,9 @@ func (r *Repository) GetGlobalVariableByID(ctx context.Context, id uint) (*Globa
 	return &item, nil
 }
 
-func (r *Repository) GetGlobalVariableByKey(ctx context.Context, key string) (*GlobalVariable, error) {
+func (r *Repository) GetGlobalVariableByKey(ctx context.Context, key, env string) (*GlobalVariable, error) {
 	var item GlobalVariable
-	if err := r.db.WithContext(ctx).Where(clause.Eq{Column: clause.Column{Name: "key"}, Value: strings.TrimSpace(key)}).First(&item).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("env = ?", env).Where(clause.Eq{Column: clause.Column{Name: "key"}, Value: strings.TrimSpace(key)}).First(&item).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrGlobalVariableNotFound
 		}

@@ -22,6 +22,13 @@ import {useLocale, useTranslations} from 'next-intl';
 import {ArrowLeft} from 'lucide-react';
 import {AnimatedPlusIcon as Plus} from '@/components/icons/animated';
 import {SeverityChip} from '../status-chips';
+import {
+  EnvironmentBadge,
+  environmentLabelKey,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {useAuth} from '@/hooks/use-auth';
 import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import {Combobox} from '@/components/arc/combobox/combobox';
 import ConfirmMorph from '@/components/arc/confirm-morph/confirm-morph';
@@ -35,6 +42,9 @@ import services from '@/lib/services';
 import type {
   AlertNotificationDefaults,
   ClusterRule,
+  ClusterRuleEnvironment,
+  ClusterRuleEnvironmentOverride,
+  ClusterRuleLayer,
   ClusterRuleLayerRequest,
   ClusterRuleNotifyMode,
   ClusterRuleOverride,
@@ -44,7 +54,10 @@ import type {
 import type {ClusterInfo} from '@/lib/services/cluster';
 import {cn} from '@/lib/utils';
 import {
+  RULE_ENVIRONMENTS,
+  findEnvOverride,
   formatForDuration,
+  formatLayerDiffSummary,
   formatOverrideDiffSummary,
   formatThresholdValue,
   isEmptyOverrideDraft,
@@ -62,7 +75,10 @@ interface RuleDetailPanelProps {
 
   contextClusterId?: number | null;
 
+  contextEnvironment?: ClusterRuleEnvironment | null;
+
   clusters?: ClusterInfo[];
+  isAdmin?: boolean;
   onClose: () => void;
   onSaved: (rule: ClusterRule) => void;
   onToggleEnabled: (rule: ClusterRule, on: boolean) => void;
@@ -95,7 +111,9 @@ function buildGlobalDraft(rule: ClusterRule): GlobalDraft {
   };
 }
 
-function buildOverrideDraft(ov: ClusterRuleOverride | null): ClusterRuleLayerRequest {
+function buildOverrideDraft(
+  ov: (ClusterRuleLayer & {environment?: ClusterRuleEnvironment}) | null,
+): ClusterRuleLayerRequest {
   if (!ov) {
     return {
       enabled: null,
@@ -126,7 +144,9 @@ function buildOverrideDraft(ov: ClusterRuleOverride | null): ClusterRuleLayerReq
 export function RuleDetailPanel({
   rule,
   contextClusterId = null,
+  contextEnvironment = null,
   clusters: propClusters,
+  isAdmin: isAdminProp,
   onClose,
   onSaved,
   onToggleEnabled,
@@ -135,7 +155,11 @@ export function RuleDetailPanel({
   onDirtyChange,
 }: RuleDetailPanelProps) {
   const t = useTranslations('monitoring');
+  const tStudio = useTranslations('workbenchStudio');
   const locale = useLocale();
+  const {user} = useAuth();
+  const isAdmin = isAdminProp ?? Boolean(user?.is_admin);
+  const globalLockReason = isAdmin ? undefined : t('adminOnlyGlobalRule');
 
   const [draft, setDraft] = useState<GlobalDraft>(() => buildGlobalDraft(rule));
   const [saving, setSaving] = useState(false);
@@ -148,13 +172,23 @@ export function RuleDetailPanel({
   const [fetchedClusters, setFetchedClusters] = useState<ClusterInfo[]>([]);
   const [defaults, setDefaults] = useState<AlertNotificationDefaults | null>(null);
   const [addingCluster, setAddingCluster] = useState(false);
+  const [addingEnv, setAddingEnv] = useState(false);
 
   const [subviewClusterId, setSubviewClusterId] = useState<number | null>(null);
+  const [subviewEnv, setSubviewEnv] = useState<ClusterRuleEnvironment | null>(
+    null,
+  );
   const [overrideDirty, setOverrideDirty] = useState(false);
   const [confirmBackOpen, setConfirmBackOpen] = useState(false);
 
   const clusters = propClusters ?? fetchedClusters;
-  const activeOverrideClusterId = contextClusterId ?? subviewClusterId;
+  const activeEnv = contextEnvironment ?? subviewEnv;
+  const activeOverrideClusterId =
+    activeEnv != null ? null : (contextClusterId ?? subviewClusterId);
+  const envDisplayName = useCallback(
+    (env: ClusterRuleEnvironment) => tStudio(environmentLabelKey(env)),
+    [tStudio],
+  );
 
   useEffect(() => {
     Promise.all([
@@ -189,7 +223,10 @@ export function RuleDetailPanel({
     draft.channel_ids.filter((id) => enabledChannels.some((c) => c.id === id))
       .length === 0 &&
     draft.receiver_user_ids.length === 0;
-  const saveDisabled = saving || customMissingChannel;
+  const saveDisabled = saving || customMissingChannel || !isAdmin;
+  const saveDisabledReason =
+    globalLockReason ??
+    (customMissingChannel ? t('notifyMissingForCritical') : undefined);
 
   const channelOptions = useMemo(
     () => channels.map((c) => ({value: String(c.id), label: c.name})),
@@ -201,7 +238,10 @@ export function RuleDetailPanel({
   );
 
   const globalDirty = JSON.stringify(draft) !== snapshot;
-  const dirty = activeOverrideClusterId != null ? overrideDirty : globalDirty;
+  const dirty =
+    activeEnv != null || activeOverrideClusterId != null
+      ? overrideDirty
+      : globalDirty;
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -225,6 +265,9 @@ export function RuleDetailPanel({
   }, [defaults, channels, users]);
 
   const saveGlobal = async () => {
+    if (!isAdmin) {
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -253,10 +296,39 @@ export function RuleDetailPanel({
   };
 
   const restoreDefault = async () => {
+    if (!isAdmin) {
+      return;
+    }
     await services.monitoring.deleteClusterRule(rule.key);
     const fresh = await services.monitoring.getClusterRule(rule.key);
     onSaved(fresh);
     onClose();
+  };
+
+  const saveEnvOverride = async (
+    env: ClusterRuleEnvironment,
+    layer: ClusterRuleLayerRequest,
+  ) => {
+    const updated =
+      await services.monitoring.updateClusterRuleEnvironmentOverride(
+        rule.key,
+        env,
+        layer,
+      );
+    onSaved(updated);
+  };
+
+  const deleteEnvOverride = async (env: ClusterRuleEnvironment) => {
+    await services.monitoring.deleteClusterRuleEnvironmentOverride(
+      rule.key,
+      env,
+    );
+    const fresh = await services.monitoring.getClusterRule(rule.key);
+    onSaved(fresh);
+    if (contextEnvironment == null) {
+      setSubviewEnv(null);
+      setOverrideDirty(false);
+    }
   };
 
   const saveOverride = async (
@@ -287,6 +359,7 @@ export function RuleDetailPanel({
       return;
     }
     setSubviewClusterId(null);
+    setSubviewEnv(null);
     setOverrideDirty(false);
   }, [overrideDirty]);
 
@@ -298,21 +371,33 @@ export function RuleDetailPanel({
     [rule.for_editable, rule.for_seconds],
   );
 
+  const envOverrides = useMemo(() => {
+    const list = rule.environment_overrides ?? [];
+    return [...list].sort(
+      (a, b) =>
+        RULE_ENVIRONMENTS.indexOf(a.environment) -
+        RULE_ENVIRONMENTS.indexOf(b.environment),
+    );
+  }, [rule.environment_overrides]);
+  const overriddenEnvs = new Set(envOverrides.map((o) => o.environment));
+  const addableEnvs = RULE_ENVIRONMENTS.filter((e) => !overriddenEnvs.has(e));
+  const canAddAnyEnv = addableEnvs.some((e) => isAdmin || e !== 'prod');
+
   const overriddenClusterIds = new Set(rule.overrides.map((o) => o.cluster_id));
   const addableClusters = clusters.filter(
     (c) => !overriddenClusterIds.has(c.id),
   );
+  const canAddAnyCluster = addableClusters.some(
+    (c) => isAdmin || !isProduction({environment: c.environment}),
+  );
 
-  if (activeOverrideClusterId != null) {
-    const existingOverride =
-      rule.overrides.find((o) => o.cluster_id === activeOverrideClusterId) ??
-      null;
-    const clusterName =
-      existingOverride?.cluster_name ||
-      clusters.find((c) => c.id === activeOverrideClusterId)?.name ||
-      `#${activeOverrideClusterId}`;
-    const effSeverity =
-      existingOverride?.effective.severity ?? rule.severity;
+  if (activeEnv != null) {
+    const existingEnvOverride =
+      envOverrides.find((o) => o.environment === activeEnv) ?? null;
+    const envName = envDisplayName(activeEnv);
+    const effSeverity = existingEnvOverride?.effective.severity ?? rule.severity;
+    const envLockReason =
+      !isAdmin && activeEnv === 'prod' ? t('adminOnlyProdEnvRule') : undefined;
 
     return (
       <div data-testid='rule-detail-panel' className={layout.detailCol}>
@@ -326,7 +411,120 @@ export function RuleDetailPanel({
             }
           />
           <span className={cn(layout.sub, styles.mono)}>{rule.key}</span>
-          <NeutralChip className='ml-auto'>{clusterName}</NeutralChip>
+          <div className={cn(styles.clusterInline, 'ml-auto')}>
+            <NeutralChip>{t('layerEnv')}</NeutralChip>
+            <EnvironmentBadge environment={activeEnv} className='shrink-0' />
+          </div>
+        </div>
+
+        {contextEnvironment == null ? (
+          <div className={styles.subviewBar}>
+            <button
+              type='button'
+              className={styles.subviewBack}
+              onClick={requestBackToGlobal}
+            >
+              <ArrowLeft className='size-3.5' aria-hidden />
+              {t('backToGlobal')}
+            </button>
+            <span className={layout.xsText}>
+              {t('envOverrideSubtitle', {env: envName})}
+            </span>
+          </div>
+        ) : onSwitchToGlobal ? (
+          <div className={styles.subviewBar}>
+            <span className={cn(layout.xsText, layout.muted)}>
+              {t('envOverrideSubtitle', {env: envName})}
+            </span>
+            <button
+              type='button'
+              className={styles.subviewBack}
+              onClick={onSwitchToGlobal}
+            >
+              {t('switchToGlobalView')}
+            </button>
+          </div>
+        ) : null}
+
+        <LayerOverrideSubview
+          key={`${rule.key}-env-${activeEnv}`}
+          rule={rule}
+          mode='env'
+          targetName={envName}
+          override={existingEnvOverride}
+          parentEnvOverride={null}
+          parentEnvName={null}
+          lockReason={envLockReason}
+          channels={channels}
+          users={users}
+          defaults={defaults}
+          defaultsTargets={defaultsTargets}
+          forOptions={forOptions}
+          onSave={(layer) => saveEnvOverride(activeEnv, layer)}
+          onDelete={
+            existingEnvOverride ? () => deleteEnvOverride(activeEnv) : undefined
+          }
+          onDirtyChange={setOverrideDirty}
+          onConfigureNotify={onConfigureNotify}
+        />
+
+        <DirtyCloseDialog
+          open={confirmBackOpen}
+          onDiscard={() => {
+            setConfirmBackOpen(false);
+            setSubviewEnv(null);
+            setSubviewClusterId(null);
+            setOverrideDirty(false);
+          }}
+          onKeepEditing={() => setConfirmBackOpen(false)}
+        />
+      </div>
+    );
+  }
+
+  if (activeOverrideClusterId != null) {
+    const existingOverride =
+      rule.overrides.find((o) => o.cluster_id === activeOverrideClusterId) ??
+      null;
+    const matchedCluster = clusters.find(
+      (c) => c.id === activeOverrideClusterId,
+    );
+    const clusterName =
+      existingOverride?.cluster_name ||
+      matchedCluster?.name ||
+      `#${activeOverrideClusterId}`;
+    const clusterEnv =
+      existingOverride?.cluster_environment || matchedCluster?.environment || '';
+    const parentEnvOverride = findEnvOverride(rule, clusterEnv);
+    const parentEnvName = parentEnvOverride
+      ? envDisplayName(parentEnvOverride.environment)
+      : null;
+    const clusterLockReason =
+      !isAdmin && isProduction({environment: clusterEnv})
+        ? t('adminOnlyProdClusterRule')
+        : undefined;
+    const effSeverity =
+      existingOverride?.effective.severity ??
+      parentEnvOverride?.effective.severity ??
+      rule.severity;
+
+    return (
+      <div data-testid='rule-detail-panel' className={layout.detailCol}>
+        <div className={styles.metaBand}>
+          <SeverityChip
+            severity={effSeverity}
+            label={
+              effSeverity === 'critical'
+                ? t('severityCritical')
+                : t('severityWarning')
+            }
+          />
+          <span className={cn(layout.sub, styles.mono)}>{rule.key}</span>
+          <div className={cn(styles.clusterInline, 'ml-auto')}>
+            <NeutralChip>{t('layerCluster')}</NeutralChip>
+            <EnvironmentBadge environment={clusterEnv} className='shrink-0' />
+            <NeutralChip>{clusterName}</NeutralChip>
+          </div>
         </div>
 
         {contextClusterId == null ? (
@@ -358,12 +556,15 @@ export function RuleDetailPanel({
           </div>
         ) : null}
 
-        <OverrideSubview
+        <LayerOverrideSubview
           key={`${rule.key}-${activeOverrideClusterId}`}
           rule={rule}
-          clusterId={activeOverrideClusterId}
-          clusterName={clusterName}
+          mode='cluster'
+          targetName={clusterName}
           override={existingOverride}
+          parentEnvOverride={parentEnvOverride}
+          parentEnvName={parentEnvName}
+          lockReason={clusterLockReason}
           channels={channels}
           users={users}
           defaults={defaults}
@@ -384,6 +585,7 @@ export function RuleDetailPanel({
           onDiscard={() => {
             setConfirmBackOpen(false);
             setSubviewClusterId(null);
+            setSubviewEnv(null);
             setOverrideDirty(false);
           }}
           onKeepEditing={() => setConfirmBackOpen(false)}
@@ -405,6 +607,7 @@ export function RuleDetailPanel({
           }
         />
         <span className={cn(layout.sub, styles.mono)}>{rule.key}</span>
+        <NeutralChip className='ml-auto'>{t('layerGlobal')}</NeutralChip>
       </div>
 
       <div className={layout.detailScroll}>
@@ -419,11 +622,23 @@ export function RuleDetailPanel({
             <div className={styles.rowLabel}>
               <span className={styles.rowLabelText}>{t('fieldEnabled')}</span>
             </div>
-            <Switch
-              checked={rule.enabled}
-              onCheckedChange={(on) => void onToggleEnabled(rule, on)}
-              aria-label={t('fieldEnabled')}
-            />
+            {globalLockReason ? (
+              <DisabledReasonTooltip reason={globalLockReason}>
+                <span className='inline-flex' tabIndex={0}>
+                  <Switch
+                    checked={rule.enabled}
+                    disabled
+                    aria-label={t('fieldEnabled')}
+                  />
+                </span>
+              </DisabledReasonTooltip>
+            ) : (
+              <Switch
+                checked={rule.enabled}
+                onCheckedChange={(on) => void onToggleEnabled(rule, on)}
+                aria-label={t('fieldEnabled')}
+              />
+            )}
           </div>
 
           <div className={cn(styles.groupRow, styles.groupRowStack)}>
@@ -444,7 +659,8 @@ export function RuleDetailPanel({
                       {t('thresholdDeployedHint')}{' '}
                       <button
                         type='button'
-                        className={styles.linkBtn}
+                        disabled={!isAdmin}
+                        className={cn(styles.linkBtn, 'disabled:opacity-50')}
                         onClick={() =>
                           setDraft((d) => ({
                             ...d,
@@ -460,6 +676,7 @@ export function RuleDetailPanel({
                   <div className={layout.field}>
                     <NumberField
                       label={t('fieldThreshold')}
+                      disabled={!isAdmin}
                       value={
                         draft.threshold ?? rule.threshold.value ?? undefined
                       }
@@ -489,7 +706,7 @@ export function RuleDetailPanel({
                   onValueChange={(v) =>
                     setDraft((d) => ({...d, for_seconds: Number(v)}))
                   }
-                  disabled={!rule.for_editable}
+                  disabled={!rule.for_editable || !isAdmin}
                   options={forOptions.map((sec) => ({
                     value: String(sec),
                     label:
@@ -505,20 +722,30 @@ export function RuleDetailPanel({
           <div className={cn(styles.groupRow, styles.groupRowStack)}>
             <span className={layout.fieldLabel}>{t('fieldSeverity')}</span>
             <div>
-              <SegmentedControl
-                label={t('fieldSeverity')}
-                value={severity}
-                onValueChange={(v) =>
-                  setDraft((d) => ({
-                    ...d,
-                    severity: v as GlobalDraft['severity'],
-                  }))
-                }
-                options={[
-                  {value: 'warning', label: t('severityWarning')},
-                  {value: 'critical', label: t('severityCritical')},
-                ]}
-              />
+                <SegmentedControl
+                  label={t('fieldSeverity')}
+                  disabled={!isAdmin}
+                  value={severity}
+                  onValueChange={(v) => {
+                    if (!isAdmin) {
+                      return;
+                    }
+                    setDraft((d) => ({
+                      ...d,
+                      severity: v as GlobalDraft['severity'],
+                    }));
+                  }}
+                  options={[
+                    {
+                      value: 'warning',
+                      label: t('severityWarning'),
+                    },
+                    {
+                      value: 'critical',
+                      label: t('severityCritical'),
+                    },
+                  ]}
+                />
             </div>
             <span className={styles.fieldDesc}>
               {severity === 'critical'
@@ -534,16 +761,26 @@ export function RuleDetailPanel({
                 <div>
                   <SegmentedControl
                     label={t('fieldNotify')}
+                    disabled={!isAdmin}
                     value={notifyMode}
-                    onValueChange={(v) =>
+                    onValueChange={(v) => {
+                      if (!isAdmin) {
+                        return;
+                      }
                       setDraft((d) => ({
                         ...d,
                         notify_mode: v as ClusterRuleNotifyMode,
-                      }))
-                    }
+                      }));
+                    }}
                     options={[
-                      {value: 'default', label: t('notifyDefault')},
-                      {value: 'custom', label: t('notifyCustom')},
+                      {
+                        value: 'default',
+                        label: t('notifyDefault'),
+                      },
+                      {
+                        value: 'custom',
+                        label: t('notifyCustom'),
+                      },
                     ]}
                   />
                 </div>
@@ -575,6 +812,7 @@ export function RuleDetailPanel({
                 <div className={cn(styles.groupRow, styles.groupRowStack)}>
                   <MultiSelect
                     label={t('notifyChannels')}
+                    disabled={!isAdmin}
                     options={channelOptions}
                     value={draft.channel_ids.map(String)}
                     onValueChange={(v) =>
@@ -587,6 +825,7 @@ export function RuleDetailPanel({
                   />
                   <MultiSelect
                     label={t('notifyReceivers')}
+                    disabled={!isAdmin}
                     options={userOptions}
                     value={draft.receiver_user_ids.map(String)}
                     onValueChange={(v) =>
@@ -625,17 +864,153 @@ export function RuleDetailPanel({
 
         <div className={layout.sectionStack} style={{gap: 8}}>
           <div className={styles.sectionHead}>
+            <span className={layout.sectionTitle}>{t('envOverrideTitle')}</span>
+            {addableEnvs.length === 0 ? (
+              <Button type='button' variant='ghost' size='sm' disabled>
+                <Plus className='size-3.5' aria-hidden />
+                {t('envOverrideAdd')}
+              </Button>
+            ) : !canAddAnyEnv ? (
+              <DisabledReasonTooltip reason={t('adminOnlyProdEnvRule')}>
+                <span className='inline-flex' tabIndex={0}>
+                  <Button type='button' variant='ghost' size='sm' disabled>
+                    <Plus className='size-3.5' aria-hidden />
+                    {t('envOverrideAdd')}
+                  </Button>
+                </span>
+              </DisabledReasonTooltip>
+            ) : (
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                onClick={() => setAddingEnv((open) => !open)}
+              >
+                <Plus className='size-3.5' aria-hidden />
+                {t('envOverrideAdd')}
+              </Button>
+            )}
+          </div>
+          {addingEnv ? (
+            <Select
+              label={t('envFilter')}
+              placeholder={t('envFilter')}
+              value=''
+              options={addableEnvs.map((env) => ({
+                value: env,
+                label: envDisplayName(env),
+                disabled: !isAdmin && env === 'prod',
+              }))}
+              onValueChange={(v) => {
+                if (RULE_ENVIRONMENTS.includes(v as ClusterRuleEnvironment)) {
+                  setAddingEnv(false);
+                  setOverrideDirty(false);
+                  setSubviewEnv(v as ClusterRuleEnvironment);
+                }
+              }}
+            />
+          ) : null}
+          {envOverrides.length > 0 ? (
+            <div>
+              {envOverrides.map((ov) => {
+                const envName = envDisplayName(ov.environment);
+                const rowLockReason =
+                  !isAdmin && ov.environment === 'prod'
+                    ? t('adminOnlyProdEnvRule')
+                    : undefined;
+                return (
+                  <div
+                    key={ov.environment}
+                    data-testid={`env-override-row-${ov.environment}`}
+                    className={styles.overrideRow}
+                  >
+                    <div className={styles.overrideMeta}>
+                      <span className={styles.clusterInline}>
+                        <EnvironmentBadge
+                          environment={ov.environment}
+                          className='shrink-0'
+                        />
+                        <span className={styles.overrideTitle}>{envName}</span>
+                      </span>
+                      <span className={styles.overrideDiff}>
+                        {formatLayerDiffSummary(rule, ov, channels, t)}
+                      </span>
+                    </div>
+                    <div className={styles.overrideActions}>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => {
+                          setAddingEnv(false);
+                          setOverrideDirty(false);
+                          setSubviewEnv(ov.environment);
+                        }}
+                      >
+                        {t('overrideEdit')}
+                      </Button>
+                      {rowLockReason ? (
+                        <DisabledReasonTooltip reason={rowLockReason}>
+                          <span className='inline-flex' tabIndex={0}>
+                            <Button
+                              type='button'
+                              variant='ghost'
+                              size='sm'
+                              disabled
+                              data-testid={`env-override-delete-${ov.environment}`}
+                            >
+                              {t('deleteException')}
+                            </Button>
+                          </span>
+                        </DisabledReasonTooltip>
+                      ) : (
+                        <ConfirmMorph
+                          label={t('deleteException')}
+                          prompt={t('envOverrideDeletePrompt', {env: envName})}
+                          confirmLabel={t('deleteConfirm')}
+                          cancelLabel={t('deleteCancel')}
+                          pendingLabel={t('saving')}
+                          onConfirm={() => deleteEnvOverride(ov.environment)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className={styles.hintBox}>{t('envOverrideEmpty')}</p>
+          )}
+        </div>
+
+        <div className={layout.sectionStack} style={{gap: 8}}>
+          <div className={styles.sectionHead}>
             <span className={layout.sectionTitle}>{t('detailExceptions')}</span>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              disabled={addableClusters.length === 0}
-              onClick={() => setAddingCluster((open) => !open)}
-            >
-              <Plus className='size-3.5' aria-hidden />
-              {t('detailAddException')}
-            </Button>
+            {addableClusters.length === 0 ? (
+              <Button type='button' variant='ghost' size='sm' disabled>
+                <Plus className='size-3.5' aria-hidden />
+                {t('detailAddException')}
+              </Button>
+            ) : !canAddAnyCluster ? (
+              <DisabledReasonTooltip reason={t('adminOnlyProdClusterRule')}>
+                <span className='inline-flex' tabIndex={0}>
+                  <Button type='button' variant='ghost' size='sm' disabled>
+                    <Plus className='size-3.5' aria-hidden />
+                    {t('detailAddException')}
+                  </Button>
+                </span>
+              </DisabledReasonTooltip>
+            ) : (
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                onClick={() => setAddingCluster((open) => !open)}
+              >
+                <Plus className='size-3.5' aria-hidden />
+                {t('detailAddException')}
+              </Button>
+            )}
           </div>
           {addingCluster ? (
             <Combobox
@@ -643,6 +1018,7 @@ export function RuleDetailPanel({
               options={addableClusters.map((c) => ({
                 value: String(c.id),
                 label: c.name,
+                disabled: !isAdmin && isProduction({environment: c.environment}),
               }))}
               onValueChange={(v) => {
                 const id = Number(v);
@@ -658,46 +1034,78 @@ export function RuleDetailPanel({
           ) : null}
           {rule.overrides.length > 0 ? (
             <div>
-              {rule.overrides.map((ov) => (
-                <div
-                  key={ov.cluster_id}
-                  data-testid={`override-row-${ov.cluster_id}`}
-                  className={styles.overrideRow}
-                >
-                  <div className={styles.overrideMeta}>
-                    <span className={styles.overrideTitle}>
-                      {ov.cluster_name || `#${ov.cluster_id}`}
-                    </span>
-                    <span className={styles.overrideDiff}>
-                      {formatOverrideDiffSummary(rule, ov, channels, t)}
-                    </span>
+              {rule.overrides.map((ov) => {
+                const ovEnv =
+                  ov.cluster_environment ||
+                  clusters.find((c) => c.id === ov.cluster_id)?.environment ||
+                  '';
+                const rowLockReason =
+                  !isAdmin && isProduction({environment: ovEnv})
+                    ? t('adminOnlyProdClusterRule')
+                    : undefined;
+                return (
+                  <div
+                    key={ov.cluster_id}
+                    data-testid={`override-row-${ov.cluster_id}`}
+                    className={styles.overrideRow}
+                  >
+                    <div className={styles.overrideMeta}>
+                      <span className={styles.clusterInline}>
+                        <EnvironmentBadge
+                          environment={ovEnv}
+                          className='shrink-0'
+                        />
+                        <span className={styles.overrideTitle}>
+                          {ov.cluster_name || `#${ov.cluster_id}`}
+                        </span>
+                      </span>
+                      <span className={styles.overrideDiff}>
+                        {formatOverrideDiffSummary(rule, ov, channels, t)}
+                      </span>
+                    </div>
+                    <div className={styles.overrideActions}>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => {
+                          setAddingCluster(false);
+                          setOverrideDirty(false);
+                          setSubviewClusterId(ov.cluster_id);
+                        }}
+                      >
+                        {t('overrideEdit')}
+                      </Button>
+                      {rowLockReason ? (
+                        <DisabledReasonTooltip reason={rowLockReason}>
+                          <span className='inline-flex' tabIndex={0}>
+                            <Button
+                              type='button'
+                              variant='ghost'
+                              size='sm'
+                              disabled
+                              data-testid={`override-delete-${ov.cluster_id}`}
+                            >
+                              {t('deleteException')}
+                            </Button>
+                          </span>
+                        </DisabledReasonTooltip>
+                      ) : (
+                        <ConfirmMorph
+                          label={t('deleteException')}
+                          prompt={t('deleteExceptionPrompt', {
+                            name: ov.cluster_name || `#${ov.cluster_id}`,
+                          })}
+                          confirmLabel={t('deleteConfirm')}
+                          cancelLabel={t('deleteCancel')}
+                          pendingLabel={t('saving')}
+                          onConfirm={() => deleteOverride(ov.cluster_id)}
+                        />
+                      )}
+                    </div>
                   </div>
-                  <div className={styles.overrideActions}>
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='sm'
-                      onClick={() => {
-                        setAddingCluster(false);
-                        setOverrideDirty(false);
-                        setSubviewClusterId(ov.cluster_id);
-                      }}
-                    >
-                      {t('overrideEdit')}
-                    </Button>
-                    <ConfirmMorph
-                      label={t('deleteException')}
-                      prompt={t('deleteExceptionPrompt', {
-                        name: ov.cluster_name || `#${ov.cluster_id}`,
-                      })}
-                      confirmLabel={t('deleteConfirm')}
-                      cancelLabel={t('deleteCancel')}
-                      pendingLabel={t('saving')}
-                      onConfirm={() => deleteOverride(ov.cluster_id)}
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <p className={styles.hintBox}>{t('exceptionsEmpty')}</p>
@@ -706,15 +1114,25 @@ export function RuleDetailPanel({
       </div>
 
       <div className={layout.detailFoot}>
-        <Button
-          type='button'
-          size='sm'
-          loading={saving}
-          disabled={saveDisabled}
-          onClick={() => void saveGlobal()}
+        <DisabledReasonTooltip
+          reason={saveDisabled ? saveDisabledReason : undefined}
         >
-          {t('save')}
-        </Button>
+          <span
+            className='inline-flex'
+            tabIndex={saveDisabled && saveDisabledReason ? 0 : undefined}
+          >
+            <Button
+              type='button'
+              size='sm'
+              loading={saving}
+              disabled={saveDisabled}
+              data-testid='rule-global-save'
+              onClick={() => void saveGlobal()}
+            >
+              {t('save')}
+            </Button>
+          </span>
+        </DisabledReasonTooltip>
         {saving ? (
           <span className={cn(layout.xsText, layout.muted)}>{t('saving')}</span>
         ) : null}
@@ -728,24 +1146,44 @@ export function RuleDetailPanel({
           />
         ) : null}
         <span className={layout.detailFootGrow} />
-        <ConfirmMorph
-          label={t('restoreDefault')}
-          prompt={t('restoreDefaultConfirm')}
-          confirmLabel={t('restoreDefault')}
-          cancelLabel={t('deleteCancel')}
-          pendingLabel={t('saving')}
-          tone='neutral'
-          onConfirm={restoreDefault}
-        />
+        {globalLockReason ? (
+          <DisabledReasonTooltip reason={globalLockReason}>
+            <span className='inline-flex' tabIndex={0}>
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                disabled
+                data-testid='rule-global-reset'
+              >
+                {t('restoreDefault')}
+              </Button>
+            </span>
+          </DisabledReasonTooltip>
+        ) : (
+          <ConfirmMorph
+            label={t('restoreDefault')}
+            prompt={t('restoreDefaultConfirm')}
+            confirmLabel={t('restoreDefault')}
+            cancelLabel={t('deleteCancel')}
+            pendingLabel={t('saving')}
+            tone='neutral'
+            onConfirm={restoreDefault}
+          />
+        )}
       </div>
     </div>
   );
 }
 
-function OverrideSubview({
+function LayerOverrideSubview({
   rule,
-  clusterName,
+  mode,
+  targetName,
   override,
+  parentEnvOverride,
+  parentEnvName,
+  lockReason,
   channels,
   users,
   defaults,
@@ -757,9 +1195,15 @@ function OverrideSubview({
   onConfigureNotify,
 }: {
   rule: ClusterRule;
-  clusterId: number;
-  clusterName: string;
-  override: ClusterRuleOverride | null;
+  mode: 'env' | 'cluster';
+  targetName: string;
+  override:
+    | ClusterRuleOverride
+    | ClusterRuleEnvironmentOverride
+    | null;
+  parentEnvOverride: ClusterRuleEnvironmentOverride | null;
+  parentEnvName: string | null;
+  lockReason?: string;
   channels: NotificationChannel[];
   users: NotificationRecipientUser[];
   defaults: AlertNotificationDefaults | null;
@@ -771,6 +1215,7 @@ function OverrideSubview({
   onConfigureNotify?: () => void;
 }) {
   const t = useTranslations('monitoring');
+  const locked = Boolean(lockReason);
   const [draft, setDraft] = useState<ClusterRuleLayerRequest>(() =>
     buildOverrideDraft(override),
   );
@@ -795,14 +1240,25 @@ function OverrideSubview({
     }
   }, [dirty, externalKey, override, snapshot]);
 
+  const baseEnabled = parentEnvOverride?.effective.enabled ?? rule.enabled;
+  const baseSeverity = parentEnvOverride?.effective.severity ?? rule.severity;
+  const baseForSeconds =
+    parentEnvOverride?.effective.for_seconds ?? rule.for_seconds;
+  const baseThresholdValue =
+    parentEnvOverride != null
+      ? parentEnvOverride.effective.threshold
+      : (rule.threshold?.value ?? null);
+  const baseNotifyModeRaw =
+    parentEnvOverride?.notify_mode ?? rule.notify_mode;
+  const baseNotifyMode =
+    baseNotifyModeRaw === 'none' ? 'default' : baseNotifyModeRaw;
+
   const enabledChannels = useMemo(
     () => channels.filter((c) => c.enabled),
     [channels],
   );
-  const effSeverity = draft.severity ?? rule.severity;
-  const globalNotifyMode =
-    rule.notify_mode === 'none' ? 'default' : rule.notify_mode;
-  const effNotify = draft.notify_mode ?? globalNotifyMode;
+  const effSeverity = draft.severity ?? baseSeverity;
+  const effNotify = draft.notify_mode ?? baseNotifyMode;
   const missingChannel =
     effSeverity === 'critical' &&
     draft.notify_mode === 'custom' &&
@@ -813,9 +1269,35 @@ function OverrideSubview({
 
   const isAllInherited = isEmptyOverrideDraft(draft);
   const saveBlocked =
-    saving || missingChannel || (!override && isAllInherited);
+    locked || saving || missingChannel || (!override && isAllInherited);
+  const saveBlockedReason =
+    lockReason ??
+    (missingChannel
+      ? t('notifyMissingForCritical')
+      : !override && isAllInherited
+        ? t('overrideNoChangesHint')
+        : undefined);
+
+  const inheritHint = (
+    isFromEnv: boolean,
+    valueText: string,
+  ): string => {
+    if (isFromEnv && parentEnvName) {
+      return `${t('inheritingEnvValue', {env: parentEnvName})} (${valueText})`;
+    }
+    if (parentEnvName) {
+      return `${t('inheritingGlobalFallback')} (${valueText})`;
+    }
+    return t('inheritingGlobalValue', {value: valueText});
+  };
+
+  const restoreLabel = (isFromEnv: boolean): string =>
+    isFromEnv ? t('restoreInheritEnv') : t('restoreInherit');
 
   const submit = async () => {
+    if (locked) {
+      return;
+    }
     setSaving(true);
     setErr(null);
     try {
@@ -831,29 +1313,53 @@ function OverrideSubview({
   };
 
   const inheritedChannelsText = useMemo(() => {
+    const channelIds =
+      parentEnvOverride?.notify_mode != null
+        ? (parentEnvOverride.channel_ids ?? [])
+        : (rule.channel_ids ?? []);
+    const receiverIds =
+      parentEnvOverride?.notify_mode != null
+        ? (parentEnvOverride.receiver_user_ids ?? [])
+        : (rule.receiver_user_ids ?? []);
     const names = [
-      ...(rule.channel_ids ?? []).map(
-        (id) => channels.find((c) => c.id === id)?.name,
-      ),
-      ...(rule.receiver_user_ids ?? []).map(
+      ...channelIds.map((id) => channels.find((c) => c.id === id)?.name),
+      ...receiverIds.map(
         (id) =>
           users.find((u) => u.id === id)?.nickname ??
           users.find((u) => u.id === id)?.username,
       ),
     ].filter(Boolean);
     return names.length ? names.join('、') : t('unset');
-  }, [rule.channel_ids, rule.receiver_user_ids, channels, users, t]);
+  }, [
+    parentEnvOverride?.notify_mode,
+    parentEnvOverride?.channel_ids,
+    parentEnvOverride?.receiver_user_ids,
+    rule.channel_ids,
+    rule.receiver_user_ids,
+    channels,
+    users,
+    t,
+  ]);
 
-  const globalNotifyLabel =
-    globalNotifyMode === 'custom' ? t('notifyCustom') : t('notifyDefault');
+  const baseNotifyLabel =
+    baseNotifyMode === 'custom' ? t('notifyCustom') : t('notifyDefault');
+
+  const enabledFromEnv = parentEnvOverride?.enabled != null;
+  const thresholdFromEnv = parentEnvOverride?.threshold != null;
+  const forFromEnv = parentEnvOverride?.for_seconds != null;
+  const severityFromEnv = parentEnvOverride?.severity != null;
+  const notifyFromEnv = parentEnvOverride?.notify_mode != null;
 
   return (
     <>
       <div className={layout.detailScroll}>
-        <p className={styles.descText}>{t('clusterOverrideSubtitle')}</p>
+        <p className={styles.descText}>
+          {mode === 'env'
+            ? t('envOverrideSubtitle', {env: targetName})
+            : t('clusterOverrideSubtitle')}
+        </p>
 
         <div className={styles.groupInner}>
-
           <div className={styles.groupRow}>
             <div className={styles.rowLabel}>
               <span className={styles.rowLabelText}>{t('fieldEnabled')}</span>
@@ -863,26 +1369,42 @@ function OverrideSubview({
                     {t('overriddenFieldHint')} ·{' '}
                     <button
                       type='button'
-                      className={styles.linkBtn}
+                      disabled={locked}
+                      className={cn(styles.linkBtn, 'disabled:opacity-50')}
                       onClick={() => setDraft((d) => ({...d, enabled: null}))}
                     >
-                      {t('restoreInherit')}
+                      {restoreLabel(enabledFromEnv)}
                     </button>
                   </>
                 ) : (
-                  t('inheritingGlobalValue', {
-                    value: rule.enabled
-                      ? t('diffEnabledOn')
-                      : t('diffEnabledOff'),
-                  })
+                  inheritHint(
+                    enabledFromEnv,
+                    baseEnabled ? t('diffEnabledOn') : t('diffEnabledOff'),
+                  )
                 )}
               </span>
             </div>
-            <Switch
-              checked={draft.enabled ?? override?.effective.enabled ?? rule.enabled}
-              onCheckedChange={(on) => setDraft((d) => ({...d, enabled: on}))}
-              aria-label={t('fieldEnabled')}
-            />
+            {lockReason ? (
+              <DisabledReasonTooltip reason={lockReason}>
+                <span className='inline-flex' tabIndex={0}>
+                  <Switch
+                    checked={
+                      draft.enabled ?? override?.effective.enabled ?? baseEnabled
+                    }
+                    disabled
+                    aria-label={t('fieldEnabled')}
+                  />
+                </span>
+              </DisabledReasonTooltip>
+            ) : (
+              <Switch
+                checked={
+                  draft.enabled ?? override?.effective.enabled ?? baseEnabled
+                }
+                onCheckedChange={(on) => setDraft((d) => ({...d, enabled: on}))}
+                aria-label={t('fieldEnabled')}
+              />
+            )}
           </div>
 
           <div className={cn(styles.groupRow, styles.groupRowStack)}>
@@ -898,6 +1420,7 @@ function OverrideSubview({
                   <div className={layout.field}>
                     <NumberField
                       label={t('fieldThreshold')}
+                      disabled={locked}
                       value={draft.threshold}
                       onValueChange={(v) =>
                         setDraft((d) => ({...d, threshold: v}))
@@ -917,12 +1440,13 @@ function OverrideSubview({
                       ·{' '}
                       <button
                         type='button'
-                        className={styles.linkBtn}
+                        disabled={locked}
+                        className={cn(styles.linkBtn, 'disabled:opacity-50')}
                         onClick={() =>
                           setDraft((d) => ({...d, threshold: null}))
                         }
                       >
-                        {t('restoreInherit')}
+                        {restoreLabel(thresholdFromEnv)}
                       </button>
                     </span>
                   </div>
@@ -934,14 +1458,14 @@ function OverrideSubview({
                       </span>
                       <button
                         type='button'
-                        className={styles.linkBtn}
+                        disabled={locked}
+                        className={cn(styles.linkBtn, 'disabled:opacity-50')}
                         onClick={() =>
                           setDraft((d) => ({
                             ...d,
-
                             threshold:
                               override?.effective.threshold ??
-                              rule.threshold?.value ??
+                              baseThresholdValue ??
                               rule.threshold?.min ??
                               1,
                           }))
@@ -951,9 +1475,13 @@ function OverrideSubview({
                       </button>
                     </div>
                     <span className={styles.fieldDesc}>
-                      {t('inheritingGlobalValue', {
-                        value: formatThresholdValue(rule.threshold, t),
-                      })}
+                      {inheritHint(
+                        thresholdFromEnv,
+                        formatThresholdValue(
+                          {...rule.threshold, value: baseThresholdValue},
+                          t,
+                        ),
+                      )}
                     </span>
                   </div>
                 )
@@ -973,13 +1501,14 @@ function OverrideSubview({
                       for_seconds: v === 'inherit' ? null : Number(v),
                     }))
                   }
-                  disabled={!rule.for_editable}
+                  disabled={!rule.for_editable || locked}
                   options={[
                     {
                       value: 'inherit',
-                      label: t('inheritingGlobalValue', {
-                        value: formatForDuration(rule.for_seconds, t),
-                      }),
+                      label: inheritHint(
+                        forFromEnv,
+                        formatForDuration(baseForSeconds, t),
+                      ),
                     },
                     ...forOptions.map((sec) => ({
                       value: String(sec),
@@ -997,6 +1526,7 @@ function OverrideSubview({
           <div className={cn(styles.groupRow, styles.groupRowStack)}>
             <Select
               label={t('fieldSeverity')}
+              disabled={locked}
               value={draft.severity ?? 'inherit'}
               onValueChange={(v) =>
                 setDraft((d) => ({
@@ -1008,12 +1538,12 @@ function OverrideSubview({
               options={[
                 {
                   value: 'inherit',
-                  label: t('inheritingGlobalValue', {
-                    value:
-                      rule.severity === 'critical'
-                        ? t('severityCritical')
-                        : t('severityWarning'),
-                  }),
+                  label: inheritHint(
+                    severityFromEnv,
+                    baseSeverity === 'critical'
+                      ? t('severityCritical')
+                      : t('severityWarning'),
+                  ),
                 },
                 {value: 'warning', label: t('severityWarning')},
                 {value: 'critical', label: t('severityCritical')},
@@ -1026,6 +1556,7 @@ function OverrideSubview({
               <div className={cn(styles.groupRow, styles.groupRowStack)}>
                 <Select
                   label={t('fieldNotify')}
+                  disabled={locked}
                   value={draft.notify_mode ?? 'inherit'}
                   onValueChange={(v) =>
                     setDraft((d) => ({
@@ -1037,9 +1568,7 @@ function OverrideSubview({
                   options={[
                     {
                       value: 'inherit',
-                      label: t('inheritingGlobalValue', {
-                        value: globalNotifyLabel,
-                      }),
+                      label: inheritHint(notifyFromEnv, baseNotifyLabel),
                     },
                     {value: 'default', label: t('notifyDefault')},
                     {value: 'custom', label: t('notifyCustom')},
@@ -1078,6 +1607,7 @@ function OverrideSubview({
                 <div className={cn(styles.groupRow, styles.groupRowStack)}>
                   <MultiSelect
                     label={t('notifyChannels')}
+                    disabled={locked}
                     options={channels.map((c) => ({
                       value: String(c.id),
                       label: c.name,
@@ -1093,6 +1623,7 @@ function OverrideSubview({
                   />
                   <MultiSelect
                     label={t('notifyReceivers')}
+                    disabled={locked}
                     options={users.map((u) => ({
                       value: String(u.id),
                       label: u.nickname || u.username,
@@ -1134,22 +1665,32 @@ function OverrideSubview({
       </div>
 
       <div className={layout.detailFoot}>
-        <Button
-          type='button'
-          size='sm'
-          loading={saving}
-          disabled={saveBlocked}
-          onClick={() => void submit()}
+        <DisabledReasonTooltip
+          reason={saveBlocked ? saveBlockedReason : undefined}
         >
-          {t('save')}
-        </Button>
+          <span
+            className='inline-flex'
+            tabIndex={saveBlocked && saveBlockedReason ? 0 : undefined}
+          >
+            <Button
+              type='button'
+              size='sm'
+              loading={saving}
+              disabled={saveBlocked}
+              data-testid='rule-override-save'
+              onClick={() => void submit()}
+            >
+              {t('save')}
+            </Button>
+          </span>
+        </DisabledReasonTooltip>
         {saving ? (
           <span className={cn(layout.xsText, layout.muted)}>{t('saving')}</span>
         ) : null}
         {!saving && saved ? (
           <span className={cn(layout.xsText, layout.muted)}>{t('saved')}</span>
         ) : null}
-        {!saving && !saved && !override && isAllInherited ? (
+        {!saving && !saved && !locked && !override && isAllInherited ? (
           <span className={cn(layout.xsText, layout.muted)}>
             {t('overrideNoChangesHint')}
           </span>
@@ -1162,14 +1703,34 @@ function OverrideSubview({
         ) : null}
         <span className={layout.detailFootGrow} />
         {onDelete ? (
-          <ConfirmMorph
-            label={t('deleteException')}
-            prompt={t('deleteExceptionPrompt', {name: clusterName})}
-            confirmLabel={t('deleteConfirm')}
-            cancelLabel={t('deleteCancel')}
-            pendingLabel={t('saving')}
-            onConfirm={onDelete}
-          />
+          lockReason ? (
+            <DisabledReasonTooltip reason={lockReason}>
+              <span className='inline-flex' tabIndex={0}>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  disabled
+                  data-testid='rule-override-delete'
+                >
+                  {t('deleteException')}
+                </Button>
+              </span>
+            </DisabledReasonTooltip>
+          ) : (
+            <ConfirmMorph
+              label={t('deleteException')}
+              prompt={
+                mode === 'env'
+                  ? t('envOverrideDeletePrompt', {env: targetName})
+                  : t('deleteExceptionPrompt', {name: targetName})
+              }
+              confirmLabel={t('deleteConfirm')}
+              cancelLabel={t('deleteCancel')}
+              pendingLabel={t('saving')}
+              onConfirm={onDelete}
+            />
+          )
         ) : null}
       </div>
     </>

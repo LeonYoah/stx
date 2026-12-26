@@ -36,6 +36,7 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 		panic("generated sync command is missing")
 	}
 
+	syncCommand.AddCommand(newSyncBundleCommand(storeProvider))
 	taskCommand := childCommand(syncCommand, "task")
 	if taskCommand == nil {
 		panic("generated sync task command is missing")
@@ -118,6 +119,7 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 	variableCommand.AddCommand(
 		newSyncVariableCreateCommand(storeProvider),
 		newSyncVariableUpdateCommand(storeProvider),
+		newSyncVariableReplaceCommand(storeProvider),
 	)
 
 	pluginCommand := childCommand(syncCommand, "plugin")
@@ -877,7 +879,7 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().BoolVar(&eventsJSON, "events-json", false, "Emit --wait progress/logs as NDJSON events on stderr (default: plain human-readable text)")
 	command.Flags().StringVar(&externalRef, "external-ref", "", "External scheduler reference such as ds:{workflowInstance}:{taskCode}")
 	command.Flags().StringVar(&scheduleTime, "schedule-time", "", "Reference time as RFC3339 or yyyyMMddHHmmss")
-	command.Flags().StringArrayVar(&varFlags, "var", nil, "Per-run variable override as key=value")
+	command.Flags().StringArrayVar(&varFlags, "var", nil, "Runtime Parameters: repeat --var key=value for this run only")
 	command.Flags().StringVar(&appOverridesFile, "application-overrides-file", "", "JSON file containing per-run Kubernetes Application overrides")
 	return command
 }
@@ -1079,12 +1081,12 @@ func newSyncJobRecoverCommand(storeProvider authStoreProvider) *cobra.Command {
 
 func newSyncVariableCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var key, value, valueType, description string
+	var key, value, valueType, description, env string
 
 	command := &cobra.Command{
 		Use:     "create",
-		Short:   "Create a global sync variable",
-		Long:    "Define a new global key-value variable accessible by all synchronization tasks.",
+		Short:   "Create a shared variable",
+		Long:    "Define a new shared variable accessible by all synchronization tasks.",
 		Example: "stx sync variable create --key DEFAULT_BATCH --value 1000 --confirm",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
@@ -1098,8 +1100,9 @@ func newSyncVariableCreateCommand(storeProvider authStoreProvider) *cobra.Comman
 				"description": description,
 			}
 
+			body["env"] = env
 			operationID := "sync.variable.create"
-			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "创建全局变量，供所有同步任务引用。")
+			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "创建共享变量，供所有同步任务引用。")
 			if err != nil {
 				return err
 			}
@@ -1113,21 +1116,22 @@ func newSyncVariableCreateCommand(storeProvider authStoreProvider) *cobra.Comman
 		},
 	}
 	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&env, "env", "", "Shared value (dev, test, prod or empty for common)")
 	command.Flags().StringVar(&key, "key", "", "Variable key name")
 	command.Flags().StringVar(&value, "value", "", "Variable value string")
-	command.Flags().StringVar(&valueType, "type", "string", "Variable type (string/int/password)")
+	command.Flags().StringVar(&valueType, "type", "string", "Variable type (string/secret)")
 	command.Flags().StringVar(&description, "description", "", "Variable description")
 	return command
 }
 
 func newSyncVariableUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var key, value, valueType, description string
+	var key, value, valueType, description, env string
 
 	command := &cobra.Command{
 		Use:     "update <id>",
-		Short:   "Update a global sync variable",
-		Long:    "Modify value or description of an existing global variable.",
+		Short:   "Update a shared variable",
+		Long:    "Modify value or description of an existing shared variable.",
 		Example: "stx sync variable update 1 --value 2000 --confirm",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -1150,8 +1154,11 @@ func newSyncVariableUpdateCommand(storeProvider authStoreProvider) *cobra.Comman
 				body["description"] = description
 			}
 
+			if command.Flags().Changed("env") {
+				body["env"] = env
+			}
 			operationID := "sync.variable.update"
-			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "更新全局变量值，会影响后续引用该变量的任务运行。")
+			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "更新共享变量值，会影响后续引用该变量的任务运行。")
 			if err != nil {
 				return err
 			}
@@ -1165,6 +1172,7 @@ func newSyncVariableUpdateCommand(storeProvider authStoreProvider) *cobra.Comman
 		},
 	}
 	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&env, "env", "", "Shared value (dev, test, prod or empty for common)")
 	command.Flags().StringVar(&key, "key", "", "Variable key name")
 	command.Flags().StringVar(&value, "value", "", "Variable value string")
 	command.Flags().StringVar(&valueType, "type", "string", "Variable type")
@@ -1734,4 +1742,31 @@ func parseTaskID(raw string) (uint, error) {
 		return 0, clioutput.NewError(clioutput.CodeUsage, fmt.Sprintf("invalid ID %q: must be a positive integer", raw), clioutput.ExitUsage, false)
 	}
 	return uint(parsed), nil
+}
+
+func newSyncVariableReplaceCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var file string
+	command := &cobra.Command{Use: "replace", Short: "Save shared variable values in one transaction", Long: `Use the revision from sync variable list when editing. Set convert to true to remove existing environments, switch between common and environment values or resolve legacy conflicts. Omit value to retain an existing secret in the same environment. New keys need no revision.
+Example file: {"key":"LIMIT","value_type":"string","values":[{"env":"dev","value":"1"},{"env":"prod","value":"2"}]}`, Example: "stx sync variable replace --request-file values.json --confirm", Args: usageArgs(cobra.NoArgs), RunE: func(command *cobra.Command, _ []string) error {
+		body, err := requestBodyFromFile(file)
+		if err != nil {
+			return err
+		}
+		const op = "sync.variable.replace"
+		client, headers, err := prepareSecureWrite(command, storeProvider, op, &options, "保存共享变量，转换配置方式会替换原值。")
+		if err != nil {
+			return err
+		}
+		var data any
+		rid, err := client.RequestWithHeaders(command.Context(), http.MethodPost, "/api/v1/sync/global-variables/replace", body, headers, &data)
+		if err != nil {
+			return handleSecureWriteError(command, op, err)
+		}
+		return renderCommandResultWithRequestID(command, op, rid, data)
+	}}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringVar(&file, "request-file", "", "JSON file containing the shared variable values")
+	_ = command.MarkFlagRequired("request-file")
+	return command
 }

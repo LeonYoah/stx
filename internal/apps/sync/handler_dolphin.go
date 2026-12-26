@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/gin-gonic/gin"
 )
@@ -59,8 +61,9 @@ type DolphinScriptResponse struct {
 }
 
 type DolphinPushResponse struct {
-	ErrorMsg string             `json:"error_msg"`
-	Data     *DolphinPushResult `json:"data"`
+	ErrorCode string             `json:"error_code,omitempty"`
+	ErrorMsg  string             `json:"error_msg"`
+	Data      *DolphinPushResult `json:"data"`
 }
 
 type DolphinTaskStatusResponse struct {
@@ -68,13 +71,29 @@ type DolphinTaskStatusResponse struct {
 	Data     *DolphinTaskStatus `json:"data"`
 }
 
+func schedulerConnectionRiskLevel(envs ...string) string {
+	for _, env := range envs {
+		if productionEnvironment(env) {
+			return "R2"
+		}
+	}
+	return "R1"
+}
+
 // @Summary 列出调度器连接
 // @Tags Sync
 // @Produce json
+// @Param environment query string false "连接环境，空值筛选未设置，省略则不限"
 // @Success 200 {object} SchedulerConnectionListResponse
 // @Router /api/v1/sync/scheduler-connections [get]
 func (h *Handler) ListSchedulerConnections(c *gin.Context) {
-	items, err := h.service.ListSchedulerConnections(c.Request.Context())
+	var items []*SchedulerConnection
+	var err error
+	if rawEnv, ok := c.GetQuery("environment"); ok {
+		items, err = h.service.ListSchedulerConnections(c.Request.Context(), rawEnv)
+	} else {
+		items, err = h.service.ListSchedulerConnections(c.Request.Context())
+	}
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), SchedulerConnectionListResponse{ErrorMsg: err.Error()})
 		return
@@ -89,6 +108,7 @@ func (h *Handler) ListSchedulerConnections(c *gin.Context) {
 // @Param request body SchedulerConnectionRequest true "连接信息"
 // @Success 200 {object} SchedulerConnectionResponse
 // @Failure 400 {object} SchedulerConnectionResponse
+// @Failure 403 {object} SchedulerConnectionResponse
 // @Router /api/v1/sync/scheduler-connections [post]
 func (h *Handler) CreateSchedulerConnection(c *gin.Context) {
 	var req SchedulerConnectionRequest
@@ -96,11 +116,23 @@ func (h *Handler) CreateSchedulerConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, SchedulerConnectionResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	item, err := h.service.CreateSchedulerConnection(c.Request.Context(), &req, getCurrentUserID(c))
+	item, err := h.service.CreateSchedulerConnectionForActor(c.Request.Context(), currentExecutionActor(c), &req)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), SchedulerConnectionResponse{ErrorMsg: err.Error()})
 		return
 	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"create", "sync_scheduler_connection", audit.UintID(item.ID), item.Name, audit.AuditDetails{
+			"trigger":       "manual",
+			"operation_id":  "sync.scheduler_connection.create",
+			"risk_level":    schedulerConnectionRiskLevel(item.Environment),
+			"environment":   item.Environment,
+			"kind":          item.Kind,
+			"base_url":      audit.RedactText(item.BaseURL),
+			"api_style":     item.APIStyle,
+			"token_set":     item.TokenSet,
+			"result_status": "succeeded",
+		})
 	c.JSON(http.StatusOK, SchedulerConnectionResponse{Data: item})
 }
 
@@ -112,6 +144,7 @@ func (h *Handler) CreateSchedulerConnection(c *gin.Context) {
 // @Param request body SchedulerConnectionRequest true "连接信息，空 token 表示保留原值"
 // @Success 200 {object} SchedulerConnectionResponse
 // @Failure 400 {object} SchedulerConnectionResponse
+// @Failure 403 {object} SchedulerConnectionResponse
 // @Failure 404 {object} SchedulerConnectionResponse
 // @Router /api/v1/sync/scheduler-connections/{id} [put]
 func (h *Handler) UpdateSchedulerConnection(c *gin.Context) {
@@ -125,12 +158,59 @@ func (h *Handler) UpdateSchedulerConnection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, SchedulerConnectionResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	item, err := h.service.UpdateSchedulerConnection(c.Request.Context(), id, &req)
+	item, previousEnv, err := h.service.UpdateSchedulerConnectionForActor(c.Request.Context(), currentExecutionActor(c), id, &req)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), SchedulerConnectionResponse{ErrorMsg: err.Error()})
 		return
 	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"update", "sync_scheduler_connection", audit.UintID(item.ID), item.Name, audit.AuditDetails{
+			"trigger":              "manual",
+			"operation_id":         "sync.scheduler_connection.update",
+			"risk_level":           schedulerConnectionRiskLevel(previousEnv, item.Environment),
+			"environment":          item.Environment,
+			"previous_environment": previousEnv,
+			"kind":                 item.Kind,
+			"base_url":             audit.RedactText(item.BaseURL),
+			"api_style":            item.APIStyle,
+			"token_set":            item.TokenSet,
+			"token_updated":        strings.TrimSpace(req.Token) != "",
+			"result_status":        "succeeded",
+		})
 	c.JSON(http.StatusOK, SchedulerConnectionResponse{Data: item})
+}
+
+// @Summary 删除调度器连接
+// @Tags Sync
+// @Produce json
+// @Param id path int true "连接 ID"
+// @Success 200 {object} BasicResponse
+// @Failure 400 {object} BasicResponse
+// @Failure 403 {object} BasicResponse
+// @Failure 404 {object} BasicResponse
+// @Router /api/v1/sync/scheduler-connections/{id} [delete]
+func (h *Handler) DeleteSchedulerConnection(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: "invalid connection id"})
+		return
+	}
+	deleted, err := h.service.DeleteSchedulerConnectionForActor(c.Request.Context(), currentExecutionActor(c), id)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), BasicResponse{ErrorMsg: err.Error()})
+		return
+	}
+	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
+		"delete", "sync_scheduler_connection", audit.UintID(deleted.ID), deleted.Name, audit.AuditDetails{
+			"trigger":       "manual",
+			"operation_id":  "sync.scheduler_connection.delete",
+			"risk_level":    schedulerConnectionRiskLevel(deleted.Environment),
+			"environment":   deleted.Environment,
+			"kind":          deleted.Kind,
+			"base_url":      audit.RedactText(deleted.BaseURL),
+			"result_status": "succeeded",
+		})
+	c.JSON(http.StatusOK, BasicResponse{Data: gin.H{"deleted": true}})
 }
 
 // @Summary 列出 Dolphin 项目
@@ -297,7 +377,7 @@ func (h *Handler) PushDolphin(c *gin.Context) {
 	}
 	item, err := h.service.PushDolphin(c.Request.Context(), currentExecutionActor(c), id, &req)
 	if err != nil {
-		c.JSON(h.getStatusCodeForError(err), DolphinPushResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), DolphinPushResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, DolphinPushResponse{Data: item})

@@ -63,7 +63,14 @@ func (s *Service) GetDiagnosticTaskForActor(ctx context.Context, actor execution
 	if err := validateDiagnosticActor(actor); err != nil {
 		return nil, err
 	}
-	return s.repo.GetDiagnosticTaskByIDForOwner(ctx, taskID, uint(actor.UserID), actor.IsAdmin)
+	task, err := s.repo.GetDiagnosticTaskByIDForOwner(ctx, taskID, uint(actor.UserID), actor.IsAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if task != nil {
+		task.ClusterEnvironment = s.resolveClusterEnvironment(ctx, task.ClusterID)
+	}
+	return task, nil
 }
 
 func (s *Service) ListDiagnosticTaskStepsForActor(ctx context.Context, actor executionapp.Actor, taskID uint) ([]*DiagnosticTaskStep, error) {

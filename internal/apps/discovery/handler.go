@@ -21,13 +21,18 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
-	"github.com/gin-gonic/gin"
 )
 
 type Handler struct {
-	service *Service
+	service   *Service
+	AuditRepo *audit.Repository
 }
 
 func NewHandler(service *Service) *Handler {
@@ -126,6 +131,11 @@ func (h *Handler) ConfirmDiscovery(c *gin.Context) {
 		return
 	}
 	req.HostID = uint(hostID)
+	req.Environment, err = environment.Parse(req.Environment)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error_msg": err.Error()})
+		return
+	}
 
 	createdIDs, err := h.service.ConfirmDiscovery(c.Request.Context(), &req)
 	if err != nil {
@@ -140,6 +150,11 @@ func (h *Handler) ConfirmDiscovery(c *gin.Context) {
 		return
 	}
 
+	if h.AuditRepo != nil {
+		for _, id := range createdIDs {
+			_ = audit.RecordFromGin(c, h.AuditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "create", "cluster", audit.UintID(id), "", audit.AuditDetails{"trigger": "discovery", "environment": req.Environment})
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success":     true,
 		"message":     locale.Pick(c.Request.Context(), "集群导入成功", "clusters imported successfully"),

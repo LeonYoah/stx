@@ -125,6 +125,15 @@ func (r *Repository) ListCommandLogs(ctx context.Context, filter *CommandLogFilt
 		if filter.HostID != nil {
 			query = query.Where("host_id = ?", *filter.HostID)
 		}
+		if filter.FilterByHostIDs {
+			if len(filter.HostIDs) == 0 {
+				return []*CommandLog{}, 0, nil
+			}
+			query = query.Where("host_id IN ?", filter.HostIDs)
+		}
+		if filter.FilterUnsetHost && len(filter.ExcludeHostIDs) > 0 {
+			query = query.Where("(host_id IS NULL OR host_id NOT IN ?)", filter.ExcludeHostIDs)
+		}
 		if filter.CommandType != "" {
 			query = query.Where("command_type = ?", filter.CommandType)
 		}
@@ -272,6 +281,7 @@ func (r *Repository) CreateAuditLog(ctx context.Context, log *AuditLog) error {
 		return ErrResourceTypeEmpty
 	}
 	log.Details = RedactDetails(log.Details)
+	applyAuditEnvironment(log)
 
 	return r.db.WithContext(ctx).Create(log).Error
 }
@@ -390,6 +400,11 @@ func (r *Repository) ListAuditLogs(ctx context.Context, filter *AuditLogFilter) 
 		}
 		if filter.ResultStatus != "" {
 			query = query.Where("result_status = ?", filter.ResultStatus)
+		}
+		if filter.Environment == "unset" {
+			query = query.Where("COALESCE(environment, '') = ''")
+		} else if filter.Environment != "" {
+			query = query.Where("environment = ?", filter.Environment)
 		}
 
 		if filter.Trigger == "auto" || filter.Trigger == "manual" {

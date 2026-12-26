@@ -57,6 +57,7 @@ import {
   type HomeDetailPanel,
 } from '@/lib/services/dashboard';
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {environmentFilterToParam} from '@/components/common/cluster/ClusterEnvironment';
 import {DashboardPanel} from './DashboardPanel';
 import {formatPartialErrorKeys} from './dashboard-copy';
 import {
@@ -165,10 +166,12 @@ export function ClusterDetailGroups({
     }
   }, [query.focus]);
 
+  const envParam = environmentFilterToParam(query.environment);
   const resource = usePolledResource<HomeClusterDetail>(
     JSON.stringify([
       'cluster-detail',
       group,
+      envParam ?? 'all',
       query.clusterId ?? 'all',
       query.range,
       query.start,
@@ -177,6 +180,7 @@ export function ClusterDetailGroups({
     () =>
       HomeService.getClustersDetail({
         cluster_id: query.clusterId,
+        environment: envParam,
         group,
         ...(query.start && query.end
           ? {start: query.start, end: query.end}
@@ -192,7 +196,7 @@ export function ClusterDetailGroups({
   const activeFocus = useFocusPanelHighlight(
     query.focus === 'disk' ? 'disk' : '',
     Boolean(data) && group === 'store',
-    `cluster-detail:${query.clusterId ?? 'all'}:${group}`,
+    `cluster-detail:${envParam ?? 'all'}:${query.clusterId ?? 'all'}:${group}`,
   );
 
   const instances = useMemo(() => {

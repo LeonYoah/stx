@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "变量迁移、任务版本与接口权限"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "工作台交互与国际化"}
+{"file": ".trellis/spec/frontend/ui-conventions.md", "reason": "对话框和二次确认"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "接口、CLI 和前端共同使用任务包结构和环境逻辑"}

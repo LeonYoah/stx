@@ -216,6 +216,9 @@ func (s *Service) taskFromCurrentPublishedVersion(ctx context.Context, task *Tas
 	if err != nil {
 		return nil, err
 	}
+	if version.Draft {
+		return nil, ErrTaskNotPublished
+	}
 	snapshot := taskFromVersionSnapshot(task, version)
 	if snapshot == nil {
 		return nil, ErrTaskNotPublished
@@ -269,13 +272,34 @@ func (s *Service) StartTaskScheduleRuntime(ctx context.Context) {
 	}()
 }
 
+type scheduledTaskCandidate struct {
+	task *Task
+	cfg  *taskScheduleConfig
+}
+
 func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) error {
 	tasks, err := s.repo.ListAllTaskMetadata(ctx)
 	if err != nil {
 		return err
 	}
-	candidates := make([]*Task, 0)
+	candidates := make([]scheduledTaskCandidate, 0)
 	candidateIDs := make([]uint, 0)
+	clusterEnvCache := map[uint]string{}
+	resolveClusterEnv := func(clusterID uint) string {
+		if clusterID == 0 {
+			return ""
+		}
+		if env, ok := clusterEnvCache[clusterID]; ok {
+			return env
+		}
+		env, envErr := s.targetEnvironment(ctx, clusterID)
+		if envErr != nil {
+			clusterEnvCache[clusterID] = ""
+			return ""
+		}
+		clusterEnvCache[clusterID] = env
+		return env
+	}
 	for _, item := range tasks {
 		if item == nil {
 			continue
@@ -284,11 +308,19 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 		if item.NodeType != TaskNodeTypeFile || item.CurrentVersion <= 0 || item.Status != TaskStatusPublished {
 			continue
 		}
-		cfg, cfgErr := parseTaskSchedule(item.Definition)
+		scheduleDef := item.Definition
+		if productionEnvironment(resolveClusterEnv(item.ClusterID)) {
+			published, pubErr := s.taskFromCurrentPublishedVersion(ctx, item)
+			if pubErr != nil || published == nil {
+				continue
+			}
+			scheduleDef = published.Definition
+		}
+		cfg, cfgErr := parseTaskSchedule(scheduleDef)
 		if cfgErr != nil || cfg == nil || !cfg.Enabled {
 			continue
 		}
-		candidates = append(candidates, item)
+		candidates = append(candidates, scheduledTaskCandidate{task: item, cfg: cfg})
 		candidateIDs = append(candidateIDs, item.ID)
 	}
 	if len(candidates) == 0 {
@@ -298,16 +330,12 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 	if err != nil {
 		return err
 	}
-	for _, item := range candidates {
+	for _, candidate := range candidates {
+		item := candidate.task
 		if _, bound := boundTaskIDs[item.ID]; bound {
 			continue
 		}
-		cfg, err := parseTaskSchedule(item.Definition)
-		if err != nil {
-			logger.Warn(ctx, "sync schedule ignored invalid config", zap.Uint("task_id", item.ID), zap.Error(err))
-			continue
-		}
-		matched, windowStart, windowEnd, err := cfg.matches(now)
+		matched, windowStart, windowEnd, err := candidate.cfg.matches(now)
 		if err != nil {
 			logger.Warn(ctx, "sync schedule match failed", zap.Uint("task_id", item.ID), zap.Error(err))
 			continue
@@ -343,8 +371,15 @@ func (s *Service) triggerScheduledTasks(ctx context.Context, now time.Time) erro
 }
 
 func (s *Service) submitScheduledTask(ctx context.Context, task *Task) error {
+	task, err := s.repo.GetTaskByID(ctx, task.ID)
+	if err != nil {
+		return err
+	}
 	scheduledTask, err := s.taskFromCurrentPublishedVersion(ctx, task)
 	if err != nil {
+		return err
+	}
+	if err := s.requirePublishedProduction(ctx, task, scheduledTask, false); err != nil {
 		return err
 	}
 	if err := validateTaskDefinition(scheduledTask.Definition); err != nil {

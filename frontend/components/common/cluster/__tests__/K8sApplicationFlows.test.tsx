@@ -463,7 +463,7 @@ describe('Kubernetes Application UI flows', () => {
     expect(
       screen.getByLabelText(zh.workbenchStudio.targetAppTemplate),
     ).toHaveValue(
-      `app-template-prod · seatunnel-app · v3.0.0 · ${zh.cluster.defaultBadge}`,
+      `app-template-prod · seatunnel-app · v3.0.0 · ${zh.cluster.defaultBadge} · ${zh.workbenchStudio.unsetEnv}`,
     );
 
     expect(screen.getByTestId('sync-app-overrides-section')).toBeTruthy();
@@ -517,7 +517,7 @@ describe('Kubernetes Application UI flows', () => {
     expect(
       screen.getByLabelText(zh.workbenchStudio.targetK8sSessionCluster),
     ).toHaveValue(
-      `k8s-session-prod · seatunnel-sess · v2.3.13 · ${zh.cluster.defaultBadge}`,
+      `k8s-session-prod · seatunnel-sess · v2.3.13 · ${zh.cluster.defaultBadge} · ${zh.workbenchStudio.unsetEnv}`,
     );
     expect(screen.queryByTestId('sync-app-overrides-section')).toBeNull();
 
@@ -973,6 +973,7 @@ describe('Kubernetes Application UI flows', () => {
           {
             id: 7,
             name: 'k8s-prod-host',
+            environment: 'prod',
             host_type: HostType.KUBERNETES,
             status: HostStatus.CONNECTED,
             k8s_namespace: 'seatunnel',
@@ -981,6 +982,7 @@ describe('Kubernetes Application UI flows', () => {
           {
             id: 8,
             name: 'k8s-incluster-host',
+            environment: 'test',
             host_type: HostType.KUBERNETES,
             status: HostStatus.CONNECTED,
             k8s_namespace: 'seatunnel',
@@ -1013,13 +1015,23 @@ describe('Kubernetes Application UI flows', () => {
     const hostTrigger = screen.getByRole('combobox', {
       name: zh.cluster.k8s.targetHost,
     });
+    expect(
+      screen.getByRole('combobox', {
+        name: zh.workbenchStudio.clusterEnvironment,
+      }),
+    ).toHaveTextContent(zh.workbenchStudio.production);
     fireEvent.click(hostTrigger);
     fireEvent.click(
       await screen.findByRole('option', {
-        name: 'k8s-incluster-host (seatunnel)',
+        name: `${zh.workbenchStudio.testEnv} · k8s-incluster-host (seatunnel)`,
       }),
     );
 
+    expect(
+      screen.getByRole('combobox', {
+        name: zh.workbenchStudio.clusterEnvironment,
+      }),
+    ).toHaveTextContent(zh.workbenchStudio.testEnv);
     fireEvent.click(screen.getByTestId('k8s-app-next-step-btn'));
     expect(screen.queryByTestId('k8s-app-expose-nodeport-section')).toBeNull();
 
@@ -1029,7 +1041,7 @@ describe('Kubernetes Application UI flows', () => {
     );
     fireEvent.click(
       await screen.findByRole('option', {
-        name: 'k8s-prod-host (seatunnel)',
+        name: `${zh.workbenchStudio.production} · k8s-prod-host (seatunnel)`,
       }),
     );
 
@@ -1046,7 +1058,7 @@ describe('Kubernetes Application UI flows', () => {
     );
     fireEvent.click(
       await screen.findByRole('option', {
-        name: 'k8s-incluster-host (seatunnel)',
+        name: `${zh.workbenchStudio.testEnv} · k8s-incluster-host (seatunnel)`,
       }),
     );
     fireEvent.click(
@@ -1054,7 +1066,7 @@ describe('Kubernetes Application UI flows', () => {
     );
     fireEvent.click(
       await screen.findByRole('option', {
-        name: 'k8s-prod-host (seatunnel)',
+        name: `${zh.workbenchStudio.production} · k8s-prod-host (seatunnel)`,
       }),
     );
 
@@ -1416,5 +1428,51 @@ describe('Kubernetes Application UI flows', () => {
         }),
       );
     });
+  });
+
+  it('resets host environment filter when K8sAppTemplateDialog closes and reopens', async () => {
+    const {rerender} = wrap(
+      <K8sAppTemplateDialog
+        open
+        onOpenChange={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    const filter = await screen.findByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    expect(filter).toHaveTextContent(zh.workbenchStudio.allHostEnvironments);
+    fireEvent.keyDown(filter, {key: 'Enter'});
+    fireEvent.click(
+      await screen.findByRole('option', {name: zh.workbenchStudio.production}),
+    );
+    expect(filter).toHaveTextContent(zh.workbenchStudio.production);
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sAppTemplateDialog
+          open={false}
+          onOpenChange={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </NextIntlClientProvider>,
+    );
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <K8sAppTemplateDialog
+          open
+          onOpenChange={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    const reopenedFilter = await screen.findByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    expect(reopenedFilter).toHaveTextContent(
+      zh.workbenchStudio.allHostEnvironments,
+    );
   });
 });

@@ -80,6 +80,7 @@ export interface DiscoveryResult {
 }
 
 export interface ConfirmDiscoveryRequest {
+  environment?: string;
   cluster_ids?: string[];
   install_dirs?: string[];
   java_homes?: Record<string, string>;

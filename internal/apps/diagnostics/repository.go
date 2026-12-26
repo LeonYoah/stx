@@ -243,11 +243,15 @@ func (r *Repository) ListErrorGroups(ctx context.Context, filter *SeatunnelError
 	if filter == nil {
 		filter = &SeatunnelErrorGroupFilter{}
 	}
+	if filter.ClusterIDs != nil && len(filter.ClusterIDs) == 0 {
+		return []*SeatunnelErrorGroup{}, 0, nil
+	}
 	query = r.applyGroupFilters(query, filter)
 	if hasEventScopedGroupFilters(filter) {
 		eventQuery := r.db.WithContext(ctx).Model(&SeatunnelErrorEvent{}).Select("distinct error_group_id")
 		eventQuery = applyEventFilters(eventQuery, &SeatunnelErrorEventFilter{
 			ClusterID:      filter.ClusterID,
+			ClusterIDs:     filter.ClusterIDs,
 			NodeID:         filter.NodeID,
 			HostID:         filter.HostID,
 			Role:           filter.Role,
@@ -285,6 +289,9 @@ func (r *Repository) ListErrorEvents(ctx context.Context, filter *SeatunnelError
 	if filter == nil {
 		filter = &SeatunnelErrorEventFilter{}
 	}
+	if filter.ClusterIDs != nil && len(filter.ClusterIDs) == 0 {
+		return []*SeatunnelErrorEvent{}, 0, nil
+	}
 
 	query := applyEventFilters(r.db.WithContext(ctx).Model(&SeatunnelErrorEvent{}), filter)
 
@@ -312,6 +319,9 @@ func (r *Repository) ListEventsByGroupID(ctx context.Context, filter *SeatunnelE
 	}
 	if filter == nil || filter.ErrorGroupID == 0 {
 		return nil, ErrInvalidSeatunnelErrorRequest
+	}
+	if filter.ClusterIDs != nil && len(filter.ClusterIDs) == 0 {
+		return []*SeatunnelErrorEvent{}, nil
 	}
 	if limit <= 0 {
 		limit = 20
@@ -452,6 +462,9 @@ func (r *Repository) ListInspectionReports(ctx context.Context, filter *ClusterI
 	if filter == nil {
 		filter = &ClusterInspectionReportFilter{}
 	}
+	if filter.ClusterIDs != nil && len(filter.ClusterIDs) == 0 {
+		return []*ClusterInspectionReport{}, 0, nil
+	}
 
 	query := applyInspectionReportFilters(r.db.WithContext(ctx).Model(&ClusterInspectionReport{}), filter)
 
@@ -564,6 +577,9 @@ func applyEventFilters(query *gorm.DB, filter *SeatunnelErrorEventFilter) *gorm.
 	if filter.ClusterID > 0 {
 		query = query.Where("cluster_id = ?", filter.ClusterID)
 	}
+	if len(filter.ClusterIDs) > 0 {
+		query = query.Where("cluster_id IN ?", filter.ClusterIDs)
+	}
 	if filter.NodeID > 0 {
 		query = query.Where("node_id = ?", filter.NodeID)
 	}
@@ -600,7 +616,7 @@ func hasEventScopedGroupFilters(filter *SeatunnelErrorGroupFilter) bool {
 	if filter == nil {
 		return false
 	}
-	return filter.ClusterID > 0 || filter.NodeID > 0 || filter.HostID > 0 || strings.TrimSpace(filter.Role) != "" || strings.TrimSpace(filter.JobID) != "" || filter.StartTime != nil || filter.EndTime != nil
+	return filter.ClusterID > 0 || len(filter.ClusterIDs) > 0 || filter.NodeID > 0 || filter.HostID > 0 || strings.TrimSpace(filter.Role) != "" || strings.TrimSpace(filter.JobID) != "" || filter.StartTime != nil || filter.EndTime != nil
 }
 
 func applyInspectionReportFilters(query *gorm.DB, filter *ClusterInspectionReportFilter) *gorm.DB {
@@ -609,6 +625,9 @@ func applyInspectionReportFilters(query *gorm.DB, filter *ClusterInspectionRepor
 	}
 	if filter.ClusterID > 0 {
 		query = query.Where("cluster_id = ?", filter.ClusterID)
+	}
+	if len(filter.ClusterIDs) > 0 {
+		query = query.Where("cluster_id IN ?", filter.ClusterIDs)
 	}
 	if status := strings.TrimSpace(string(filter.Status)); status != "" {
 		query = query.Where("status = ?", status)

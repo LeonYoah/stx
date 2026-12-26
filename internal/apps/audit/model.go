@@ -149,6 +149,7 @@ type AuditLog struct {
 	ClientType   string       `json:"client_type,omitempty" gorm:"size:20"`
 	RiskLevel    string       `json:"risk_level,omitempty" gorm:"size:4"`
 	ResultStatus string       `json:"result_status,omitempty" gorm:"size:32"`
+	Environment  string       `json:"environment,omitempty" gorm:"size:20;index"`
 	Trigger      string       `json:"trigger" gorm:"size:20"`
 	Details      AuditDetails `json:"details" gorm:"type:json"`
 	IPAddress    string       `json:"ip_address" gorm:"size:45"`
@@ -167,8 +168,12 @@ func (AuditLog) TableName() string {
 type CommandLogFilter struct {
 	CommandID   string        `json:"command_id"`
 	AgentID     string        `json:"agent_id"`
-	HostID      *uint         `json:"host_id"`
-	CommandType string        `json:"command_type"`
+	HostID          *uint         `json:"host_id"`
+	HostIDs         []uint        `json:"-"`
+	FilterByHostIDs bool          `json:"-"`
+	ExcludeHostIDs  []uint        `json:"-"`
+	FilterUnsetHost bool          `json:"-"`
+	CommandType     string        `json:"command_type"`
 	Status      CommandStatus `json:"status"`
 	StartTime   *time.Time    `json:"start_time"`
 	EndTime     *time.Time    `json:"end_time"`
@@ -196,6 +201,7 @@ type AuditLogFilter struct {
 	CommandID    string `json:"command_id"`
 	ClientType   string `json:"client_type"`
 	ResultStatus string `json:"result_status"`
+	Environment  string `json:"environment"`
 	IncludeAll   bool   `json:"-"`
 	// Trigger filters by trigger column: "auto" (agent) or "manual" (user).
 	// Trigger 按 trigger 字段过滤：auto（Agent 自动）或 manual（手动）。
@@ -213,9 +219,10 @@ type CommandLogInfo struct {
 	CommandID      string            `json:"command_id"`
 	RequestID      string            `json:"request_id,omitempty"`
 	ExecutionID    string            `json:"execution_id,omitempty"`
-	AgentID        string            `json:"agent_id"`
-	HostID         *uint             `json:"host_id"`
-	CommandType    string            `json:"command_type"`
+	AgentID         string            `json:"agent_id"`
+	HostID          *uint             `json:"host_id"`
+	HostEnvironment string            `json:"host_environment,omitempty"`
+	CommandType     string            `json:"command_type"`
 	ClientType     string            `json:"client_type,omitempty"`
 	DisplayCommand string            `json:"display_command,omitempty"`
 	Parameters     CommandParameters `json:"parameters"`
@@ -273,6 +280,7 @@ type AuditLogInfo struct {
 	ClientType   string       `json:"client_type,omitempty"`
 	RiskLevel    string       `json:"risk_level,omitempty"`
 	ResultStatus string       `json:"result_status,omitempty"`
+	Environment  string       `json:"environment,omitempty"`
 	Trigger      string       `json:"trigger"` // "auto" | "manual" | ""
 	Details      AuditDetails `json:"details"`
 	IPAddress    string       `json:"ip_address"`
@@ -303,6 +311,7 @@ func (a *AuditLog) ToAuditLogInfo() *AuditLogInfo {
 		ClientType:   a.ClientType,
 		RiskLevel:    a.RiskLevel,
 		ResultStatus: a.ResultStatus,
+		Environment:  a.Environment,
 		Trigger:      a.Trigger,
 		Details:      a.Details,
 		IPAddress:    a.IPAddress,

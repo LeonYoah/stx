@@ -411,7 +411,7 @@ func (e *MetricEvaluator) buildManagedRuleGroups(ctx context.Context) (*rulefmt.
 		if def == nil || def.Engine != clusterRuleEngineTSDB || def.Expr == nil {
 			continue
 		}
-		exceptionIDs := layers.overrideClusterIDs(def.Key)
+		exceptionIDs := layers.effectiveExceptionClusterIDs(def.Key)
 		globalMatcher := ""
 		if len(exceptionIDs) > 0 {
 			globalMatcher = clusterRuleExceptionMatcher(exceptionIDs)

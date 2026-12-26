@@ -21,11 +21,13 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
@@ -49,6 +51,7 @@ type ListHostsRequest struct {
 	Size        int         `json:"size" form:"size" binding:"min=1,max=100"`
 	Name        string      `json:"name" form:"name"`
 	HostType    HostType    `json:"host_type" form:"host_type"`
+	Environment *string     `json:"environment" form:"environment"`
 	IPAddress   string      `json:"ip_address" form:"ip_address"`
 	Status      HostStatus  `json:"status" form:"status"`
 	AgentStatus AgentStatus `json:"agent_status" form:"agent_status"`
@@ -108,6 +111,9 @@ func (h *Handler) CreateHost(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, CreateHostResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	if !h.checkCreateEnvironmentAdmin(c, req.Environment) {
+		return
+	}
 
 	host, err := h.service.Create(c.Request.Context(), &req)
 	if err != nil {
@@ -117,7 +123,7 @@ func (h *Handler) CreateHost(c *gin.Context) {
 	}
 
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"create", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.create"))
+		"create", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.create", host.Environment))
 	logger.InfoF(c.Request.Context(), "[Host] 创建主机成功: %s (type: %s)", host.Name, host.HostType)
 	c.JSON(http.StatusOK, CreateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }
@@ -125,6 +131,7 @@ func (h *Handler) CreateHost(c *gin.Context) {
 // @Tags hosts
 // @Param request query ListHostsRequest true "查询参数"
 // @Produce json
+// @Param environment query string false "主机环境，空值筛选未设置，省略则不限"
 // @Success 200 {object} ListHostsResponse
 // @Router /api/v1/hosts [get]
 func (h *Handler) ListHosts(c *gin.Context) {
@@ -137,6 +144,7 @@ func (h *Handler) ListHosts(c *gin.Context) {
 	filter := &HostFilter{
 		Name:        req.Name,
 		HostType:    req.HostType,
+		Environment: req.Environment,
 		IPAddress:   req.IPAddress,
 		Status:      req.Status,
 		AgentStatus: req.AgentStatus,
@@ -147,7 +155,7 @@ func (h *Handler) ListHosts(c *gin.Context) {
 
 	hosts, total, err := h.service.ListWithInfo(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ListHostsResponse{ErrorMsg: err.Error()})
+		c.JSON(h.getStatusCodeForError(err), ListHostsResponse{ErrorMsg: err.Error()})
 		return
 	}
 
@@ -203,6 +211,9 @@ func (h *Handler) UpdateHost(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, UpdateHostResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	if !h.checkUpdateEnvironmentAdmin(c, uint(hostID), req.Environment) {
+		return
+	}
 
 	host, err := h.service.Update(c.Request.Context(), uint(hostID), &req)
 	if err != nil {
@@ -212,15 +223,101 @@ func (h *Handler) UpdateHost(c *gin.Context) {
 	}
 
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"update", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.update"))
+		"update", "host", audit.UintID(host.ID), host.Name, hostWriteAuditDetails("host.update", host.Environment))
 	logger.InfoF(c.Request.Context(), "[Host] 更新主机成功: %s", host.Name)
 	c.JSON(http.StatusOK, UpdateHostResponse{Data: host.ToHostInfo(h.service.GetHeartbeatTimeout(), h.service.GetProcessStartedAt())})
 }
 
-func hostWriteAuditDetails(operationID string) audit.AuditDetails {
+func isAdminUser(c *gin.Context) bool {
+	user := auth.GetUserFromContext(c)
+	return user != nil && user.IsAdmin
+}
+
+func (h *Handler) checkCreateEnvironmentAdmin(c *gin.Context, rawEnv string) bool {
+	env, err := environment.ParseResource(rawEnv)
+	if err != nil {
+		return true
+	}
+	if env == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, CreateHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可将主机环境设为 prod",
+				"Only administrators can set host environment to prod"),
+		})
+		return false
+	}
+	return true
+}
+
+func (h *Handler) checkUpdateEnvironmentAdmin(c *gin.Context, hostID uint, reqEnv *string) bool {
+	if h.service == nil || h.service.repo == nil {
+		return true
+	}
+	existing, err := h.service.repo.GetByID(c.Request.Context(), hostID)
+	if err != nil {
+		return true
+	}
+	curEnv := strings.TrimSpace(existing.Environment)
+	if parsed, parseErr := environment.Parse(curEnv); parseErr == nil {
+		curEnv = parsed
+	}
+	if curEnv == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, UpdateHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可修改生产环境主机",
+				"Only administrators can modify production hosts"),
+		})
+		return false
+	}
+	if reqEnv == nil {
+		return true
+	}
+	nextEnv, err := environment.Parse(*reqEnv)
+	if err != nil {
+		return true
+	}
+	if nextEnv != curEnv && !environment.CanManageInfraEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, UpdateHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可修改或清空主机环境",
+				"Only administrators can change or clear host environment"),
+		})
+		return false
+	}
+	return true
+}
+
+func (h *Handler) checkDeleteHostAdmin(c *gin.Context, hostID uint) bool {
+	if h.service == nil || h.service.repo == nil {
+		return true
+	}
+	existing, err := h.service.repo.GetByID(c.Request.Context(), hostID)
+	if err != nil {
+		return true
+	}
+	curEnv := strings.TrimSpace(existing.Environment)
+	if parsed, parseErr := environment.Parse(curEnv); parseErr == nil {
+		curEnv = parsed
+	}
+	if curEnv == "prod" && !environment.CanManageProdEnv(isAdminUser(c)) {
+		c.JSON(http.StatusForbidden, DeleteHostResponse{
+			ErrorMsg: locale.Pick(c.Request.Context(),
+				"仅管理员可删除生产环境主机",
+				"Only administrators can delete production hosts"),
+		})
+		return false
+	}
+	return true
+}
+
+func hostWriteAuditDetails(operationID, env string) audit.AuditDetails {
+	return hostAuditDetails(operationID, env, "R1")
+}
+
+func hostAuditDetails(operationID, env, riskLevel string) audit.AuditDetails {
 	return audit.AuditDetails{
-		"trigger": "manual", "operation_id": operationID,
-		"risk_level": "R1", "result_status": "succeeded",
+		"trigger": "manual", "operation_id": operationID, "environment": env,
+		"risk_level": riskLevel, "result_status": "succeeded",
 	}
 }
 
@@ -233,6 +330,10 @@ func (h *Handler) DeleteHost(c *gin.Context) {
 	hostID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DeleteHostResponse{ErrorMsg: locale.Pick(c.Request.Context(), "无效的主机 ID", "Invalid host ID")})
+		return
+	}
+
+	if !h.checkDeleteHostAdmin(c, uint(hostID)) {
 		return
 	}
 
@@ -278,7 +379,7 @@ func (h *Handler) DeleteHost(c *gin.Context) {
 	resultRef := hostModuleRef(hostID)
 	h.finishDeleteWrite(c, item, resultRef, nil)
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"delete", "host", audit.UintID(uint(hostID)), host.Name, audit.AuditDetails{"trigger": "manual"})
+		"delete", "host", audit.UintID(uint(hostID)), host.Name, hostAuditDetails(hostDeleteOperationID, host.Environment, string(executionapp.RiskLevelR2)))
 	logger.InfoF(c.Request.Context(), "[Host] 删除主机成功: %s", host.Name)
 	c.JSON(http.StatusOK, DeleteHostResponse{})
 }
@@ -368,6 +469,8 @@ func (h *Handler) getStatusCodeForError(err error) int {
 	case errors.Is(err, ErrHostIPInvalid),
 		errors.Is(err, ErrHostNameEmpty),
 		errors.Is(err, ErrHostTypeInvalid),
+		errors.Is(err, environment.ErrInvalid),
+		errors.Is(err, environment.ErrRequired),
 		errors.Is(err, ErrDockerAPIURLInvalid),
 		errors.Is(err, ErrK8sAPIURLInvalid),
 		errors.Is(err, ErrK8sCredentialsRequired),

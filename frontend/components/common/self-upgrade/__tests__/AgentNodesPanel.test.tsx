@@ -17,7 +17,7 @@
 
 import React from 'react';
 import {describe, expect, it, vi} from 'vitest';
-import {render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import {AgentNodeList, AgentVersionsPanel} from '../AgentNodesPanel';
 
 vi.mock('next-intl', () => ({
@@ -106,6 +106,63 @@ describe('AgentVersionsPanel', () => {
       />,
     );
     expect(container.innerHTML).toBe('');
+  });
+
+  it('explains disabled syncCompanionButton when otherBusy and keeps ProductionNodes outside AlertDialogDescription', async () => {
+    const onSyncCompanion = vi.fn();
+    const {rerender} = render(
+      <AgentVersionsPanel
+        controlPlaneVersion='1.0.1'
+        outdated={0}
+        otherBusy
+        onSyncCompanion={onSyncCompanion}
+        agents={[
+          {
+            host_id: 1,
+            host_name: 'prod-1',
+            host_environment: 'prod',
+            version: '1.0.1',
+            online: true,
+            up_to_date: true,
+          },
+        ]}
+      />,
+    );
+
+    const syncBtn = screen.getByRole('button', {name: 'syncCompanionButton'});
+    expect(syncBtn).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(syncBtn);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await act(async () => {
+      syncBtn.focus();
+      fireEvent.focus(syncBtn);
+    });
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'blockedUpgrading',
+    );
+
+    rerender(
+      <AgentVersionsPanel
+        controlPlaneVersion='1.0.1'
+        outdated={1}
+        canRollout
+        onRolloutAgents={vi.fn()}
+        agents={[
+          {
+            host_id: 2,
+            host_name: 'prod-2',
+            host_environment: 'prod',
+            version: '1.0.0',
+            online: true,
+            up_to_date: false,
+          },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('self-upgrade-rollout-agents'));
+    const dialog = screen.getByTestId('self-upgrade-rollout-confirm');
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.closest('p')).toBeNull();
   });
 });
 

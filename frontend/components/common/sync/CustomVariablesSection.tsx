@@ -40,6 +40,7 @@ import {
 } from '@/components/icons/animated';
 
 export interface CustomVariablesSectionProps {
+  localConflicts?: string[];
   variables: CustomVariableItem[];
   onOpenCreate: () => void;
   onOpenEdit: (item: CustomVariableItem) => void;
@@ -51,6 +52,7 @@ export interface CustomVariablesSectionProps {
 }
 
 export function CustomVariablesSection({
+  localConflicts,
   variables,
   onOpenCreate,
   onOpenEdit,
@@ -102,7 +104,7 @@ export function CustomVariablesSection({
         </div>
       )}
 
-      <div className='space-y-2'>
+      <div className={variables.length > 0 ? 'divide-y divide-border/50 border-t border-border/50' : 'space-y-2'}>
         {variables.length === 0 ? (
           embedded ? (
             <p className='text-[11px] leading-5 text-muted-foreground'>
@@ -133,20 +135,24 @@ export function CustomVariablesSection({
             return (
               <div
                 key={item.id}
-                className='group relative rounded-lg border border-border/60 bg-background/80 hover:bg-background hover:border-primary/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
+                className='group relative space-y-1.5 py-2.5 transition-colors duration-150 hover:bg-muted/25'
               >
-
-                <div className='flex items-center justify-between gap-1.5'>
-                  <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
+                {localConflicts?.includes(item.key.trim()) && (
+                  <p className='text-xs text-amber-600 dark:text-amber-400 [overflow-wrap:anywhere]'>
+                    {t('bundle_local_conflicts', {name: item.key})}
+                  </p>
+                )}
+                <div className='flex min-w-0 items-center justify-between gap-1.5'>
+                  <div className='flex min-w-0 flex-1 items-center gap-1.5'>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <button
                           type='button'
                           onClick={() => onCopyReference(item.key)}
-                          className='inline-flex items-center gap-1 font-mono font-medium text-xs text-foreground bg-muted/60 hover:bg-primary/10 hover:text-primary px-1.5 py-0.5 rounded border border-border/60 transition-colors cursor-pointer text-left'
+                          className='inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left font-mono text-xs font-medium text-foreground transition-colors hover:bg-primary/10 hover:text-primary'
                         >
                           <Code2 className='size-3.5 shrink-0 text-primary' />
-                          <span className='truncate max-w-[140px]'>
+                          <span className='min-w-0 truncate'>
                             {`{{${item.key}}}`}
                           </span>
                         </button>
@@ -159,26 +165,27 @@ export function CustomVariablesSection({
                     {isSecret ? (
                       <Badge
                         variant='outline'
-                        className='text-[10px] px-1.5 py-0 h-4 border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 gap-0.5 font-normal shrink-0'
+                        className='h-4 shrink-0 gap-0.5 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-normal text-amber-600 dark:text-amber-400'
                       >
-                        <Lock className='size-3.5' />
+                        <Lock className='size-3' />
                         {t('secretMaskedBadge')}
                       </Badge>
                     ) : (
                       <Badge
                         variant='secondary'
-                        className='text-[10px] px-1.5 py-0 h-4 font-normal text-muted-foreground shrink-0'
+                        className='h-4 shrink-0 px-1.5 py-0 text-[10px] font-normal text-muted-foreground'
                       >
                         {t('stringTypeBadge')}
                       </Badge>
                     )}
                   </div>
 
-                  <div className='flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity'>
+                  <div className='flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100'>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
                           type='button'
+                          aria-label={t('edit')}
                           size='icon'
                           variant='ghost'
                           className='size-6 text-muted-foreground hover:text-primary'
@@ -196,6 +203,7 @@ export function CustomVariablesSection({
                       <TooltipTrigger asChild>
                         <Button
                           type='button'
+                          aria-label={t('delete')}
                           size='icon'
                           variant='ghost'
                           className='size-6 text-muted-foreground hover:text-destructive'
@@ -212,20 +220,20 @@ export function CustomVariablesSection({
                 </div>
 
                 {isSecret ? (
-                  <div className='flex items-center gap-1.5 text-xs text-muted-foreground font-mono bg-amber-500/5 px-2 py-1 rounded border border-amber-500/20 select-none'>
-                    <ShieldCheck className='size-3.5 text-amber-500 shrink-0' />
-                    <span className='tracking-widest text-foreground/80 font-bold text-[11px]'>
+                  <div className='flex items-center gap-1.5 rounded bg-amber-500/5 px-2 py-1 font-mono text-xs text-muted-foreground select-none'>
+                    <ShieldCheck className='size-3.5 shrink-0 text-amber-500' />
+                    <span className='text-[11px] font-bold tracking-widest text-foreground/80'>
                       ••••••••
                     </span>
-                    <span className='text-[10px] text-muted-foreground/80 ml-auto'>
+                    <span className='ml-auto text-[10px] text-muted-foreground/80'>
                       {t('secretMaskedLabel')}
                     </span>
                   </div>
                 ) : (
-                  <div className='flex items-center justify-between gap-1 text-xs font-mono bg-muted/30 px-2 py-1 rounded border border-border/40'>
+                  <div className='flex min-w-0 items-center justify-between gap-1 rounded bg-muted/30 px-2 py-1 font-mono text-xs'>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className='truncate text-foreground/90 max-w-[200px]'>
+                        <span className='min-w-0 flex-1 truncate text-foreground/90'>
                           {item.value || '-'}
                         </span>
                       </TooltipTrigger>
@@ -238,9 +246,10 @@ export function CustomVariablesSection({
                         <TooltipTrigger asChild>
                           <Button
                             type='button'
+                            aria-label={t('copyValue')}
                             size='icon'
                             variant='ghost'
-                            className='size-5 text-muted-foreground hover:text-foreground shrink-0'
+                            className='size-5 shrink-0 text-muted-foreground hover:text-foreground'
                             onClick={() => onCopyValue(item.value)}
                           >
                             <Copy className='size-3.5' />
@@ -255,7 +264,7 @@ export function CustomVariablesSection({
                 )}
 
                 {item.description ? (
-                  <p className='text-[11px] text-muted-foreground/80 truncate px-0.5'>
+                  <p className='truncate px-0.5 text-[11px] text-muted-foreground/80'>
                     {item.description}
                   </p>
                 ) : null}

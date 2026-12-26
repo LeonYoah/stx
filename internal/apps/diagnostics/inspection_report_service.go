@@ -134,6 +134,9 @@ func (s *Service) ListInspectionReports(ctx context.Context, filter *ClusterInsp
 	}
 	if filter == nil {
 		filter = &ClusterInspectionReportFilter{}
+	} else {
+		clone := *filter
+		filter = &clone
 	}
 
 	status, ok := normalizeInspectionReportStatus(filter.Status)
@@ -158,6 +161,23 @@ func (s *Service) ListInspectionReports(ctx context.Context, filter *ClusterInsp
 	}
 	filter.Severity = severity
 
+	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
+	if filter.Environment != "" {
+		clusterIDs, err := s.resolveClusterIDsForEnvironment(ctx, filter.Environment)
+		if err != nil {
+			return nil, err
+		}
+		if len(clusterIDs) == 0 || (filter.ClusterID > 0 && !uintSliceContains(clusterIDs, filter.ClusterID)) {
+			return &ClusterInspectionReportsData{
+				Items:    []*ClusterInspectionReportInfo{},
+				Total:    0,
+				Page:     page,
+				PageSize: pageSize,
+			}, nil
+		}
+		filter.ClusterIDs = clusterIDs
+	}
+
 	reports, total, err := s.repo.ListInspectionReports(ctx, filter)
 	if err != nil {
 		return nil, err
@@ -169,15 +189,15 @@ func (s *Service) ListInspectionReports(ctx context.Context, filter *ClusterInsp
 			clusterIDs = append(clusterIDs, report.ClusterID)
 		}
 	}
-	clusterNames := s.resolveClusterNamesMap(ctx, clusterIDs)
+	clusterMeta := s.resolveClusterMetaMap(ctx, clusterIDs)
 
-	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	items := make([]*ClusterInspectionReportInfo, 0, len(reports))
 	for _, report := range reports {
 		info := report.ToInfo()
 		if info != nil {
-			if name, ok := clusterNames[report.ClusterID]; ok {
-				info.ClusterName = name
+			if meta, ok := clusterMeta[report.ClusterID]; ok {
+				info.ClusterName = meta.Name
+				info.ClusterEnvironment = meta.Environment
 			}
 		}
 		items = append(items, info)
@@ -231,6 +251,7 @@ func (s *Service) GetInspectionReportDetail(ctx context.Context, reportID uint) 
 	if reportInfo != nil && s.clusterService != nil {
 		if clusterInfo, err := s.clusterService.Get(ctx, report.ClusterID); err == nil && clusterInfo != nil {
 			reportInfo.ClusterName = clusterInfo.Name
+			reportInfo.ClusterEnvironment = normalizeClusterEnvironment(clusterInfo.Environment)
 		}
 	}
 

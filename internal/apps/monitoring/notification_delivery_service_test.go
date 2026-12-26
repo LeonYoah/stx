@@ -61,6 +61,7 @@ func setupMonitoringNotificationTestDB(t *testing.T) (*gorm.DB, func()) {
 		&NotificationDelivery{},
 		&RemoteAlertRecord{},
 		&ClusterRuleConfig{},
+		&ClusterRuleEnvironmentOverride{},
 		&ClusterRuleOverride{},
 		&AlertNotificationDefaults{},
 		&SyncAlertEpisode{},

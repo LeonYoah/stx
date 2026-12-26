@@ -26,17 +26,28 @@ import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import en from '@/lib/i18n/locales/en.json';
 import zh from '@/lib/i18n/locales/zh.json';
+import {toast} from '@/lib/toast';
 import {DataSyncStudio} from '../DataSyncStudio';
 
-const {cancelJob, recoverJob, listJobs, forceStopJob, submitTask} = vi.hoisted(
-  () => ({
-    forceStopJob: vi.fn(),
-    submitTask: vi.fn(),
-    cancelJob: vi.fn(),
-    recoverJob: vi.fn(),
-    listJobs: vi.fn(),
-  }),
-);
+const {
+  cancelJob,
+  forceStopJob,
+  recoverJob,
+  listJobs,
+  getClusters,
+  getCluster,
+  getTask,
+  submitTask,
+} = vi.hoisted(() => ({
+  getClusters: vi.fn(),
+  getCluster: vi.fn(),
+  getTask: vi.fn(),
+  submitTask: vi.fn(),
+  cancelJob: vi.fn(),
+  forceStopJob: vi.fn(),
+  recoverJob: vi.fn(),
+  listJobs: vi.fn(),
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({}),
@@ -53,18 +64,18 @@ vi.mock('@/lib/services', () => {
   const task = {id: 11, node_type: 'file', name: 'Stream', content: 'env {}'};
   return {
     default: {
-      cluster: {getClusters: async () => ({clusters: []})},
+      cluster: {getClusters, getCluster},
       monitoring: {listNotifiableUsers: async () => ({users: []})},
       sync: {
         getTree: async () => ({items: [task]}),
-        getTask: async () => task,
+        getTask,
+        submitTask,
         listVersions: async () => ({items: []}),
         listGlobalVariables: async () => ({items: []}),
         getJobSparklines: async () => null,
         getJob: async () => (await listJobs()).items[0],
         listJobs,
         forceStopJob,
-        submitTask,
         cancelJob,
         recoverJob,
       },
@@ -110,6 +121,13 @@ async function renderStudio(
 describe('studio job confirmation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getClusters.mockResolvedValue({clusters: []});
+    getTask.mockResolvedValue({
+      id: 11,
+      node_type: 'file',
+      name: 'Stream',
+      content: 'env {}',
+    });
     vi.stubGlobal('matchMedia', () => ({
       matches: false,
       addEventListener: vi.fn(),
@@ -118,6 +136,160 @@ describe('studio job confirmation', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  describe('workbench run', () => {
+    const task = {
+      id: 11,
+      node_type: 'file',
+      name: 'Stream',
+      content: 'env {}',
+      cluster_id: 55,
+      status: 'published',
+      current_version: 3,
+    };
+    const target = {id: 55, name: 'Warehouse', environment: 'test'};
+
+    async function renderRun(content = task.content) {
+      getTask.mockResolvedValue({...task, content});
+      submitTask.mockResolvedValue({id: 28, task_id: 11, status: 'running'});
+      await renderStudio('failed', 'en');
+      const toolbar = screen.getByRole('group', {
+        name: en.workbenchStudio.toolbarActions,
+      });
+      return toolbar.querySelector<HTMLButtonElement>(
+        'button[data-key="run"]',
+      )!;
+    }
+
+    it(
+      'sends only explicitly selected parameters once and keeps them out of the draft',
+      {timeout: 15000},
+      async () => {
+        getCluster.mockResolvedValue(target);
+        const run = await renderRun(
+          'env {region="{{REGION}}" date="{{yyyyMMdd}}"}',
+        );
+        fireEvent.click(
+          screen.getByRole('button', {name: en.workbenchStudio.expandRightSidebar}),
+        );
+        fireEvent.click(screen.getByText(/Runtime Parameters/));
+        expect(screen.queryByRole('checkbox', {name: 'yyyyMMdd'})).toBeNull();
+        fireEvent.click(screen.getByRole('checkbox', {name: 'REGION'}));
+        const field = document.querySelector<HTMLInputElement>(
+          'input[type="password"][aria-label="REGION"]',
+        )!;
+        fireEvent.change(field, {target: {value: 'one-run'}});
+        fireEvent.click(run);
+        await waitFor(() => expect(submitTask).toHaveBeenCalledTimes(1));
+        const payload = submitTask.mock.calls[0][1];
+        expect(payload.variables).toEqual({REGION: 'one-run'});
+        expect(JSON.stringify(payload.draft)).not.toContain('one-run');
+        expect(
+          screen.getByRole('checkbox', {name: 'REGION'}),
+        ).not.toBeChecked();
+      },
+    );
+
+    it.each([
+      ['off page', [], 'prod'],
+      ['stale page', [target], ' PrD '],
+    ] as const)(
+      'confirms the actual production cluster when %s',
+      {timeout: 15_000},
+      async (_, clusters, environment) => {
+        getClusters.mockResolvedValue({clusters});
+        getCluster.mockResolvedValue({...target, name: 'Live', environment});
+        const run = await renderRun();
+        fireEvent.click(run);
+        const dialog = await screen.findByRole('alertdialog');
+        expect(getCluster).toHaveBeenCalledWith(55);
+        expect(dialog).toHaveTextContent('Live · Production · #11 · v3');
+        const cancel = within(dialog).getByRole('button', {
+          name: en.workbenchStudio.cancel,
+        });
+        await waitFor(() => expect(cancel).toHaveFocus());
+        expect(submitTask).not.toHaveBeenCalled();
+        fireEvent.click(cancel);
+        await waitFor(() =>
+          expect(screen.queryByRole('alertdialog')).toBeNull(),
+        );
+        expect(submitTask).not.toHaveBeenCalled();
+        fireEvent.click(run);
+        const next = await screen.findByRole('alertdialog');
+        expect(submitTask).not.toHaveBeenCalled();
+        fireEvent.click(
+          within(next).getByRole('button', {
+            name: en.workbenchStudio.production_run,
+          }),
+        );
+        await waitFor(() => expect(submitTask).toHaveBeenCalledTimes(1));
+        expect(submitTask).toHaveBeenCalledWith(11, {draft: undefined});
+      },
+    );
+
+    it(
+      'waits for the cluster check before submitting a non-production draft',
+      {timeout: 15_000},
+      async () => {
+        let resolve!: (value: typeof target) => void;
+        getCluster.mockReturnValue(
+          new Promise<typeof target>((done) => {
+            resolve = done;
+          }),
+        );
+        const run = await renderRun();
+        fireEvent.click(run);
+        fireEvent.click(run);
+        expect(getCluster).toHaveBeenCalledTimes(1);
+        expect(submitTask).not.toHaveBeenCalled();
+        resolve(target);
+        await waitFor(() => expect(submitTask).toHaveBeenCalledTimes(1));
+        expect(submitTask).toHaveBeenCalledWith(11, {
+          draft: expect.objectContaining({cluster_id: 55}),
+        });
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      },
+    );
+
+    it(
+      'uses a cleared environment even with stale production config',
+      {timeout: 15000},
+      async () => {
+        getCluster.mockResolvedValue({
+          ...target,
+          environment: '',
+          config: {env: 'prod'},
+        });
+        fireEvent.click(await renderRun());
+        await waitFor(() => expect(submitTask).toHaveBeenCalledTimes(1));
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+      },
+    );
+
+    it.each([null, {...target, id: 56}, {...target, config_error: 'invalid'}])(
+      'blocks an unverifiable cluster %j',
+      {timeout: 15_000},
+      async (result) => {
+        const error = vi.spyOn(toast, 'error');
+        try {
+          if (result) {
+            getCluster.mockResolvedValue(result);
+          } else {
+            getCluster.mockRejectedValue(new Error('offline'));
+          }
+          fireEvent.click(await renderRun());
+          await waitFor(() =>
+            expect(error).toHaveBeenCalledWith(
+              en.workbenchStudio.targetCheckFailed,
+            ),
+          );
+          expect(submitTask).not.toHaveBeenCalled();
+        } finally {
+          error.mockRestore();
+        }
+      },
+    );
+  });
 
   it.each(['cancelling', 'cancel_requested', 'running'] as const)(
     'requires confirmation and refreshes %s after a force stop',
@@ -152,6 +324,23 @@ describe('studio job confirmation', () => {
       expect(detail.queryByText('强制停止')).toBeNull();
     },
   );
+  it('keeps bundleImport out of the explorer header and groups import/export in the explorer menu', async () => {
+    await renderStudio('failed', 'zh');
+    expect(
+      screen.queryByRole('button', {name: zh.workbenchStudio.bundleImport}),
+    ).toBeNull();
+    fireEvent.keyDown(
+      screen.getByRole('button', {name: zh.workbenchStudio.explorerActions}),
+      {key: 'ArrowDown'},
+    );
+    const items = await screen.findAllByRole('menuitem');
+    const labels = items.map((item) => item.textContent?.trim());
+    expect(labels.slice(-2)).toEqual([
+      zh.workbenchStudio.bundleImport,
+      zh.workbenchStudio.bundleExport,
+    ]);
+  });
+
   it('hides force stop if the server denies permission', async () => {
     await renderStudio('cancelling', 'zh', false);
     const active = within(await screen.findByTestId('studio-active-job'));

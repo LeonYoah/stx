@@ -28,7 +28,8 @@ import {
 } from 'lucide-react';
 
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
-import {NeutralChip} from '@/components/common/layout';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {ConfirmDialog, NeutralChip} from '@/components/common/layout';
 import type {
   ScaleCheck,
   ScalePlan,
@@ -37,6 +38,8 @@ import type {
 
 export interface ScalePlanViewProps {
   plan: ScalePlan;
+  clusterName?: string;
+  clusterEnvironment?: string;
 
   restartAck?: boolean;
   onRestartAckChange?: (value: boolean) => void;
@@ -86,6 +89,7 @@ function AddressChips({addresses}: {addresses: string[]}) {
 
 export function ScalePlanView({
   plan,
+  clusterEnvironment,
   restartAck = false,
   onRestartAckChange,
   jobsAck = false,
@@ -136,8 +140,8 @@ export function ScalePlanView({
   return (
     <div className='space-y-4'>
       {blocking.length > 0 && (
-        <section className='rounded-lg border border-red-200 bg-red-50/60 p-3 dark:border-red-900/60 dark:bg-red-950/30'>
-          <h4 className='mb-2 text-sm font-semibold text-red-700 dark:text-red-400'>
+        <section className='rounded-lg border border-destructive/30 bg-destructive/5 p-3'>
+          <h4 className='mb-2 text-sm font-semibold tabular-nums text-destructive'>
             {t('blockingTitle', {count: blocking.length})}
           </h4>
           <ul className='space-y-2'>{blocking.map(renderCheck)}</ul>
@@ -209,7 +213,7 @@ export function ScalePlanView({
 
       {warnings.length > 0 && (
         <section className='rounded-lg border p-3'>
-          <h4 className='mb-2 text-sm font-semibold text-amber-700 dark:text-amber-400'>
+          <h4 className='mb-2 text-sm font-semibold tabular-nums text-amber-700 dark:text-amber-400'>
             {t('warningTitle', {count: warnings.length})}
           </h4>
           <ul className='space-y-2'>{warnings.map(renderCheck)}</ul>
@@ -218,7 +222,7 @@ export function ScalePlanView({
 
       {passed.length > 0 && (
         <details className='group rounded-lg border p-3'>
-          <summary className='flex cursor-pointer list-none items-center gap-1 text-sm font-medium text-muted-foreground'>
+          <summary className='flex cursor-pointer list-none items-center gap-1 text-sm font-medium tabular-nums text-muted-foreground'>
             <ChevronRight className='h-4 w-4 transition-transform group-open:rotate-90' />
             {t('passedTitle', {count: passed.length})}
           </summary>
@@ -228,13 +232,18 @@ export function ScalePlanView({
 
       <section className='grid gap-3 rounded-lg border p-3 md:grid-cols-2'>
         <div className='space-y-1.5'>
-          <h4 className='text-xs font-medium text-muted-foreground'>
-            {t('target')}
-          </h4>
+          <div className='flex flex-wrap items-center gap-2'>
+            <h4 className='text-xs font-medium text-muted-foreground'>
+              {t('target')}
+            </h4>
+            {clusterEnvironment !== undefined ? (
+              <EnvironmentBadge environment={clusterEnvironment} />
+            ) : null}
+          </div>
           <div className='flex flex-wrap items-center gap-2 text-sm'>
             <span className='font-medium'>{plan.target.host_name}</span>
             {plan.target.address && (
-              <code className='whitespace-nowrap font-mono text-xs'>
+              <code className='whitespace-nowrap font-mono text-xs tabular-nums'>
                 {plan.target.address}
               </code>
             )}
@@ -342,5 +351,50 @@ export function ScalePlanView({
         </section>
       )}
     </div>
+  );
+}
+
+export function ScaleProdConfirmDialog({
+  open,
+  onOpenChange,
+  clusterName,
+  clusterEnvironment,
+  kind,
+  count = 1,
+  loading = false,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  clusterName: string;
+  clusterEnvironment?: string;
+  kind: 'scale_out' | 'scale_in';
+  count?: number;
+  loading?: boolean;
+  onConfirm: () => void | Promise<void>;
+}) {
+  const t = useTranslations('cluster.scale');
+  const commonT = useTranslations('common');
+  const action = t(`kind.${kind}`);
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('prodConfirmTitle')}
+      description={t('prodConfirmDesc', {
+        cluster: clusterName,
+        action,
+        count,
+      })}
+      cancelLabel={commonT('cancel')}
+      confirmLabel={action}
+      confirmVariant={kind === 'scale_in' ? 'danger' : 'primary'}
+      loading={loading}
+      onConfirm={onConfirm}
+      dialogTestId='scale-prod-confirm-dialog'
+      confirmTestId='scale-prod-confirm-submit'
+    >
+      <EnvironmentBadge environment={clusterEnvironment} />
+    </ConfirmDialog>
   );
 }

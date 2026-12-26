@@ -27,6 +27,9 @@ import type {AlertRuleCatalogItem} from '@/lib/services/monitoring/types';
 import {PolicyFormBody} from '../policies/PolicyFormBody';
 
 const listResourcesSafe = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => ({user: {is_admin: true}}),
+}));
 vi.mock('@/lib/services', () => ({
   default: {diagnostics: {listResourcesSafe}, monitoring: {}},
 }));

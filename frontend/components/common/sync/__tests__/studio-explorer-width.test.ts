@@ -25,9 +25,12 @@ describe('studio explorer width contract', () => {
     'utf8',
   );
 
-  it('stops Radix ScrollArea table layout from clipping tree badges', () => {
+  it('stops Radix ScrollArea table layout from clipping tree badges and right sidebar panels', () => {
     expect(css).toContain(
       "[data-studio-left-sidebar] [data-slot='scroll-area-viewport'] > div",
+    );
+    expect(css).toContain(
+      "[data-studio-right-sidebar] [data-slot='scroll-area-viewport'] > div",
     );
     expect(css).toContain('display: block !important');
     expect(css).toContain('min-width: 0 !important');

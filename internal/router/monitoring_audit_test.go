@@ -24,6 +24,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -98,5 +99,71 @@ func TestMonitoringAuditMiddlewareSkipsFailedWrite(t *testing.T) {
 	}
 	if total != 0 || len(logs) != 0 {
 		t.Fatalf("failed monitoring write must not be recorded as success: total=%d logs=%+v", total, logs)
+	}
+}
+
+func TestMonitoringAuditMiddlewareRecordsEnvironmentOverrideRoutesAndEnv(t *testing.T) {
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.AutoMigrate(&audit.AuditLog{}); err != nil {
+		t.Fatalf("migrate audit log: %v", err)
+	}
+	repo := audit.NewRepository(database)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 9, Username: "admin"})
+		c.Next()
+	})
+	router.Use(monitoringAuditMiddleware(repo))
+	router.PUT("/api/v1/monitoring/cluster-rules/:key/environments/:env", func(c *gin.Context) {
+		c.Set(monitoringapp.AuditEnvironmentContextKey, c.Param("env"))
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
+	})
+	router.DELETE("/api/v1/monitoring/cluster-rules/:key/environments/:env", func(c *gin.Context) {
+		c.Set(monitoringapp.AuditEnvironmentContextKey, c.Param("env"))
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
+	})
+
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/monitoring/cluster-rules/node_offline/environments/prod", nil)
+	putReq.Header.Set("X-Request-ID", "req-env-put")
+	putResp := httptest.NewRecorder()
+	router.ServeHTTP(putResp, putReq)
+	if putResp.Code != http.StatusOK {
+		t.Fatalf("unexpected PUT status: %d", putResp.Code)
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/monitoring/cluster-rules/node_offline/environments/test", nil)
+	delReq.Header.Set("X-Request-ID", "req-env-del")
+	delResp := httptest.NewRecorder()
+	router.ServeHTTP(delResp, delReq)
+	if delResp.Code != http.StatusOK {
+		t.Fatalf("unexpected DELETE status: %d", delResp.Code)
+	}
+
+	putLogs, putTotal, err := repo.ListAuditLogs(putReq.Context(), &audit.AuditLogFilter{RequestID: "req-env-put", IncludeAll: true})
+	if err != nil || putTotal != 1 || len(putLogs) != 1 {
+		t.Fatalf("expected one PUT audit log: total=%d err=%v", putTotal, err)
+	}
+	item := putLogs[0]
+	if item.Action != "update" || item.ResourceType != "monitoring_cluster_rule_override" || item.ResourceID != "node_offline/prod" || item.Environment != "prod" {
+		t.Fatalf("unexpected PUT audit log: %+v", item)
+	}
+	if item.Details["operation_id"] != "monitoring.cluster-rule-env-override.update" || item.Details["environment"] != "prod" {
+		t.Fatalf("unexpected PUT audit details: %+v", item.Details)
+	}
+
+	delLogs, delTotal, err := repo.ListAuditLogs(delReq.Context(), &audit.AuditLogFilter{RequestID: "req-env-del", IncludeAll: true})
+	if err != nil || delTotal != 1 || len(delLogs) != 1 {
+		t.Fatalf("expected one DELETE audit log: total=%d err=%v", delTotal, err)
+	}
+	delItem := delLogs[0]
+	if delItem.Action != "delete" || delItem.ResourceType != "monitoring_cluster_rule_override" || delItem.ResourceID != "node_offline/test" || delItem.Environment != "test" {
+		t.Fatalf("unexpected DELETE audit log: %+v", delItem)
+	}
+	if delItem.Details["operation_id"] != "monitoring.cluster-rule-env-override.delete" || delItem.Details["environment"] != "test" {
+		t.Fatalf("unexpected DELETE audit details: %+v", delItem.Details)
 	}
 }

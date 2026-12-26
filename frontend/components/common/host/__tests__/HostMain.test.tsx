@@ -15,9 +15,6 @@
  * limitations under the License.
  */
 
-// 主机列表与常驻详情核心交互验证：详情竞态保护、编辑不覆写其他详情、刷新失败保旧行、批量失败保留勾选。
-// Core HostMain interaction tests: detail race guard, editing another host does not clobber detail,
-// failed reloads keep existing rows, and partial/failed batch delete retains failed selections.
 
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
@@ -32,6 +29,8 @@ import {
 import {HostMain} from '../HostMain';
 
 const replace = vi.hoisted(() => vi.fn());
+const mockUseAuth = vi.hoisted(() => vi.fn());
+const getUpgradeStatus = vi.hoisted(() => vi.fn());
 const getHostsSafe = vi.hoisted(() => vi.fn());
 const getHostSafe = vi.hoisted(() => vi.fn());
 const updateHostSafe = vi.hoisted(() => vi.fn());
@@ -46,6 +45,10 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => mockUseAuth(),
+}));
+
 vi.mock('@/lib/services', () => ({
   default: {
     host: {
@@ -53,6 +56,9 @@ vi.mock('@/lib/services', () => ({
       getHostSafe,
       updateHostSafe,
       deleteHostSafe,
+    },
+    selfUpgrade: {
+      getStatus: getUpgradeStatus,
     },
   },
 }));
@@ -150,6 +156,10 @@ describe('HostMain', () => {
       })),
     });
     replace.mockReset();
+    mockUseAuth.mockReset();
+    mockUseAuth.mockReturnValue({user: {is_admin: true}});
+    getUpgradeStatus.mockReset();
+    getUpgradeStatus.mockResolvedValue({current_version: '2.3.12'});
     getHostsSafe.mockReset();
     getHostSafe.mockReset();
     updateHostSafe.mockReset();
@@ -214,8 +224,6 @@ describe('HostMain', () => {
     );
     expect(screen.getByTestId('host-detail-mode')).toHaveTextContent('view');
 
-    // 从行菜单点击另一台主机的编辑，右侧栏直接打开该主机编辑态，不再叠弹窗
-    // Row menu Edit switches DetailHost directly into edit mode for that host (no stacked modal)
     const rowB = screen.getByTestId('host-row-2');
     const moreBtn = within(rowB).getByRole('button', {name: '更多操作'});
     fireEvent.pointerDown(moreBtn, {button: 0, ctrlKey: false});
@@ -230,8 +238,6 @@ describe('HostMain', () => {
     );
     expect(screen.getByTestId('host-detail-mode')).toHaveTextContent('editing');
 
-    // 标脏后切回行 1，应弹出未保存确认弹窗；放弃修改后才切换
-    // Switching rows while dirty opens DirtyCloseDialog; discarding completes the switch
     fireEvent.click(screen.getByTestId('mock-mark-dirty'));
     fireEvent.click(screen.getByTestId('host-row-1'));
     const dirtyDialog = await screen.findByRole('alertdialog');
@@ -259,6 +265,84 @@ describe('HostMain', () => {
       expect(screen.getByText('network timeout')).toBeInTheDocument(),
     );
     expect(screen.getByTestId('host-row-1')).toBeInTheDocument();
+  });
+
+  it('生产主机单删和批量删除取消均不发送请求', async () => {
+    getHostsSafe.mockResolvedValue({
+      success: true,
+      data: {hosts: [{...hostA, environment: 'prod'}, hostB], total: 2},
+    });
+    renderHostMain();
+    const row = await screen.findByTestId('host-row-1');
+    const more = within(row).getByRole('button', {name: '更多操作'});
+    fireEvent.pointerDown(more, {button: 0, ctrlKey: false});
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole('menuitem', {name: '删除'}));
+    const cancel = async () => {
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(
+        '生产主机：node-alpha (#1)',
+      );
+      expect(within(dialog).getByRole('alert')).not.toHaveTextContent(
+        'node-beta',
+      );
+      expect(deleteHostSafe).not.toHaveBeenCalled();
+      fireEvent.click(
+        within(dialog).getByRole('button', {name: zh.common.cancel}),
+      );
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(deleteHostSafe).not.toHaveBeenCalled();
+    };
+    await cancel();
+    for (const id of [1, 2]) {
+      fireEvent.click(
+        within(screen.getByTestId(`host-row-${id}`)).getByRole('checkbox'),
+      );
+    }
+    fireEvent.click(screen.getByRole('button', {name: '批量删除'}));
+    await cancel();
+  });
+
+  it('主机环境筛选仅展示全部/生产/测试/开发四项，不含未设置', async () => {
+    renderHostMain();
+    await screen.findByTestId('host-row-1');
+    HTMLElement.prototype.hasPointerCapture ??= () => false;
+    HTMLElement.prototype.scrollIntoView ??= () => {};
+    fireEvent.keyDown(
+      screen.getByRole('combobox', {
+        name: zh.workbenchStudio.hostEnvironment,
+      }),
+      {key: 'Enter'},
+    );
+    const options = await screen.findAllByRole('option');
+    expect(options.map((el) => el.textContent)).toEqual([
+      zh.workbenchStudio.allHostEnvironments,
+      zh.workbenchStudio.production,
+      zh.workbenchStudio.testEnv,
+      zh.workbenchStudio.developmentEnv,
+    ]);
+    fireEvent.click(options[3]);
+    await waitFor(() =>
+      expect(getHostsSafe).toHaveBeenLastCalledWith(
+        expect.objectContaining({environment: 'dev'}),
+      ),
+    );
+    fireEvent.keyDown(
+      screen.getByRole('combobox', {
+        name: zh.workbenchStudio.hostEnvironment,
+      }),
+      {key: 'Enter'},
+    );
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: zh.workbenchStudio.allHostEnvironments,
+      }),
+    );
+    await waitFor(() =>
+      expect(getHostsSafe).toHaveBeenLastCalledWith(
+        expect.objectContaining({environment: undefined}),
+      ),
+    );
   });
 
   it('批量删除部分失败时保留失败项勾选并弹出 warning', async () => {
@@ -311,5 +395,20 @@ describe('HostMain', () => {
     expect(within(row).queryByText(zh.host.statuses.pending)).not.toBeInTheDocument();
     expect(within(row).getByText('ns: seatunnel-min')).toBeInTheDocument();
     expect(within(row).queryByText(/CPU/)).not.toBeInTheDocument();
+  });
+
+  it('非管理员不请求 selfUpgrade.getStatus，管理员会请求', async () => {
+    mockUseAuth.mockReturnValue({user: {is_admin: false}});
+    const {rerender} = renderHostMain();
+    await screen.findByTestId('host-row-1');
+    expect(getUpgradeStatus).not.toHaveBeenCalled();
+
+    mockUseAuth.mockReturnValue({user: {is_admin: true}});
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostMain />
+      </NextIntlClientProvider>,
+    );
+    await waitFor(() => expect(getUpgradeStatus).toHaveBeenCalledTimes(1));
   });
 });

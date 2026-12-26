@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -133,6 +134,10 @@ func TestUpdateNotificationChannel_ClearSecret(t *testing.T) {
 func newNotificationChannelTestRouter(service *Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 1, Username: "admin", IsAdmin: true})
+		c.Next()
+	})
 	handler := NewHandler(service)
 	router.POST("/notification-channels", handler.CreateNotificationChannel)
 	router.PUT("/notification-channels/:id", handler.UpdateNotificationChannel)

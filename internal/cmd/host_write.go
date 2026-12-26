@@ -34,10 +34,26 @@ func addHostWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 	}
 	hostCommand.AddCommand(
 		newHostCreateCommand(storeProvider),
+		newHostRegisterClustersCommand(storeProvider),
 		newHostUpdateCommand(storeProvider),
 		newHostTestK8sCommand(storeProvider),
 		newHostInspectKubeconfigCommand(storeProvider),
 	)
+}
+
+func newHostRegisterClustersCommand(storeProvider authStoreProvider) *cobra.Command {
+	var options secureWriteOptions
+	var environment string
+	var dirs []string
+	command := &cobra.Command{Use: "register-clusters <host-id>", Short: "Register discovered clusters by installation directory", Example: "stx host register-clusters 10 --install-dir /opt/seatunnel --environment test --confirm", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(command *cobra.Command, args []string) error {
+		body := map[string]any{"install_dirs": dirs, "environment": environment}
+		return executeHostWrite(command, storeProvider, "host.register-clusters", &options, http.MethodPost, "/api/v1/hosts/"+url.PathEscape(args[0])+"/discover/confirm", body, "stx cluster list")
+	}}
+	addSecureWriteFlags(command, &options)
+	command.Flags().StringArrayVar(&dirs, "install-dir", nil, "Discovered cluster installation directory (repeatable)")
+	_ = command.MarkFlagRequired("install-dir")
+	command.Flags().StringVar(&environment, "environment", "", "Cluster environment (dev, test, prod or empty)")
+	return command
 }
 
 func newHostCreateCommand(storeProvider authStoreProvider) *cobra.Command {
@@ -48,7 +64,7 @@ func newHostCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	command := &cobra.Command{
 		Use:     "create",
 		Short:   "Create a host",
-		Example: "stx host create --name node-2 --ip-address 192.0.2.20 --confirm",
+		Example: "stx host create --name node-2 --ip-address 192.0.2.20 --environment dev --confirm",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
 			body, err := requestBodyFromFile(requestFile)
@@ -71,6 +87,7 @@ func newHostCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 				setChangedString(command, body, "k8s-namespace", k8sNamespace)
 				setK8sCredentialFlags(command, body)
 			}
+			setChangedString(command, body, "environment", mustGetStringFlag(command, "environment"))
 			return executeHostWrite(command, storeProvider, "host.create", &options, http.MethodPost, "/api/v1/hosts", body, "stx host list")
 		},
 	}
@@ -90,7 +107,7 @@ func newHostUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	command := &cobra.Command{
 		Use:     "update <id>",
 		Short:   "Update a host",
-		Example: "stx host update 10 --description test-node --confirm",
+		Example: "stx host update 10 --description test-node --environment test --confirm",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
 			body, err := requestBodyFromFile(requestFile)
@@ -109,9 +126,10 @@ func newHostUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 				setChangedString(command, body, "k8s-api-url", k8sAPIURL)
 				setChangedString(command, body, "k8s-namespace", k8sNamespace)
 				setK8sCredentialFlags(command, body)
-				if len(body) == 0 {
-					return clioutput.NewError(clioutput.CodeUsage, "at least one update flag or --request-file is required", clioutput.ExitUsage, false)
-				}
+			}
+			setChangedString(command, body, "environment", mustGetStringFlag(command, "environment"))
+			if len(body) == 0 {
+				return clioutput.NewError(clioutput.CodeUsage, "at least one update flag or --request-file is required", clioutput.ExitUsage, false)
 			}
 			path := "/api/v1/hosts/" + url.PathEscape(args[0])
 			return executeHostWrite(command, storeProvider, "host.update", &options, http.MethodPut, path, body, "stx host get "+args[0])
@@ -257,6 +275,7 @@ func newHostInspectKubeconfigCommand(storeProvider authStoreProvider) *cobra.Com
 
 func addHostFields(command *cobra.Command, name, description, ipAddress *string, sshPort *int, dockerAPIURL *string, dockerTLSEnabled *bool, dockerCertPath, k8sAPIURL, k8sNamespace *string) {
 	command.Flags().StringVar(name, "name", "", "Host name")
+	command.Flags().String("environment", "", "Host environment: dev, test, prod or empty to clear")
 	command.Flags().StringVar(description, "description", "", "Host description")
 	command.Flags().StringVar(ipAddress, "ip-address", "", "Bare-metal host IP address")
 	command.Flags().IntVar(sshPort, "ssh-port", 0, "Bare-metal SSH port")

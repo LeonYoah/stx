@@ -309,6 +309,9 @@ func (h *ScaleHandler) recordAudit(c *gin.Context, action string, clusterID uint
 	clusterName := ""
 	if cluster, err := h.service.svc.Get(c.Request.Context(), clusterID); err == nil && cluster != nil {
 		clusterName = cluster.Name
+		if env := strings.TrimSpace(cluster.Environment); env != "" {
+			details["environment"] = env
+		}
 	}
 	if err := audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 		action, "cluster", audit.UintID(clusterID), clusterName, details); err != nil {

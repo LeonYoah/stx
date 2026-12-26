@@ -32,6 +32,16 @@ import {K8sConnectGuideContent} from '../K8sConnectGuideContent';
 import {K8sRBACTemplateSection} from '../K8sRBACTemplateSection';
 import {LocalClusterGrantSection} from '../LocalClusterGrantSection';
 
+const mockIsAdmin = vi.hoisted(() => ({value: true}));
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => ({
+    user: {id: 1, username: 'tester', is_admin: mockIsAdmin.value},
+    isAuthenticated: true,
+    isLoading: false,
+    error: null,
+  }),
+}));
+
 const createHostSafe = vi.hoisted(() => vi.fn());
 const updateHostSafe = vi.hoisted(() => vi.fn());
 const getHostSafe = vi.hoisted(() => vi.fn());
@@ -47,6 +57,10 @@ const toastError = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/services', () => ({
   default: {
     host: {
+      getInstallCommandSafe: async () => ({
+        success: true,
+        data: {command: 'install'},
+      }),
       createHostSafe,
       updateHostSafe,
       getHostSafe,
@@ -113,6 +127,16 @@ users:
 
 const SAMPLE_VALID_JWT = `${'a'.repeat(40)}.${'b'.repeat(80)}.${'c'.repeat(60)}`;
 
+async function chooseEnvironment(label: string) {
+  HTMLElement.prototype.hasPointerCapture ??= () => false;
+  HTMLElement.prototype.scrollIntoView ??= () => {};
+  const field = screen.getByRole('combobox', {
+    name: zh.workbenchStudio.hostEnvironment,
+  });
+  fireEvent.keyDown(field, {key: 'Enter'});
+  fireEvent.click(await screen.findByRole('option', {name: label}));
+}
+
 function makeK8sHost(overrides: Partial<HostInfo> = {}): HostInfo {
   return {
     id: 42,
@@ -142,6 +166,7 @@ function makeK8sHost(overrides: Partial<HostInfo> = {}): HostInfo {
 describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsAdmin.value = true;
     inspectK8sKubeconfig.mockImplementation(async (_raw: string, preferredCtx?: string) => ({
       valid: true,
       current_context: 'dev',
@@ -224,6 +249,92 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     });
   });
 
+  it.each([HostType.BARE_METAL, HostType.DOCKER])(
+    'creates %s with an explicit environment',
+    async (hostType) => {
+      const docker = hostType === HostType.DOCKER;
+      createHostSafe.mockResolvedValue({
+        success: true,
+        data: makeK8sHost({host_type: hostType, environment: 'test'}),
+      });
+      const onSuccess = vi.fn();
+      render(
+        <NextIntlClientProvider locale='zh' messages={zh}>
+          <CreateHostDialog open onOpenChange={vi.fn()} onSuccess={onSuccess} />
+        </NextIntlClientProvider>,
+      );
+      if (docker) {
+        fireEvent.click(screen.getByTestId('host-type-docker'));
+      }
+      fireEvent.change(document.getElementById('name')!, {
+        target: {value: 'test-host'},
+      });
+      fireEvent.change(
+        document.getElementById(docker ? 'docker_api_url' : 'ip_address')!,
+        {target: {value: docker ? 'tcp://192.0.2.4:2375' : '192.0.2.4'}},
+      );
+      await chooseEnvironment(zh.workbenchStudio.testEnv);
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: docker
+            ? zh.host.createHost
+            : zh.host.installGuide.nextStepAgent,
+        }),
+      );
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+      expect(createHostSafe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host_type: hostType,
+          environment: 'test',
+          name: 'test-host',
+        }),
+      );
+    },
+  );
+
+  it('warns only when production and TLS verification is disabled, and explicitly clears environment', async () => {
+    const host = makeK8sHost({
+      environment: 'prod',
+      k8s_auth_mode: 'token',
+      has_k8s_token: true,
+      k8s_insecure_skip_tls: true,
+    });
+    updateHostSafe.mockResolvedValue({
+      success: true,
+      data: {...host, environment: 'dev'},
+    });
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={host}
+          editing
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const tlsNotice = screen.getByText(zh.workbenchStudio.prodSkipTLS);
+    expect(tlsNotice).toBeVisible();
+    expect(tlsNotice).toHaveAttribute('role', 'status');
+    expect(tlsNotice).not.toHaveAttribute('role', 'alert');
+    expect(tlsNotice.className).toContain('text-amber-600');
+    expect(tlsNotice.className).not.toContain('text-destructive');
+    const toggle = document.getElementById('edit-k8s_insecure_skip_tls')!;
+    fireEvent.click(toggle);
+    expect(screen.queryByText(zh.workbenchStudio.prodSkipTLS)).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText(zh.workbenchStudio.prodSkipTLS)).toBeVisible();
+    await chooseEnvironment(zh.workbenchStudio.developmentEnv);
+    expect(screen.queryByText(zh.workbenchStudio.prodSkipTLS)).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.save}));
+    await waitFor(() =>
+      expect(updateHostSafe).toHaveBeenCalledWith(
+        host.id,
+        expect.objectContaining({environment: 'dev', k8s_insecure_skip_tls: true}),
+      ),
+    );
+  });
+
   it('CreateHostDialog walks 3-step Drawer (Step 1 access/prep → Step 2 kubeconfig inspect → Step 3 4-stage probe & handoff)', async () => {
     const onSuccess = vi.fn();
     const onDeployCluster = vi.fn();
@@ -249,6 +360,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
 
     fireEvent.click(screen.getByTestId('host-type-kubernetes'));
     expect(screen.getByTestId('k8s-step-1')).toBeInTheDocument();
+    await chooseEnvironment(zh.workbenchStudio.developmentEnv);
     expect(document.getElementById('k8s_namespace')).toHaveValue('seatunnel');
     expect(document.getElementById('k8s_default_service_account')).not.toBeInTheDocument();
 
@@ -300,6 +412,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     await waitFor(() => {
       expect(createHostSafe).toHaveBeenCalledWith({
         name: 'k8s-dev',
+        environment: 'dev',
         host_type: HostType.KUBERNETES,
         description: '',
         k8s_auth_mode: 'kubeconfig',
@@ -437,6 +550,7 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
       expect(updateHostSafe).toHaveBeenCalledWith(42, {
         name: 'k8s-prod',
         description: 'Production cluster',
+        environment: 'dev',
         k8s_auth_mode: 'token',
         k8s_access_mode: 'in_cluster',
         k8s_api_url: 'https://10.0.0.10:6443',
@@ -550,10 +664,12 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     const card = await screen.findByTestId('local-cluster-card');
     expect(card).toHaveTextContent(zh.host.localClusterCardTitle);
 
+    await chooseEnvironment(zh.workbenchStudio.testEnv);
     fireEvent.click(screen.getByTestId('local-cluster-register-btn'));
 
     await waitFor(() => {
       expect(registerLocalClusterSafe).toHaveBeenCalledTimes(1);
+      expect(registerLocalClusterSafe).toHaveBeenCalledWith('test');
     });
     await waitFor(() => {
       expect(toastSuccess).toHaveBeenCalledWith(
@@ -746,5 +862,77 @@ describe('Kubernetes Host Onboarding, Dual-SA Split, Rotation & Cleanup', () => 
     fireEvent.click(localDelete);
     expect(localDelete).toHaveAttribute('aria-checked', 'false');
     expect(localYaml.textContent).not.toContain('"delete"');
+  });
+
+  it('does not show ProductionTLSWarning in view mode for kubeconfig auth mode even if skip TLS flag is stale', () => {
+    const host = makeK8sHost({
+      environment: 'prod',
+      k8s_auth_mode: 'kubeconfig',
+      k8s_insecure_skip_tls: true,
+    });
+    const {rerender} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={host}
+          editing={false}
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByText(zh.workbenchStudio.prodSkipTLS)).toBeNull();
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={{...host, k8s_auth_mode: 'token'}}
+          editing={false}
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const tlsNotice = screen.getByText(zh.workbenchStudio.prodSkipTLS);
+    expect(tlsNotice).toBeVisible();
+    expect(tlsNotice).toHaveAttribute('role', 'status');
+    expect(tlsNotice).not.toHaveAttribute('role', 'alert');
+    expect(tlsNotice.className).toContain('text-amber-600');
+    expect(tlsNotice.className).not.toContain('text-destructive');
+  });
+
+  it('locks environment picker in HostDetail edit mode for non-admin users', () => {
+    mockIsAdmin.value = false;
+    const host = makeK8sHost({environment: 'dev'});
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostDetail
+          host={host}
+          editing
+          onStartEdit={vi.fn()}
+          onCancelEdit={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const picker = screen.getByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    expect(picker).toBeDisabled();
+  });
+
+  it('disables prod option in CreateHostDialog for non-admin users', async () => {
+    mockIsAdmin.value = false;
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateHostDialog open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+    const picker = screen.getByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    fireEvent.keyDown(picker, {key: 'Enter'});
+    const prodOption = await screen.findByRole('option', {
+      name: zh.workbenchStudio.production,
+    });
+    expect(prodOption).toHaveAttribute('data-disabled');
   });
 });

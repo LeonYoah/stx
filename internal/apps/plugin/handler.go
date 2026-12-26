@@ -18,10 +18,12 @@
 package plugin
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
@@ -38,6 +40,26 @@ type Handler struct {
 
 func NewHandler(service *Service, auditRepo *audit.Repository) *Handler {
 	return &Handler{service: service, auditRepo: auditRepo}
+}
+
+func (h *Handler) pluginClusterAuditDetails(c *gin.Context, clusterID uint, details audit.AuditDetails) audit.AuditDetails {
+	if details == nil {
+		details = audit.AuditDetails{}
+	}
+	if h == nil || h.auditRepo == nil || h.service == nil || h.service.clusterGetter == nil {
+		return details
+	}
+	type clusterEnvironmentGetter interface {
+		GetClusterEnvironment(ctx context.Context, clusterID uint) (string, error)
+	}
+	if getter, ok := h.service.clusterGetter.(clusterEnvironmentGetter); ok {
+		if env, err := getter.GetClusterEnvironment(c.Request.Context(), clusterID); err == nil {
+			if trimmed := strings.TrimSpace(env); trimmed != "" {
+				details["environment"] = trimmed
+			}
+		}
+	}
+	return details
 }
 
 type ListPluginsResponse struct {
@@ -190,7 +212,7 @@ func (h *Handler) InstallPlugin(c *gin.Context) {
 
 	resID := audit.UintID(uint(clusterID)) + "/" + req.PluginName
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"install", "plugin", resID, req.PluginName, audit.AuditDetails{"trigger": "manual", "async": true, "task_id": progress.TaskID})
+		"install", "plugin", resID, req.PluginName, h.pluginClusterAuditDetails(c, uint(clusterID), audit.AuditDetails{"trigger": "manual", "async": true, "task_id": progress.TaskID}))
 	logger.InfoF(c.Request.Context(), "[Plugin] async install task created: cluster=%d plugin=%s task=%s", clusterID, req.PluginName, progress.TaskID)
 	c.JSON(http.StatusOK, InstallPluginResponse{Data: progress})
 }
@@ -226,7 +248,7 @@ func (h *Handler) UninstallPlugin(c *gin.Context) {
 
 	resID := audit.UintID(uint(clusterID)) + "/" + pluginName
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"uninstall", "plugin", resID, pluginName, audit.AuditDetails{"trigger": "manual"})
+		"uninstall", "plugin", resID, pluginName, h.pluginClusterAuditDetails(c, uint(clusterID), audit.AuditDetails{"trigger": "manual"}))
 	logger.InfoF(c.Request.Context(), "[Plugin] plugin uninstall succeeded: cluster=%d plugin=%s", clusterID, pluginName)
 	c.JSON(http.StatusOK, UninstallPluginResponse{})
 }
@@ -263,7 +285,7 @@ func (h *Handler) EnablePlugin(c *gin.Context) {
 
 	resID := audit.UintID(uint(clusterID)) + "/" + pluginName
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"enable", "plugin", resID, pluginName, audit.AuditDetails{"trigger": "manual"})
+		"enable", "plugin", resID, pluginName, h.pluginClusterAuditDetails(c, uint(clusterID), audit.AuditDetails{"trigger": "manual"}))
 	logger.InfoF(c.Request.Context(), "[Plugin] plugin enable succeeded: cluster=%d plugin=%s", clusterID, pluginName)
 	c.JSON(http.StatusOK, EnableDisablePluginResponse{Data: plugin})
 }
@@ -295,7 +317,7 @@ func (h *Handler) DisablePlugin(c *gin.Context) {
 
 	resID := audit.UintID(uint(clusterID)) + "/" + pluginName
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"disable", "plugin", resID, pluginName, audit.AuditDetails{"trigger": "manual"})
+		"disable", "plugin", resID, pluginName, h.pluginClusterAuditDetails(c, uint(clusterID), audit.AuditDetails{"trigger": "manual"}))
 	logger.InfoF(c.Request.Context(), "[Plugin] plugin disable succeeded: cluster=%d plugin=%s", clusterID, pluginName)
 	c.JSON(http.StatusOK, EnableDisablePluginResponse{Data: plugin})
 }

@@ -198,6 +198,7 @@ func (items *InspectionConditionItems) Scan(value interface{}) error {
 type InspectionAutoPolicy struct {
 	ID              uint                     `json:"id" gorm:"primaryKey;autoIncrement"`
 	ClusterID       uint                     `json:"cluster_id" gorm:"not null;default:0;index:idx_diag_auto_policies_enabled_cluster,priority:2"`
+	Environment     string                   `json:"environment,omitempty" gorm:"size:20;default:'';index"`
 	Name            string                   `json:"name" gorm:"size:200;not null"`
 	Enabled         bool                     `json:"enabled" gorm:"not null;index:idx_diag_auto_policies_enabled_cluster,priority:1"`
 	Conditions      InspectionConditionItems `json:"conditions" gorm:"type:json;not null"`
@@ -224,9 +225,11 @@ func (InspectionAutoPolicy) TableName() string {
 // InspectionAutoPolicyInfo is the API view model for one auto-policy.
 // InspectionAutoPolicyInfo 是自动策略的 API 视图模型。
 type InspectionAutoPolicyInfo struct {
-	ID              uint                     `json:"id"`
-	ClusterID       uint                     `json:"cluster_id"`
-	Name            string                   `json:"name"`
+	ID                 uint                     `json:"id"`
+	ClusterID          uint                     `json:"cluster_id"`
+	ClusterEnvironment string                   `json:"cluster_environment,omitempty"`
+	Environment        string                   `json:"environment,omitempty"`
+	Name               string                   `json:"name"`
 	Enabled         bool                     `json:"enabled"`
 	Conditions      InspectionConditionItems `json:"conditions"`
 	CooldownMinutes int                      `json:"cooldown_minutes"`
@@ -350,6 +353,7 @@ func (p *InspectionAutoPolicy) ToInfo() *InspectionAutoPolicyInfo {
 	return &InspectionAutoPolicyInfo{
 		ID:              p.ID,
 		ClusterID:       p.ClusterID,
+		Environment:     p.Environment,
 		Name:            p.Name,
 		Enabled:         p.Enabled,
 		Conditions:      conditions,
@@ -368,6 +372,7 @@ func (p *InspectionAutoPolicy) ToInfo() *InspectionAutoPolicyInfo {
 // CreateInspectionAutoPolicyRequest 描述创建自动策略的请求。
 type CreateInspectionAutoPolicyRequest struct {
 	ClusterID       uint                     `json:"cluster_id"`
+	Environment     string                   `json:"environment,omitempty"`
 	Name            string                   `json:"name" binding:"required"`
 	Enabled         *bool                    `json:"enabled,omitempty"`
 	Conditions      InspectionConditionItems `json:"conditions" binding:"required"`
@@ -380,6 +385,7 @@ type CreateInspectionAutoPolicyRequest struct {
 // UpdateInspectionAutoPolicyRequest describes an update auto-policy request.
 // UpdateInspectionAutoPolicyRequest 描述更新自动策略的请求。
 type UpdateInspectionAutoPolicyRequest struct {
+	Environment     *string                   `json:"environment,omitempty"`
 	Name            *string                   `json:"name,omitempty"`
 	Enabled         *bool                     `json:"enabled,omitempty"`
 	Conditions      *InspectionConditionItems `json:"conditions,omitempty"`

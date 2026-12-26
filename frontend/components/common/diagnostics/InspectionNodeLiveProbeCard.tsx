@@ -34,7 +34,9 @@ import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
+import {isProduction} from '@/components/common/sync/environment';
 import {DiagnosticsTaskArtifacts} from './DiagnosticsTaskArtifacts';
+import {formatStwRiskResourceLabels} from './diagnostics-env-utils';
 
 type LiveProbeCode = Extract<
   DiagnosticsResourceCode,
@@ -51,6 +53,7 @@ type ProbeTargetOption = {
 
 export type InspectionNodeLiveProbeCardProps = {
   clusterId: number;
+  clusterEnvironment?: string;
   findings: DiagnosticsInspectionFinding[];
   autoOpen?: boolean;
   className?: string;
@@ -64,11 +67,14 @@ function isTaskTerminal(status?: string): boolean {
 
 export function InspectionNodeLiveProbeCard({
   clusterId,
+  clusterEnvironment,
   findings,
   autoOpen = false,
   className,
 }: InspectionNodeLiveProbeCardProps) {
   const t = useTranslations('diagnosticsCenter.live');
+  const ti = useTranslations('diagnosticsCenter.inspections');
+  const tasksT = useTranslations('diagnosticsCenter.tasks');
   const tp = useTranslations('diagnosticsCenter.live.probe');
   const commonT = useTranslations('common');
   const [expanded, setExpanded] = useState(autoOpen);
@@ -76,11 +82,16 @@ export function InspectionNodeLiveProbeCard({
   const [withThreadDump, setWithThreadDump] = useState(false);
   const [selectedTargetKey, setSelectedTargetKey] = useState('');
   const [clusterTargets, setClusterTargets] = useState<ProbeTargetOption[]>([]);
+  const [fetchedClusterEnv, setFetchedClusterEnv] = useState('');
+  const [fetchedClusterName, setFetchedClusterName] = useState('');
   const [isKubernetes, setIsKubernetes] = useState(false);
   const [running, setRunning] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [prodStwAck, setProdStwAck] = useState(false);
   const [probeTask, setProbeTask] = useState<DiagnosticsTask | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const effectiveEnvironment = clusterEnvironment || fetchedClusterEnv;
+  const isProdTarget = isProduction({environment: effectiveEnvironment});
 
   useEffect(() => {
     setExpanded(autoOpen);
@@ -131,6 +142,10 @@ export function InspectionNodeLiveProbeCard({
         const clusterInfra = clusterRes?.success
           ? clusterRes.data?.infra_type
           : undefined;
+        if (clusterRes?.success && clusterRes.data) {
+          setFetchedClusterEnv(clusterRes.data.environment || '');
+          setFetchedClusterName(clusterRes.data.name || '');
+        }
         const k8s = isK8sInfra(clusterInfra || statusData?.infra_type);
         setIsKubernetes(k8s);
 
@@ -361,6 +376,7 @@ export function InspectionNodeLiveProbeCard({
 
   const handleRunClick = () => {
     if (probeCode === 'thread_cpu' && withThreadDump) {
+      setProdStwAck(false);
       setConfirmOpen(true);
       return;
     }
@@ -481,14 +497,42 @@ export function InspectionNodeLiveProbeCard({
 
       <ConfirmDialog
         open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title={tp('confirmDumpTitle')}
-        description={tp('confirmDumpDesc')}
+        onOpenChange={(next) => {
+          setConfirmOpen(next);
+          if (!next) {
+            setProdStwAck(false);
+          }
+        }}
+        title={isProdTarget ? ti('prodStwConfirmTitle') : tp('confirmDumpTitle')}
+        description={
+          isProdTarget
+            ? ti('prodStwConfirmDesc', {
+                cluster: fetchedClusterName || `#${clusterId}`,
+                resources: formatStwRiskResourceLabels(['thread_dump'], {
+                  thread_dump: tasksT('includeThreadDump'),
+                  jvm_dump: tasksT('includeJVMDump'),
+                }),
+              })
+            : tp('confirmDumpDesc')
+        }
         cancelLabel={commonT('cancel')}
         confirmLabel={tp('confirmDumpAction')}
-        confirmVariant='primary'
+        confirmVariant={isProdTarget ? 'danger' : 'primary'}
+        disabled={isProdTarget && !prodStwAck}
+        dialogTestId='live-probe-stw-confirm-dialog'
+        confirmTestId='live-probe-stw-confirm-action'
         onConfirm={() => executeProbe(true)}
-      />
+      >
+        {isProdTarget ? (
+          <Checkbox
+            id='live-probe-prod-stw-ack'
+            label={ti('prodStwAckLabel')}
+            checked={prodStwAck}
+            onCheckedChange={(checked) => setProdStwAck(checked === true)}
+            data-testid='live-probe-prod-stw-ack-checkbox'
+          />
+        ) : null}
+      </ConfirmDialog>
     </section>
   );
 }

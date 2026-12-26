@@ -1043,18 +1043,10 @@ func toNotificationChannelDTO(channel *NotificationChannel) *NotificationChannel
 }
 
 func resolveClusterEnvLabel(c *cluster.Cluster) string {
-	if c == nil || c.Config == nil {
+	if c == nil || c.Environment == "" {
 		return "unknown"
 	}
-	for _, key := range []string{"env", "environment"} {
-		if raw, ok := c.Config[key]; ok && raw != nil {
-			value := strings.TrimSpace(fmt.Sprintf("%v", raw))
-			if value != "" {
-				return value
-			}
-		}
-	}
-	return "unknown"
+	return c.Environment
 }
 
 func isDuplicateKeyError(err error) bool {

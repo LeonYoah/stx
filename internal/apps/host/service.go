@@ -27,6 +27,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
 	"go.uber.org/zap"
@@ -124,7 +125,12 @@ func (s *Service) Create(ctx context.Context, req *CreateHostRequest) (*Host, er
 		return nil, ErrHostTypeInvalid
 	}
 
+	env, err := environment.ParseResource(req.Environment)
+	if err != nil {
+		return nil, err
+	}
 	host := &Host{
+		Environment: env,
 		Name:        req.Name,
 		HostType:    hostType,
 		Description: req.Description,
@@ -322,6 +328,14 @@ func (s *Service) Update(ctx context.Context, id uint, req *UpdateHostRequest) (
 		host.Name = *req.Name
 	}
 
+	if req.Environment != nil {
+		host.Environment, err = environment.ParseRequired(*req.Environment)
+		if err != nil {
+			return nil, err
+		}
+	} else if strings.TrimSpace(host.Environment) == "" {
+		host.Environment = environment.Default
+	}
 	if req.Description != nil {
 		host.Description = *req.Description
 	}
@@ -500,6 +514,9 @@ func (s *Service) updateK8sFields(req *UpdateHostRequest, host *Host) error {
 				})
 			}
 		}
+		host.K8sToken = ""
+		host.K8sCACert = ""
+		host.K8sInsecureSkipTLS = false
 	case "token":
 		if req.K8sAPIURL != nil {
 			apiURL := strings.TrimSpace(*req.K8sAPIURL)
@@ -526,15 +543,20 @@ func (s *Service) updateK8sFields(req *UpdateHostRequest, host *Host) error {
 			})
 		}
 
-		if req.K8sCACert != nil && strings.TrimSpace(*req.K8sCACert) != "" {
-			host.K8sCACert = strings.TrimSpace(*req.K8sCACert)
-			credentialOrNSChanged = true
-		}
 		if req.K8sInsecureSkipTLS != nil {
 			if *req.K8sInsecureSkipTLS != host.K8sInsecureSkipTLS {
 				credentialOrNSChanged = true
 			}
 			host.K8sInsecureSkipTLS = *req.K8sInsecureSkipTLS
+		}
+		if host.K8sInsecureSkipTLS {
+			if host.K8sCACert != "" {
+				credentialOrNSChanged = true
+			}
+			host.K8sCACert = ""
+		} else if req.K8sCACert != nil && strings.TrimSpace(*req.K8sCACert) != "" {
+			host.K8sCACert = strings.TrimSpace(*req.K8sCACert)
+			credentialOrNSChanged = true
 		}
 		if strings.TrimSpace(host.K8sAPIURL) == "" || !ValidateK8sAPIURL(host.K8sAPIURL) {
 			return ErrK8sAPIURLInvalid
@@ -542,6 +564,7 @@ func (s *Service) updateK8sFields(req *UpdateHostRequest, host *Host) error {
 		if strings.TrimSpace(host.K8sToken) == "" {
 			return ErrK8sCredentialsRequired
 		}
+		host.K8sKubeconfig = ""
 		if authModeChanged && (req.K8sToken == nil || strings.TrimSpace(*req.K8sToken) == "") {
 			if plainTok, decErr := secretbox.Decrypt(host.K8sToken); decErr == nil {
 				host.K8sCredentialExpiresAt = k8s.ExtractCredentialsExpiry(&k8s.Credentials{
@@ -846,6 +869,7 @@ func (s *Service) toClusterHostInfo(host *Host) *cluster.HostInfo {
 		ID:                       host.ID,
 		Name:                     host.Name,
 		HostType:                 string(host.HostType),
+		Environment:              host.Environment,
 		IPAddress:                host.IPAddress,
 		AgentID:                  host.AgentID,
 		AgentStatus:              string(host.AgentStatus),

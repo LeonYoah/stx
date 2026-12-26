@@ -23,12 +23,17 @@ import {createWebExecutionHeaders} from '../core/execution-headers';
 import {normalizeSyncJobK8sEvent} from '@/lib/sync-snapshots';
 import type {ApiResponse} from '../core/types';
 import type {
+  TaskBundleRequest,
+  TaskBundleSummary,
   CreateSyncGlobalVariableRequest,
+  ReplaceSharedVariableRequest,
+  ReplaceSharedVariableResponse,
   CreateSyncTaskRequest,
   PreviewSyncTaskRequest,
   PublishSyncTaskRequest,
   SyncDagResult,
   SyncGlobalVariable,
+  SyncGlobalVariableEnvFilter,
   SyncGlobalVariableListData,
   SyncJobInstance,
   SyncDeleteJobsResult,
@@ -180,11 +185,37 @@ export class SyncService extends BaseService {
     return this.delete<{deleted: boolean}>(`/tasks/${taskId}`);
   }
 
+  static exportBundle(ids: number[]) {
+    return this.post<Record<string, unknown>>(
+      '/bundles/export',
+      ids.length ? {ids} : {all: true},
+    );
+  }
+  static preflightBundle(request: TaskBundleRequest) {
+    return this.post<TaskBundleSummary>('/bundles/preflight', request);
+  }
+  static importBundle(request: TaskBundleRequest, preflight: string) {
+    return this.post<TaskBundleSummary>('/bundles/import', {
+      ...request,
+      preflight,
+      confirm: true,
+    });
+  }
   static async listGlobalVariables(params?: {
+    env?: SyncGlobalVariableEnvFilter;
     current?: number;
     size?: number;
   }): Promise<SyncGlobalVariableListData> {
     return this.get<SyncGlobalVariableListData>('/global-variables', params);
+  }
+
+  static async replaceSharedVariable(
+    request: ReplaceSharedVariableRequest,
+  ): Promise<ReplaceSharedVariableResponse> {
+    return this.post<ReplaceSharedVariableResponse>(
+      '/global-variables/replace',
+      request,
+    );
   }
 
   static async createGlobalVariable(
@@ -332,7 +363,15 @@ export class SyncService extends BaseService {
   }
 
   static async listJobs(params?: SyncJobListParams): Promise<SyncJobListData> {
-    const data = await this.get<SyncJobListData>('/jobs', params);
+    const query = params
+      ? {
+          ...params,
+          ...(params.environment !== undefined
+            ? {environment: params.environment.trim() || undefined}
+            : {}),
+        }
+      : undefined;
+    const data = await this.get<SyncJobListData>('/jobs', query);
 
     return {...data, items: data?.items ?? []};
   }
@@ -735,12 +774,18 @@ export class SyncService extends BaseService {
     return this.post<{content: string}>('/curated-templates/render', request);
   }
 
-  static async listSchedulerConnections(): Promise<{
+  static async listSchedulerConnections(params?: {
+    environment?: string;
+  }): Promise<{
     items: SchedulerConnection[];
   }> {
+    const query =
+      params && params.environment !== undefined
+        ? {environment: params.environment}
+        : undefined;
     const data = await this.get<
       {items?: SchedulerConnection[]} | SchedulerConnection[]
-    >('/scheduler-connections');
+    >('/scheduler-connections', query);
     if (Array.isArray(data)) {
       return {items: data ?? []};
     }
@@ -756,6 +801,32 @@ export class SyncService extends BaseService {
     return this.postWithConfig<SchedulerConnection>(
       '/scheduler-connections',
       request,
+      {headers: executionHeaders.headers},
+    );
+  }
+
+  static async updateSchedulerConnection(
+    id: number,
+    request: SchedulerConnectionRequest,
+  ): Promise<SchedulerConnection> {
+    const executionHeaders = createWebExecutionHeaders(
+      'sync-scheduler-connection-update',
+    );
+    return this.putWithConfig<SchedulerConnection>(
+      `/scheduler-connections/${id}`,
+      request,
+      {headers: executionHeaders.headers},
+    );
+  }
+
+  static async deleteSchedulerConnection(
+    id: number,
+  ): Promise<{deleted: boolean}> {
+    const executionHeaders = createWebExecutionHeaders(
+      'sync-scheduler-connection-delete',
+    );
+    return this.deleteWithConfig<{deleted: boolean}>(
+      `/scheduler-connections/${id}`,
       {headers: executionHeaders.headers},
     );
   }

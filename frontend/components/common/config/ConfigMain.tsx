@@ -22,6 +22,7 @@ import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/arc/tabs/tabs';
+import { EmptyState } from '@/components/arc/empty-state/empty-state';
 import {
   Select,
   SelectContent,
@@ -38,7 +39,12 @@ import {
   AnimatedRefreshCwIcon as RefreshCw,
   AnimatedServerIcon as Server,
 } from '@/components/icons/animated';
-import {WorkspaceHeader} from '@/components/common/layout';
+import {
+  ConfirmDialog,
+  WorkspaceHeader,
+} from '@/components/common/layout';
+import { EnvironmentBadge } from '@/components/common/cluster/ClusterEnvironment';
+import { isProduction } from '@/components/common/sync/environment';
 import { motion } from 'motion/react';
 import services from '@/lib/services';
 import type { ConfigInfo, ConfigVersionInfo } from '@/lib/services/config';
@@ -49,10 +55,23 @@ import { ConfigVersionHistory } from './ConfigVersionHistory';
 interface ConfigMainProps {
   clusterId: number;
   clusterName?: string;
+  clusterEnvironment?: string;
 }
 
-export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
+type PendingProdAction =
+  | { kind: 'save'; config: ConfigInfo; comment?: string }
+  | { kind: 'promote'; config: ConfigInfo }
+  | { kind: 'sync'; config: ConfigInfo }
+  | { kind: 'rollback'; config: ConfigInfo; version: number };
+
+type PendingSwitchAction =
+  | { kind: 'type'; type: ConfigType }
+  | { kind: 'tab'; tab: 'template' | 'nodes' };
+
+export function ConfigMain({ clusterId, clusterName, clusterEnvironment }: ConfigMainProps) {
   const t = useTranslations();
+  const isProd = isProduction({ environment: clusterEnvironment });
+  const displayClusterName = clusterName || `#${clusterId}`;
 
   const [configs, setConfigs] = useState<ConfigInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,6 +86,9 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
 
   const [versions, setVersions] = useState<ConfigVersionInfo[]>([]);
   const [showVersions, setShowVersions] = useState(false);
+  const [pendingProdAction, setPendingProdAction] = useState<PendingProdAction | null>(null);
+  const [prodActionRunning, setProdActionRunning] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitchAction | null>(null);
 
   const loadConfigs = useCallback(async () => {
     setLoading(true);
@@ -95,11 +117,56 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     return configs.filter(c => c.config_type === selectedConfigType && !c.is_template);
   }, [configs, selectedConfigType]);
 
-  const handleConfigTypeChange = (type: ConfigType) => {
+  const hasUnsavedChanges =
+    isEditing && selectedConfig !== null && editContent !== selectedConfig.content;
+
+  const applyConfigTypeChange = (type: ConfigType) => {
     setSelectedConfigType(type);
     setSelectedConfig(null);
     setIsEditing(false);
     setShowVersions(false);
+  };
+
+  const applyTabChange = (tab: 'template' | 'nodes') => {
+    setActiveTab(tab);
+    setSelectedConfig(null);
+    setIsEditing(false);
+    setShowVersions(false);
+  };
+
+  const handleConfigTypeChange = (type: ConfigType) => {
+    if (type === selectedConfigType) {
+      return;
+    }
+    if (hasUnsavedChanges) {
+      setPendingSwitch({ kind: 'type', type });
+      return;
+    }
+    applyConfigTypeChange(type);
+  };
+
+  const handleTabChange = (tab: 'template' | 'nodes') => {
+    if (tab === activeTab) {
+      return;
+    }
+    if (hasUnsavedChanges) {
+      setPendingSwitch({ kind: 'tab', tab });
+      return;
+    }
+    applyTabChange(tab);
+  };
+
+  const commitPendingSwitch = () => {
+    if (!pendingSwitch) {
+      return;
+    }
+    const next = pendingSwitch;
+    setPendingSwitch(null);
+    if (next.kind === 'type') {
+      applyConfigTypeChange(next.type);
+    } else {
+      applyTabChange(next.tab);
+    }
   };
 
   const handleSelectConfig = (config: ConfigInfo) => {
@@ -109,11 +176,9 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     setShowVersions(false);
   };
 
-  const handleSaveConfig = async (comment?: string) => {
-    if (!selectedConfig) {return;}
-
+  const executeSaveConfig = async (config: ConfigInfo, comment?: string) => {
     try {
-      await services.config.updateConfig(selectedConfig.id, {
+      await services.config.updateConfig(config.id, {
         content: editContent,
         comment: comment || '',
       });
@@ -126,7 +191,16 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     }
   };
 
-  const handlePromote = async (config: ConfigInfo) => {
+  const handleSaveConfig = async (comment?: string) => {
+    if (!selectedConfig) {return;}
+    if (isProd) {
+      setPendingProdAction({ kind: 'save', config: selectedConfig, comment });
+      return;
+    }
+    await executeSaveConfig(selectedConfig, comment);
+  };
+
+  const executePromote = async (config: ConfigInfo) => {
     try {
       await services.config.promoteConfig(config.id, {
         comment: t('config.promoteComment'),
@@ -139,7 +213,15 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     }
   };
 
-  const handleSyncFromTemplate = async (config: ConfigInfo) => {
+  const handlePromote = async (config: ConfigInfo) => {
+    if (isProd) {
+      setPendingProdAction({ kind: 'promote', config });
+      return;
+    }
+    await executePromote(config);
+  };
+
+  const executeSyncFromTemplate = async (config: ConfigInfo) => {
     try {
       await services.config.syncFromTemplate(config.id, {
         comment: t('config.syncComment'),
@@ -150,6 +232,14 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
       const errorMsg = err instanceof Error ? err.message : t('config.syncFailed');
       toast.error(errorMsg);
     }
+  };
+
+  const handleSyncFromTemplate = async (config: ConfigInfo) => {
+    if (isProd) {
+      setPendingProdAction({ kind: 'sync', config });
+      return;
+    }
+    await executeSyncFromTemplate(config);
   };
 
   const handleViewVersions = async (config: ConfigInfo) => {
@@ -164,11 +254,9 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
     }
   };
 
-  const handleRollback = async (version: number) => {
-    if (!selectedConfig) {return;}
-
+  const executeRollback = async (config: ConfigInfo, version: number) => {
     try {
-      await services.config.rollbackConfig(selectedConfig.id, {
+      await services.config.rollbackConfig(config.id, {
         version,
         comment: t('config.rollbackComment', { version }),
       });
@@ -180,6 +268,86 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
       toast.error(errorMsg);
     }
   };
+
+  const handleRollback = async (version: number, confirmed?: boolean) => {
+    if (!selectedConfig) {return;}
+    if (isProd && !confirmed) {
+      setPendingProdAction({ kind: 'rollback', config: selectedConfig, version });
+      return;
+    }
+    await executeRollback(selectedConfig, version);
+  };
+
+  const handleConfirmProdAction = async () => {
+    if (!pendingProdAction) {
+      return;
+    }
+    setProdActionRunning(true);
+    try {
+      if (pendingProdAction.kind === 'save') {
+        await executeSaveConfig(pendingProdAction.config, pendingProdAction.comment);
+      } else if (pendingProdAction.kind === 'promote') {
+        await executePromote(pendingProdAction.config);
+      } else if (pendingProdAction.kind === 'sync') {
+        await executeSyncFromTemplate(pendingProdAction.config);
+      } else {
+        await executeRollback(pendingProdAction.config, pendingProdAction.version);
+      }
+      setPendingProdAction(null);
+    } finally {
+      setProdActionRunning(false);
+    }
+  };
+
+  const prodConfirmMeta = pendingProdAction
+    ? (() => {
+        const file = ConfigTypeNames[pendingProdAction.config.config_type] || pendingProdAction.config.config_type;
+        if (pendingProdAction.kind === 'save') {
+          return {
+            title: t('config.prodConfirmSaveTitle'),
+            description: t('config.prodConfirmSaveDesc', {
+              cluster: displayClusterName,
+              file,
+              version: `v${pendingProdAction.config.version}`,
+            }),
+            confirmLabel: t('common.save'),
+            variant: 'primary' as const,
+          };
+        }
+        if (pendingProdAction.kind === 'promote') {
+          return {
+            title: t('config.prodConfirmPromoteTitle'),
+            description: t('config.prodConfirmPromoteDesc', {
+              cluster: displayClusterName,
+              file,
+            }),
+            confirmLabel: t('config.promoteToCluster'),
+            variant: 'primary' as const,
+          };
+        }
+        if (pendingProdAction.kind === 'sync') {
+          return {
+            title: t('config.prodConfirmSyncTitle'),
+            description: t('config.prodConfirmSyncDesc', {
+              cluster: displayClusterName,
+              file,
+            }),
+            confirmLabel: t('config.syncFromTemplate'),
+            variant: 'primary' as const,
+          };
+        }
+        return {
+          title: t('config.prodConfirmRollbackTitle'),
+          description: t('config.prodConfirmRollbackDesc', {
+            cluster: displayClusterName,
+            file,
+            version: `v${pendingProdAction.version}`,
+          }),
+          confirmLabel: t('config.rollback'),
+          variant: 'danger' as const,
+        };
+      })()
+    : null;
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -208,6 +376,7 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
         <WorkspaceHeader
           iconKey='config'
           title={t('config.title')}
+          badge={<EnvironmentBadge environment={clusterEnvironment} />}
           subtitle={
             clusterName ? t('config.clusterConfigDesc', { name: clusterName }) : t('config.desc')
           }
@@ -253,7 +422,7 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
 
       <Tabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as 'template' | 'nodes')}
+        onValueChange={(v) => handleTabChange(v as 'template' | 'nodes')}
         className="arc-compact overflow-x-clip"
       >
         <TabsList>
@@ -268,7 +437,7 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
               <Server className="h-4 w-4" />
               {t('config.nodeConfigs')}
               {nodeConfigs.length > 0 && (
-                <Badge variant="secondary" className="ml-1">
+                <Badge variant="secondary" className="ml-1 tabular-nums">
                   {nodeConfigs.length}
                 </Badge>
               )}
@@ -311,10 +480,11 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
                   onViewVersions={() => handleViewVersions(templateConfig)}
                 />
               ) : (
-                <div className="text-center py-8 text-muted-foreground">
-                  <FileText className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>{t('config.noTemplate')}</p>
-                </div>
+                <EmptyState
+                  icon={<FileText className="h-6 w-6" />}
+                  title={t('config.noTemplate')}
+                  description=""
+                />
               )}
             </CardContent>
           </Card>
@@ -325,7 +495,7 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 {t('config.nodeConfigs')}
-                <Badge variant="secondary">{nodeConfigs.length}</Badge>
+                <Badge variant="secondary" className="tabular-nums">{nodeConfigs.length}</Badge>
               </CardTitle>
               <CardDescription>
                 {t('config.nodeConfigsDesc')}
@@ -338,66 +508,63 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
                   <p>{t('common.loading')}</p>
                 </div>
               ) : nodeConfigs.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Server className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>{t('config.noNodeConfigs')}</p>
-                </div>
+                <EmptyState
+                  icon={<Server className="h-6 w-6" />}
+                  title={t('config.noNodeConfigs')}
+                  description=""
+                />
               ) : (
-                <div className="space-y-4">
+                <div className="divide-y divide-border/80 rounded-lg bg-muted/20">
                   {nodeConfigs.map((config) => (
-                    <Card key={config.id} className="border">
-                      <CardHeader className="pb-2">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <Server className="h-4 w-4" />
-                            <span className="font-medium">
-                              {config.host_name || `Node ${config.host_id}`}
+                    <div key={config.id} className="space-y-3 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <Server className="h-4 w-4 shrink-0" />
+                          <span className="font-medium">
+                            {config.host_name || t('config.fallbackNodeName', { id: config.host_id ?? config.id })}
+                          </span>
+                          {config.host_ip && (
+                            <span className="text-muted-foreground text-sm tabular-nums">
+                              ({config.host_ip})
                             </span>
-                            {config.host_ip && (
-                              <span className="text-muted-foreground text-sm">
-                                ({config.host_ip})
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {config.match_template ? (
-                              <Badge variant="outline" className="text-green-600">
-                                <Check className="size-3.5 mr-1" />
-                                {t('config.matchTemplate')}
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-yellow-600">
-                                <TriangleAlert className="size-3.5 mr-1" />
-                                {t('config.customized')}
-                              </Badge>
-                            )}
-                            <Badge variant="secondary">v{config.version}</Badge>
-                          </div>
+                          )}
                         </div>
-                      </CardHeader>
-                      <CardContent>
-                        <ConfigEditor
-                          config={config}
-                          content={selectedConfig?.id === config.id ? editContent : config.content}
-                          isEditing={selectedConfig?.id === config.id && isEditing}
-                          onEdit={() => {
-                            handleSelectConfig(config);
-                            setIsEditing(true);
-                          }}
-                          onSave={handleSaveConfig}
-                          onCancel={() => {
-                            setIsEditing(false);
-                            setEditContent(config.content);
-                          }}
-                          onChange={setEditContent}
-                          onViewVersions={() => handleViewVersions(config)}
-                          onPromote={() => handlePromote(config)}
-                          onSyncFromTemplate={() => handleSyncFromTemplate(config)}
-                          showPromote={!config.match_template}
-                          showSync={!config.match_template}
-                        />
-                      </CardContent>
-                    </Card>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {config.match_template ? (
+                            <Badge variant="outline" className="whitespace-nowrap text-green-600">
+                              <Check className="size-3.5 mr-1" />
+                              {t('config.matchTemplate')}
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="whitespace-nowrap text-yellow-600">
+                              <TriangleAlert className="size-3.5 mr-1" />
+                              {t('config.customized')}
+                            </Badge>
+                          )}
+                          <Badge variant="secondary" className="tabular-nums">v{config.version}</Badge>
+                        </div>
+                      </div>
+                      <ConfigEditor
+                        config={config}
+                        content={selectedConfig?.id === config.id ? editContent : config.content}
+                        isEditing={selectedConfig?.id === config.id && isEditing}
+                        onEdit={() => {
+                          handleSelectConfig(config);
+                          setIsEditing(true);
+                        }}
+                        onSave={handleSaveConfig}
+                        onCancel={() => {
+                          setIsEditing(false);
+                          setEditContent(config.content);
+                        }}
+                        onChange={setEditContent}
+                        onViewVersions={() => handleViewVersions(config)}
+                        onPromote={() => handlePromote(config)}
+                        onSyncFromTemplate={() => handleSyncFromTemplate(config)}
+                        showPromote={!config.match_template}
+                        showSync={!config.match_template}
+                      />
+                    </div>
                   ))}
                 </div>
               )}
@@ -410,10 +577,47 @@ export function ConfigMain({ clusterId, clusterName }: ConfigMainProps) {
         <ConfigVersionHistory
           config={selectedConfig}
           versions={versions}
+          clusterName={displayClusterName}
+          clusterEnvironment={clusterEnvironment}
           onClose={() => setShowVersions(false)}
           onRollback={handleRollback}
         />
       )}
+
+      <ConfirmDialog
+        open={pendingProdAction !== null && prodConfirmMeta !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingProdAction(null);
+          }
+        }}
+        title={prodConfirmMeta?.title ?? ''}
+        description={prodConfirmMeta?.description}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={prodConfirmMeta?.confirmLabel ?? t('common.confirm')}
+        confirmVariant={prodConfirmMeta?.variant ?? 'primary'}
+        loading={prodActionRunning}
+        onConfirm={handleConfirmProdAction}
+        dialogTestId="config-prod-confirm-dialog"
+        confirmTestId="config-prod-confirm-submit"
+      >
+        <EnvironmentBadge environment={clusterEnvironment} />
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={pendingSwitch !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingSwitch(null);
+          }
+        }}
+        title={t('config.unsavedSwitchTitle')}
+        description={t('config.unsavedSwitchDesc')}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.confirm')}
+        confirmVariant="danger"
+        onConfirm={commitPendingSwitch}
+      />
     </motion.div>
   );
 }

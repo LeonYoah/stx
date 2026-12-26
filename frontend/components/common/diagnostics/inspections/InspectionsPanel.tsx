@@ -46,7 +46,13 @@ import type {
   DiagnosticsTask,
 } from '@/lib/services/diagnostics';
 import {cn} from '@/lib/utils';
-import {DiagnosticsClusterFilter} from '../DiagnosticsClusterFilter';
+import {
+  EnvironmentBadge,
+  environmentFilterToParam,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {DiagnosticsEnvClusterFilter} from '../DiagnosticsClusterFilter';
+import {resolveClusterEnvironment} from '../diagnostics-env-utils';
 import {PoliciesPanel} from '../policies/PoliciesPanel';
 import {InspectionReportDetail} from './InspectionReportDetail';
 import {InspectionCleanupSettingsDialog} from './InspectionCleanupSettingsDialog';
@@ -72,6 +78,8 @@ const AUTO_POLICIES_FETCH_SIZE = 100;
 export type InspectionsView = 'records' | 'auto';
 
 export interface InspectionsPanelProps {
+  environment?: EnvironmentFilterValue;
+  onEnvironmentChange?: (environment: EnvironmentFilterValue) => void;
   clusterId?: number;
   clusterOptions: DiagnosticsClusterOption[];
   reportId?: number;
@@ -89,6 +97,8 @@ export interface InspectionsPanelProps {
 }
 
 export function InspectionsPanel({
+  environment = 'all',
+  onEnvironmentChange,
   clusterId,
   clusterOptions,
   reportId,
@@ -107,6 +117,7 @@ export function InspectionsPanel({
   const t = useTranslations('diagnosticsCenter.inspections');
   const commonT = useTranslations('common');
   const narrow = useDetailNarrow();
+  const environmentParam = environmentFilterToParam(environment);
 
   const [statusFilter, setStatusFilter] =
     useState<InspectionStatusFilter>('all');
@@ -175,6 +186,7 @@ export function InspectionsPanel({
       try {
         const result = await services.diagnostics.getInspectionReportsSafe({
           cluster_id: clusterId,
+          environment: environmentParam,
           status: statusFilter !== 'all' ? statusFilter : undefined,
           severity: severityFilter !== 'all' ? severityFilter : undefined,
           auto_policy_id: autoPolicyId,
@@ -203,7 +215,16 @@ export function InspectionsPanel({
         }
       }
     },
-    [autoPolicyId, clusterId, keyword, page, severityFilter, statusFilter, t],
+    [
+      autoPolicyId,
+      clusterId,
+      environmentParam,
+      keyword,
+      page,
+      severityFilter,
+      statusFilter,
+      t,
+    ],
   );
 
   const loadReportDetail = useCallback(
@@ -242,9 +263,16 @@ export function InspectionsPanel({
   }, [loadReports]);
 
   useEffect(() => {
+    setPage(1);
+  }, [clusterId, environmentParam]);
+
+  useEffect(() => {
     let active = true;
     void services.diagnostics
-      .listAutoPoliciesSafe({page_size: AUTO_POLICIES_FETCH_SIZE})
+      .listAutoPoliciesSafe({
+        page_size: AUTO_POLICIES_FETCH_SIZE,
+        environment: environmentParam,
+      })
       .then((result) => {
         if (!active || !result.success || !result.data) {
           return;
@@ -261,7 +289,7 @@ export function InspectionsPanel({
     return () => {
       active = false;
     };
-  }, []);
+  }, [environmentParam]);
 
   useEffect(() => {
     onDirtyChange?.(policiesDirty);
@@ -522,6 +550,8 @@ export function InspectionsPanel({
     return (
       <>
         <PoliciesPanel
+          environment={environment}
+          onEnvironmentChange={onEnvironmentChange}
           clusterId={clusterId}
           clusterOptions={clusterOptions}
           onDirtyChange={reportPoliciesDirty}
@@ -541,7 +571,7 @@ export function InspectionsPanel({
   }
 
   return (
-    <div className={layout.page} style={{overflowY: 'auto'}}>
+    <div className={cn(layout.page, layout.pageViewport)}>
       <div className={layout.toolbar}>
         {viewSwitch}
         <div className={cn(layout.filterCtrl, layout.filterWsm)}>
@@ -611,10 +641,12 @@ export function InspectionsPanel({
             ]}
           />
         </div>
-        <DiagnosticsClusterFilter
-          value={clusterId}
+        <DiagnosticsEnvClusterFilter
+          environment={environment}
+          onEnvironmentChange={onEnvironmentChange}
+          clusterId={clusterId}
           clusterOptions={clusterOptions}
-          onChange={onClusterChange}
+          onClusterChange={onClusterChange}
         />
         {autoPolicyId ? (
           <SoftChip tone='blue' className='gap-1'>
@@ -795,16 +827,25 @@ export function InspectionsPanel({
                     {t(`status.${report.status}`)}
                   </SoftChip>
                   <div className={layout.rowName}>
-                    <TruncatedText
-                      text={
-                        report.status === 'completed' &&
-                        report.finding_total === 0
-                          ? t('evidence.zeroShort')
-                          : localizeDiagnosticsText(report.summary) ||
-                            t('summaryFallback')
-                      }
-                      className={layout.name}
-                    />
+                    <div className={layout.rowNameInline}>
+                      <TruncatedText
+                        text={
+                          report.status === 'completed' &&
+                          report.finding_total === 0
+                            ? t('evidence.zeroShort')
+                            : localizeDiagnosticsText(report.summary) ||
+                              t('summaryFallback')
+                        }
+                        className={layout.name}
+                      />
+                      <EnvironmentBadge
+                        environment={resolveClusterEnvironment(
+                          clusterOptions,
+                          report.cluster_id,
+                          report.cluster_environment,
+                        )}
+                      />
+                    </div>
                     <span className={layout.sub}>
                       <span className='inline-flex flex-wrap items-center gap-1.5'>
                         {report.critical_count > 0 ? (

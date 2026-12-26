@@ -66,6 +66,7 @@ func setupMonitoringAlertPolicyTestDB(t *testing.T) (*gorm.DB, func()) {
 		&NotificationDelivery{},
 		&SyncAlertEpisode{},
 		&ClusterRuleConfig{},
+		&ClusterRuleEnvironmentOverride{},
 		&ClusterRuleOverride{},
 		&AlertNotificationDefaults{},
 		&RemoteAlertRecord{},
@@ -113,6 +114,10 @@ func setupMonitoringAlertPolicyService(t *testing.T) (*Service, *Repository, *cl
 	if err := database.WithContext(ctx).Create(testCluster).Error; err != nil {
 		t.Fatalf("failed to create test cluster: %v", err)
 	}
+	if err := database.WithContext(ctx).Model(testCluster).UpdateColumn("environment", "").Error; err != nil {
+		t.Fatalf("failed to clear test cluster environment: %v", err)
+	}
+	testCluster.Environment = ""
 
 	return service, repo, testCluster, ctx
 }

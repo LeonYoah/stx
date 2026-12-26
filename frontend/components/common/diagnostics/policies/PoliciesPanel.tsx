@@ -31,6 +31,7 @@ import {
   AnimatedPlusIcon as Plus,
 } from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
+import {useAuth} from '@/hooks/use-auth';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
@@ -38,6 +39,13 @@ import {useDrawerItem} from '@/components/arc/drawer/drawer';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import {Switch} from '@/components/arc/switch/switch';
+import {
+  EnvironmentBadge,
+  environmentFilterToParam,
+  normalizeEnvironment,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {TableCard} from '@/components/common/layout/TableCard';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import services from '@/lib/services';
@@ -50,7 +58,12 @@ import type {
 } from '@/lib/services/diagnostics';
 import type {AlertRuleCatalogItem} from '@/lib/services/monitoring/types';
 import {cn} from '@/lib/utils';
-import {DiagnosticsClusterFilter} from '../DiagnosticsClusterFilter';
+import {DiagnosticsEnvClusterFilter} from '../DiagnosticsClusterFilter';
+import {
+  clusterMatchesEnvironment,
+  isPolicyAdminLocked,
+  resolveClusterEnvironment,
+} from '../diagnostics-env-utils';
 import {PolicyFormBody} from './PolicyFormBody';
 import {INVALID_REASON_CODES} from './policy-form-utils';
 import {describePolicySentence} from './policy-describe';
@@ -66,7 +79,8 @@ type PolicyStatusFilter = 'all' | 'enabled' | 'invalid';
 type DiscardTarget = number | '__new__' | 'close' | {recordsFor: number};
 
 export interface PoliciesPanelProps {
-
+  environment?: EnvironmentFilterValue;
+  onEnvironmentChange?: (environment: EnvironmentFilterValue) => void;
   clusterId?: number;
   clusterOptions: DiagnosticsClusterOption[];
 
@@ -84,6 +98,8 @@ export interface PoliciesPanelProps {
 }
 
 export function PoliciesPanel({
+  environment = 'all',
+  onEnvironmentChange,
   clusterId,
   clusterOptions,
   onDirtyChange,
@@ -97,7 +113,10 @@ export function PoliciesPanel({
   const commonT = useTranslations('common');
   const tMonitoring = useTranslations('monitoring');
   const {locale} = useLocale();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const narrow = useDetailNarrow();
+  const environmentParam = environmentFilterToParam(environment);
 
   const [policies, setPolicies] = useState<InspectionAutoPolicy[]>([]);
   const [templates, setTemplates] = useState<InspectionConditionTemplate[]>([]);
@@ -168,7 +187,10 @@ export function PoliciesPanel({
 
   const load = useCallback(async () => {
     const [policiesResult, templatesResult, catalogResult] = await Promise.all([
-      services.diagnostics.listAutoPoliciesSafe({page_size: 100}),
+      services.diagnostics.listAutoPoliciesSafe({
+        page_size: 100,
+        environment: environmentParam,
+      }),
       services.diagnostics.listBuiltinConditionTemplatesSafe(),
       services.monitoring.getAlertRuleCatalogSafe(locale),
     ]);
@@ -185,7 +207,7 @@ export function PoliciesPanel({
       setRuleCatalog(catalogResult.data);
     }
     setLoading(false);
-  }, [t, locale]);
+  }, [environmentParam, t, locale]);
 
   useEffect(() => {
     void load();
@@ -252,15 +274,44 @@ export function PoliciesPanel({
     [t],
   );
 
-  const scoped = useMemo(
-    () =>
-      clusterId == null
-        ? policies
-        : policies.filter(
-            (p) => p.cluster_id === 0 || p.cluster_id === clusterId,
-          ),
-    [clusterId, policies],
-  );
+  const scoped = useMemo(() => {
+    const selectedClusterEnv = clusterId
+      ? normalizeEnvironment(resolveClusterEnvironment(clusterOptions, clusterId))
+      : '';
+    return policies.filter((p) => {
+      const policyEnv = normalizeEnvironment(p.environment);
+      const isGlobal = p.cluster_id === 0 && !policyEnv;
+      if (environmentParam) {
+        if (isGlobal) {
+          return true;
+        }
+        if (p.cluster_id === 0) {
+          if (environmentParam === 'unset') {
+            return !policyEnv;
+          }
+          return policyEnv === environmentParam;
+        }
+        const clusterEnv = resolveClusterEnvironment(
+          clusterOptions,
+          p.cluster_id,
+          p.cluster_environment,
+        );
+        if (!clusterMatchesEnvironment({environment: clusterEnv}, environment)) {
+          return false;
+        }
+      }
+      if (clusterId != null) {
+        if (isGlobal) {
+          return true;
+        }
+        if (p.cluster_id === 0 && policyEnv) {
+          return policyEnv === selectedClusterEnv;
+        }
+        return p.cluster_id === clusterId;
+      }
+      return true;
+    });
+  }, [clusterId, clusterOptions, environment, environmentParam, policies]);
 
   const statusCounts = useMemo(
     () => ({
@@ -291,7 +342,7 @@ export function PoliciesPanel({
 
   useEffect(() => {
     setPage(1);
-  }, [query, statusFilter, clusterId]);
+  }, [query, statusFilter, clusterId, environmentParam]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pageItems = filtered.slice(
@@ -339,6 +390,10 @@ export function PoliciesPanel({
 
   const togglePolicy = useCallback(
     async (policy: InspectionAutoPolicy, enabled: boolean) => {
+      if (!isAdmin && isPolicyAdminLocked(policy, clusterOptions)) {
+        toast.error(t('adminOnlyProdOrGlobalPolicy'));
+        return;
+      }
       setPolicies((ps) =>
         ps.map((p) => (p.id === policy.id ? {...p, enabled} : p)),
       );
@@ -353,11 +408,16 @@ export function PoliciesPanel({
         toast.error(result.error || t('updateError'));
       }
     },
-    [t],
+    [clusterOptions, isAdmin, t],
   );
 
   const deletePolicy = useCallback(
     async (id: number) => {
+      const target = policies.find((item) => item.id === id);
+      if (target && !isAdmin && isPolicyAdminLocked(target, clusterOptions)) {
+        toast.error(t('adminOnlyProdOrGlobalPolicy'));
+        throw new Error(t('adminOnlyProdOrGlobalPolicy'));
+      }
       const result = await services.diagnostics.deleteAutoPolicySafe(id);
       if (!result.success) {
         toast.error(result.error || t('deleteError'));
@@ -369,7 +429,7 @@ export function PoliciesPanel({
       syncPolicySelection(null);
       await load();
     },
-    [load, t, syncPolicySelection],
+    [clusterOptions, isAdmin, load, policies, t, syncPolicySelection],
   );
 
   const defaultClusterId =
@@ -386,7 +446,7 @@ export function PoliciesPanel({
   });
 
   return (
-    <div className={layout.page} style={{overflowY: 'auto'}}>
+    <div className={cn(layout.page, layout.pageViewport)}>
       <div className={layout.toolbar}>
         {viewSwitch}
         <SegmentedControl
@@ -414,10 +474,12 @@ export function PoliciesPanel({
             }}
           />
         </div>
-        <DiagnosticsClusterFilter
-          value={clusterId}
+        <DiagnosticsEnvClusterFilter
+          environment={environment}
+          onEnvironmentChange={onEnvironmentChange}
+          clusterId={clusterId}
           clusterOptions={clusterOptions}
-          onChange={onClusterChange}
+          onClusterChange={onClusterChange}
         />
         <div className={layout.toolbarRight}>
           <Button
@@ -549,7 +611,24 @@ export function PoliciesPanel({
                       />
                     )}
                   </div>
-                  <NeutralChip>{scopeLabel(p)}</NeutralChip>
+                  <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
+                    {p.cluster_id > 0 ? (
+                      <>
+                        <NeutralChip>{scopeLabel(p)}</NeutralChip>
+                        <EnvironmentBadge
+                          environment={resolveClusterEnvironment(
+                            clusterOptions,
+                            p.cluster_id,
+                            p.cluster_environment,
+                          )}
+                        />
+                      </>
+                    ) : normalizeEnvironment(p.environment) ? (
+                      <EnvironmentBadge environment={p.environment} />
+                    ) : (
+                      <NeutralChip>{t('scopeGlobal')}</NeutralChip>
+                    )}
+                  </div>
 
                   <span className={layout.sub}>
                     {p.last_triggered_at
@@ -578,11 +657,26 @@ export function PoliciesPanel({
                     >
                       <History className='size-3.5' aria-hidden />
                     </Button>
-                    <Switch
-                      checked={p.enabled}
-                      onCheckedChange={(v) => void togglePolicy(p, v)}
-                      aria-label={t('enabledLabel')}
-                    />
+                    {!isAdmin && isPolicyAdminLocked(p, clusterOptions) ? (
+                      <DisabledReasonTooltip
+                        reason={t('adminOnlyProdOrGlobalPolicy')}
+                      >
+                        <span className='inline-flex' tabIndex={0}>
+                          <Switch
+                            checked={p.enabled}
+                            disabled
+                            onCheckedChange={() => {}}
+                            aria-label={t('enabledLabel')}
+                          />
+                        </span>
+                      </DisabledReasonTooltip>
+                    ) : (
+                      <Switch
+                        checked={p.enabled}
+                        onCheckedChange={(v) => void togglePolicy(p, v)}
+                        aria-label={t('enabledLabel')}
+                      />
+                    )}
                   </div>
                 </div>
               ))}

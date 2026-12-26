@@ -17,31 +17,40 @@
 
 'use client';
 
-import React, {useState, useMemo, useEffect} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
+import {
+  environmentLabelKey,
+  normalizeEnvironment,
+  variableEnvironments,
+} from '@/components/common/cluster/ClusterEnvironment';
 import ChipGroup from '@/components/arc/chip-group/chip-group';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import {Button} from '@/components/ui/button';
+import {Select} from '@/components/arc/select/select';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
+import {TruncatedText} from '@/components/common/layout';
 import {Badge} from '@/components/ui/badge';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
+import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {SyncGlobalVariable} from '@/lib/services/sync/types';
 import {
-  BUILTIN_TIME_VARIABLE_ITEMS,
-  resolveBuiltinPreviewExpression,
-  BuiltinTimeVariableItem,
-} from './builtin-time-variables';
-import {CalendarDays, CircleHelp, Code2, ShieldCheck} from 'lucide-react';
+  AlertTriangle,
+  CalendarDays,
+  CircleHelp,
+  Code2,
+  ShieldCheck,
+} from 'lucide-react';
 import {
   AnimatedClock3Icon as Clock3,
   AnimatedCopyIcon as Copy,
@@ -53,10 +62,17 @@ import {
   AnimatedPlusIcon as Plus,
   AnimatedTrash2Icon as Trash2,
 } from '@/components/icons/animated';
+import {
+  BUILTIN_TIME_VARIABLE_ITEMS,
+  BuiltinTimeVariableItem,
+  resolveBuiltinPreviewExpression,
+} from './builtin-time-variables';
 
 export type GlobalVariableTabType = 'all' | 'string' | 'time' | 'secret';
 
 export interface GlobalVariablesSidebarPanelProps {
+  envFilter?: string;
+  onEnvChange?: (env: string) => void;
   variables: SyncGlobalVariable[];
   total: number;
   page: number;
@@ -70,6 +86,16 @@ export interface GlobalVariablesSidebarPanelProps {
   onDelete: (id: number) => void;
   onCopyValue: (value: string) => void;
   onCopyReference: (key: string) => void;
+}
+
+function isLegacyVariable(item: SyncGlobalVariable): boolean {
+  const rows = item.rows ?? [item];
+  return Boolean(
+    item.needs_resolution ||
+      rows.some(
+        (row) => row.needs_resolution || !normalizeEnvironment(row.env),
+      ),
+  );
 }
 
 function SimplePagination({
@@ -91,8 +117,8 @@ function SimplePagination({
   }
 
   return (
-    <div className='flex items-center justify-between pt-2 border-t border-border/40 text-[11px] text-muted-foreground'>
-      <span>
+    <div className='flex items-center justify-between border-t border-border/40 pt-2 text-[11px] text-muted-foreground'>
+      <span className='min-w-[4ch] tabular-nums'>
         {page} / {totalPages}
       </span>
       <div className='flex items-center gap-1'>
@@ -120,12 +146,13 @@ function SimplePagination({
 }
 
 export function GlobalVariablesSidebarPanel({
+  envFilter,
+  onEnvChange,
   variables,
   total,
   page,
   pageSize,
-  isAdmin = true,
-  currentUserId,
+  isAdmin = false,
   defaultTab = 'all',
   onPageChange,
   onOpenCreate,
@@ -139,13 +166,23 @@ export function GlobalVariablesSidebarPanel({
   const resolveInitialTab = (
     tab?: GlobalVariableTabType | 'vars',
   ): GlobalVariableTabType => {
-    if (tab === 'vars' || !tab) {return 'all';}
+    if (tab === 'vars' || !tab) {
+      return 'all';
+    }
     return tab;
   };
 
   const [typeFilter, setTypeFilter] = useState<GlobalVariableTabType>(() =>
     resolveInitialTab(defaultTab),
   );
+  const [localEnvFilter, setLocalEnvFilter] = useState<string>('*');
+  const [needsResolutionOnly, setNeedsResolutionOnly] = useState(false);
+  const [sawNeedsResolution, setSawNeedsResolution] = useState(false);
+  const [deleting, setDeleting] = useState<SyncGlobalVariable | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [timeCategoryFilter, setTimeCategoryFilter] = useState<
+    'all' | BuiltinTimeVariableItem['category']
+  >('all');
 
   useEffect(() => {
     if (defaultTab) {
@@ -153,16 +190,65 @@ export function GlobalVariablesSidebarPanel({
     }
   }, [defaultTab]);
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const activeEnvFilter = needsResolutionOnly
+    ? 'needs_resolution'
+    : (envFilter ?? localEnvFilter);
 
-  const [timeCategoryFilter, setTimeCategoryFilter] = useState<
-    'all' | BuiltinTimeVariableItem['category']
-  >('all');
+  const normalizedSegmentEnv =
+    activeEnvFilter === '*' || activeEnvFilter === 'all'
+      ? 'all'
+      : activeEnvFilter === 'dev' ||
+          activeEnvFilter === 'test' ||
+          activeEnvFilter === 'prod'
+        ? activeEnvFilter
+        : 'all';
+
+  const currentHasLegacyRows = useMemo(
+    () => variables.some(isLegacyVariable),
+    [variables],
+  );
+
+  useEffect(() => {
+    if (currentHasLegacyRows) {
+      setSawNeedsResolution(true);
+    } else if (
+      !needsResolutionOnly &&
+      (envFilter === undefined || envFilter === '*' || envFilter === 'all')
+    ) {
+      setSawNeedsResolution(false);
+    }
+  }, [currentHasLegacyRows, needsResolutionOnly, envFilter]);
+
+  const showNeedsResolutionPill =
+    currentHasLegacyRows ||
+    sawNeedsResolution ||
+    activeEnvFilter === 'needs_resolution';
 
   const now = useMemo(() => new Date(), []);
 
   const filteredVariables = useMemo(() => {
     return variables.filter((item) => {
+      const rows = item.rows ?? [item];
+      const legacy = isLegacyVariable(item);
+
+      if (activeEnvFilter === 'needs_resolution') {
+        if (!legacy) {
+          return false;
+        }
+      } else if (
+        activeEnvFilter === 'dev' ||
+        activeEnvFilter === 'test' ||
+        activeEnvFilter === 'prod'
+      ) {
+        if (
+          !rows.some(
+            (row) => normalizeEnvironment(row.env) === activeEnvFilter,
+          )
+        ) {
+          return false;
+        }
+      }
+
       const isSecret = item.value_type === 'secret' || item.value === '******';
       if (typeFilter === 'string' && isSecret) {
         return false;
@@ -179,7 +265,12 @@ export function GlobalVariablesSidebarPanel({
         (item.description && item.description.toLowerCase().includes(q))
       );
     });
-  }, [variables, typeFilter, searchQuery]);
+  }, [variables, activeEnvFilter, typeFilter, searchQuery]);
+
+  const visiblePage = Math.min(
+    page,
+    Math.max(1, Math.ceil(filteredVariables.length / pageSize)),
+  );
 
   const filteredTimeVariables = useMemo(() => {
     return BUILTIN_TIME_VARIABLE_ITEMS.filter((item) => {
@@ -197,28 +288,61 @@ export function GlobalVariablesSidebarPanel({
 
   const isTimeMode = typeFilter === 'time';
 
-  return (
-    <div className='studio-sidebar-chrome min-w-0 w-full space-y-3'>
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+      typeFilter !== 'all' ||
+      (activeEnvFilter !== '*' && activeEnvFilter !== 'all'),
+  );
 
-      <div className='space-y-2.5 border-b border-border/40 pb-3'>
-        <div className='flex items-center justify-between gap-1'>
-          <div className='flex items-center gap-1.5 min-w-0'>
-            <Globe className='size-4 text-primary shrink-0' />
-            <span className='font-semibold text-xs tracking-tight text-foreground truncate'>
-              {t('globalVariables')}
+  const handleSelectEnvSegment = (value: string) => {
+    setNeedsResolutionOnly(false);
+    const mapped = value === 'all' ? '*' : value;
+    setLocalEnvFilter(mapped);
+    onEnvChange?.(mapped);
+  };
+
+  const handleToggleNeedsResolution = () => {
+    const next = !needsResolutionOnly;
+    setNeedsResolutionOnly(next);
+    setLocalEnvFilter(next ? 'needs_resolution' : '*');
+    onEnvChange?.('*');
+  };
+
+  const handleClearFilters = () => {
+    setSearchQuery('');
+    setTypeFilter('all');
+    setNeedsResolutionOnly(false);
+    setLocalEnvFilter('*');
+    onEnvChange?.('*');
+  };
+
+  const headerCount = isTimeMode
+    ? BUILTIN_TIME_VARIABLE_ITEMS.length
+    : hasActiveFilters
+      ? filteredVariables.length
+      : total;
+
+  return (
+    <div className='studio-sidebar-chrome min-w-0 w-full space-y-2.5'>
+      <div className='space-y-2 border-b border-border/40 pb-2.5'>
+        <div className='flex min-w-0 items-center justify-between gap-1.5'>
+          <div className='flex min-w-0 flex-1 items-center gap-1.5'>
+            <Globe className='size-4 shrink-0 text-primary' />
+            <span className='truncate text-xs font-semibold tracking-tight text-foreground'>
+              {t(isTimeMode ? 'builtinTimeVariables' : 'globalVariables')}
             </span>
             <Badge
               variant='secondary'
-              className='h-5 min-w-5 px-1.5 py-0 font-sans text-xs text-foreground/80 tabular-nums'
+              className='h-5 min-w-5 shrink-0 px-1.5 py-0 font-sans text-xs text-foreground/80 tabular-nums'
             >
-              {isTimeMode ? BUILTIN_TIME_VARIABLE_ITEMS.length : total}
+              {headerCount}
             </Badge>
 
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type='button'
-                  className='shrink-0 text-muted-foreground/60 hover:text-foreground'
+                  className='shrink-0 text-muted-foreground/60 transition-colors hover:text-foreground'
                   aria-label={
                     isTimeMode
                       ? t('timeVariablesTabDesc')
@@ -228,7 +352,7 @@ export function GlobalVariablesSidebarPanel({
                   <CircleHelp className='size-3.5' />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side='top' className='text-xs max-w-[260px]'>
+              <TooltipContent side='top' className='max-w-[260px] text-xs'>
                 {isTimeMode
                   ? t('timeVariablesTabDesc')
                   : t('globalVariablesDesc')}
@@ -236,47 +360,85 @@ export function GlobalVariablesSidebarPanel({
             </Tooltip>
           </div>
 
-          {!isTimeMode && (
+          {!isTimeMode ? (
             <Button
               size='sm'
-              className='h-9 gap-1 rounded-[var(--radius-control)] px-2.5 text-xs shadow-xs'
+              className='h-7 shrink-0 gap-1 rounded-[var(--radius-control)] px-2 text-xs shadow-xs'
               onClick={onOpenCreate}
             >
               <Plus className='size-3.5' />
               <span>{t('newCreate')}</span>
             </Button>
-          )}
+          ) : null}
         </div>
 
-        <div className='studio-search-field'>
-          <SearchField
-            label={
-              isTimeMode ? t('searchTimeVariables') : t('searchVariables')
-            }
-            value={searchQuery}
-            onValueChange={setSearchQuery}
-            placeholder={
-              isTimeMode ? t('searchTimeVariables') : t('searchVariables')
-            }
-            clearLabel={t('clearSearch')}
-          />
-        </div>
-        <SegmentedControl
-          className='w-full'
-          label={t('globalVariables')}
-          value={typeFilter}
-          onValueChange={(value) =>
-            setTypeFilter(value as GlobalVariableTabType)
-          }
-          options={[
-            {value: 'all', label: t('filterAll')},
-            {value: 'string', label: t('filterText')},
-            {value: 'time', label: t('filterTime')},
-            {value: 'secret', label: t('filterSecret')},
-          ]}
-        />
+        {!isTimeMode ? (
+          <div className='flex min-w-0 items-center gap-1.5'>
+            <div className='min-w-0 flex-1'>
+              <SegmentedControl
+                className='w-full'
+                label={t('variableEnv')}
+                value={needsResolutionOnly ? '' : normalizedSegmentEnv}
+                onValueChange={handleSelectEnvSegment}
+                options={[
+                  {value: 'all', label: t('filterAll')},
+                  {value: 'dev', label: t('developmentEnv')},
+                  {value: 'test', label: t('testEnv')},
+                  {value: 'prod', label: t('production')},
+                ]}
+              />
+            </div>
 
-        {isTimeMode && (
+            {showNeedsResolutionPill ? (
+              <button
+                type='button'
+                aria-pressed={activeEnvFilter === 'needs_resolution'}
+                onClick={handleToggleNeedsResolution}
+                className={
+                  activeEnvFilter === 'needs_resolution'
+                    ? 'inline-flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-control)] border border-amber-500/60 bg-amber-500/15 px-2 text-[11px] font-medium text-amber-700 transition-colors dark:text-amber-300'
+                    : 'inline-flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-control)] border border-amber-500/30 bg-amber-500/5 px-2 text-[11px] font-medium text-amber-700/90 transition-colors hover:bg-amber-500/15 dark:text-amber-300'
+                }
+              >
+                <AlertTriangle className='size-3 shrink-0' />
+                <span>{t('needsResolutionFilter')}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className='flex min-w-0 items-center gap-1.5'>
+          <div className='studio-search-field min-w-0 flex-1'>
+            <SearchField
+              label={
+                isTimeMode ? t('searchTimeVariables') : t('searchVariables')
+              }
+              value={searchQuery}
+              onValueChange={setSearchQuery}
+              placeholder={
+                isTimeMode ? t('searchTimeVariables') : t('searchVariables')
+              }
+              clearLabel={t('clearSearch')}
+            />
+          </div>
+          <div className='w-[92px] shrink-0'>
+            <Select
+              aria-label={t('variableType')}
+              value={typeFilter}
+              onValueChange={(value) =>
+                setTypeFilter(value as GlobalVariableTabType)
+              }
+              options={[
+                {value: 'all', label: t('filterAll')},
+                {value: 'string', label: t('filterText')},
+                {value: 'time', label: t('filterTime')},
+                {value: 'secret', label: t('filterSecret')},
+              ]}
+            />
+          </div>
+        </div>
+
+        {isTimeMode ? (
           <ChipGroup
             multiple={false}
             maxVisible={4}
@@ -297,23 +459,26 @@ export function GlobalVariablesSidebarPanel({
               {value: 'calendar', label: t('categoryCalendar')},
             ]}
           />
-        )}
+        ) : null}
       </div>
 
       {isTimeMode ? (
-
-        <div className='space-y-2 pb-1'>
+        <div className='pb-1'>
           {filteredTimeVariables.length === 0 ? (
-            <div className='flex flex-col items-center justify-center py-8 px-2 text-center rounded-lg border border-dashed border-border/60 bg-muted/10'>
-              <CalendarDays className='size-8 text-muted-foreground/40 mb-2' />
+            <div
+              role='status'
+              aria-live='polite'
+              className='flex flex-col items-center justify-center rounded-lg border border-dashed border-border/60 bg-muted/10 px-2 py-8 text-center'
+            >
+              <CalendarDays className='mb-2 size-8 text-muted-foreground/40' />
               <p className='text-xs font-medium text-muted-foreground'>
                 {t('noMatchingTimeVariables')}
               </p>
-              {(searchQuery || timeCategoryFilter !== 'all') && (
+              {searchQuery || timeCategoryFilter !== 'all' ? (
                 <Button
                   variant='outline'
                   size='sm'
-                  className='h-7 text-xs mt-3'
+                  className='mt-3 h-7 text-xs'
                   onClick={() => {
                     setSearchQuery('');
                     setTimeCategoryFilter('all');
@@ -321,129 +486,146 @@ export function GlobalVariablesSidebarPanel({
                 >
                   {t('reset')}
                 </Button>
-              )}
+              ) : null}
             </div>
           ) : (
-            filteredTimeVariables.map((item) => {
-              const previewValue = resolveBuiltinPreviewExpression(
-                item.expr,
-                now,
-              );
+            <div className='divide-y divide-border/50 border-t border-border/50'>
+              {filteredTimeVariables.map((item) => {
+                const previewValue = resolveBuiltinPreviewExpression(
+                  item.expr,
+                  now,
+                );
 
-              return (
-                <div
-                  key={item.expr}
-                  className='group relative rounded-lg border border-border/60 bg-card/70 hover:bg-card/95 hover:border-sky-500/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
-                >
+                return (
+                  <div
+                    key={item.expr}
+                    className='group space-y-1.5 py-2.5 transition-colors duration-150 hover:bg-muted/25'
+                  >
+                    <div className='flex min-w-0 items-center justify-between gap-1.5'>
+                      <div className='flex min-w-0 flex-1 items-center gap-1.5'>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <button
+                              type='button'
+                              onClick={() => onCopyReference(item.expr)}
+                              className='inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left font-mono text-xs font-medium text-foreground transition-colors hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-400'
+                            >
+                              <Code2 className='size-3.5 shrink-0 text-sky-500' />
+                              <span className='min-w-0 truncate'>
+                                {`{{${item.expr}}}`}
+                              </span>
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent side='top' className='text-xs'>
+                            {t('copyReference')}: {`{{${item.expr}}}`}
+                          </TooltipContent>
+                        </Tooltip>
 
-                  <div className='flex items-center justify-between gap-1.5'>
-                    <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type='button'
-                            onClick={() => onCopyReference(item.expr)}
-                            className='inline-flex items-center gap-1 font-mono font-medium text-xs text-foreground bg-muted/60 hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-400 px-1.5 py-0.5 rounded border border-border/60 transition-colors cursor-pointer text-left'
-                          >
-                            <Code2 className='size-3.5 shrink-0 text-sky-500' />
-                            <span className='truncate max-w-[150px]'>
-                              {`{{${item.expr}}}`}
-                            </span>
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='text-xs'>
-                          {t('copyReference')}: {`{{${item.expr}}}`}
-                        </TooltipContent>
-                      </Tooltip>
+                        <Badge
+                          variant='secondary'
+                          className='h-4 shrink-0 px-1.5 py-0 text-[10px] font-normal text-muted-foreground'
+                        >
+                          {item.category === 'business'
+                            ? t('categoryBusiness')
+                            : item.category === 'datetime'
+                              ? t('categoryDatetime')
+                              : item.category === 'format'
+                                ? t('categoryFormat')
+                                : item.category === 'offset'
+                                  ? t('categoryOffset')
+                                  : t('categoryCalendar')}
+                        </Badge>
+                      </div>
 
-                      <Badge
-                        variant='secondary'
-                        className='text-[10px] px-1.5 py-0 h-4 font-normal text-muted-foreground shrink-0'
-                      >
-                        {item.category === 'business'
-                          ? t('categoryBusiness')
-                          : item.category === 'datetime'
-                            ? t('categoryDatetime')
-                            : item.category === 'format'
-                              ? t('categoryFormat')
-                              : item.category === 'offset'
-                                ? t('categoryOffset')
-                                : t('categoryCalendar')}
-                      </Badge>
-                    </div>
-
-                    <div className='flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity'>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            size='icon'
-                            variant='ghost'
-                            className='size-6 text-muted-foreground hover:text-sky-500'
-                            onClick={() => onCopyReference(item.expr)}
-                          >
-                            <Code2 className='size-3.5' />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='text-xs'>
-                          {t('copySyntax')}
-                        </TooltipContent>
-                      </Tooltip>
-
-                      {previewValue ? (
+                      <div className='flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100'>
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
                               size='icon'
                               variant='ghost'
-                              className='size-6 text-muted-foreground hover:text-foreground'
-                              onClick={() => onCopyValue(previewValue)}
+                              aria-label={t('copySyntax')}
+                              className='size-6 text-muted-foreground hover:text-sky-500'
+                              onClick={() => onCopyReference(item.expr)}
                             >
-                              <Copy className='size-3.5' />
+                              <Code2 className='size-3.5' />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent side='top' className='text-xs'>
-                            {t('copyValue')}: {previewValue}
+                            {t('copySyntax')}
                           </TooltipContent>
                         </Tooltip>
-                      ) : null}
-                    </div>
-                  </div>
 
-                  <div className='flex items-center justify-between gap-2 bg-muted/20 rounded p-1.5 border border-border/30 text-xs'>
-                    <div className='flex items-center gap-1.5 text-muted-foreground'>
-                      <Clock3 className='size-3.5 text-sky-500 shrink-0' />
-                      <span className='text-[11px]'>{t('currentCalculatedValue')}:</span>
+                        {previewValue ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                size='icon'
+                                variant='ghost'
+                                aria-label={t('copyValue')}
+                                className='size-6 text-muted-foreground hover:text-foreground'
+                                onClick={() => onCopyValue(previewValue)}
+                              >
+                                <Copy className='size-3.5' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent side='top' className='text-xs'>
+                              {t('copyValue')}: {previewValue}
+                            </TooltipContent>
+                          </Tooltip>
+                        ) : null}
+                      </div>
                     </div>
-                    <span className='font-mono font-medium text-xs text-sky-600 dark:text-sky-400 select-all'>
-                      {previewValue || '-'}
-                    </span>
-                  </div>
 
-                  <p className='text-[11px] text-muted-foreground leading-normal'>
-                    {t(item.descKey)}
-                  </p>
-                </div>
-              );
-            })
+                    <div className='flex items-center justify-between gap-2 rounded bg-muted/25 px-2 py-1 text-xs'>
+                      <div className='flex items-center gap-1.5 text-muted-foreground'>
+                        <Clock3 className='size-3.5 shrink-0 text-sky-500' />
+                        <span className='text-[11px]'>
+                          {t('currentCalculatedValue')}:
+                        </span>
+                      </div>
+                      <span className='select-all font-mono text-xs font-medium text-sky-600 dark:text-sky-400'>
+                        {previewValue || '-'}
+                      </span>
+                    </div>
+
+                    <p className='text-[11px] leading-normal text-muted-foreground'>
+                      {t(item.descKey)}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : (
-
         <>
-          <div className='space-y-2 pb-1'>
+          <div className='pb-1'>
             {filteredVariables.length === 0 ? (
-              <div className='flex flex-col items-center justify-center py-8 px-2 text-center rounded-lg border border-dashed border-border/60 bg-muted/10'>
-                <KeyRound className='size-8 text-muted-foreground/40 mb-2' />
+              <div
+                role='status'
+                aria-live='polite'
+                className='flex flex-col items-center justify-center rounded-lg border border-dashed border-border/60 bg-muted/10 px-2 py-8 text-center'
+              >
+                <KeyRound className='mb-2 size-8 text-muted-foreground/40' />
                 <p className='text-xs font-medium text-muted-foreground'>
-                  {searchQuery || typeFilter !== 'all'
-                    ? t('noDetectedVariables')
+                  {hasActiveFilters
+                    ? t('noMatchingVariables')
                     : t('noGlobalVariables')}
                 </p>
-                {!searchQuery && typeFilter === 'all' && (
+                {hasActiveFilters ? (
                   <Button
                     variant='outline'
                     size='sm'
-                    className='h-7 text-xs mt-3 gap-1'
+                    className='mt-3 h-7 text-xs'
+                    onClick={handleClearFilters}
+                  >
+                    {t('clearFilters')}
+                  </Button>
+                ) : (
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='mt-3 h-7 gap-1 text-xs'
                     onClick={onOpenCreate}
                   >
                     <Plus className='size-3.5' />
@@ -452,226 +634,404 @@ export function GlobalVariablesSidebarPanel({
                 )}
               </div>
             ) : (
-              filteredVariables.map((item) => {
-                const isSecret =
-                  item.value_type === 'secret' || item.value === '******';
-                const canEdit =
-                  isAdmin || (Boolean(currentUserId) && item.created_by === currentUserId);
+              <div className='divide-y divide-border/50 border-t border-border/50'>
+                {filteredVariables
+                  .slice((visiblePage - 1) * pageSize, visiblePage * pageSize)
+                  .map((item) => {
+                    const rows = item.rows ?? [item];
+                    const legacy = isLegacyVariable(item);
+                    const isSecret =
+                      item.value_type === 'secret' || item.value === '******';
 
-                return (
-                  <div
-                    key={item.id}
-                    className='group relative rounded-lg border border-border/60 bg-card/70 hover:bg-card/95 hover:border-primary/40 hover:shadow-xs transition-all duration-200 p-2.5 space-y-2'
-                  >
+                    const rowByEnv = new Map<string, SyncGlobalVariable>();
+                    for (const row of rows) {
+                      const env = normalizeEnvironment(row.env);
+                      if (env && !rowByEnv.has(env)) {
+                        rowByEnv.set(env, row);
+                      }
+                    }
 
-                    <div className='flex items-center justify-between gap-1.5'>
-                      <div className='flex items-center gap-1.5 min-w-0 flex-wrap'>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type='button'
-                              onClick={() => onCopyReference(item.key)}
-                              className='inline-flex items-center gap-1 font-mono font-medium text-xs text-foreground bg-muted/60 hover:bg-primary/10 hover:text-primary px-1.5 py-0.5 rounded border border-border/60 transition-colors cursor-pointer text-left'
-                            >
-                              <Code2 className='size-3.5 shrink-0 text-primary' />
-                              <span className='truncate max-w-[130px]'>
-                                {`{{${item.key}}}`}
-                              </span>
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent side='top' className='text-xs'>
-                            {t('copyReference')}: {`{{${item.key}}}`}
-                          </TooltipContent>
-                        </Tooltip>
+                    const hasProdRow = rowByEnv.has('prod');
+                    const hasDevOrTestRow =
+                      rowByEnv.has('dev') || rowByEnv.has('test');
 
-                        {isSecret ? (
-                          <Badge
-                            variant='outline'
-                            className='text-[10px] px-1.5 py-0 h-4 border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 gap-0.5 font-normal shrink-0'
-                          >
-                            <Lock className='size-3.5' />
-                            {t('secretMaskedBadge')}
-                          </Badge>
-                        ) : (
-                          <Badge
-                            variant='secondary'
-                            className='text-[10px] px-1.5 py-0 h-4 font-normal text-muted-foreground shrink-0'
-                          >
-                            {t('stringTypeBadge')}
-                          </Badge>
-                        )}
-                      </div>
+                    const lockedEditReason = isAdmin
+                      ? null
+                      : legacy
+                        ? t('needsResolutionHint')
+                        : hasProdRow && !hasDevOrTestRow
+                          ? t('adminOnlyProdVar')
+                          : null;
 
-                      <div className='flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity'>
-                        {canEdit ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                size='icon'
-                                variant='ghost'
-                                className='size-6 text-muted-foreground hover:text-primary'
-                                onClick={() => onOpenEdit(item)}
+                    const canEdit = lockedEditReason === null;
+                    const showPartialLockIndicator =
+                      !isAdmin && !legacy && hasProdRow && hasDevOrTestRow;
+                    const canDeleteSingle =
+                      rows.length === 1 &&
+                      (isAdmin || (!legacy && !hasProdRow));
+
+                    const previewRow =
+                      !legacy && !isSecret
+                        ? activeEnvFilter === 'dev' ||
+                          activeEnvFilter === 'test' ||
+                          activeEnvFilter === 'prod'
+                          ? rowByEnv.get(activeEnvFilter) ?? null
+                          : rows.length === 1
+                            ? rows[0]
+                            : new Set(rows.map((row) => row.value)).size === 1
+                              ? rows[0]
+                              : null
+                        : null;
+
+                    return (
+                      <div
+                        key={item.id}
+                        className='group space-y-1.5 py-2.5 transition-colors duration-150 hover:bg-muted/25'
+                      >
+                        <div className='flex min-w-0 items-center justify-between gap-1.5'>
+                          <div className='flex min-w-0 flex-1 items-center gap-1.5'>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  type='button'
+                                  onClick={() => onCopyReference(item.key)}
+                                  className='inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left font-mono text-xs font-medium text-foreground transition-colors hover:bg-primary/10 hover:text-primary'
+                                >
+                                  <Code2 className='size-3.5 shrink-0 text-primary' />
+                                  <span className='min-w-0 truncate'>
+                                    {`{{${item.key}}}`}
+                                  </span>
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent side='top' className='text-xs'>
+                                {t('copyReference')}: {`{{${item.key}}}`}
+                              </TooltipContent>
+                            </Tooltip>
+
+                            {isSecret ? (
+                              <Badge
+                                variant='outline'
+                                className='h-4 shrink-0 gap-0.5 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-normal text-amber-600 dark:text-amber-400'
                               >
-                                <Pencil className='size-3.5' />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent side='top' className='text-xs'>
-                              {t('edit')}
-                            </TooltipContent>
-                          </Tooltip>
+                                <Lock className='size-3' />
+                                {t('secretMaskedBadge')}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant='secondary'
+                                className='h-4 shrink-0 px-1.5 py-0 text-[10px] font-normal text-muted-foreground'
+                              >
+                                {t('stringTypeBadge')}
+                              </Badge>
+                            )}
+
+                            {showPartialLockIndicator ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span
+                                    tabIndex={0}
+                                    aria-label={t('adminOnlyProdVar')}
+                                    className='inline-flex shrink-0 items-center text-amber-500'
+                                  >
+                                    <Lock className='size-3' />
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent side='top' className='text-xs'>
+                                  {t('adminOnlyProdVar')}
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : null}
+                          </div>
+
+                          <div className='flex shrink-0 items-center gap-0.5 opacity-85 transition-opacity group-hover:opacity-100'>
+                            {canEdit ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    size='icon'
+                                    variant='ghost'
+                                    aria-label={t('edit')}
+                                    className='size-6 text-muted-foreground hover:text-primary'
+                                    onClick={() => onOpenEdit(item)}
+                                  >
+                                    <Pencil className='size-3.5' />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent side='top' className='text-xs'>
+                                  {t('edit')}
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span
+                                    tabIndex={0}
+                                    className='inline-flex items-center'
+                                  >
+                                    <Button
+                                      size='icon'
+                                      variant='ghost'
+                                      disabled
+                                      aria-label={lockedEditReason}
+                                      className='size-6 text-muted-foreground/40'
+                                    >
+                                      <Lock className='size-3.5' />
+                                    </Button>
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent
+                                  side='top'
+                                  className='max-w-[240px] text-xs'
+                                >
+                                  {lockedEditReason}
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
+
+                            {canDeleteSingle ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    size='icon'
+                                    variant='ghost'
+                                    aria-label={t('delete')}
+                                    className='size-6 text-muted-foreground hover:text-destructive'
+                                    onClick={() => setDeleting(rows[0])}
+                                  >
+                                    <Trash2 className='size-3.5' />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent side='top' className='text-xs'>
+                                  {t('delete')}
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : null}
+
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  aria-label={t('moreActions')}
+                                  size='icon'
+                                  variant='ghost'
+                                  className='size-6 text-muted-foreground hover:text-foreground'
+                                >
+                                  <MoreHorizontal className='size-3.5' />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align='end'
+                                className='text-xs'
+                              >
+                                <DropdownMenuItem
+                                  onClick={() => onCopyReference(item.key)}
+                                >
+                                  <Code2 className='mr-2 size-3.5' />
+                                  {t('copyReference')}
+                                </DropdownMenuItem>
+                                {previewRow ? (
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      onCopyValue(previewRow.value)
+                                    }
+                                  >
+                                    <Copy className='mr-2 size-3.5' />
+                                    {t('copyValue')}
+                                  </DropdownMenuItem>
+                                ) : null}
+                                {canEdit ? (
+                                  <DropdownMenuItem
+                                    onClick={() => onOpenEdit(item)}
+                                  >
+                                    <Pencil className='mr-2 size-3.5' />
+                                    {t('edit')}
+                                  </DropdownMenuItem>
+                                ) : null}
+                                {canDeleteSingle ? (
+                                  <DropdownMenuItem
+                                    className='text-destructive focus:text-destructive'
+                                    onClick={() => setDeleting(rows[0])}
+                                  >
+                                    <Trash2 className='mr-2 size-3.5' />
+                                    {t('delete')}
+                                  </DropdownMenuItem>
+                                ) : null}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </div>
+
+                        {legacy ? (
+                          <div className='flex items-start gap-1.5 rounded bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300'>
+                            <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-500' />
+                            <span className='min-w-0 [overflow-wrap:anywhere]'>
+                              {t('needsResolutionHint')}
+                            </span>
+                          </div>
                         ) : (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='inline-flex'>
+                          <div className='flex flex-wrap items-center gap-1'>
+                            {variableEnvironments.map((env) => {
+                              const envRow = rowByEnv.get(env);
+                              const configured = Boolean(envRow);
+                              const isProd = env === 'prod';
+                              const envLabel = t(environmentLabelKey(env));
+                              const statusLabel = t(
+                                configured ? 'configuredValue' : 'missingValue',
+                              );
+
+                              return (
+                                <Tooltip key={env}>
+                                  <TooltipTrigger asChild>
+                                    <span
+                                      className={
+                                        configured
+                                          ? isProd
+                                            ? 'inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:text-rose-300'
+                                            : 'inline-flex items-center gap-1 rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-foreground/85'
+                                          : 'inline-flex items-center gap-1 rounded-full border border-dashed border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground/60'
+                                      }
+                                    >
+                                      <span
+                                        className={
+                                          configured
+                                            ? isProd
+                                              ? 'size-1.5 rounded-full bg-rose-500'
+                                              : 'size-1.5 rounded-full bg-emerald-500'
+                                            : 'size-1.5 rounded-full bg-muted-foreground/30'
+                                        }
+                                        aria-hidden='true'
+                                      />
+                                      <span>{envLabel}</span>
+                                      <span className='sr-only'>
+                                        {statusLabel}
+                                      </span>
+                                      {configured && isProd && !isAdmin ? (
+                                        <Lock className='size-2.5 text-amber-500' />
+                                      ) : null}
+                                    </span>
+                                  </TooltipTrigger>
+                                  <TooltipContent
+                                    side='top'
+                                    className='max-w-[260px] break-all text-xs'
+                                  >
+                                    {envLabel} · {statusLabel}
+                                    {configured && !isSecret && envRow?.value
+                                      ? `: ${envRow.value}`
+                                      : ''}
+                                  </TooltipContent>
+                                </Tooltip>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {!legacy && isSecret ? (
+                          <div className='flex items-center justify-between gap-2 rounded bg-muted/25 px-2 py-1'>
+                            <div className='flex min-w-0 items-center gap-1.5 font-mono text-xs text-amber-600/90 select-none dark:text-amber-400/90'>
+                              <ShieldCheck className='size-3.5 shrink-0 text-amber-500' />
+                              <span className='tracking-widest'>••••••••</span>
+                            </div>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
                                 <Button
                                   size='icon'
                                   variant='ghost'
-                                  disabled
-                                  className='size-6 text-muted-foreground/40'
+                                  aria-label={t('copyReference')}
+                                  className='size-5 shrink-0 text-muted-foreground/70 hover:text-primary'
+                                  onClick={() => onCopyReference(item.key)}
                                 >
-                                  <Pencil className='size-3.5' />
+                                  <Code2 className='size-3.5' />
                                 </Button>
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent side='top' className='text-xs'>
-                              {t('onlyCreatorOrAdminCanEdit')}
-                            </TooltipContent>
-                          </Tooltip>
-                        )}
-
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              size='icon'
-                              variant='ghost'
-                              className='size-6 text-muted-foreground hover:text-foreground'
-                            >
-                              <MoreHorizontal className='size-3.5' />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end' className='text-xs'>
-                            <DropdownMenuItem
-                              onClick={() => onCopyReference(item.key)}
-                            >
-                              <Code2 className='mr-2 size-3.5' />
-                              {t('copyReference')}
-                            </DropdownMenuItem>
-                            {!isSecret && (
-                              <DropdownMenuItem
-                                onClick={() => onCopyValue(item.value)}
+                              </TooltipTrigger>
+                              <TooltipContent side='left' className='text-xs'>
+                                {t('copyReference')}
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
+                        ) : previewRow ? (
+                          <div className='flex min-w-0 items-center justify-between gap-2 rounded bg-muted/25 px-2 py-1'>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className='min-w-0 flex-1 truncate text-left font-mono text-xs text-foreground/80'>
+                                  {previewRow.value || '-'}
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent
+                                side='bottom'
+                                className='max-w-[280px] break-all font-mono text-xs'
                               >
-                                <Copy className='mr-2 size-3.5' />
+                                {previewRow.value || '-'}
+                              </TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  size='icon'
+                                  variant='ghost'
+                                  aria-label={t('copyValue')}
+                                  className='size-5 shrink-0 text-muted-foreground hover:text-foreground'
+                                  onClick={() => onCopyValue(previewRow.value)}
+                                >
+                                  <Copy className='size-3.5' />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side='left' className='text-xs'>
                                 {t('copyValue')}
-                              </DropdownMenuItem>
-                            )}
-                            {canEdit ? (
-                              <>
-                                <DropdownMenuItem
-                                  onClick={() => onOpenEdit(item)}
-                                >
-                                  <Pencil className='mr-2 size-3.5' />
-                                  {t('edit')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  className='text-destructive focus:text-destructive'
-                                  onClick={() => onDelete(item.id)}
-                                >
-                                  <Trash2 className='mr-2 size-3.5' />
-                                  {t('delete')}
-                                </DropdownMenuItem>
-                              </>
-                            ) : null}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
+                        ) : null}
+
+                        <div className='flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground'>
+                          <span className='shrink-0'>{t('createdBy')}</span>
+                          <span className='min-w-0 flex-1'>
+                            <TruncatedText
+                              text={item.created_by_name}
+                              fallback={t('creatorNotRecorded')}
+                              className='max-w-full'
+                            />
+                          </span>
+                        </div>
+
+                        {item.description ? (
+                          <p className='truncate text-[11px] leading-tight text-muted-foreground/85'>
+                            {item.description}
+                          </p>
+                        ) : null}
                       </div>
-                    </div>
-
-                    <div className='flex items-center justify-between gap-2 bg-muted/20 rounded p-1.5 border border-border/30'>
-                      {isSecret ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <div className='flex items-center gap-1.5 text-xs text-amber-600/90 dark:text-amber-400/90 font-mono select-none cursor-default truncate'>
-                              <ShieldCheck className='size-3.5 shrink-0 text-amber-500' />
-                              <span className='tracking-widest'>••••••••</span>
-                              <span className='text-[10px] text-muted-foreground font-sans'>
-                                ({t('secretMaskedBadge')})
-                              </span>
-                            </div>
-                          </TooltipTrigger>
-                          <TooltipContent side='bottom' className='text-xs max-w-[240px]'>
-                            {t('secretMaskedLabel')}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className='font-mono text-xs text-foreground/80 truncate max-w-[170px] text-left'>
-                              {item.value || '-'}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent
-                            side='bottom'
-                            className='max-w-[280px] break-all text-xs font-mono'
-                          >
-                            {item.value || '-'}
-                          </TooltipContent>
-                        </Tooltip>
-                      )}
-
-                      {!isSecret ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size='icon'
-                              variant='ghost'
-                              className='size-5 text-muted-foreground hover:text-foreground shrink-0'
-                              onClick={() => onCopyValue(item.value)}
-                            >
-                              <Copy className='size-3.5' />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side='left' className='text-xs'>
-                            {t('copyValue')}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size='icon'
-                              variant='ghost'
-                              className='size-5 text-muted-foreground/60 hover:text-primary shrink-0'
-                              onClick={() => onCopyReference(item.key)}
-                            >
-                              <Code2 className='size-3.5' />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side='left' className='text-xs'>
-                            {t('copyReference')}
-                          </TooltipContent>
-                        </Tooltip>
-                      )}
-                    </div>
-
-                    {item.description ? (
-                      <p className='text-[11px] text-muted-foreground leading-tight truncate'>
-                        {item.description}
-                      </p>
-                    ) : null}
-                  </div>
-                );
-              })
+                    );
+                  })}
+              </div>
             )}
           </div>
 
           <SimplePagination
-            total={total}
-            page={page}
+            total={filteredVariables.length}
+            page={visiblePage}
             pageSize={pageSize}
             onPageChange={onPageChange}
           />
         </>
       )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null);
+          }
+        }}
+        title={t('deleteShared', {name: deleting?.key ?? ''})}
+        description={t('deleteSharedImpact')}
+        cancelLabel={t('cancel')}
+        confirmLabel={t('deleteSharedAction')}
+        confirmVariant='danger'
+        onConfirm={() => {
+          if (deleting) {
+            onDelete(deleting.id);
+            setDeleting(null);
+          }
+        }}
+      />
     </div>
   );
 }

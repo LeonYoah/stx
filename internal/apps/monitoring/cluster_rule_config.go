@@ -47,6 +47,25 @@ func (ClusterRuleConfig) TableName() string {
 	return "monitoring_cluster_rule_configs"
 }
 
+type ClusterRuleEnvironmentOverride struct {
+	ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
+	RuleKey             string    `json:"rule_key" gorm:"size:120;not null;uniqueIndex:ux_monitoring_rule_env_override"`
+	Environment         string    `json:"environment" gorm:"size:16;not null;uniqueIndex:ux_monitoring_rule_env_override"`
+	Enabled             *bool     `json:"enabled"`
+	Threshold           *float64  `json:"threshold"`
+	ForSeconds          *int      `json:"for_seconds"`
+	Severity            *string   `json:"severity" gorm:"size:20"`
+	NotifyMode          string    `json:"notify_mode" gorm:"size:20"`
+	ChannelIDsJSON      string    `json:"channel_ids_json" gorm:"type:text"`
+	ReceiverUserIDsJSON string    `json:"receiver_user_ids_json" gorm:"type:text"`
+	CreatedAt           time.Time `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt           time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+}
+
+func (ClusterRuleEnvironmentOverride) TableName() string {
+	return "monitoring_cluster_rule_env_overrides"
+}
+
 type ClusterRuleOverride struct {
 	ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	RuleKey             string    `json:"rule_key" gorm:"size:120;not null;uniqueIndex:ux_monitoring_cluster_rule_override"`
@@ -104,6 +123,21 @@ func (c *ClusterRuleConfig) fields() *clusterRuleFields {
 	}
 }
 
+func (o *ClusterRuleEnvironmentOverride) fields() *clusterRuleFields {
+	if o == nil {
+		return nil
+	}
+	return &clusterRuleFields{
+		Enabled:             o.Enabled,
+		Threshold:           o.Threshold,
+		ForSeconds:          o.ForSeconds,
+		Severity:            o.Severity,
+		NotifyMode:          strings.TrimSpace(o.NotifyMode),
+		ChannelIDsJSON:      o.ChannelIDsJSON,
+		ReceiverUserIDsJSON: o.ReceiverUserIDsJSON,
+	}
+}
+
 func (o *ClusterRuleOverride) fields() *clusterRuleFields {
 	if o == nil {
 		return nil
@@ -142,9 +176,11 @@ type clusterRuleCacheEntry struct {
 }
 
 type clusterRuleLayers struct {
-	globals   map[string]*clusterRuleFields
-	overrides map[string]map[uint]*clusterRuleFields
-	defaults  *AlertNotificationDefaults
+	globals      map[string]*clusterRuleFields
+	envOverrides map[string]map[string]*clusterRuleFields
+	overrides    map[string]map[uint]*clusterRuleFields
+	clusterEnvs  map[uint]string
+	defaults     *AlertNotificationDefaults
 }
 
 func (l *clusterRuleLayers) global(key string) *clusterRuleFields {
@@ -152,6 +188,44 @@ func (l *clusterRuleLayers) global(key string) *clusterRuleFields {
 		return nil
 	}
 	return l.globals[key]
+}
+
+func (l *clusterRuleLayers) envOverride(key, env string) *clusterRuleFields {
+	if l == nil {
+		return nil
+	}
+	normalized := normalizeClusterEnvironment(env)
+	if normalized == "" {
+		return nil
+	}
+	if byEnv, ok := l.envOverrides[key]; ok {
+		return byEnv[normalized]
+	}
+	return nil
+}
+
+func (l *clusterRuleLayers) overrideEnvs(key string) []string {
+	if l == nil {
+		return nil
+	}
+	byEnv, ok := l.envOverrides[key]
+	if !ok || len(byEnv) == 0 {
+		return nil
+	}
+	envs := make([]string, 0, len(byEnv))
+	for _, env := range monitoringEnvOrder {
+		if byEnv[env] != nil {
+			envs = append(envs, env)
+		}
+	}
+	return envs
+}
+
+func (l *clusterRuleLayers) clusterEnv(clusterID uint) string {
+	if l == nil || clusterID == 0 {
+		return ""
+	}
+	return l.clusterEnvs[clusterID]
 }
 
 func (l *clusterRuleLayers) override(key string, clusterID uint) *clusterRuleFields {
@@ -174,6 +248,32 @@ func (l *clusterRuleLayers) overrideClusterIDs(key string) []uint {
 	}
 	ids := make([]uint, 0, len(byCluster))
 	for clusterID := range byCluster {
+		ids = append(ids, clusterID)
+	}
+	sortUintSlice(ids)
+	return ids
+}
+
+func (l *clusterRuleLayers) effectiveExceptionClusterIDs(key string) []uint {
+	if l == nil {
+		return nil
+	}
+	seen := map[uint]struct{}{}
+	for _, clusterID := range l.overrideClusterIDs(key) {
+		seen[clusterID] = struct{}{}
+	}
+	if byEnv, ok := l.envOverrides[key]; ok && len(byEnv) > 0 {
+		for clusterID, env := range l.clusterEnvs {
+			if env != "" && byEnv[env] != nil {
+				seen[clusterID] = struct{}{}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	ids := make([]uint, 0, len(seen))
+	for clusterID := range seen {
 		ids = append(ids, clusterID)
 	}
 	sortUintSlice(ids)
@@ -223,6 +323,58 @@ func (r *Repository) UpsertClusterRuleConfig(ctx context.Context, row *ClusterRu
 
 func (r *Repository) DeleteClusterRuleConfig(ctx context.Context, ruleKey string) error {
 	return r.db.WithContext(ctx).Where("rule_key = ?", strings.TrimSpace(ruleKey)).Delete(&ClusterRuleConfig{}).Error
+}
+
+func (r *Repository) GetClusterRuleEnvironmentOverride(ctx context.Context, ruleKey, environment string) (*ClusterRuleEnvironmentOverride, error) {
+	var row ClusterRuleEnvironmentOverride
+	err := r.db.WithContext(ctx).
+		Where("rule_key = ? AND environment = ?", strings.TrimSpace(ruleKey), normalizeClusterEnvironment(environment)).
+		First(&row).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *Repository) ListClusterRuleEnvironmentOverrides(ctx context.Context, ruleKey string) ([]*ClusterRuleEnvironmentOverride, error) {
+	var rows []*ClusterRuleEnvironmentOverride
+	if err := r.db.WithContext(ctx).
+		Where("rule_key = ?", strings.TrimSpace(ruleKey)).
+		Order("environment ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (r *Repository) ListAllClusterRuleEnvironmentOverrides(ctx context.Context) ([]*ClusterRuleEnvironmentOverride, error) {
+	var rows []*ClusterRuleEnvironmentOverride
+	if err := r.db.WithContext(ctx).Order("rule_key ASC, environment ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (r *Repository) UpsertClusterRuleEnvironmentOverride(ctx context.Context, row *ClusterRuleEnvironmentOverride) error {
+	if row == nil {
+		return fmt.Errorf("cluster rule environment override is required")
+	}
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "rule_key"}, {Name: "environment"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"enabled", "threshold", "for_seconds", "severity",
+			"notify_mode", "channel_ids_json", "receiver_user_ids_json", "updated_at",
+		}),
+	}).Create(row).Error
+}
+
+func (r *Repository) DeleteClusterRuleEnvironmentOverride(ctx context.Context, ruleKey, environment string) error {
+	return r.db.WithContext(ctx).
+		Where("rule_key = ? AND environment = ?", strings.TrimSpace(ruleKey), normalizeClusterEnvironment(environment)).
+		Delete(&ClusterRuleEnvironmentOverride{}).Error
 }
 
 func (r *Repository) GetClusterRuleOverride(ctx context.Context, ruleKey string, clusterID uint) (*ClusterRuleOverride, error) {
@@ -307,8 +459,10 @@ func (r *Repository) SaveAlertNotificationDefaults(ctx context.Context, row *Ale
 
 func (s *Service) loadClusterRuleLayers(ctx context.Context) (*clusterRuleLayers, error) {
 	layers := &clusterRuleLayers{
-		globals:   map[string]*clusterRuleFields{},
-		overrides: map[string]map[uint]*clusterRuleFields{},
+		globals:      map[string]*clusterRuleFields{},
+		envOverrides: map[string]map[string]*clusterRuleFields{},
+		overrides:    map[string]map[uint]*clusterRuleFields{},
+		clusterEnvs:  s.listClusterEnvironments(ctx),
 	}
 	configs, err := s.repo.ListClusterRuleConfigs(ctx)
 	if err != nil {
@@ -319,6 +473,24 @@ func (s *Service) loadClusterRuleLayers(ctx context.Context) (*clusterRuleLayers
 			continue
 		}
 		layers.globals[strings.TrimSpace(row.RuleKey)] = row.fields()
+	}
+	envOverrides, err := s.repo.ListAllClusterRuleEnvironmentOverrides(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range envOverrides {
+		if row == nil {
+			continue
+		}
+		env := normalizeClusterEnvironment(row.Environment)
+		if env == "" {
+			continue
+		}
+		key := strings.TrimSpace(row.RuleKey)
+		if _, ok := layers.envOverrides[key]; !ok {
+			layers.envOverrides[key] = map[string]*clusterRuleFields{}
+		}
+		layers.envOverrides[key][env] = row.fields()
 	}
 	overrides, err := s.repo.ListAllClusterRuleOverrides(ctx)
 	if err != nil {
@@ -343,8 +515,16 @@ func (s *Service) loadClusterRuleLayers(ctx context.Context) (*clusterRuleLayers
 }
 
 func resolveClusterRuleFromLayers(def *ClusterRuleDefinition, layers *clusterRuleLayers, clusterID uint) *resolvedRuleConfig {
+	return resolveClusterRuleFromLayersForEnv(def, layers, clusterID, "")
+}
+
+func resolveClusterRuleFromLayersForEnv(def *ClusterRuleDefinition, layers *clusterRuleLayers, clusterID uint, env string) *resolvedRuleConfig {
 	if def == nil {
 		return nil
+	}
+	resolvedEnv := normalizeClusterEnvironment(env)
+	if resolvedEnv == "" && clusterID > 0 {
+		resolvedEnv = layers.clusterEnv(clusterID)
 	}
 	cfg := &resolvedRuleConfig{
 		RuleKey:    def.Key,
@@ -377,9 +557,13 @@ func resolveClusterRuleFromLayers(def *ClusterRuleDefinition, layers *clusterRul
 		}
 	}
 	apply(layers.global(def.Key))
+	apply(layers.envOverride(def.Key, resolvedEnv))
 	apply(layers.override(def.Key, clusterID))
 
 	notifySource := layers.global(def.Key)
+	if envOverride := layers.envOverride(def.Key, resolvedEnv); envOverride != nil && envOverride.NotifyMode != "" {
+		notifySource = envOverride
+	}
 	if override := layers.override(def.Key, clusterID); override != nil && override.NotifyMode != "" {
 		notifySource = override
 	}
@@ -611,12 +795,50 @@ func (s *Service) DeleteClusterRuleConfig(ctx context.Context, ruleKey string) e
 	return nil
 }
 
+func (s *Service) SaveClusterRuleEnvironmentOverride(ctx context.Context, ruleKey, rawEnv string, fields *clusterRuleFields) (*ClusterRuleEnvironmentOverride, error) {
+	env, err := parseRuleOverrideEnvironment(rawEnv)
+	if err != nil {
+		return nil, err
+	}
+	if isPlatformRuleKey(ruleKey) {
+		return nil, fmt.Errorf("%w: platform rules do not support environment-level overrides", ErrClusterRuleUnsupportedField)
+	}
+	if err := s.validateClusterRuleSaveForEnv(ctx, ruleKey, env, 0, fields); err != nil {
+		return nil, err
+	}
+	row := &ClusterRuleEnvironmentOverride{RuleKey: strings.TrimSpace(ruleKey), Environment: env}
+	applyClusterRuleFieldsToEnvOverride(row, fields)
+	if err := s.repo.UpsertClusterRuleEnvironmentOverride(ctx, row); err != nil {
+		return nil, err
+	}
+	s.invalidateClusterRuleResolution()
+	return s.repo.GetClusterRuleEnvironmentOverride(ctx, row.RuleKey, row.Environment)
+}
+
+func (s *Service) DeleteClusterRuleEnvironmentOverride(ctx context.Context, ruleKey, rawEnv string) error {
+	env, err := parseRuleOverrideEnvironment(rawEnv)
+	if err != nil {
+		return err
+	}
+	if lookupClusterRuleDefinition(ruleKey) == nil {
+		return ErrClusterRuleNotFound
+	}
+	if err := s.repo.DeleteClusterRuleEnvironmentOverride(ctx, ruleKey, env); err != nil {
+		return err
+	}
+	s.invalidateClusterRuleResolution()
+	return nil
+}
+
 func (s *Service) SaveClusterRuleOverride(ctx context.Context, ruleKey string, clusterID uint, fields *clusterRuleFields) (*ClusterRuleOverride, error) {
 	if clusterID == 0 {
 		return nil, fmt.Errorf("cluster id is required")
 	}
 	if isPlatformRuleKey(ruleKey) {
 		return nil, fmt.Errorf("%w: platform rules do not support cluster-level overrides", ErrClusterRuleUnsupportedField)
+	}
+	if _, err := s.resolveClusterEnvironmentStrict(ctx, clusterID); err != nil {
+		return nil, err
 	}
 	if err := s.validateClusterRuleSave(ctx, ruleKey, clusterID, fields); err != nil {
 		return nil, err
@@ -686,6 +908,19 @@ func applyClusterRuleFieldsToConfig(row *ClusterRuleConfig, fields *clusterRuleF
 	row.ReceiverUserIDsJSON = fields.ReceiverUserIDsJSON
 }
 
+func applyClusterRuleFieldsToEnvOverride(row *ClusterRuleEnvironmentOverride, fields *clusterRuleFields) {
+	if row == nil || fields == nil {
+		return
+	}
+	row.Enabled = fields.Enabled
+	row.Threshold = fields.Threshold
+	row.ForSeconds = fields.ForSeconds
+	row.Severity = fields.Severity
+	row.NotifyMode = strings.TrimSpace(fields.NotifyMode)
+	row.ChannelIDsJSON = fields.ChannelIDsJSON
+	row.ReceiverUserIDsJSON = fields.ReceiverUserIDsJSON
+}
+
 func applyClusterRuleFieldsToOverride(row *ClusterRuleOverride, fields *clusterRuleFields) {
 	if row == nil || fields == nil {
 		return
@@ -700,6 +935,10 @@ func applyClusterRuleFieldsToOverride(row *ClusterRuleOverride, fields *clusterR
 }
 
 func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, clusterID uint, candidate *clusterRuleFields) error {
+	return s.validateClusterRuleSaveForEnv(ctx, ruleKey, "", clusterID, candidate)
+}
+
+func (s *Service) validateClusterRuleSaveForEnv(ctx context.Context, ruleKey, env string, clusterID uint, candidate *clusterRuleFields) error {
 	def := lookupClusterRuleDefinition(ruleKey)
 	if def == nil {
 		return ErrClusterRuleNotFound
@@ -753,15 +992,22 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 	if err != nil {
 		return err
 	}
-	if clusterID == 0 {
-		layers.globals[def.Key] = candidate
-	} else {
+	normalizedEnv := normalizeClusterEnvironment(env)
+	switch {
+	case clusterID != 0:
 		if _, ok := layers.overrides[def.Key]; !ok {
 			layers.overrides[def.Key] = map[uint]*clusterRuleFields{}
 		}
 		layers.overrides[def.Key][clusterID] = candidate
+	case normalizedEnv != "":
+		if _, ok := layers.envOverrides[def.Key]; !ok {
+			layers.envOverrides[def.Key] = map[string]*clusterRuleFields{}
+		}
+		layers.envOverrides[def.Key][normalizedEnv] = candidate
+	default:
+		layers.globals[def.Key] = candidate
 	}
-	effective := resolveClusterRuleFromLayers(def, layers, clusterID)
+	effective := resolveClusterRuleFromLayersForEnv(def, layers, clusterID, normalizedEnv)
 	if effective.Enabled && resolveRuleSeverity(effective) == AlertSeverityCritical {
 		if err := s.validateClusterRuleEffectiveNotification(ctx, effective.ChannelIDs, effective.ReceiverUserIDs); err != nil {
 			return err
@@ -770,8 +1016,22 @@ func (s *Service) validateClusterRuleSave(ctx context.Context, ruleKey string, c
 	if clusterID != 0 {
 		return nil
 	}
+	if normalizedEnv == "" {
+		for _, overrideEnv := range layers.overrideEnvs(def.Key) {
+			envEffective := resolveClusterRuleFromLayersForEnv(def, layers, 0, overrideEnv)
+			if !envEffective.Enabled || resolveRuleSeverity(envEffective) != AlertSeverityCritical {
+				continue
+			}
+			if err := s.validateClusterRuleEffectiveNotification(ctx, envEffective.ChannelIDs, envEffective.ReceiverUserIDs); err != nil {
+				return fmt.Errorf("environment=%s: %w", overrideEnv, err)
+			}
+		}
+	}
 
 	for _, overrideClusterID := range layers.overrideClusterIDs(def.Key) {
+		if normalizedEnv != "" && layers.clusterEnv(overrideClusterID) != normalizedEnv {
+			continue
+		}
 		overrideEffective := resolveClusterRuleFromLayers(def, layers, overrideClusterID)
 		if !overrideEffective.Enabled || resolveRuleSeverity(overrideEffective) != AlertSeverityCritical {
 			continue

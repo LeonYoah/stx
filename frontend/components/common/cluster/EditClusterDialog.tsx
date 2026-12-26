@@ -17,6 +17,8 @@
 
 'use client';
 
+import {EnvironmentPicker} from '@/components/common/cluster/ClusterEnvironment';
+import {useAuth} from '@/hooks/use-auth';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Info, RefreshCw} from 'lucide-react';
@@ -227,6 +229,8 @@ export function EditClusterDialog({
   onSuccess,
 }: EditClusterDialogProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const isK8sSession = isK8sSessionInfra(cluster.infra_type);
 
   const [activeTab, setActiveTab] = useState<'basic' | 'workload'>('basic');
@@ -234,6 +238,7 @@ export function EditClusterDialog({
   const [confirmClose, setConfirmClose] = useState(false);
 
   const [name, setName] = useState('');
+  const [environment, setEnvironment] = useState('');
   const [description, setDescription] = useState('');
   const [version, setVersion] = useState('');
   const [nameError, setNameError] = useState<string | undefined>(undefined);
@@ -287,6 +292,7 @@ export function EditClusterDialog({
     if (open && cluster) {
       setActiveTab('basic');
       setName(cluster.name);
+      setEnvironment(cluster.environment || '');
       setDescription(cluster.description || '');
       setVersion(cluster.version || '');
       setNameError(undefined);
@@ -306,6 +312,7 @@ export function EditClusterDialog({
 
   const metaDirty =
     name !== cluster.name ||
+    environment !== (cluster.environment || '') ||
     description !== (cluster.description || '') ||
     version !== (cluster.version || '');
 
@@ -429,6 +436,7 @@ export function EditClusterDialog({
       if (metaDirty) {
         const data: UpdateClusterRequest = {
           name: name.trim(),
+          ...(environment !== (cluster.environment || '') ? {environment} : {}),
           description: description.trim() || undefined,
           version: version.trim() || undefined,
         };
@@ -570,6 +578,12 @@ export function EditClusterDialog({
         required
       />
 
+      <EnvironmentPicker
+        value={environment}
+        onChange={setEnvironment}
+        disabled={!isAdmin}
+        disabledReason={t('workbenchStudio.onlyAdminCanManageEnv')}
+      />
       <div className='space-y-1.5'>
         <label
           htmlFor='edit-description'

@@ -65,6 +65,11 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 	if filter.PageSize > 200 {
 		filter.PageSize = 200
 	}
+	filterEnv, err := parseMonitoringEnvironmentFilter(filter.Environment)
+	if err != nil {
+		return nil, err
+	}
+	filter.Environment = filterEnv
 
 	now := timex.Now()
 	items := make([]*AlertInstance, 0, 32)
@@ -95,6 +100,7 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 		items = append(items, syncItems...)
 	}
 
+	envMap := s.listClusterEnvironments(ctx)
 	scoped := items[:0]
 	for _, item := range items {
 		if item == nil {
@@ -102,6 +108,10 @@ func (s *Service) ListAlertInstances(ctx context.Context, filter *AlertInstanceF
 		}
 		item.Scope = alertScopeFromSourceType(item.SourceType)
 		if filter.Scope != "" && item.Scope != filter.Scope {
+			continue
+		}
+		item.Environment = resolveClusterEnvironmentFromMap(envMap, item.ClusterID)
+		if !matchesMonitoringEnvironmentFilter(item.Environment, filterEnv) {
 			continue
 		}
 		scoped = append(scoped, item)

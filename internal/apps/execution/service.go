@@ -31,6 +31,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/google/uuid"
 )
 
@@ -102,6 +103,7 @@ type CreateInput struct {
 	ClientIP          string
 	UserAgent         string
 	TriggerSource     string
+	Environment       string
 }
 
 // AuthorizationInput 保存风险确认校验参数。
@@ -130,6 +132,7 @@ type SynchronousInput struct {
 	Confirmed      bool
 	ConfirmationID string
 	ClientType     string
+	Environment    string
 }
 
 // ConfirmationRequiredError 返回一次性确认编号和影响说明。
@@ -257,6 +260,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*Execution, bo
 	if err != nil || !created {
 		return result, created, err
 	}
+	if env, err := environment.Parse(input.Environment); err == nil && env != "" {
+		s.executionDetails.Store(result.ExecutionID, map[string]any{"environment": env})
+	}
 	s.recordAudit(ctx, result, input.OwnerUserID, "execution.create", input.ClientType, string(result.Status), "")
 	return result, true, nil
 }
@@ -331,6 +337,7 @@ func (s *Service) BeginSynchronous(ctx context.Context, actor Actor, input Synch
 		Cancellable:       false,
 		CancellableReason: "synchronous_operation",
 		ClientType:        input.ClientType,
+		Environment:       input.Environment,
 	})
 	if err != nil || !created {
 		return item, !created, err

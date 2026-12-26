@@ -89,10 +89,12 @@ func (s *Service) DispatchAlertPolicyEvent(ctx context.Context, event *monitor.P
 	}
 
 	clusterName := ""
+	clusterEnv := ""
 	if s.clusterService != nil && event.ClusterID > 0 {
 		clusterInfo, err := s.clusterService.Get(ctx, event.ClusterID)
 		if err == nil && clusterInfo != nil {
 			clusterName = strings.TrimSpace(clusterInfo.Name)
+			clusterEnv = normalizeClusterEnvironment(clusterInfo.Environment)
 		}
 	}
 
@@ -108,7 +110,7 @@ func (s *Service) DispatchAlertPolicyEvent(ctx context.Context, event *monitor.P
 		channelMap[channel.ID] = channel
 	}
 
-	_, err = s.dispatchLocalAlertPolicy(ctx, event, clusterName, rule.deliveryPolicy(), channelMap)
+	_, err = s.dispatchLocalAlertPolicyWithEnv(ctx, event, clusterName, clusterEnv, rule.deliveryPolicy(), channelMap)
 	return err
 }
 
@@ -151,10 +153,12 @@ func (s *Service) dispatchLocalResolvedAlertPolicyEvent(ctx context.Context, rec
 	}
 
 	clusterName := ""
+	clusterEnv := ""
 	if s.clusterService != nil && sourceEvent.ClusterID > 0 {
 		clusterInfo, err := s.clusterService.Get(ctx, sourceEvent.ClusterID)
 		if err == nil && clusterInfo != nil {
 			clusterName = strings.TrimSpace(clusterInfo.Name)
+			clusterEnv = normalizeClusterEnvironment(clusterInfo.Environment)
 		}
 	}
 
@@ -170,7 +174,7 @@ func (s *Service) dispatchLocalResolvedAlertPolicyEvent(ctx context.Context, rec
 		channelMap[channel.ID] = channel
 	}
 
-	_, err = s.dispatchLocalResolvedAlertPolicy(ctx, sourceEvent, recoveryEvent, clusterName, rule.deliveryPolicy(), channelMap)
+	_, err = s.dispatchLocalResolvedAlertPolicyWithEnv(ctx, sourceEvent, recoveryEvent, clusterName, clusterEnv, rule.deliveryPolicy(), channelMap)
 	return err
 }
 
@@ -222,10 +226,25 @@ func (s *Service) dispatchLocalAlertPolicy(
 	policy *AlertPolicy,
 	channelMap map[uint]*NotificationChannel,
 ) (alertPolicyDispatchSummary, error) {
+	clusterEnv := ""
+	if event != nil {
+		clusterEnv = s.resolveClusterEnvironment(ctx, event.ClusterID)
+	}
+	return s.dispatchLocalAlertPolicyWithEnv(ctx, event, clusterName, clusterEnv, policy, channelMap)
+}
+
+func (s *Service) dispatchLocalAlertPolicyWithEnv(
+	ctx context.Context,
+	event *monitor.ProcessEvent,
+	clusterName string,
+	clusterEnv string,
+	policy *AlertPolicy,
+	channelMap map[uint]*NotificationChannel,
+) (alertPolicyDispatchSummary, error) {
 	if event == nil || policy == nil {
 		return alertPolicyDispatchSummary{LastExecutionStatus: AlertPolicyExecutionStatusMatched}, nil
 	}
-	message := localProcessEventAlertMessage(event, nil, clusterName, policy, NotificationDeliveryEventTypeFiring)
+	message := localProcessEventAlertMessageForEnv(event, nil, clusterName, clusterEnv, policy, NotificationDeliveryEventTypeFiring)
 	return s.dispatchAlertPolicyChannels(ctx, message, policy, channelMap, NotificationDeliveryEventTypeFiring, buildLocalAlertSourceKey(event.ID), false)
 }
 
@@ -237,10 +256,26 @@ func (s *Service) dispatchLocalResolvedAlertPolicy(
 	policy *AlertPolicy,
 	channelMap map[uint]*NotificationChannel,
 ) (alertPolicyDispatchSummary, error) {
+	clusterEnv := ""
+	if sourceEvent != nil {
+		clusterEnv = s.resolveClusterEnvironment(ctx, sourceEvent.ClusterID)
+	}
+	return s.dispatchLocalResolvedAlertPolicyWithEnv(ctx, sourceEvent, recoveryEvent, clusterName, clusterEnv, policy, channelMap)
+}
+
+func (s *Service) dispatchLocalResolvedAlertPolicyWithEnv(
+	ctx context.Context,
+	sourceEvent *monitor.ProcessEvent,
+	recoveryEvent *monitor.ProcessEvent,
+	clusterName string,
+	clusterEnv string,
+	policy *AlertPolicy,
+	channelMap map[uint]*NotificationChannel,
+) (alertPolicyDispatchSummary, error) {
 	if sourceEvent == nil || recoveryEvent == nil || policy == nil {
 		return alertPolicyDispatchSummary{LastExecutionStatus: AlertPolicyExecutionStatusMatched}, nil
 	}
-	message := localProcessEventAlertMessage(sourceEvent, recoveryEvent, clusterName, policy, NotificationDeliveryEventTypeResolved)
+	message := localProcessEventAlertMessageForEnv(sourceEvent, recoveryEvent, clusterName, clusterEnv, policy, NotificationDeliveryEventTypeResolved)
 	return s.dispatchAlertPolicyChannels(ctx, message, policy, channelMap, NotificationDeliveryEventTypeResolved, buildLocalAlertSourceKey(sourceEvent.ID), true)
 }
 
@@ -266,6 +301,17 @@ func localProcessEventAlertMessage(
 	policy *AlertPolicy,
 	deliveryEventType NotificationDeliveryEventType,
 ) *alertMessage {
+	return localProcessEventAlertMessageForEnv(sourceEvent, recoveryEvent, clusterName, "", policy, deliveryEventType)
+}
+
+func localProcessEventAlertMessageForEnv(
+	sourceEvent *monitor.ProcessEvent,
+	recoveryEvent *monitor.ProcessEvent,
+	clusterName string,
+	clusterEnv string,
+	policy *AlertPolicy,
+	deliveryEventType NotificationDeliveryEventType,
+) *alertMessage {
 	return &alertMessage{
 		SourceType:  AlertSourceTypePlatformHealth,
 		Kind:        alertStoreLocalEvent,
@@ -273,7 +319,7 @@ func localProcessEventAlertMessage(
 		ClusterName: strings.TrimSpace(clusterName),
 		AlertName:   strings.TrimSpace(firstNonEmpty(policy.Name, policy.TemplateKey, policy.LegacyRuleKey, "local alert policy")),
 		Build: func(channel *NotificationChannel, recipients []string) (interface{}, error) {
-			return buildLocalAlertPolicyPayload(channel, sourceEvent, recoveryEvent, clusterName, policy, deliveryEventType, recipients)
+			return buildLocalAlertPolicyPayloadForEnv(channel, sourceEvent, recoveryEvent, clusterName, clusterEnv, policy, deliveryEventType, recipients)
 		},
 	}
 }
@@ -687,6 +733,19 @@ func buildLocalAlertPolicyPayload(
 	deliveryEventType NotificationDeliveryEventType,
 	recipients []string,
 ) (interface{}, error) {
+	return buildLocalAlertPolicyPayloadForEnv(channel, sourceEvent, recoveryEvent, clusterName, "", policy, deliveryEventType, recipients)
+}
+
+func buildLocalAlertPolicyPayloadForEnv(
+	channel *NotificationChannel,
+	sourceEvent *monitor.ProcessEvent,
+	recoveryEvent *monitor.ProcessEvent,
+	clusterName string,
+	clusterEnv string,
+	policy *AlertPolicy,
+	deliveryEventType NotificationDeliveryEventType,
+	recipients []string,
+) (interface{}, error) {
 	if channel == nil {
 		return nil, fmt.Errorf("notification channel not found")
 	}
@@ -697,8 +756,9 @@ func buildLocalAlertPolicyPayload(
 		return nil, fmt.Errorf("alert policy is required")
 	}
 
-	title := buildLocalAlertPolicyMessageTitle(sourceEvent, policy, deliveryEventType)
-	message := buildLocalAlertPolicyMessageText(sourceEvent, recoveryEvent, clusterName, policy, deliveryEventType)
+	normalizedEnv := normalizeClusterEnvironment(clusterEnv)
+	title := buildLocalAlertPolicyMessageTitleForEnv(sourceEvent, policy, deliveryEventType, normalizedEnv)
+	message := buildLocalAlertPolicyMessageTextForEnv(sourceEvent, recoveryEvent, clusterName, normalizedEnv, policy, deliveryEventType)
 	alert := map[string]interface{}{
 		"source_type":  AlertSourceTypePlatformHealth,
 		"source_key":   buildLocalAlertSourceKey(sourceEvent.ID),
@@ -717,6 +777,9 @@ func buildLocalAlertPolicyPayload(
 		"event_id":     sourceEvent.ID,
 		"fired_at":     sourceEvent.CreatedAt.UTC().Format(time.RFC3339),
 		"details":      parseLocalAlertPolicyDetails(sourceEvent.Details),
+	}
+	if normalizedEnv != "" {
+		alert["environment"] = normalizedEnv
 	}
 	if recoveryEvent != nil {
 		alert["resolved_at"] = recoveryEvent.CreatedAt.UTC().Format(time.RFC3339)
@@ -751,7 +814,7 @@ func buildLocalAlertPolicyPayload(
 		return &emailNotificationPayload{
 			Subject: title,
 			Text:    message,
-			HTML:    buildLocalAlertPolicyMessageHTML(sourceEvent, recoveryEvent, clusterName, policy, deliveryEventType),
+			HTML:    buildLocalAlertPolicyMessageHTMLForEnv(sourceEvent, recoveryEvent, clusterName, normalizedEnv, policy, deliveryEventType),
 			To:      recipients,
 		}, nil
 	default:
@@ -760,6 +823,10 @@ func buildLocalAlertPolicyPayload(
 }
 
 func buildLocalAlertPolicyMessageTitle(event *monitor.ProcessEvent, policy *AlertPolicy, deliveryEventType NotificationDeliveryEventType) string {
+	return buildLocalAlertPolicyMessageTitleForEnv(event, policy, deliveryEventType, "")
+}
+
+func buildLocalAlertPolicyMessageTitleForEnv(event *monitor.ProcessEvent, policy *AlertPolicy, deliveryEventType NotificationDeliveryEventType, env string) string {
 	severityLevel := AlertSeverityWarning
 	policyName := ""
 	templateKey := ""
@@ -774,13 +841,13 @@ func buildLocalAlertPolicyMessageTitle(event *monitor.ProcessEvent, policy *Aler
 	}
 	resourceName := strings.TrimSpace(firstNonEmpty(policyName, templateKey, string(event.EventType), "告警策略"))
 	if deliveryEventType == NotificationDeliveryEventTypeResolved {
-		return fmt.Sprintf("[STX][恢复][%s] %s", resolveAlertSeverityLabelZH(severity), resourceName)
+		return prependEnvPrefixToTitle(fmt.Sprintf("[STX][恢复][%s] %s", resolveAlertSeverityLabelZH(severity), resourceName), env)
 	}
-	return fmt.Sprintf(
+	return prependEnvPrefixToTitle(fmt.Sprintf(
 		"[STX][告警][%s] %s",
 		resolveAlertSeverityLabelZH(severity),
 		resourceName,
-	)
+	), env)
 }
 
 func buildLocalAlertPolicyMessageText(
@@ -790,8 +857,19 @@ func buildLocalAlertPolicyMessageText(
 	policy *AlertPolicy,
 	deliveryEventType NotificationDeliveryEventType,
 ) string {
-	fields := buildLocalAlertPolicyMessageFields(event, recoveryEvent, clusterName, policy, deliveryEventType)
-	parts := []string{buildLocalAlertPolicyMessageTitle(event, policy, deliveryEventType)}
+	return buildLocalAlertPolicyMessageTextForEnv(event, recoveryEvent, clusterName, "", policy, deliveryEventType)
+}
+
+func buildLocalAlertPolicyMessageTextForEnv(
+	event *monitor.ProcessEvent,
+	recoveryEvent *monitor.ProcessEvent,
+	clusterName string,
+	clusterEnv string,
+	policy *AlertPolicy,
+	deliveryEventType NotificationDeliveryEventType,
+) string {
+	fields := buildLocalAlertPolicyMessageFieldsForEnv(event, recoveryEvent, clusterName, clusterEnv, policy, deliveryEventType)
+	parts := []string{buildLocalAlertPolicyMessageTitleForEnv(event, policy, deliveryEventType, clusterEnv)}
 	for _, field := range fields {
 		if strings.TrimSpace(field.Value) == "" {
 			continue
@@ -823,12 +901,23 @@ func buildLocalAlertPolicyMessageHTML(
 	policy *AlertPolicy,
 	deliveryEventType NotificationDeliveryEventType,
 ) string {
-	fields := buildLocalAlertPolicyMessageFields(event, recoveryEvent, clusterName, policy, deliveryEventType)
+	return buildLocalAlertPolicyMessageHTMLForEnv(event, recoveryEvent, clusterName, "", policy, deliveryEventType)
+}
+
+func buildLocalAlertPolicyMessageHTMLForEnv(
+	event *monitor.ProcessEvent,
+	recoveryEvent *monitor.ProcessEvent,
+	clusterName string,
+	clusterEnv string,
+	policy *AlertPolicy,
+	deliveryEventType NotificationDeliveryEventType,
+) string {
+	fields := buildLocalAlertPolicyMessageFieldsForEnv(event, recoveryEvent, clusterName, clusterEnv, policy, deliveryEventType)
 	if len(fields) == 0 {
 		return ""
 	}
 
-	title := buildLocalAlertPolicyMessageTitle(event, policy, deliveryEventType)
+	title := buildLocalAlertPolicyMessageTitleForEnv(event, policy, deliveryEventType, clusterEnv)
 	severityLevel := AlertSeverityWarning
 	if policy != nil {
 		severityLevel = normalizeAlertPolicySeverity(policy.Severity)
@@ -907,6 +996,17 @@ func buildLocalAlertPolicyMessageFields(
 	policy *AlertPolicy,
 	deliveryEventType NotificationDeliveryEventType,
 ) []localAlertMessageField {
+	return buildLocalAlertPolicyMessageFieldsForEnv(event, recoveryEvent, clusterName, "", policy, deliveryEventType)
+}
+
+func buildLocalAlertPolicyMessageFieldsForEnv(
+	event *monitor.ProcessEvent,
+	recoveryEvent *monitor.ProcessEvent,
+	clusterName string,
+	clusterEnv string,
+	policy *AlertPolicy,
+	deliveryEventType NotificationDeliveryEventType,
+) []localAlertMessageField {
 	if event == nil {
 		return []localAlertMessageField{}
 	}
@@ -925,6 +1025,7 @@ func buildLocalAlertPolicyMessageFields(
 		{Label: "触发事件", Value: localizeProcessEventType(event.EventType)},
 		{Label: "触发时间", Value: formatAlertNotificationTime(event.CreatedAt)},
 	}
+	fields = insertEnvFieldAfterCluster(fields, clusterEnv)
 	if deliveryEventType == NotificationDeliveryEventTypeResolved && recoveryEvent != nil {
 		fields = append(fields, localAlertMessageField{Label: "恢复事件", Value: localizeProcessEventType(recoveryEvent.EventType)})
 		fields = append(fields, localAlertMessageField{Label: "恢复时间", Value: formatAlertNotificationTime(recoveryEvent.CreatedAt)})

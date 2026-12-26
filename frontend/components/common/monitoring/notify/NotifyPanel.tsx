@@ -20,7 +20,9 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {AnimatedPlusIcon as Plus} from '@/components/icons/animated';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {NeutralChip, SoftChip, TruncatedText} from '@/components/common/layout';
+import {useAuth} from '@/hooks/use-auth';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
 import {useDrawerItem} from '@/components/arc/drawer/drawer';
@@ -52,6 +54,10 @@ const ALL_VALUE = '__all__';
 
 export function NotifyPanel() {
   const t = useTranslations('monitoring');
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
+  const defaultsLockReason = isAdmin ? undefined : t('adminOnlyNotifyDefaults');
+  const channelsLockReason = isAdmin ? undefined : t('adminOnlyNotifyChannels');
   const narrow = useDetailNarrow();
   const [defaults, setDefaults] = useState<{
     channel_ids: number[];
@@ -396,9 +402,9 @@ export function NotifyPanel() {
   }, [load]);
 
   return (
-    <div className={layout.page} style={{overflowY: 'auto'}}>
+    <div className={cn(layout.page, layout.pageViewport)}>
 
-      <section className={styles.group}>
+      <section className={cn(styles.group, 'shrink-0')}>
         <div className={styles.groupHead}>
           <span className={styles.groupTitle}>
             {t('defaultNotify')}
@@ -419,15 +425,31 @@ export function NotifyPanel() {
                 className={cn(layout.xsText, layout.dangerText, 'max-w-56')}
               />
             ) : null}
-            <Button
-              type='button'
-              size='sm'
-              loading={defaultsStatus === 'saving'}
-              disabled={loading || !defaultsDirty}
-              onClick={() => void saveDefaults()}
-            >
-              {t('save')}
-            </Button>
+            <DisabledReasonTooltip reason={defaultsLockReason}>
+              <span
+                className={cn(
+                  'inline-flex',
+                  defaultsLockReason && 'cursor-default',
+                )}
+                tabIndex={defaultsLockReason ? 0 : undefined}
+              >
+                <Button
+                  type='button'
+                  size='sm'
+                  loading={!defaultsLockReason && defaultsStatus === 'saving'}
+                  disabled={
+                    Boolean(defaultsLockReason) || loading || !defaultsDirty
+                  }
+                  className={defaultsLockReason ? 'pointer-events-none' : undefined}
+                  data-testid='notify-defaults-save'
+                  onClick={
+                    defaultsLockReason ? undefined : () => void saveDefaults()
+                  }
+                >
+                  {t('save')}
+                </Button>
+              </span>
+            </DisabledReasonTooltip>
           </span>
         </div>
         {loading ? (
@@ -439,10 +461,11 @@ export function NotifyPanel() {
             ))}
           </>
         ) : (
-          <div className={styles.groupRowGrid}>
+          <div className={cn(styles.groupRowGrid, 'tabular-nums')}>
             <div className={layout.field}>
               <MultiSelect
                 label={t('channels')}
+                disabled={!isAdmin}
                 options={channelOptions}
                 value={defaults.channel_ids.map(String)}
                 onValueChange={(v) =>
@@ -457,6 +480,7 @@ export function NotifyPanel() {
             <div className={layout.field}>
               <MultiSelect
                 label={t('recipients')}
+                disabled={!isAdmin}
                 options={userOptions}
                 value={defaults.receiver_user_ids.map(String)}
                 onValueChange={(v) =>
@@ -474,6 +498,7 @@ export function NotifyPanel() {
             <div className={layout.field}>
               <NumberField
                 label={t('cooldown')}
+                disabled={!isAdmin}
                 value={defaults.cooldown_minutes}
                 onValueChange={(v) =>
                   setDefaults((d) => ({...d, cooldown_minutes: v}))
@@ -486,6 +511,7 @@ export function NotifyPanel() {
               <span className={layout.fieldLabel}>{t('recoveryNotify')}</span>
               <Switch
                 checked={defaults.send_recovery}
+                disabled={!isAdmin}
                 onCheckedChange={(v) =>
                   setDefaults((d) => ({...d, send_recovery: v}))
                 }
@@ -541,15 +567,34 @@ export function NotifyPanel() {
                 />
               </div>
               <div className={layout.toolbarRight}>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='secondary'
-                  onClick={() => requestEdit('__new__')}
-                >
-                  <Plus className='size-3.5' aria-hidden />
-                  {t('newChannel')}
-                </Button>
+                <DisabledReasonTooltip reason={channelsLockReason}>
+                  <span
+                    className={cn(
+                      'inline-flex',
+                      channelsLockReason && 'cursor-default',
+                    )}
+                    tabIndex={channelsLockReason ? 0 : undefined}
+                  >
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='secondary'
+                      disabled={Boolean(channelsLockReason)}
+                      className={
+                        channelsLockReason ? 'pointer-events-none' : undefined
+                      }
+                      data-testid='notify-new-channel'
+                      onClick={
+                        channelsLockReason
+                          ? undefined
+                          : () => requestEdit('__new__')
+                      }
+                    >
+                      <Plus className='size-3.5' aria-hidden />
+                      {t('newChannel')}
+                    </Button>
+                  </span>
+                </DisabledReasonTooltip>
               </div>
             </div>
 
@@ -584,13 +629,33 @@ export function NotifyPanel() {
                   }
                   action={
                     channels.length === 0 ? (
-                      <Button
-                        type='button'
-                        size='sm'
-                        onClick={() => requestEdit('__new__')}
-                      >
-                        {t('newChannel')}
-                      </Button>
+                      <DisabledReasonTooltip reason={channelsLockReason}>
+                        <span
+                          className={cn(
+                            'inline-flex',
+                            channelsLockReason && 'cursor-default',
+                          )}
+                          tabIndex={channelsLockReason ? 0 : undefined}
+                        >
+                          <Button
+                            type='button'
+                            size='sm'
+                            disabled={Boolean(channelsLockReason)}
+                            className={
+                              channelsLockReason
+                                ? 'pointer-events-none'
+                                : undefined
+                            }
+                            onClick={
+                              channelsLockReason
+                                ? undefined
+                                : () => requestEdit('__new__')
+                            }
+                          >
+                            {t('newChannel')}
+                          </Button>
+                        </span>
+                      </DisabledReasonTooltip>
                     ) : typeFilter || query ? (
                       <Button
                         type='button'
@@ -689,11 +754,36 @@ export function NotifyPanel() {
                       ) : null}
                     </span>
                     <div className={layout.rowActions}>
-                      <Switch
-                        checked={c.enabled}
-                        onCheckedChange={(v) => void toggleChannel(c, v)}
-                        aria-label={t('fieldEnabled')}
-                      />
+                      <DisabledReasonTooltip reason={channelsLockReason}>
+                        <span
+                          className={cn(
+                            'inline-flex',
+                            channelsLockReason && 'cursor-default',
+                          )}
+                          tabIndex={channelsLockReason ? 0 : undefined}
+                          onClick={
+                            channelsLockReason
+                              ? (e) => e.stopPropagation()
+                              : undefined
+                          }
+                        >
+                          <Switch
+                            checked={c.enabled}
+                            disabled={Boolean(channelsLockReason)}
+                            className={
+                              channelsLockReason
+                                ? 'pointer-events-none'
+                                : undefined
+                            }
+                            onCheckedChange={
+                              channelsLockReason
+                                ? undefined
+                                : (v) => void toggleChannel(c, v)
+                            }
+                            aria-label={t('fieldEnabled')}
+                          />
+                        </span>
+                      </DisabledReasonTooltip>
                     </div>
                   </div>
                 ))}
@@ -712,6 +802,7 @@ export function NotifyPanel() {
                 <ChannelDrawerBody
                   key='__new__'
                   channel={null}
+                  isAdmin={isAdmin}
                   onSaved={async () => {
                     setEditKey(null);
                     setChannelDirty(false);
@@ -739,6 +830,7 @@ export function NotifyPanel() {
                 <ChannelDrawerBody
                   key={String(editKey)}
                   channel={editingChannel}
+                  isAdmin={isAdmin}
                   onDelete={
                     editingChannel
                       ? async () => {

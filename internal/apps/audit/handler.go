@@ -18,23 +18,33 @@
 package audit
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
+type HostEnvironmentResolver func(ctx context.Context) (map[uint]string, error)
+
 type Handler struct {
-	repo *Repository
+	repo                    *Repository
+	hostEnvironmentResolver HostEnvironmentResolver
 }
 
 func NewHandler(repo *Repository) *Handler {
 	return &Handler{repo: repo}
+}
+
+func (h *Handler) SetHostEnvironmentResolver(resolver HostEnvironmentResolver) {
+	h.hostEnvironmentResolver = resolver
 }
 
 type ListCommandLogsRequest struct {
@@ -43,6 +53,7 @@ type ListCommandLogsRequest struct {
 	CommandID   string        `json:"command_id" form:"command_id"`
 	AgentID     string        `json:"agent_id" form:"agent_id"`
 	HostID      *uint         `json:"host_id" form:"host_id"`
+	Environment string        `json:"environment" form:"environment"`
 	CommandType string        `json:"command_type" form:"command_type"`
 	RequestID   string        `json:"request_id" form:"request_id"`
 	Status      CommandStatus `json:"status" form:"status"`
@@ -78,6 +89,7 @@ type ListAuditLogsRequest struct {
 	CommandID    string `json:"command_id" form:"command_id"`
 	ClientType   string `json:"client_type" form:"client_type"`
 	ResultStatus string `json:"result_status" form:"result_status"`
+	Environment  string `json:"environment" form:"environment"`
 	Trigger      string `json:"trigger" form:"trigger"`
 	StartTime    string `json:"start_time" form:"start_time"`
 	EndTime      string `json:"end_time" form:"end_time"`
@@ -133,6 +145,14 @@ func (h *Handler) ListCommandLogs(c *gin.Context) {
 		endTime = &endOfDay
 	}
 
+	envFilter, ok := parseEnvironmentFilter(req.Environment)
+	if !ok {
+		c.JSON(http.StatusBadRequest, ListCommandLogsResponse{
+			ErrorMsg: invalidEnvironmentFilterMsg(c),
+		})
+		return
+	}
+
 	filter := &CommandLogFilter{
 		CommandID:   req.CommandID,
 		AgentID:     req.AgentID,
@@ -155,6 +175,48 @@ func (h *Handler) ListCommandLogs(c *gin.Context) {
 		filter.CreatedBy = &ownerUserID
 	}
 
+	var hostEnvs map[uint]string
+	if h.hostEnvironmentResolver != nil {
+		resolved, resolveErr := h.hostEnvironmentResolver(c.Request.Context())
+		if resolveErr != nil {
+			if envFilter != "" {
+				c.JSON(http.StatusInternalServerError, ListCommandLogsResponse{ErrorMsg: resolveErr.Error()})
+				return
+			}
+		} else {
+			hostEnvs = resolved
+		}
+	}
+	if envFilter != "" {
+		if h.hostEnvironmentResolver == nil {
+			c.JSON(http.StatusOK, ListCommandLogsResponse{
+				Data: &struct {
+					Total    int64             `json:"total"`
+					Commands []*CommandLogInfo `json:"commands"`
+				}{
+					Total:    0,
+					Commands: []*CommandLogInfo{},
+				},
+			})
+			return
+		}
+		if envFilter == "unset" {
+			filter.FilterUnsetHost = true
+			for hostID, rawEnv := range hostEnvs {
+				if parsed, err := environment.Parse(rawEnv); err == nil && parsed != "" {
+					filter.ExcludeHostIDs = append(filter.ExcludeHostIDs, hostID)
+				}
+			}
+		} else {
+			filter.FilterByHostIDs = true
+			for hostID, rawEnv := range hostEnvs {
+				if parsed, err := environment.Parse(rawEnv); err == nil && parsed == envFilter {
+					filter.HostIDs = append(filter.HostIDs, hostID)
+				}
+			}
+		}
+	}
+
 	logs, total, err := h.repo.ListCommandLogs(c.Request.Context(), filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ListCommandLogsResponse{ErrorMsg: err.Error()})
@@ -163,7 +225,13 @@ func (h *Handler) ListCommandLogs(c *gin.Context) {
 
 	commands := make([]*CommandLogInfo, len(logs))
 	for i, log := range logs {
-		commands[i] = log.ToCommandLogInfo()
+		info := log.ToCommandLogInfo()
+		if hostEnvs != nil && log.HostID != nil {
+			if parsed, parseErr := environment.Parse(hostEnvs[*log.HostID]); parseErr == nil && parsed != "" {
+				info.HostEnvironment = parsed
+			}
+		}
+		commands[i] = info
 	}
 
 	c.JSON(http.StatusOK, ListCommandLogsResponse{
@@ -243,6 +311,14 @@ func (h *Handler) ListAuditLogs(c *gin.Context) {
 		endTime = &endOfDay
 	}
 
+	envFilter, ok := parseEnvironmentFilter(req.Environment)
+	if !ok {
+		c.JSON(http.StatusBadRequest, ListAuditLogsResponse{
+			ErrorMsg: invalidEnvironmentFilterMsg(c),
+		})
+		return
+	}
+
 	filter := &AuditLogFilter{
 		UserID:       req.UserID,
 		Username:     req.Username,
@@ -255,6 +331,7 @@ func (h *Handler) ListAuditLogs(c *gin.Context) {
 		CommandID:    req.CommandID,
 		ClientType:   req.ClientType,
 		ResultStatus: req.ResultStatus,
+		Environment:  envFilter,
 		Trigger:      req.Trigger,
 		StartTime:    startTime,
 		EndTime:      endTime,
@@ -353,4 +430,25 @@ func (h *Handler) getStatusCodeForError(err error) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+func parseEnvironmentFilter(raw string) (string, bool) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return "", true
+	}
+	if trimmed == "unset" {
+		return "unset", true
+	}
+	parsed, err := environment.Parse(trimmed)
+	if err != nil || parsed == "" {
+		return "", false
+	}
+	return parsed, true
+}
+
+func invalidEnvironmentFilterMsg(c *gin.Context) string {
+	return locale.Pick(c.Request.Context(),
+		"无效的环境筛选参数，仅支持 dev、test、prod 或 unset",
+		"Invalid environment filter, use dev, test, prod or unset")
 }

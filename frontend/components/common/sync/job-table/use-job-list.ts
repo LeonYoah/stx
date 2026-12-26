@@ -57,6 +57,9 @@ export function buildJobListParams(
   if (scope.kind === 'all') {
     params.mode = query.mode || undefined;
     params.source = query.source || undefined;
+    if (query.environment) {
+      params.environment = query.environment;
+    }
     params.cluster_id = query.clusterId;
   } else {
     params.task_id = scope.taskId;

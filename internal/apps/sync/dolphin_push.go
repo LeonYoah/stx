@@ -26,13 +26,24 @@ import (
 	"time"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
 )
 
-func (s *Service) ListSchedulerConnections(ctx context.Context) ([]*SchedulerConnection, error) {
-	items, err := s.repo.ListSchedulerConnections(ctx)
+func (s *Service) ListSchedulerConnections(ctx context.Context, env ...string) ([]*SchedulerConnection, error) {
+	var items []*SchedulerConnection
+	var err error
+	if len(env) > 0 {
+		normalized, parseErr := environment.Parse(env[0])
+		if parseErr != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSchedulerConnectionInvalid, parseErr)
+		}
+		items, err = s.repo.ListSchedulerConnections(ctx, normalized)
+	} else {
+		items, err = s.repo.ListSchedulerConnections(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -43,9 +54,19 @@ func (s *Service) ListSchedulerConnections(ctx context.Context) ([]*SchedulerCon
 }
 
 func (s *Service) CreateSchedulerConnection(ctx context.Context, req *SchedulerConnectionRequest, createdBy uint) (*SchedulerConnection, error) {
+	return s.CreateSchedulerConnectionForActor(ctx, executionapp.Actor{UserID: uint64(createdBy)}, req)
+}
+
+func (s *Service) CreateSchedulerConnectionForActor(ctx context.Context, actor executionapp.Actor, req *SchedulerConnectionRequest) (*SchedulerConnection, error) {
 	item, err := normalizeSchedulerConnection(nil, req)
 	if err != nil {
 		return nil, err
+	}
+	if productionEnvironment(item.Environment) && !environment.CanManageProdEnv(actor.IsAdmin) {
+		return nil, fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
+			"仅管理员可将调度器连接环境设为 prod",
+			"only administrators can set scheduler connection environment to prod",
+		))
 	}
 	if strings.TrimSpace(item.Token) == "" {
 		return nil, fmt.Errorf("%w: token is required", ErrSchedulerConnectionInvalid)
@@ -54,7 +75,7 @@ func (s *Service) CreateSchedulerConnection(ctx context.Context, req *SchedulerC
 	if err != nil {
 		return nil, err
 	}
-	item.CreatedBy = createdBy
+	item.CreatedBy = uint(actor.UserID)
 	if err := s.repo.CreateSchedulerConnection(ctx, item); err != nil {
 		return nil, err
 	}
@@ -63,23 +84,64 @@ func (s *Service) CreateSchedulerConnection(ctx context.Context, req *SchedulerC
 }
 
 func (s *Service) UpdateSchedulerConnection(ctx context.Context, id uint, req *SchedulerConnectionRequest) (*SchedulerConnection, error) {
+	item, _, err := s.UpdateSchedulerConnectionForActor(ctx, executionapp.Actor{}, id, req)
+	return item, err
+}
+
+func (s *Service) UpdateSchedulerConnectionForActor(ctx context.Context, actor executionapp.Actor, id uint, req *SchedulerConnectionRequest) (*SchedulerConnection, string, error) {
+	existing, err := s.repo.GetSchedulerConnectionByID(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	curEnv := strings.TrimSpace(existing.Environment)
+	if parsed, parseErr := environment.Parse(curEnv); parseErr == nil {
+		curEnv = parsed
+	}
+	if productionEnvironment(curEnv) && !environment.CanManageProdEnv(actor.IsAdmin) {
+		return nil, "", fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
+			"仅管理员可修改生产环境调度器连接",
+			"only administrators can modify a production scheduler connection",
+		))
+	}
+	if req != nil && req.Environment != nil && !environment.CanManageInfraEnv(actor.IsAdmin) {
+		if nextEnv, parseErr := environment.Parse(*req.Environment); parseErr == nil && nextEnv != curEnv {
+			return nil, "", fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
+				"仅管理员可修改或清空调度器连接环境",
+				"only administrators can change or clear scheduler connection environment",
+			))
+		}
+	}
+	item, err := normalizeSchedulerConnection(existing, req)
+	if err != nil {
+		return nil, "", err
+	}
+	item.Token, err = secretbox.Encrypt(strings.TrimSpace(item.Token))
+	if err != nil {
+		return nil, "", err
+	}
+	if err := s.repo.UpdateSchedulerConnection(ctx, item); err != nil {
+		return nil, "", err
+	}
+	item.MaskToken()
+	return item, curEnv, nil
+}
+
+func (s *Service) DeleteSchedulerConnectionForActor(ctx context.Context, actor executionapp.Actor, id uint) (*SchedulerConnection, error) {
 	existing, err := s.repo.GetSchedulerConnectionByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	item, err := normalizeSchedulerConnection(existing, req)
-	if err != nil {
+	if productionEnvironment(existing.Environment) && !environment.CanManageProdEnv(actor.IsAdmin) {
+		return nil, fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
+			"仅管理员可删除生产环境调度器连接",
+			"only administrators can delete a production scheduler connection",
+		))
+	}
+	if err := s.repo.DeleteSchedulerConnection(ctx, id); err != nil {
 		return nil, err
 	}
-	item.Token, err = secretbox.Encrypt(strings.TrimSpace(item.Token))
-	if err != nil {
-		return nil, err
-	}
-	if err := s.repo.UpdateSchedulerConnection(ctx, item); err != nil {
-		return nil, err
-	}
-	item.MaskToken()
-	return item, nil
+	existing.MaskToken()
+	return existing, nil
 }
 
 func (s *Service) ListDolphinProjects(ctx context.Context, connectionID uint) ([]DolphinProject, error) {
@@ -230,6 +292,21 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requirePublishedProduction(ctx, task, published, false); err != nil {
+		return nil, err
+	}
+	if task.ClusterID != published.ClusterID {
+		if currentEnv, envErr := s.targetEnvironment(ctx, task.ClusterID); envErr == nil && productionEnvironment(currentEnv) {
+			return nil, ErrProductionPublishRequired
+		}
+	}
+	if err := s.checkProductionLocals(ctx, s.repo, published); err != nil {
+		return nil, err
+	}
+	taskEnv, err := s.targetEnvironment(ctx, published.ClusterID)
+	if err != nil {
+		return nil, err
+	}
 	task = published
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if binding != nil {
@@ -255,6 +332,16 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 	client, conn, err := s.dolphinClient(ctx, req.ConnectionID)
 	if err != nil {
 		return nil, err
+	}
+	connEnv := normalizeEnvironment(conn.Environment)
+	result.TaskEnvironment = taskEnv
+	result.ConnectionEnvironment = connEnv
+	if taskEnv != "" && connEnv != "" && taskEnv != connEnv {
+		result.EnvironmentMismatch = true
+		result.Warning = joinWarning(result.Warning, locale.Pick(ctx,
+			fmt.Sprintf("任务所属集群环境（%s）与调度器连接环境（%s）不一致，请确认推送目标是否正确", taskEnv, connEnv),
+			fmt.Sprintf("task cluster environment (%s) does not match scheduler connection environment (%s); verify the push target", taskEnv, connEnv),
+		))
 	}
 	projectCode := req.ProjectCode
 	if projectCode == 0 {
@@ -706,6 +793,29 @@ func normalizeSchedulerConnection(existing *SchedulerConnection, req *SchedulerC
 	}
 	if item.Kind == "" {
 		item.Kind = SchedulerKindDolphin
+	}
+	if existing == nil {
+		rawEnv := ""
+		if req.Environment != nil {
+			rawEnv = *req.Environment
+		}
+		env, err := environment.ParseResource(rawEnv)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSchedulerConnectionInvalid, err)
+		}
+		item.Environment = env
+	} else if req.Environment != nil {
+		env, err := environment.ParseRequired(*req.Environment)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSchedulerConnectionInvalid, err)
+		}
+		item.Environment = env
+	} else {
+		if parsed, err := environment.ParseResource(existing.Environment); err == nil {
+			item.Environment = parsed
+		} else {
+			item.Environment = environment.Default
+		}
 	}
 	if baseURL := strings.TrimSpace(req.BaseURL); baseURL != "" {
 		item.BaseURL = strings.TrimRight(baseURL, "/")

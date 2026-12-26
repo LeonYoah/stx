@@ -23,6 +23,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	monitoringapp "github.com/LeonYoah/stx/internal/apps/monitoring"
 	"github.com/gin-gonic/gin"
 )
 
@@ -45,13 +46,17 @@ func monitoringAuditMiddleware(repo *audit.Repository) gin.HandlerFunc {
 		if !ok {
 			return
 		}
+		details := audit.AuditDetails{
+			"trigger":       "manual",
+			"operation_id":  target.operationID,
+			"risk_level":    "R1",
+			"result_status": "succeeded",
+		}
+		if env := strings.TrimSpace(c.GetString(monitoringapp.AuditEnvironmentContextKey)); env != "" {
+			details["environment"] = env
+		}
 		_ = audit.RecordFromGin(c, repo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-			target.action, target.resourceType, target.resourceID, target.operationID, audit.AuditDetails{
-				"trigger":       "manual",
-				"operation_id":  target.operationID,
-				"risk_level":    "R1",
-				"result_status": "succeeded",
-			})
+			target.action, target.resourceType, target.resourceID, target.operationID, details)
 	}
 }
 
@@ -72,6 +77,8 @@ func monitoringAuditTargetFor(c *gin.Context) (monitoringAuditTarget, bool) {
 		http.MethodPost + " /api/v1/monitoring/alert-instances/:id/close":                {operationID: "monitoring.alert-instance.close", action: "close", resourceType: "monitoring_alert_instance"},
 		http.MethodPut + " /api/v1/monitoring/cluster-rules/:key":                        {operationID: "monitoring.cluster-rule.update", action: "update", resourceType: "monitoring_cluster_rule"},
 		http.MethodDelete + " /api/v1/monitoring/cluster-rules/:key":                     {operationID: "monitoring.cluster-rule.delete", action: "delete", resourceType: "monitoring_cluster_rule"},
+		http.MethodPut + " /api/v1/monitoring/cluster-rules/:key/environments/:env":       {operationID: "monitoring.cluster-rule-env-override.update", action: "update", resourceType: "monitoring_cluster_rule_override"},
+		http.MethodDelete + " /api/v1/monitoring/cluster-rules/:key/environments/:env":    {operationID: "monitoring.cluster-rule-env-override.delete", action: "delete", resourceType: "monitoring_cluster_rule_override"},
 		http.MethodPut + " /api/v1/monitoring/cluster-rules/:key/clusters/:clusterId":    {operationID: "monitoring.cluster-rule-override.update", action: "update", resourceType: "monitoring_cluster_rule_override"},
 		http.MethodDelete + " /api/v1/monitoring/cluster-rules/:key/clusters/:clusterId": {operationID: "monitoring.cluster-rule-override.delete", action: "delete", resourceType: "monitoring_cluster_rule_override"},
 		http.MethodPut + " /api/v1/monitoring/alert-notification-defaults":               {operationID: "monitoring.alert-notification-defaults.update", action: "update", resourceType: "monitoring_alert_notification_defaults", resourceID: "defaults"},
@@ -91,7 +98,11 @@ func monitoringAuditTargetFor(c *gin.Context) (monitoringAuditTarget, bool) {
 		case "monitoring_cluster_rule":
 			target.resourceID = strings.TrimSpace(c.Param("key"))
 		case "monitoring_cluster_rule_override":
-			target.resourceID = strings.TrimSpace(c.Param("key")) + "/" + strings.TrimSpace(c.Param("clusterId"))
+			if env := strings.TrimSpace(c.Param("env")); env != "" {
+				target.resourceID = strings.TrimSpace(c.Param("key")) + "/" + env
+			} else {
+				target.resourceID = strings.TrimSpace(c.Param("key")) + "/" + strings.TrimSpace(c.Param("clusterId"))
+			}
 		default:
 			target.resourceID = strings.TrimSpace(c.Param("id"))
 		}

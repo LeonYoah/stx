@@ -213,6 +213,7 @@ export interface AlertInstance {
   source_type: AlertSourceType;
   cluster_id: string;
   cluster_name: string;
+  environment?: string;
   severity: AlertSeverity | string;
   alert_name: string;
   alert_name_en?: string;
@@ -250,6 +251,7 @@ export interface AlertInstanceFilterParams {
   source_type?: AlertSourceType;
   scope?: AlertScope;
   cluster_id?: string;
+  environment?: string;
   severity?: AlertSeverity;
   status?: AlertDisplayStatus;
   lifecycle_status?: AlertLifecycleStatus;
@@ -605,6 +607,7 @@ export interface NotificationDelivery {
   policy_id: number;
   cluster_id?: string;
   cluster_name?: string;
+  environment?: string;
   alert_name?: string;
   channel_id: number;
   channel_name?: string;
@@ -632,6 +635,7 @@ export interface NotificationDeliveryFilterParams {
   status?: NotificationDeliveryStatus;
   event_type?: NotificationDeliveryEventType;
   cluster_id?: string;
+  environment?: string;
   start_time?: string;
   end_time?: string;
   page?: number;
@@ -683,16 +687,20 @@ export interface ClusterRuleOverrideEffective {
   external_channel_missing: boolean;
 }
 
-export interface ClusterRuleOverride extends ClusterRuleLayer {
-  cluster_id: number;
-  cluster_name: string;
+export type ClusterRuleEnvironment = 'dev' | 'test' | 'prod';
+
+export interface ClusterRuleEnvironmentOverride extends ClusterRuleLayer {
+  environment: ClusterRuleEnvironment;
   effective: ClusterRuleOverrideEffective;
 }
 
-/**
- * GET /monitoring/cluster-rules 返回的单条集群规则视图：顶层为生效值，global/overrides 为用户原值。
- * One cluster rule view: top level carries effective values, global/overrides the raw layers.
- */
+export interface ClusterRuleOverride extends ClusterRuleLayer {
+  cluster_id: number;
+  cluster_name: string;
+  cluster_environment?: string;
+  effective: ClusterRuleOverrideEffective;
+}
+
 export interface ClusterRule {
   key: string;
   name: string;
@@ -712,6 +720,7 @@ export interface ClusterRule {
   receiver_user_ids: number[];
   has_global_config: boolean;
   global: ClusterRuleLayer;
+  environment_overrides?: ClusterRuleEnvironmentOverride[];
   overrides: ClusterRuleOverride[];
   override_count: number;
   external_channel_missing: boolean;

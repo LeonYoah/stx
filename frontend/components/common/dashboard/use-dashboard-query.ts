@@ -25,6 +25,7 @@ import {
   parsePositiveIntId,
   type DashboardFocusMetric,
 } from '@/lib/observability-links';
+import type {EnvironmentFilterValue} from '@/components/common/cluster/ClusterEnvironment';
 
 export type HomeTab = 'cluster' | 'jobs' | 'hosts' | 'platform' | 'list';
 
@@ -32,11 +33,13 @@ export const HOME_RANGES = ['15m', '1h', '6h', '24h', '7d', '30d', '90d', '1y'] 
 export type HomeRange = (typeof HOME_RANGES)[number];
 
 const HOME_TABS: HomeTab[] = ['cluster', 'jobs', 'hosts', 'platform', 'list'];
+const ENV_FILTERS: readonly EnvironmentFilterValue[] = ['prod', 'test', 'dev'];
 
 export const DEFAULT_HOME_TAB: HomeTab = 'cluster';
 
 export interface DashboardQuery {
   tab: HomeTab;
+  environment?: EnvironmentFilterValue;
   clusterId: number | undefined;
   node?: string;
   host?: string;
@@ -52,6 +55,14 @@ export interface DashboardQuery {
   listRange: 'all' | HomeRange;
   start: number | undefined;
   end: number | undefined;
+}
+
+function parseEnvironmentFilter(raw: string | null): EnvironmentFilterValue {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  if ((ENV_FILTERS as readonly string[]).includes(normalized)) {
+    return normalized as EnvironmentFilterValue;
+  }
+  return 'all';
 }
 
 export function useDashboardQuery() {
@@ -72,6 +83,7 @@ export function useDashboardQuery() {
     );
     return {
       tab: tab && HOME_TABS.includes(tab) ? tab : DEFAULT_HOME_TAB,
+      environment: parseEnvironmentFilter(searchParams.get('env')),
       clusterId,
       node: normalizeNodeParam(searchParams.get('node')),
       host: (searchParams.get('host') ?? '').trim(),
@@ -96,6 +108,7 @@ export function useDashboardQuery() {
       const next = new URLSearchParams(searchParams.toString());
       const keyMap: Record<keyof DashboardQuery, string> = {
         tab: 'tab',
+        environment: 'env',
         clusterId: 'cluster',
         node: 'node',
         host: 'host',
@@ -120,6 +133,7 @@ export function useDashboardQuery() {
         if (
           value === undefined ||
           value === '' ||
+          (field === 'environment' && value === 'all') ||
           (field === 'page' && Number(value) <= 1) ||
           (field === 'node' && normalizeNodeParam(String(value)) === '')
         ) {

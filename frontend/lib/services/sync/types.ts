@@ -43,7 +43,35 @@ export type SyncFormat = 'hocon' | 'json';
 
 export type SyncTaskAccessLevel = 'private' | 'public_readonly' | 'public_editable';
 
+export interface TaskBundleRequest {
+  bundle: Record<string, unknown>;
+  cluster_id: number;
+  parent_id: number;
+  conflict: 'skip' | 'rename' | 'overwrite';
+}
+export interface TaskBundleSummary {
+  environment?: string;
+  target_environment?: string;
+  prod_overwrite_warning?: boolean;
+  local_conflicts?: string[];
+  ambiguous?: string[];
+  unset_environment?: string[];
+  normalized_execution_modes?: string[];
+  dropped_k8s_overrides?: string[];
+  missing_local_secrets?: string[];
+  preflight?: string;
+  directories: string[];
+  new_tasks: string[];
+  conflicts: string[];
+  missing: string[];
+  missing_secrets: string[];
+  directory_count: number;
+  created: number;
+  overwritten: number;
+  skipped: number;
+}
 export interface SyncTask {
+  unpublished_changes?: boolean;
   id: number;
   parent_id?: number;
   node_type: SyncNodeType;
@@ -163,13 +191,27 @@ export interface SyncTaskVersion {
   created_at: string;
 }
 
+export type SyncGlobalVariableEnvFilter =
+  | 'dev'
+  | 'test'
+  | 'prod'
+  | 'needs_resolution'
+  | 'common'
+  | ''
+  | (string & {});
+
 export interface SyncGlobalVariable {
+  env?: string;
+  revision?: string;
+  needs_resolution?: boolean;
+  rows?: SyncGlobalVariable[];
   id: number;
   key: string;
   value: string;
   value_type?: 'string' | 'secret';
   description: string;
   created_by: number;
+  created_by_name?: string;
   created_at: string;
   updated_at: string;
 }
@@ -493,6 +535,7 @@ export type SyncJobListParams = {
   status_group?: string;
   mode?: SyncTaskMode;
   source?: SyncJobSource;
+  environment?: string;
   cluster_id?: number;
   keyword?: string;
   sink_table?: string;
@@ -838,7 +881,23 @@ export interface PublishSyncTaskRequest {
   comment?: string;
 }
 
+export interface ReplaceSharedVariableRequest {
+  key: string;
+  revision?: string;
+  description: string;
+  value_type: 'string' | 'secret';
+  convert: boolean;
+  values: {env: string; value?: string | null}[];
+}
+
+export interface ReplaceSharedVariableResponse {
+  key: string;
+  environments: string[];
+  revision?: string;
+}
+
 export interface CreateSyncGlobalVariableRequest {
+  env?: string;
   key: string;
   value?: string;
   value_type?: 'string' | 'secret';
@@ -866,6 +925,7 @@ export interface SchedulerConnection {
   id: number;
   name: string;
   kind: string;
+  environment?: string;
   base_url: string;
   token_set?: boolean;
   default_project_code?: number;
@@ -876,6 +936,7 @@ export interface SchedulerConnection {
 export interface SchedulerConnectionRequest {
   name?: string;
   kind?: string;
+  environment?: string;
   base_url?: string;
   token?: string;
   default_project_code?: number;
@@ -985,6 +1046,9 @@ export interface DolphinPushResult {
   cycle: boolean;
   message?: string;
   warning?: string;
+  environment_mismatch?: boolean;
+  task_environment?: string;
+  connection_environment?: string;
 
   schedules?: DolphinScheduleInfo[];
   schedules_restored?: number[];

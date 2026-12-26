@@ -50,6 +50,7 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 }
 
 const sync = vi.hoisted(() => ({
+  getTask: vi.fn(),
   listJobs: vi.fn(),
   getJobSparklines: vi.fn(),
   cancelJob: vi.fn(),
@@ -59,7 +60,8 @@ const sync = vi.hoisted(() => ({
 const auth = vi.hoisted(() => ({getUserInfo: vi.fn()}));
 const monitoring = vi.hoisted(() => ({listNotifiableUsers: vi.fn()}));
 
-vi.mock('@/lib/services', () => ({default: {sync, auth, monitoring}}));
+const cluster = vi.hoisted(() => ({getCluster: vi.fn()}));
+vi.mock('@/lib/services', () => ({default: {sync, auth, monitoring, cluster}}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({push: vi.fn(), replace: vi.fn(), prefetch: vi.fn()}),
   useSearchParams: () => new URLSearchParams(),
@@ -109,6 +111,7 @@ const listData: SyncJobListData = {
 
 const baseQuery: DashboardQuery = {
   tab: 'list',
+  environment: 'all',
   clusterId: undefined,
   status: '',
   mode: '',
@@ -141,6 +144,16 @@ describe('JobListTab', () => {
     vi.clearAllMocks();
     auth.getUserInfo.mockRejectedValue(new Error('unauthorized'));
     monitoring.listNotifiableUsers.mockResolvedValue({users: []});
+    cluster.getCluster.mockResolvedValue({
+      id: 1,
+      name: 'qa',
+      environment: 'test',
+    });
+    sync.getTask.mockResolvedValue({
+      cluster_id: 1,
+      status: 'published',
+      current_version: 3,
+    });
     sync.listJobs.mockResolvedValue(listData);
     sync.getJobSparklines.mockResolvedValue({
       source: 'none',
@@ -173,6 +186,21 @@ describe('JobListTab', () => {
       with_counts: 1,
       with_live: 1,
     });
+  });
+
+  it.each(['prod', 'test', 'dev', 'unset'] as const)(
+    'forwards environment=%s to the job list query',
+    async (environment) => {
+      renderTab({environment});
+      await screen.findByTestId('home-job-row-1');
+      expect(sync.listJobs.mock.calls[0][0]).toMatchObject({environment});
+    },
+  );
+
+  it('omits environment when dashboard environment is all', async () => {
+    renderTab({environment: 'all'});
+    await screen.findByTestId('home-job-row-1');
+    expect(sync.listJobs.mock.calls[0][0]).not.toHaveProperty('environment');
   });
 
   it('maps the header range onto the active-window list params', async () => {
@@ -279,7 +307,9 @@ describe('JobListTab', () => {
         name: '停止',
       }),
     );
-    fireEvent.click(await screen.findByRole('button', {name: '停止作业'}));
+    const stopConfirm = await screen.findByRole('button', {name: '停止作业'});
+    await waitFor(() => expect(stopConfirm).not.toBeDisabled());
+    fireEvent.click(stopConfirm);
     await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
     expect(sync.cancelJob).toHaveBeenCalledWith(1, {
       stop_with_savepoint: false,
@@ -303,12 +333,45 @@ describe('JobListTab', () => {
       expect(dialog).toHaveTextContent('自动恢复');
       expect(screen.queryByTestId('recover-mode-checkpoint')).toBeNull();
       expect(screen.queryByTestId('recover-mode-savepoint')).toBeNull();
-      fireEvent.click(within(dialog).getByTestId('job-recover-confirm-action'));
+      const confirmBtn = within(dialog).getByTestId(
+        'job-recover-confirm-action',
+      );
+      await waitFor(() => expect(confirmBtn).not.toBeDisabled());
+      fireEvent.click(confirmBtn);
       await waitFor(() =>
         expect(sync.recoverJob).toHaveBeenCalledWith(10, undefined),
       );
     },
   );
+
+  it('merges the production destination warning and published version into the single confirm dialog', async () => {
+    cluster.getCluster.mockResolvedValueOnce({
+      id: 8,
+      name: 'live-west',
+      environment: 'Production',
+    });
+    sync.getTask.mockResolvedValueOnce({
+      cluster_id: 8,
+      status: 'published',
+      current_version: 7,
+    });
+    renderTab();
+    const row = await screen.findByTestId('home-job-row-2');
+    fireEvent.click(within(row).getByRole('button', {name: '恢复'}));
+    const dialog = await screen.findByTestId('home-job-action-confirm');
+    const warning = await within(dialog).findByTestId('home-job-prod-warning');
+    expect(warning.textContent).toMatch(/live-west.*生产.*v7/);
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+    expect(cluster.getCluster).toHaveBeenCalledWith(8);
+    expect(sync.recoverJob).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(dialog).getByRole('button', {name: '重跑作业'}),
+    );
+    await waitFor(() =>
+      expect(sync.recoverJob).toHaveBeenCalledWith(2, undefined),
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
 
   it('only offers Auto and Checkpoint for Kubernetes Application', async () => {
     sync.listJobs.mockResolvedValue({
@@ -328,7 +391,9 @@ describe('JobListTab', () => {
     const dialog = await screen.findByTestId('home-job-action-confirm');
     expect(screen.queryByTestId('recover-mode-savepoint')).toBeNull();
     fireEvent.click(within(dialog).getByTestId('recover-mode-checkpoint'));
-    fireEvent.click(within(dialog).getByTestId('job-recover-confirm-action'));
+    const recoverBtn = within(dialog).getByTestId('job-recover-confirm-action');
+    await waitFor(() => expect(recoverBtn).not.toBeDisabled());
+    fireEvent.click(recoverBtn);
     await waitFor(() =>
       expect(sync.recoverJob).toHaveBeenCalledWith(10, {
         restore_mode: 'checkpoint',
@@ -382,7 +447,9 @@ describe('JobListTab', () => {
     expect(dialog).toHaveTextContent(
       'Kubernetes Application 不支持 Savepoint 1',
     );
-    fireEvent.click(within(dialog).getByTestId('job-recover-confirm-action'));
+    const recoverBtn = within(dialog).getByTestId('job-recover-confirm-action');
+    await waitFor(() => expect(recoverBtn).not.toBeDisabled());
+    fireEvent.click(recoverBtn);
     await waitFor(() => expect(sync.recoverJob).toHaveBeenCalledTimes(1));
     expect(sync.recoverJob).toHaveBeenCalledWith(10, {
       restore_mode: 'savepoint',
@@ -407,7 +474,7 @@ describe('JobListTab', () => {
     const confirmBtn = within(dialog).getByRole('button', {
       name: 'Savepoint 停止',
     }) as HTMLButtonElement;
-    expect(confirmBtn.disabled).toBe(false);
+    await waitFor(() => expect(confirmBtn.disabled).toBe(false));
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
     expect(sync.cancelJob).toHaveBeenCalledWith(31, {
@@ -438,7 +505,9 @@ describe('JobListTab', () => {
     fireEvent.click(screen.getByTestId('home-job-bulk-savepoint-stop'));
     const dialog = await screen.findByTestId('home-job-action-confirm');
     expect(within(dialog).getByText('处理 1 个，跳过 2 个')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', {name: 'Savepoint 停止'}));
+    const confirmBtn = within(dialog).getByRole('button', {name: 'Savepoint 停止'});
+    await waitFor(() => expect(confirmBtn).not.toBeDisabled());
+    fireEvent.click(confirmBtn);
     await waitFor(() => expect(sync.cancelJob).toHaveBeenCalledTimes(1));
     expect(sync.cancelJob).toHaveBeenCalledWith(21, {
       stop_with_savepoint: true,
@@ -497,5 +566,28 @@ describe('JobListTab', () => {
     renderTab();
     fireEvent.click(await screen.findByTestId('home-job-row-2'));
     expect(screen.getByTestId('detail-host').textContent).toBe('2');
+  });
+
+  it('offers retry when prod environment check fails', async () => {
+    cluster.getCluster
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({
+        id: 8,
+        name: 'live-west',
+        environment: 'prod',
+      });
+    sync.getTask.mockResolvedValue({
+      cluster_id: 8,
+      status: 'published',
+      current_version: 5,
+    });
+    renderTab();
+    const row = await screen.findByTestId('home-job-row-2');
+    fireEvent.click(within(row).getByRole('button', {name: '恢复'}));
+    const errorBox = await screen.findByTestId('home-job-prod-error');
+    expect(errorBox).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('home-job-prod-retry'));
+    const warning = await screen.findByTestId('home-job-prod-warning');
+    expect(warning.textContent).toMatch(/live-west.*生产.*v5/);
   });
 });

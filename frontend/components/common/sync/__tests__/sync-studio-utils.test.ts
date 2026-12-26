@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+import {createTranslator} from 'next-intl';
+import zhMessages from '@/lib/i18n/locales/zh.json';
 import {describe, expect, it} from 'vitest';
 import type {
   SyncJobInstance,
@@ -380,6 +382,11 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
   });
 
   describe('resolveVariableSuggestions', () => {
+    const translate = createTranslator({
+      locale: 'zh',
+      messages: zhMessages,
+      namespace: 'workbenchStudio',
+    });
     const mockMonaco = {
       languages: {
         CompletionItemKind: {
@@ -414,7 +421,7 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
         customVars as any,
         globalVars as any,
         {lineNumber: 5, column: 15},
-       
+        translate,
       ) as any[];
 
       expect(items.length).toBeGreaterThanOrEqual(3);
@@ -422,20 +429,20 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
       const mysqlpas = items.find((it) => it.label === 'mysqlpas');
       expect(mysqlpas).toBeDefined();
       expect(mysqlpas.sortText).toBe('0_mysqlpas');
-      expect(mysqlpas.detail).toContain('[自定义变量]');
+      expect(mysqlpas.detail).toContain('[任务局部变量]');
       expect(mysqlpas.detail).toContain('******');
       expect(mysqlpas.insertText).toBe('mysqlpas}}');
 
       const mysqlHost = items.find((it) => it.label === 'mysql_host');
       expect(mysqlHost).toBeDefined();
       expect(mysqlHost.sortText).toBe('1_mysql_host');
-      expect(mysqlHost.detail).toContain('[全局变量]');
+      expect(mysqlHost.detail).toContain('[共享变量]');
       expect(mysqlHost.insertText).toBe('mysql_host}}');
 
       const bizDate = items.find((it) => it.label === 'system.biz.date');
       expect(bizDate).toBeDefined();
       expect(bizDate.sortText).toBe('2_system.biz.date');
-      expect(bizDate.detail).toContain('[系统内置]');
+      expect(bizDate.detail).toContain('[系统变量]');
       expect(bizDate.insertText).toBe('system.biz.date}}');
     });
 
@@ -450,7 +457,7 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
         customVars as any,
         [],
         {lineNumber: 5, column: 16},
-       
+        translate,
       ) as any[];
       const mysqlpas = items.find((it) => it.label === 'mysqlpas');
       expect(mysqlpas.insertText).toBe('mysqlpas }}');

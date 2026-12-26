@@ -17,6 +17,7 @@
 
 'use client';
 
+import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
 import {useCallback, useState, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -484,7 +485,8 @@ export function useClusterLifecycle(
     : '';
 
   const isDestructiveLifecycle =
-    pendingLifecycle?.operation === OperationType.STOP;
+    pendingLifecycle?.operation === OperationType.STOP ||
+    pendingLifecycle?.operation === OperationType.RESTART;
   const deleteDialogMeta = getClusterDeleteDialogMeta(
     pendingDelete,
     forceDelete,
@@ -501,7 +503,16 @@ export function useClusterLifecycle(
           }
         }}
         title={lifecycleTitle}
-        description={lifecycleMessage}
+        description={
+          <>
+            {lifecycleMessage}
+            {isDestructiveLifecycle ? (
+              <ClusterProductionHosts
+                hosts={pendingLifecycle?.cluster.production_hosts}
+              />
+            ) : null}
+          </>
+        }
         cancelLabel={t('common.cancel')}
         confirmLabel={lifecycleActionLabel}
         confirmVariant={isDestructiveLifecycle ? 'danger' : 'primary'}
@@ -538,6 +549,7 @@ export function useClusterLifecycle(
           }
         }}
       >
+        <ClusterProductionHosts hosts={pendingDelete?.production_hosts} />
         <ClusterDeleteConfirmBody
           cluster={pendingDelete}
           forceDelete={forceDelete}

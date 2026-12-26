@@ -41,8 +41,10 @@ import type {
   DiagnosticsErrorGroup,
 } from '@/lib/services/diagnostics';
 import {cn} from '@/lib/utils';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {SoftChip, TruncatedText} from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
+import {resolveClusterEnvironment} from '../diagnostics-env-utils';
 import {
   formatErrorDateTime,
   formatNodeOrigin,
@@ -101,6 +103,13 @@ export function ErrorGroupDetail({
   const clusterLabel = group
     ? resolveGroupClusterLabel(group.last_cluster_id, clusterOptions)
     : '-';
+  const groupEnvironment = group
+    ? resolveClusterEnvironment(
+        clusterOptions,
+        group.last_cluster_id,
+        group.cluster_environment,
+      )
+    : '';
 
   return (
     <div className={layout.detailCol} data-testid='error-group-detail'>
@@ -156,11 +165,14 @@ export function ErrorGroupDetail({
                     hostIp: group.last_host_ip,
                   })}
                 </div>
-                <div>
+                <div className='flex flex-wrap items-center gap-1.5'>
                   <span className='text-foreground font-medium'>
                     {t('clusterLabel')}:{' '}
                   </span>
-                  {clusterLabel}
+                  <span>{clusterLabel}</span>
+                  {groupEnvironment || group.last_cluster_id > 0 ? (
+                    <EnvironmentBadge environment={groupEnvironment} />
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -237,12 +249,20 @@ export function ErrorGroupDetail({
                           {event.job_id || '-'}
                         </span>
                       ) : null}
-                      <TruncatedText
-                        text={event.source_file}
-                        mode='path'
-                        mono
-                        className='text-muted-foreground'
-                      />
+                      <div className='flex min-w-0 items-center gap-1.5'>
+                        <TruncatedText
+                          text={event.source_file}
+                          mode='path'
+                          mono
+                          className='min-w-0 flex-1 text-muted-foreground'
+                        />
+                        {event.cluster_environment ? (
+                          <EnvironmentBadge
+                            environment={event.cluster_environment}
+                            className='shrink-0'
+                          />
+                        ) : null}
+                      </div>
                     </div>
                   ))
                 )}

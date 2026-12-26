@@ -449,12 +449,17 @@ func TestDryRunListsAgentPlanWithoutChanges(t *testing.T) {
 
 func TestStatusReportsAgentVersions(t *testing.T) {
 	fleet := newFakeFleet(
-		FleetNode{HostID: 1, HostName: "w1", Version: "0.0.1", Online: true},
+		FleetNode{HostID: 1, HostEnvironment: "prod", HostName: "w1", Version: "0.0.1", Online: true},
 		FleetNode{HostID: 2, HostName: "w2", Version: "", Online: false},
 	)
 	s := newTestService(t)
 	s.SetAgentFleet(fleet)
 	st := s.Status()
+	for _, a := range st.Agents {
+		if a.HostID == 1 && a.HostEnvironment != "prod" {
+			t.Fatal("agent host environment missing")
+		}
+	}
 	if len(st.Agents) != 2 || st.AgentsOutdated != 2 {
 		t.Fatalf("agents = %+v outdated=%d", st.Agents, st.AgentsOutdated)
 	}

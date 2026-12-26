@@ -25,6 +25,8 @@ import {
   HostType,
   type HostInfo,
 } from '@/lib/services/host/types';
+import {DeploymentMode, type NodeInfo} from '@/lib/services/cluster/types';
+import {AddNodeDialog} from '../AddNodeDialog';
 import {CreateClusterDialog} from '../CreateClusterDialog';
 import {ClusterDeployWizard} from '../ClusterDeployWizard';
 import {
@@ -35,6 +37,21 @@ import {deriveLinkedProxyNodePort} from '@/components/common/k8s/K8sJavaProxySec
 import {K8sImagePullSecretField} from '@/components/common/k8s/K8sImagePullSecretField';
 import {INITIAL_K8S_WIZARD_FORM, type K8sWizardFormState} from '../wizard/types';
 
+const mockIsAdmin = vi.hoisted(() => ({value: true}));
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => ({
+    user: {id: 1, username: 'tester', is_admin: mockIsAdmin.value},
+    isAuthenticated: true,
+    isLoading: false,
+    error: null,
+  }),
+}));
+
+vi.mock('@/components/common/java/JavaHomePicker', () => ({
+  JavaHomePicker: () => null,
+}));
+const planScaleOut = vi.hoisted(() => vi.fn());
+const submitScaleOut = vi.hoisted(() => vi.fn());
 const mockPush = vi.hoisted(() => vi.fn());
 const getHostsSafe = vi.hoisted(() => vi.fn());
 const getAllHostsByTypeSafe = vi.hoisted(() => vi.fn());
@@ -76,6 +93,7 @@ vi.mock('@/lib/services', () => ({
       getK8sNodeSchedulingSafe,
       discoverK8sClusters,
     },
+    clusterScale: {planScaleOut, submitScaleOut},
     cluster: {
       createKubernetesCluster,
       createClusterSafe: vi.fn(),
@@ -117,6 +135,7 @@ vi.mock('@/lib/services/core/api-client', () => ({
 }));
 
 const K8S_HOST: HostInfo = {
+  environment: 'dev',
   id: 7,
   name: 'k8s-staging',
   host_type: HostType.KUBERNETES,
@@ -196,6 +215,159 @@ describe('Unified Kubernetes Cluster Flows', () => {
     ]);
   });
 
+  it('keeps the existing cluster environment when adding a host and warns before a production restart', async () => {
+    const host = {
+      ...K8S_HOST,
+      name: 'dev-machine',
+      host_type: HostType.BARE_METAL,
+      ip_address: '',
+      agent_status: AgentStatus.INSTALLED,
+    };
+    getHostsSafe.mockResolvedValue({
+      success: true,
+      data: {hosts: [host], total: 1},
+    });
+    const existing = {
+      host_id: 12,
+      host_name: 'prod-machine',
+      host_environment: 'prod',
+      id: 42,
+    } as NodeInfo;
+    planScaleOut.mockResolvedValue({
+      kind: 'scale_out',
+      can_submit: true,
+      mode: 'install',
+      target: {host_id: host.id, host_name: host.name, install_dir: '/tmp/stx'},
+      checks: [],
+      members_before: [],
+      members_after: [],
+      loopback_nodes: [],
+      plugins_to_replay: [],
+      steps: [],
+      rolling_restart: {
+        available: true,
+        recommended: true,
+        nodes: [{node_id: 42, host_id: 12, host_name: existing.host_name}],
+      },
+    });
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <AddNodeDialog
+          open
+          clusterId={98}
+          clusterEnvironment='test'
+          existingNodes={[existing]}
+          deploymentMode={DeploymentMode.HYBRID}
+          onOpenChange={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const select = await screen.findByRole('combobox', {
+      name: zh.cluster.selectHost,
+    });
+    fireEvent.keyDown(select, {key: 'Enter'});
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: `${zh.workbenchStudio.developmentEnv} · dev-machine`,
+      }),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('dev-machine');
+    expect(
+      screen.queryByRole('combobox', {
+        name: zh.workbenchStudio.clusterEnvironment,
+      }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.scale.next}));
+    expect(planScaleOut).toHaveBeenCalledWith(98, {host_id: host.id});
+    await screen.findByRole('button', {name: zh.cluster.scale.submitScaleOut});
+    expect(screen.getByRole('alert')).toHaveTextContent('prod-machine');
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.scale.back}));
+    fireEvent.click(screen.getByRole('button', {name: zh.common.cancel}));
+    expect(submitScaleOut).not.toHaveBeenCalled();
+  });
+
+  it('derives environment only for uniform selections and preserves manual edits and clears', async () => {
+    const hosts = ['dev', 'dev', 'prod', ''].map((environment, index) => ({
+      ...K8S_HOST,
+      environment,
+      id: index + 1,
+      host_type: HostType.BARE_METAL,
+      agent_status: AgentStatus.INSTALLED,
+      name: `machine-${index + 1}`,
+    }));
+    getHostsSafe.mockImplementation(async ({current}: {current: number}) => ({
+      success: true,
+      data: {
+        hosts: hosts.slice((current - 1) * 2, current * 2),
+        total: hosts.length,
+      },
+    }));
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <CreateClusterDialog open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+    const toggle = async (id: number) =>
+      fireEvent.click(
+        await screen.findByRole('checkbox', {name: `machine-${id}`}),
+      );
+    const field = () =>
+      screen.getByRole('combobox', {
+        name: zh.workbenchStudio.clusterEnvironment,
+      });
+    const check = async (label: string) =>
+      waitFor(() => expect(field()).toHaveTextContent(label));
+    const set = async (label: string) => {
+      fireEvent.keyDown(field(), {key: 'Enter'});
+      fireEvent.click(await screen.findByRole('option', {name: label}));
+    };
+    const {developmentEnv, unsetEnv, production, testEnv} = zh.workbenchStudio;
+    await toggle(1);
+    await toggle(2);
+    await check(developmentEnv);
+    expect(getHostsSafe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        current: 2,
+        agent_status: AgentStatus.INSTALLED,
+      }),
+    );
+    const filter = screen.getByRole('combobox', {
+      name: zh.workbenchStudio.hostEnvironment,
+    });
+    fireEvent.keyDown(filter, {key: 'Enter'});
+    fireEvent.click(await screen.findByRole('option', {name: production}));
+    expect(screen.queryByRole('checkbox', {name: 'machine-1'})).toBeNull();
+    expect(screen.getByRole('checkbox', {name: 'machine-3'})).toBeVisible();
+    fireEvent.keyDown(filter, {key: 'Enter'});
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: zh.workbenchStudio.allHostEnvironments,
+      }),
+    );
+    await toggle(3);
+    await check(developmentEnv);
+    await toggle(3);
+    await check(developmentEnv);
+    await toggle(4);
+    await check(developmentEnv);
+    await set(production);
+    await toggle(1);
+    await check(production);
+    const alerts = screen.getAllByRole('alert').map((el) => el.textContent).join(' ');
+    expect(alerts).toContain('machine-2');
+    expect(alerts).toContain('machine-4');
+    await set(testEnv);
+    await toggle(4);
+    await check(testEnv);
+    fireEvent.keyDown(field(), {key: 'Enter'});
+    expect(screen.queryByRole('option', {name: unsetEnv})).toBeNull();
+    fireEvent.click(await screen.findByRole('option', {name: developmentEnv}));
+    await toggle(1);
+    await check(developmentEnv);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('CreateClusterDialog adopts discovered K8s Deployment cluster preserving workload_kind and image', async () => {
     const onSuccess = vi.fn();
     createKubernetesCluster.mockResolvedValue({
@@ -243,6 +415,7 @@ describe('Unified Kubernetes Cluster Flows', () => {
     expect(createKubernetesCluster).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'st-deploy',
+        environment: 'dev',
         host_id: 7,
         namespace: 'seatunnel',
         management_source: 'adopted',
@@ -1052,5 +1225,66 @@ describe('Unified Kubernetes Cluster Flows', () => {
     expect(rbacItem).toHaveAttribute('data-status', 'error');
     expect(rbacItem).toHaveClass('bg-destructive/10');
     expect(rbacItem).toHaveTextContent(zh.cluster.k8s.precheckStatusFailed);
+  });
+
+  it('requires production confirmation dialog on K8s deploy initial and retry when host is production', async () => {
+    getAllHostsByTypeSafe.mockResolvedValue({
+      success: true,
+      hosts: [{...K8S_HOST, id: 9, name: 'k8s-prod-alias', environment: 'production'}],
+    });
+    listK8sNamespaces.mockResolvedValue(['seatunnel']);
+    apiClientPost.mockImplementation((url: string) => {
+      if (url === '/clusters/k8s/precheck') {
+        return Promise.resolve({
+          data: {
+            passed: true,
+            items: [{name: 'api_connectivity', passed: true, level: 'info', message: 'ok'}],
+          },
+        });
+      }
+      return Promise.resolve({data: {}});
+    });
+    createKubernetesCluster
+      .mockRejectedValueOnce(new Error('transient error'))
+      .mockResolvedValueOnce({cluster: {id: 55}, proxy_status: {healthy: true}});
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <ClusterDeployWizard open onOpenChange={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: zh.host.types.kubernetes}));
+    fireEvent.change(await screen.findByTestId('k8s-name-input'), {
+      target: {value: 'k8s-prod-cluster'},
+    });
+    fireEvent.change(screen.getByTestId('k8s-image-picker-tag-input'), {
+      target: {value: '3.1.0'},
+    });
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    expect(await screen.findByTestId('k8s-resources-step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    expect(await screen.findByTestId('k8s-config-step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    await screen.findByTestId('k8s-precheck-item-api_connectivity');
+
+    fireEvent.click(screen.getByRole('button', {name: zh.common.next}));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('k8s-prod-alias (#9)');
+    expect(createKubernetesCluster).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.wizard.startDeploy}));
+    await waitFor(() => expect(createKubernetesCluster).toHaveBeenCalledTimes(1));
+
+    const retryBtn = await screen.findByRole('button', {
+      name: zh.cluster.wizard.retryDeploy,
+    });
+    fireEvent.click(retryBtn);
+    const retryDialog = await screen.findByRole('alertdialog');
+    expect(retryDialog).toHaveTextContent('k8s-prod-alias (#9)');
+    expect(createKubernetesCluster).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', {name: zh.cluster.wizard.startDeploy}));
+    await waitFor(() => expect(createKubernetesCluster).toHaveBeenCalledTimes(2));
   });
 });

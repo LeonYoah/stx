@@ -51,6 +51,8 @@ import {
   useDetailNarrow,
   type DetailNav,
 } from '@/components/common/layout';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
@@ -64,6 +66,8 @@ import {formatDateTimeMinuteTz, formatDateTimeTz} from '@/lib/timezone';
 
 interface ClusterPluginsProps {
   clusterId: number;
+  clusterName?: string;
+  clusterEnvironment?: string;
   compact?: boolean;
   readOnly?: boolean;
 }
@@ -74,6 +78,8 @@ function getPluginKey(plugin: InstalledPlugin): string {
 
 export function ClusterPlugins({
   clusterId,
+  clusterName,
+  clusterEnvironment,
   compact = false,
   readOnly = false,
 }: ClusterPluginsProps) {
@@ -83,6 +89,10 @@ export function ClusterPlugins({
 
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
   const [isK8sCluster, setIsK8sCluster] = useState(false);
+  const [loadedClusterMeta, setLoadedClusterMeta] = useState<{
+    name?: string;
+    environment?: string;
+  }>({});
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [operating, setOperating] = useState(false);
@@ -108,9 +118,17 @@ export function ClusterPlugins({
       const data = await services.plugin.listInstalledPlugins(clusterId);
       try {
         const info = await services.cluster.getCluster(clusterId);
-        setIsK8sCluster(isK8sInfra(info.infra_type));
+        if (seq === reqSeqRef.current) {
+          setIsK8sCluster(isK8sInfra(info.infra_type));
+          setLoadedClusterMeta({
+            name: info.name,
+            environment: info.environment,
+          });
+        }
       } catch {
-        setIsK8sCluster(false);
+        if (seq === reqSeqRef.current) {
+          setIsK8sCluster(false);
+        }
       }
       if (seq !== reqSeqRef.current) {
         return;
@@ -304,12 +322,21 @@ export function ClusterPlugins({
     router.push('/plugins');
   };
 
+  const effectiveClusterName = clusterName ?? loadedClusterMeta.name;
+  const effectiveClusterEnvironment =
+    clusterEnvironment ?? loadedClusterMeta.environment;
+  const isProd = isProduction({environment: effectiveClusterEnvironment});
+  const displayClusterName = effectiveClusterName || `#${clusterId}`;
+
   const railOpen = activePlugin !== null;
 
   return (
     <div className='space-y-4'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div className='flex flex-wrap items-center gap-2'>
+          {isProd ? (
+            <EnvironmentBadge environment={effectiveClusterEnvironment} />
+          ) : null}
           <div className={layout.toolbarSearch}>
             <SearchField
               label={t('plugin.searchPlaceholder')}
@@ -644,16 +671,33 @@ export function ClusterPlugins({
             setPendingUninstallNames([]);
           }
         }}
-        title={t('plugin.uninstallPlugin')}
-        description={t('plugin.uninstallConfirm', {
-          name: pendingUninstallNames.join(', '),
-        })}
+        title={
+          isProd
+            ? t('plugin.prodConfirmUninstallTitle')
+            : t('plugin.uninstallPlugin')
+        }
+        description={
+          isProd
+            ? t('plugin.prodConfirmUninstallDesc', {
+                cluster: displayClusterName,
+                name: pendingUninstallNames.join(', '),
+              })
+            : t('plugin.uninstallConfirm', {
+                name: pendingUninstallNames.join(', '),
+              })
+        }
         cancelLabel={t('common.cancel')}
         confirmLabel={t('plugin.uninstall')}
         confirmVariant='danger'
         loading={operating}
+        dialogTestId='cluster-plugins-uninstall-confirm-dialog'
+        confirmTestId='cluster-plugins-uninstall-confirm-submit'
         onConfirm={handleConfirmUninstall}
-      />
+      >
+        {isProd ? (
+          <EnvironmentBadge environment={effectiveClusterEnvironment} />
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

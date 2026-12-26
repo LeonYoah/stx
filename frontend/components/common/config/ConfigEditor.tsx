@@ -88,47 +88,47 @@ export function ConfigEditor({
   return (
     <div className="space-y-4">
 
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-sm text-muted-foreground tabular-nums">
             {t('config.version')}: v{config.version}
           </span>
           <span className="text-sm text-muted-foreground">|</span>
-          <span className="text-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground tabular-nums">
             {t('config.updatedAt')}: {formatDateTimeTz(config.updated_at)}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isEditing ? (
             <>
-              <Button variant="outline" size="sm" onClick={onCancel}>
+              <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={onCancel}>
                 <X className="h-4 w-4 mr-1" />
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" onClick={handleSave}>
+              <Button size="sm" className="whitespace-nowrap" onClick={handleSave}>
                 <Save className="h-4 w-4 mr-1" />
                 {t('common.save')}
               </Button>
             </>
           ) : (
             <>
-              <Button variant="outline" size="sm" onClick={onViewVersions}>
+              <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={onViewVersions}>
                 <History className="h-4 w-4 mr-1" />
                 {t('config.history')}
               </Button>
               {showSync && onSyncFromTemplate && (
-                <Button variant="outline" size="sm" onClick={onSyncFromTemplate}>
+                <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={onSyncFromTemplate}>
                   <Download className="h-4 w-4 mr-1" />
                   {t('config.syncFromTemplate')}
                 </Button>
               )}
               {showPromote && onPromote && (
-                <Button variant="outline" size="sm" onClick={onPromote}>
+                <Button variant="outline" size="sm" className="whitespace-nowrap" onClick={onPromote}>
                   <Upload className="h-4 w-4 mr-1" />
                   {t('config.promoteToCluster')}
                 </Button>
               )}
-              <Button size="sm" onClick={onEdit}>
+              <Button size="sm" className="whitespace-nowrap" onClick={onEdit}>
                 <Pencil className="h-4 w-4 mr-1" />
                 {t('common.edit')}
               </Button>
@@ -148,14 +148,14 @@ export function ConfigEditor({
       />
 
       <Dialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden">
+          <DialogHeader className="shrink-0 border-b border-border/80 pb-4">
             <DialogTitle>{t('config.saveConfig')}</DialogTitle>
             <DialogDescription>
               {t('config.saveConfigDesc')}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          <div className="min-h-0 flex-1 overflow-y-auto py-4">
             <div className="space-y-2">
               <Label htmlFor="comment">{t('config.comment')}</Label>
               <Input
@@ -166,7 +166,7 @@ export function ConfigEditor({
               />
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t border-border/80 pt-4">
             <Button variant="outline" onClick={() => setShowSaveDialog(false)}>
               {t('common.cancel')}
             </Button>

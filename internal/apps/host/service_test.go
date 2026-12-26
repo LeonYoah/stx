@@ -1320,6 +1320,106 @@ func TestUpdateK8sHostAuthModeSwitchValidation(t *testing.T) {
 	}
 }
 
+func TestUpdateK8sHostAuthModeSwitchClearsStaleCredentials(t *testing.T) {
+	secretbox.SetSecret("test-secret-k8s-stale-creds")
+	t.Cleanup(func() { secretbox.SetSecret("") })
+
+	db, cleanup := setupServiceTestDB(t)
+	defer cleanup()
+
+	svc := NewService(NewRepository(db), cluster.NewRepository(db), nil)
+	ctx := context.Background()
+
+	origCA := "-----BEGIN CERTIFICATE-----\nCA-1\n-----END CERTIFICATE-----"
+	host, err := svc.Create(ctx, &CreateHostRequest{
+		Name:               "k8s-stale-creds",
+		HostType:           HostTypeKubernetes,
+		K8sAPIURL:          "https://10.0.0.40:6443",
+		K8sAuthMode:        "token",
+		K8sToken:           "tok-1",
+		K8sCACert:          origCA,
+		K8sInsecureSkipTLS: false,
+	})
+	if err != nil {
+		t.Fatalf("create token host: %v", err)
+	}
+
+	kcMode := "kubeconfig"
+	kc := sampleTestKubeconfig("https://10.0.0.41:6443")
+	switchedToKC, err := svc.Update(ctx, host.ID, &UpdateHostRequest{
+		K8sAuthMode:   &kcMode,
+		K8sKubeconfig: &kc,
+	})
+	if err != nil {
+		t.Fatalf("switch token -> kubeconfig: %v", err)
+	}
+	if switchedToKC.K8sToken != "" || switchedToKC.K8sCACert != "" || switchedToKC.K8sInsecureSkipTLS {
+		t.Fatalf("token -> kubeconfig must clear stale token/ca/skip_tls: token=%q ca=%q skip=%v",
+			switchedToKC.K8sToken, switchedToKC.K8sCACert, switchedToKC.K8sInsecureSkipTLS)
+	}
+
+	tokenMode := "token"
+	if _, err := svc.Update(ctx, host.ID, &UpdateHostRequest{K8sAuthMode: &tokenMode}); !errors.Is(err, ErrK8sCredentialsRequired) {
+		t.Fatalf("expected ErrK8sCredentialsRequired after old token was cleared, got %v", err)
+	}
+
+	newTok := "tok-2"
+	newCA := "-----BEGIN CERTIFICATE-----\nCA-2\n-----END CERTIFICATE-----"
+	switchedToTok, err := svc.Update(ctx, host.ID, &UpdateHostRequest{
+		K8sAuthMode: &tokenMode,
+		K8sToken:    &newTok,
+		K8sCACert:   &newCA,
+	})
+	if err != nil {
+		t.Fatalf("switch kubeconfig -> token: %v", err)
+	}
+	if switchedToTok.K8sKubeconfig != "" {
+		t.Fatalf("kubeconfig -> token must clear stale kubeconfig, got %q", switchedToTok.K8sKubeconfig)
+	}
+	if switchedToTok.K8sCACert != newCA || switchedToTok.K8sInsecureSkipTLS {
+		t.Fatalf("unexpected token tls state: ca=%q skip=%v", switchedToTok.K8sCACert, switchedToTok.K8sInsecureSkipTLS)
+	}
+
+	skipTrue := true
+	extraCA := "-----BEGIN CERTIFICATE-----\nEXTRA\n-----END CERTIFICATE-----"
+	insecure, err := svc.Update(ctx, host.ID, &UpdateHostRequest{
+		K8sInsecureSkipTLS: &skipTrue,
+		K8sCACert:          &extraCA,
+	})
+	if err != nil {
+		t.Fatalf("toggle skip_tls false -> true: %v", err)
+	}
+	if !insecure.K8sInsecureSkipTLS || insecure.K8sCACert != "" {
+		t.Fatalf("skip_tls=true must clear CA cert: skip=%v ca=%q", insecure.K8sInsecureSkipTLS, insecure.K8sCACert)
+	}
+
+	skipFalse := false
+	restored, err := svc.Update(ctx, host.ID, &UpdateHostRequest{
+		K8sInsecureSkipTLS: &skipFalse,
+		K8sCACert:          &origCA,
+	})
+	if err != nil {
+		t.Fatalf("toggle skip_tls true -> false: %v", err)
+	}
+	if restored.K8sInsecureSkipTLS || restored.K8sCACert != origCA {
+		t.Fatalf("skip_tls=false must store new CA cert: skip=%v ca=%q", restored.K8sInsecureSkipTLS, restored.K8sCACert)
+	}
+
+	if _, err := svc.Update(ctx, host.ID, &UpdateHostRequest{K8sInsecureSkipTLS: &skipTrue}); err != nil {
+		t.Fatalf("enable skip_tls before switch: %v", err)
+	}
+	switchedAgain, err := svc.Update(ctx, host.ID, &UpdateHostRequest{
+		K8sAuthMode:   &kcMode,
+		K8sKubeconfig: &kc,
+	})
+	if err != nil {
+		t.Fatalf("switch token(insecure) -> kubeconfig: %v", err)
+	}
+	if switchedAgain.K8sInsecureSkipTLS || switchedAgain.K8sToken != "" || switchedAgain.K8sCACert != "" {
+		t.Fatalf("token(insecure) -> kubeconfig must reset skip_tls and clear token/ca: %+v", switchedAgain)
+	}
+}
+
 // TestK8sHostAccessModeContextOverrideAndExpiry 验证：
 // 1) k8s_access_mode 默认为 in_cluster、支持 external 并拒绝 apiserver_proxy 及非法枚举；
 // 2) kubeconfig 模式支持按 k8s_context 切换上下文与 k8s_api_url 地址覆写并写入规范化 YAML；

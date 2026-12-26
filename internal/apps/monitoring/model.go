@@ -210,6 +210,7 @@ type AlertInstanceFilter struct {
 
 	Scope           string               `json:"scope"`
 	ClusterID       string               `json:"cluster_id"`
+	Environment     string               `json:"environment,omitempty"`
 	Severity        AlertSeverity        `json:"severity"`
 	Status          AlertDisplayStatus   `json:"status"`
 	LifecycleStatus AlertLifecycleStatus `json:"lifecycle_status"`
@@ -235,6 +236,7 @@ type AlertInstance struct {
 	Scope           string                  `json:"scope"`
 	ClusterID       string                  `json:"cluster_id"`
 	ClusterName     string                  `json:"cluster_name"`
+	Environment     string                  `json:"environment,omitempty"`
 	Severity        AlertSeverity           `json:"severity"`
 	AlertName       string                  `json:"alert_name"`
 	AlertNameEN     string                  `json:"alert_name_en,omitempty"`
@@ -778,9 +780,12 @@ type NotificationDeliveryFilter struct {
 	ChannelID uint                          `json:"channel_id"`
 	PolicyID  uint                          `json:"policy_id"`
 	Status    NotificationDeliveryStatus    `json:"status"`
-	EventType NotificationDeliveryEventType `json:"event_type"`
-	ClusterID string                        `json:"cluster_id"`
-	StartTime *time.Time                    `json:"start_time"`
+	EventType         NotificationDeliveryEventType `json:"event_type"`
+	ClusterID         string                        `json:"cluster_id"`
+	Environment       string                        `json:"environment,omitempty"`
+	ClusterIDs        []string                      `json:"-"`
+	ExcludeClusterIDs []string                      `json:"-"`
+	StartTime         *time.Time                    `json:"start_time"`
 	EndTime   *time.Time                    `json:"end_time"`
 	Page      int                           `json:"page"`
 	PageSize  int                           `json:"page_size"`
@@ -794,6 +799,7 @@ type NotificationDeliveryDTO struct {
 	PolicyID           uint       `json:"policy_id"`
 	ClusterID          string     `json:"cluster_id,omitempty"`
 	ClusterName        string     `json:"cluster_name,omitempty"`
+	Environment        string     `json:"environment,omitempty"`
 	AlertName          string     `json:"alert_name,omitempty"`
 	ChannelID          uint       `json:"channel_id"`
 	ChannelName        string     `json:"channel_name,omitempty"`

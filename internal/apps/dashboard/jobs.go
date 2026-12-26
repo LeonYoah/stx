@@ -55,10 +55,11 @@ type JobDashboardSource interface {
 }
 
 type JobRank struct {
-	JobID      uint     `json:"job_id"`
-	TaskID     uint     `json:"task_id,omitempty"`
-	ClusterID  uint     `json:"cluster_id,omitempty"`
-	Name       string   `json:"name"`
+	JobID              uint     `json:"job_id"`
+	TaskID             uint     `json:"task_id,omitempty"`
+	ClusterID          uint     `json:"cluster_id,omitempty"`
+	ClusterEnvironment string   `json:"cluster_environment,omitempty"`
+	Name               string   `json:"name"`
 	Value      float64  `json:"value"`
 	Viewable   bool     `json:"viewable"`
 	MaxSeconds *float64 `json:"max_seconds,omitempty"`
@@ -81,6 +82,7 @@ type ThroughputSeries struct {
 type JobDashboard struct {
 	Source        string                  `json:"source"`
 	Reason        string                  `json:"reason,omitempty"`
+	Environment   string                  `json:"environment,omitempty"`
 	Range         string                  `json:"range"`
 	StartMs       int64                   `json:"start_ms"`
 	EndMs         int64                   `json:"end_ms"`
@@ -97,8 +99,11 @@ type JobDashboard struct {
 	PartialErrors []string                `json:"partial_errors,omitempty"`
 }
 
+const jobDashboardAnnotationLimit = 50
+
 type JobDashboardService struct {
 	jobs             JobDashboardSource
+	clusters         dashboardClusterLister
 	now              func() time.Time
 	rangeQuery       rangeQueryFunc
 	instantQuery     instantQueryFunc
@@ -109,7 +114,15 @@ func NewJobDashboardService(jobs JobDashboardSource) *JobDashboardService {
 	return &JobDashboardService{jobs: jobs, now: time.Now, rangeQuery: dashboardPromCache.wrapRange(promquery.Range), instantQuery: dashboardPromCache.wrapInstant(promquery.Instant), instantLongQuery: dashboardPromCache.wrapInstant(promquery.InstantLong)}
 }
 
+func (s *JobDashboardService) SetClusterSource(clusters dashboardClusterLister) {
+	s.clusters = clusters
+}
+
 func (s *JobDashboardService) GetJobDashboard(ctx context.Context, actor executionapp.Actor, clusterID uint, rangeKey string, custom *promquery.Window, weeks int) (*JobDashboard, error) {
+	return s.GetJobDashboardForEnvironment(ctx, actor, clusterID, rangeKey, custom, weeks, "")
+}
+
+func (s *JobDashboardService) GetJobDashboardForEnvironment(ctx context.Context, actor executionapp.Actor, clusterID uint, rangeKey string, custom *promquery.Window, weeks int, envFilter string) (*JobDashboard, error) {
 	now := s.now().UTC()
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
 	if err != nil {
@@ -121,20 +134,95 @@ func (s *JobDashboardService) GetJobDashboard(ctx context.Context, actor executi
 	}
 	span := int(end.Sub(start).Seconds())
 	out := &JobDashboard{
-		Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(), StepSeconds: step, WindowSeconds: span,
+		Environment: envFilter, Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(), StepSeconds: step, WindowSeconds: span,
 		Throughput: []ThroughputSeries{}, Annotations: []syncapp.JobAnnotation{}, TopWrite: []JobRank{}, TopCDC: []JobRank{},
 		Flow: []FlowLink{}, Checkpoints: []JobRank{}, Hotspots: []JobRank{},
 	}
-	if s.jobs != nil {
-		if cal, err := s.jobs.JobRunCalendar(ctx, clusterID, weeks, now); err != nil {
-			out.PartialErrors = append(out.PartialErrors, "calendar")
+
+	clusterEnvByID, _, envErr := loadClusterEnvMap(ctx, s.clusters)
+	if envErr != nil && envFilter != "" {
+		out.PartialErrors = append(out.PartialErrors, "clusters")
+		if reason := promquery.UnavailableReason(); reason != "" {
+			out.Source, out.Reason = promquery.SourceNone, reason
 		} else {
-			out.Calendar = cal
+			out.Source = promquery.SourcePrometheus
 		}
-		if items, err := s.jobs.JobAnnotationsBetween(ctx, actor, clusterID, start, end); err != nil {
-			out.PartialErrors = append(out.PartialErrors, "annotations")
+		return out, nil
+	}
+
+	var matchedIDs []uint
+	if envFilter != "" {
+		if clusterID > 0 {
+			env, ok := clusterEnvByID[clusterID]
+			if !ok || !matchesEnvironment(env, envFilter) {
+				if reason := promquery.UnavailableReason(); reason != "" {
+					out.Source, out.Reason = promquery.SourceNone, reason
+				} else {
+					out.Source = promquery.SourcePrometheus
+				}
+				return out, nil
+			}
+			matchedIDs = []uint{clusterID}
 		} else {
-			out.Annotations = items
+			matchedIDs = matchingClusterIDs(clusterEnvByID, envFilter)
+			if len(matchedIDs) == 0 {
+				if reason := promquery.UnavailableReason(); reason != "" {
+					out.Source, out.Reason = promquery.SourceNone, reason
+				} else {
+					out.Source = promquery.SourcePrometheus
+				}
+				return out, nil
+			}
+		}
+	}
+
+	if s.jobs != nil {
+		if envFilter == "" || clusterID > 0 || len(matchedIDs) == 1 {
+			targetID := clusterID
+			if targetID == 0 && len(matchedIDs) == 1 {
+				targetID = matchedIDs[0]
+			}
+			if cal, err := s.jobs.JobRunCalendar(ctx, targetID, weeks, now); err != nil {
+				out.PartialErrors = append(out.PartialErrors, "calendar")
+			} else {
+				out.Calendar = cal
+			}
+			if items, err := s.jobs.JobAnnotationsBetween(ctx, actor, targetID, start, end); err != nil {
+				out.PartialErrors = append(out.PartialErrors, "annotations")
+			} else {
+				out.Annotations = items
+			}
+		} else {
+			cals := make([]*syncapp.JobCalendar, 0, len(matchedIDs))
+			calFailed := false
+			annotations := make([]syncapp.JobAnnotation, 0)
+			annFailed := false
+			for _, cid := range matchedIDs {
+				if cal, err := s.jobs.JobRunCalendar(ctx, cid, weeks, now); err != nil {
+					calFailed = true
+				} else if cal != nil {
+					cals = append(cals, cal)
+				}
+				if items, err := s.jobs.JobAnnotationsBetween(ctx, actor, cid, start, end); err != nil {
+					annFailed = true
+				} else {
+					annotations = append(annotations, items...)
+				}
+			}
+			if calFailed {
+				out.PartialErrors = append(out.PartialErrors, "calendar")
+			}
+			if len(cals) > 0 {
+				out.Calendar = mergeJobCalendars(cals)
+			}
+			if annFailed {
+				out.PartialErrors = append(out.PartialErrors, "annotations")
+			}
+			sort.Slice(annotations, func(i, j int) bool { return annotations[i].TsMs > annotations[j].TsMs })
+			if len(annotations) > jobDashboardAnnotationLimit {
+				annotations = annotations[:jobDashboardAnnotationLimit]
+			}
+			out.Annotations = annotations
 		}
 	}
 
@@ -143,15 +231,64 @@ func (s *JobDashboardService) GetJobDashboard(ctx context.Context, actor executi
 		return out, nil
 	}
 	out.Source = promquery.SourcePrometheus
-	s.fillMetrics(ctx, out, actor, clusterID, start, end, step, span)
+	sel := ""
+	if clusterID > 0 {
+		sel = clusterSelectorForIDs([]uint{clusterID})
+	} else if envFilter != "" {
+		sel = clusterSelectorForIDs(matchedIDs)
+	}
+	s.fillMetrics(ctx, out, actor, sel, clusterEnvByID, start, end, step, span)
 	return out, nil
 }
 
-func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard, actor executionapp.Actor, clusterID uint, start, end time.Time, step, span int) {
-	sel := ""
-	if clusterID > 0 {
-		sel = fmt.Sprintf(`cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
+func mergeJobCalendars(cals []*syncapp.JobCalendar) *syncapp.JobCalendar {
+	if len(cals) == 1 {
+		return cals[0]
 	}
+	base := cals[0]
+	out := &syncapp.JobCalendar{
+		Weeks:   base.Weeks,
+		EndDate: base.EndDate,
+		Runs:    make([][]int, len(base.Runs)),
+		Failed:  make([][]int, len(base.Failed)),
+	}
+	for w := range base.Runs {
+		out.Runs[w] = make([]int, len(base.Runs[w]))
+	}
+	for w := range base.Failed {
+		out.Failed[w] = make([]int, len(base.Failed[w]))
+	}
+	for _, cal := range cals {
+		if cal == nil {
+			continue
+		}
+		for w := range cal.Runs {
+			if w >= len(out.Runs) {
+				break
+			}
+			for d := range cal.Runs[w] {
+				if d >= len(out.Runs[w]) {
+					break
+				}
+				out.Runs[w][d] += cal.Runs[w][d]
+			}
+		}
+		for w := range cal.Failed {
+			if w >= len(out.Failed) {
+				break
+			}
+			for d := range cal.Failed[w] {
+				if d >= len(out.Failed[w]) {
+					break
+				}
+				out.Failed[w][d] += cal.Failed[w][d]
+			}
+		}
+	}
+	return out
+}
+
+func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard, actor executionapp.Actor, sel string, clusterEnvByID map[uint]string, start, end time.Time, step, span int) {
 	window := fmt.Sprintf("%ds", span)
 	rateWindow := promquery.RangeWindow(step, time.Minute)
 	tasks := []*promTask{
@@ -224,6 +361,7 @@ func (s *JobDashboardService) fillMetrics(ctx context.Context, out *JobDashboard
 		item := JobRank{JobID: id, Value: value, Name: locale.Pick(ctx, "已清理作业", "Cleaned-up job")}
 		if brief, ok := briefs[id]; ok {
 			item.TaskID, item.ClusterID, item.Name, item.Viewable = brief.TaskID, brief.ClusterID, brief.Name, brief.Viewable
+			item.ClusterEnvironment = normalizeStoredEnvironment(clusterEnvByID[brief.ClusterID])
 		}
 		return item
 	}
@@ -369,6 +507,11 @@ func (h *JobDashboardHandler) GetJobDashboard(c *gin.Context) {
 		}
 		weeks = parsed
 	}
+	envFilter, err := parseEnvironmentQuery(c.Query("environment"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: invalidEnvironmentMessage(c.Request.Context())})
+		return
+	}
 	window, err := promquery.ParseWindow(c.Query("start"), c.Query("end"), time.Now())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: err.Error()})
@@ -378,7 +521,7 @@ func (h *JobDashboardHandler) GetJobDashboard(c *gin.Context) {
 	if user := auth.GetUserFromContext(c); user != nil {
 		actor = executionapp.Actor{UserID: uint64(user.ID), IsAdmin: user.IsAdmin}
 	}
-	data, err := h.service.GetJobDashboard(c.Request.Context(), actor, clusterID, c.Query("range"), window, weeks)
+	data, err := h.service.GetJobDashboardForEnvironment(c.Request.Context(), actor, clusterID, c.Query("range"), window, weeks, envFilter)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrInvalidJobDashboardQuery) {

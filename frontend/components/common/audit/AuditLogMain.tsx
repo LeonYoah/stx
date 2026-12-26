@@ -28,6 +28,12 @@ import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import {Select} from '@/components/arc/select/select';
 import {
+  EnvironmentFilterSelect,
+  environmentFilterToParam,
+  environmentLabelKey,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {
   ArcDateRangePicker,
   TableCard,
   WorkspaceHeader,
@@ -57,6 +63,9 @@ const AUDIT_RESOURCE_TYPES = [
   'host',
   'cluster',
   'cluster_node',
+  'sync_task_bundle',
+  'sync_shared_variable',
+  'sync_scheduler_connection',
   'user',
   'plugin',
   'cli_token',
@@ -66,12 +75,22 @@ const AUDIT_SOURCES = ['web', 'cli', 'system'] as const;
 
 const DEFAULT_PAGE_SIZE = 20;
 const ALL_VALUE = 'all';
+const ENV_FILTERS: readonly EnvironmentFilterValue[] = ['prod', 'test', 'dev'];
+
+function normalizeAuditEnvFilter(raw?: string): EnvironmentFilterValue {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  if ((ENV_FILTERS as readonly string[]).includes(normalized)) {
+    return normalized as EnvironmentFilterValue;
+  }
+  return ALL_VALUE;
+}
 
 type AuditFilters = {
   username: string;
   source: string;
   actionGroup: string;
   resourceType: string;
+  environment: string;
   startDate: string;
   endDate: string;
 };
@@ -81,6 +100,7 @@ const INITIAL_FILTERS: AuditFilters = {
   source: ALL_VALUE,
   actionGroup: ALL_VALUE,
   resourceType: ALL_VALUE,
+  environment: ALL_VALUE,
   startDate: '',
   endDate: '',
 };
@@ -98,6 +118,7 @@ export function AuditLogMain() {
   } = useServerListQuery({
     initialFilters: INITIAL_FILTERS,
     defaultPageSize: DEFAULT_PAGE_SIZE,
+    urlSync: {filterKeys: ['environment']},
   });
 
   const [usernameDraft, setUsernameDraft] = useState(filters.username);
@@ -112,6 +133,8 @@ export function AuditLogMain() {
     () => ymdPairToDateRange(filters.startDate, filters.endDate),
     [filters.startDate, filters.endDate],
   );
+
+  const effectiveEnvironment = normalizeAuditEnvFilter(filters.environment);
 
   const loadLogs = useCallback(async () => {
     const requestId = listRequestIdRef.current + 1;
@@ -135,6 +158,7 @@ export function AuditLogMain() {
           filters.actionGroup !== ALL_VALUE ? filters.actionGroup : undefined,
         resource_type:
           filters.resourceType !== ALL_VALUE ? filters.resourceType : undefined,
+        environment: environmentFilterToParam(effectiveEnvironment),
         start_time: startTime,
         end_time: endTime,
       };
@@ -160,7 +184,7 @@ export function AuditLogMain() {
         setLoading(false);
       }
     }
-  }, [page, pageSize, filters, t]);
+  }, [page, pageSize, filters, effectiveEnvironment, t]);
 
   useEffect(() => {
     void loadLogs();
@@ -188,8 +212,40 @@ export function AuditLogMain() {
     filters.source !== ALL_VALUE ||
     filters.actionGroup !== ALL_VALUE ||
     filters.resourceType !== ALL_VALUE ||
+    effectiveEnvironment !== ALL_VALUE ||
     Boolean(filters.startDate) ||
     Boolean(filters.endDate);
+
+  const activeFilterSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (filters.username) {
+      parts.push(filters.username);
+    }
+    if (effectiveEnvironment !== ALL_VALUE) {
+      parts.push(
+        t(`workbenchStudio.${environmentLabelKey(effectiveEnvironment)}`),
+      );
+    }
+    if (filters.source !== ALL_VALUE) {
+      parts.push(
+        filters.source === 'system'
+          ? t('audit.actorSystem')
+          : t(`audit.clientTypes.${filters.source}`),
+      );
+    }
+    if (filters.actionGroup !== ALL_VALUE) {
+      parts.push(t(`audit.actionGroups.${filters.actionGroup}`));
+    }
+    if (filters.resourceType !== ALL_VALUE) {
+      parts.push(t(`audit.resourceTypes.${filters.resourceType}`));
+    }
+    if (filters.startDate || filters.endDate) {
+      parts.push(
+        `${filters.startDate || '…'} – ${filters.endDate || '…'}`,
+      );
+    }
+    return parts.join(' · ');
+  }, [filters, effectiveEnvironment, t]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -238,6 +294,14 @@ export function AuditLogMain() {
                 commitUsername();
               }
             }}
+          />
+        </div>
+        <div className={cn(layout.filterCtrl, 'shrink-0')}>
+          <EnvironmentFilterSelect
+            value={effectiveEnvironment}
+            onValueChange={(v) => patchFilters({environment: v})}
+            ariaLabel={t('audit.envFilter')}
+            dataTestId='audit-env-filter'
           />
         </div>
         <div className={cn(layout.filterCtrl, layout.filterWsm)}>
@@ -315,7 +379,13 @@ export function AuditLogMain() {
       </div>
 
       <div className={layout.split}>
-        <div className={layout.listCol} data-mcols='audit'>
+        <div
+          className={cn(
+            layout.listCol,
+            'min-w-0 tabular-nums [&_button]:tabular-nums',
+          )}
+          data-mcols='audit'
+        >
           <TableCard
             loading={loading}
             hasData={logs.length > 0}
@@ -333,26 +403,34 @@ export function AuditLogMain() {
               pageSizeOptions: [10, 20, 50, 100],
             }}
             empty={
-              <EmptyState
-                title={t('audit.noAuditLogs')}
-                description={
-                  filtersActive
-                    ? t('common.noMatchingData')
-                    : t('audit.auditLogsDescription')
-                }
-                action={
-                  filtersActive ? (
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='secondary'
-                      onClick={handleClearFilters}
-                    >
-                      {t('common.clearFilters')}
-                    </Button>
-                  ) : undefined
-                }
-              />
+              <div aria-live='polite'>
+                <EmptyState
+                  title={t('audit.noAuditLogs')}
+                  description={
+                    filtersActive
+                      ? filters.environment !== ALL_VALUE
+                        ? activeFilterSummary
+                          ? `${t('audit.noAuditLogsInEnv')} (${activeFilterSummary})`
+                          : t('audit.noAuditLogsInEnv')
+                        : activeFilterSummary
+                          ? `${t('common.noMatchingData')} (${activeFilterSummary})`
+                          : t('common.noMatchingData')
+                      : t('audit.noAuditLogsHint')
+                  }
+                  action={
+                    filtersActive ? (
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='secondary'
+                        onClick={handleClearFilters}
+                      >
+                        {t('common.clearFilters')}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              </div>
             }
           >
             <AuditLogTable logs={logs} onOpenTrace={setTraceLog} />

@@ -17,6 +17,17 @@
 
 'use client';
 
+import {
+  inferredEnvironment,
+  HostEnvironmentSummary,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
+import {
+  EnvironmentPicker,
+  EnvironmentBadge,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
+import {useAuth} from '@/hooks/use-auth';
 import {ConfigChecks, RegistrationHint, type CheckRow} from './ConfigChecks';
 import {useState, useEffect, useRef} from 'react';
 import {useRouter} from 'next/navigation';
@@ -46,6 +57,7 @@ import {
 } from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
+import {loadSelectableHosts} from './host-selection';
 import {DeploymentMode, CreateClusterRequest} from '@/lib/services/cluster/types';
 import {HostInfo, AgentStatus} from '@/lib/services/host/types';
 import {DiscoveredProcess} from '@/lib/services/discovery/discovery.service';
@@ -69,6 +81,8 @@ interface CreateClusterDialogProps {
 
 export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfraTarget, initialK8sHostId, initialK8sNamespace}: CreateClusterDialogProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [loadingHosts, setLoadingHosts] = useState(false);
@@ -81,12 +95,25 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const [k8sErrors, setK8sErrors] = useState<K8sAdoptFormErrors>({});
 
   const [name, setName] = useState('');
+  const [manualEnvironment, setEnvironment] = useState<string>();
   const [description, setDescription] = useState('');
   const [deploymentMode, setDeploymentMode] = useState<DeploymentMode>(DeploymentMode.HYBRID);
   const [version, setVersion] = useState('');
 
   const [availableHosts, setAvailableHosts] = useState<HostInfo[]>([]);
   const [selectedHostIds, setSelectedHostIds] = useState<Set<number>>(new Set());
+  const hostFilter = useHostFilter();
+  const filteredHosts = availableHosts.filter(hostFilter.matches);
+  const selectedHosts = availableHosts.filter((host) =>
+    selectedHostIds.has(host.id),
+  );
+  const environment =
+    manualEnvironment ??
+    (infraTarget === 'kubernetes'
+      ? k8sForm.hostEnvironment || ''
+      : selectedHosts.length === selectedHostIds.size
+        ? inferredEnvironment(selectedHosts)
+        : '');
   const [discoveryLoading, setDiscoveryLoading] = useState(false);
   const [discoveredProcessesByHost, setDiscoveredProcessesByHost] = useState<
     Map<number, DiscoveredProcess[]>
@@ -108,7 +135,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const nameInputRef = useRef<HTMLInputElement>(null);
   const versionInputRef = useRef<HTMLInputElement>(null);
 
-  const dirty =
+  const dirty = Boolean(environment) || (
     infraTarget === 'kubernetes'
       ? k8sForm.name.trim().length > 0 ||
         k8sForm.description.trim().length > 0 ||
@@ -121,7 +148,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
         description.trim().length > 0 ||
         version.trim().length > 0 ||
         selectedHostIds.size > 0 ||
-        selectedProcesses.size > 0;
+        selectedProcesses.size > 0);
   useBeforeUnload(open && dirty);
 
   useEffect(() => {
@@ -143,9 +170,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   const loadAvailableHosts = async () => {
     setLoadingHosts(true);
     try {
-      const result = await services.host.getHostsSafe({
-        current: 1,
-        size: 100,
+      const result = await loadSelectableHosts({
         agent_status: AgentStatus.INSTALLED,
       });
 
@@ -165,6 +190,8 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
     setK8sChecks([]);
     setK8sErrors({});
     setName('');
+    setEnvironment(undefined);
+    hostFilter.reset();
     setDescription('');
     setDeploymentMode(DeploymentMode.HYBRID);
     setVersion('');
@@ -211,7 +238,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   };
 
   const selectAllHosts = () => {
-    setSelectedHostIds(new Set(availableHosts.map((h) => h.id)));
+    setSelectedHostIds(
+      new Set([...selectedHostIds, ...filteredHosts.map((h) => h.id)]),
+    );
   };
 
   const deselectAllHosts = () => {
@@ -411,6 +440,10 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
   };
 
   const handleSubmit = async () => {
+    if (!isAdmin && isProduction({environment})) {
+      toast.error(t('workbenchStudio.onlyAdminCanSetProd'));
+      return;
+    }
     if (infraTarget === 'kubernetes') {
       const nextErrors: K8sAdoptFormErrors = {};
       if (!k8sForm.host_id) {
@@ -445,6 +478,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
         const isHybridAdopt = k8sForm.deployment_mode === 'hybrid';
         const payload: Record<string, unknown> = {
           name: k8sForm.name.trim(),
+          environment,
           description: k8sForm.description.trim() || undefined,
           host_id: k8sForm.host_id,
           namespace: k8sForm.namespace.trim(),
@@ -613,6 +647,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
 
       const data: CreateClusterRequest = {
         name: name.trim(),
+        environment,
         description: description.trim() || undefined,
         deployment_mode: deploymentMode,
         version: version.trim() || undefined,
@@ -729,8 +764,20 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
           </div>
 
           <div className='min-h-0 max-h-[64dvh] space-y-5 overflow-y-auto pr-1 sm:scroll-pt-14'>
+            <EnvironmentPicker
+              value={environment}
+              onChange={setEnvironment}
+              allowProduction={isAdmin}
+            />
+            {!isAdmin && isProduction({environment}) ? (
+              <Alert
+                tone='warning'
+                title={t('workbenchStudio.onlyAdminCanSetProd')}
+              />
+            ) : null}
             {infraTarget === 'kubernetes' ? (
               <K8sAdoptClusterSection
+                environment={environment}
                 active={open && infraTarget === 'kubernetes'}
                 form={k8sForm}
                 errors={k8sErrors}
@@ -780,6 +827,8 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                 {t('discovery.missedNodesReminderDesc')}
               </p>
 
+              {hostFilter.control}
+              <HostEnvironmentSummary hosts={selectedHosts} environment={environment} />
               {formErrors.nodes ? (
                 <Alert tone='danger' title={formErrors.nodes} />
               ) : null}
@@ -809,8 +858,9 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                 />
               ) : (
                 <div className='space-y-2'>
-                  <div className='max-h-[150px] divide-y-[0.5px] divide-border/80 overflow-y-auto rounded-md border border-border/80'>
-                    {availableHosts.map((host) => {
+                  <div className='max-h-[200px] divide-y-[0.5px] divide-border/80 overflow-y-auto rounded-md border border-border/80'>
+                    {!filteredHosts.length ? hostFilter.empty : null}
+                    {filteredHosts.map((host) => {
                       const isSelected = selectedHostIds.has(host.id);
                       return (
                         <div
@@ -828,6 +878,7 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                           />
                           <Server className='h-4 w-4 text-muted-foreground' />
                           <span className='min-w-0 font-medium [overflow-wrap:anywhere]'>{host.name}</span>
+                          <EnvironmentBadge environment={host.environment} />
                           {host.ip_address && (
                             <span className='min-w-0 font-mono text-sm text-muted-foreground tabular-nums [overflow-wrap:anywhere]'>
                               ({host.ip_address})
@@ -1128,7 +1179,11 @@ export function CreateClusterDialog({open, onOpenChange, onSuccess, initialInfra
                       : 'grid-rows-[0fr] opacity-0'
                   }`}
                 >
-                  <div className='overflow-hidden'>
+                  <div
+                    className={
+                      showAdvanced ? 'overflow-visible' : 'overflow-hidden'
+                    }
+                  >
                     <div className='space-y-4 pt-3'>
                       <div className='space-y-2'>
                         <div className='flex items-center gap-2'>

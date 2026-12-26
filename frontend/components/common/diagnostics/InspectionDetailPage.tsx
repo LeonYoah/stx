@@ -47,10 +47,18 @@ import type {
 } from '@/lib/services/diagnostics';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {WorkspaceHeader} from '@/components/common/layout/WorkspaceHeader';
+import {isProduction} from '@/components/common/sync/environment';
 import {DiagnosticsTaskArtifacts} from './DiagnosticsTaskArtifacts';
 import {InspectionNodeLiveProbeCard} from './InspectionNodeLiveProbeCard';
 import {pruneResourceParams} from './ResourceAdvancedFields';
+import {
+  formatStwRiskResourceLabels,
+  getStwRiskResourceNames,
+} from './diagnostics-env-utils';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
 import {
   Dialog,
@@ -200,6 +208,8 @@ export default function InspectionDetailPage({
   const [bundleLookbackMinutes, setBundleLookbackMinutes] =
     useState<number>(30);
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [prodStwConfirmOpen, setProdStwConfirmOpen] = useState(false);
+  const [prodStwAck, setProdStwAck] = useState(false);
   const [execLogDialogOpen, setExecLogDialogOpen] = useState(false);
 
   const pollBundleTask = useCallback(async (taskId: number) => {
@@ -309,7 +319,7 @@ export default function InspectionDetailPage({
     setConfirmDialogOpen(true);
   }, [bundleTask, report]);
 
-  const handleCreateBundle = useCallback(async () => {
+  const executeCreateBundle = useCallback(async () => {
     if (!report || creatingBundle) {
       return;
     }
@@ -323,6 +333,7 @@ export default function InspectionDetailPage({
       findings[0];
 
     setCreatingBundle(true);
+    setProdStwConfirmOpen(false);
     setConfirmDialogOpen(false);
     try {
       const payloadScope: DiagnosticsTaskNodeScope = nodeScope || 'all';
@@ -367,6 +378,50 @@ export default function InspectionDetailPage({
     findings,
     nodeScope,
     pollBundleTask,
+    report,
+    t,
+  ]);
+
+  const stwRiskResources = useMemo(
+    () =>
+      getStwRiskResourceNames(bundleOptions.selected_resources, {
+        includeThreadDump: bundleOptions.include_thread_dump,
+        includeJvmDump: bundleOptions.include_jvm_dump,
+        withThreadDump: Boolean(bundleOptions.resource_params?.with_thread_dump),
+      }),
+    [bundleOptions],
+  );
+  const stwRiskResourceText = useMemo(
+    () =>
+      formatStwRiskResourceLabels(stwRiskResources, {
+        thread_dump: t('tasks.includeThreadDump'),
+        jvm_dump: t('tasks.includeJVMDump'),
+      }),
+    [stwRiskResources, t],
+  );
+  const needsProdStwConfirm =
+    isProduction({environment: report?.cluster_environment}) &&
+    stwRiskResources.length > 0;
+
+  const handleCreateBundle = useCallback(() => {
+    if (!report || creatingBundle) {
+      return;
+    }
+    if (bundleLookbackMinutes < 5 || bundleLookbackMinutes > 1440) {
+      toast.error(t('inspections.lookbackRangeError'));
+      return;
+    }
+    if (needsProdStwConfirm) {
+      setProdStwAck(false);
+      setProdStwConfirmOpen(true);
+      return;
+    }
+    void executeCreateBundle();
+  }, [
+    bundleLookbackMinutes,
+    creatingBundle,
+    executeCreateBundle,
+    needsProdStwConfirm,
     report,
     t,
   ]);
@@ -439,11 +494,14 @@ export default function InspectionDetailPage({
           </div>
         }
         subtitle={
-          <span>
-            {report.cluster_name ||
-              t('inspections.detailPage.clusterFallback', {
-                clusterId: report.cluster_id,
-              })}
+          <span className='inline-flex flex-wrap items-center gap-2'>
+            <span>
+              {report.cluster_name ||
+                t('inspections.detailPage.clusterFallback', {
+                  clusterId: report.cluster_id,
+                })}
+            </span>
+            <EnvironmentBadge environment={report.cluster_environment} />
           </span>
         }
       />
@@ -830,7 +888,7 @@ export default function InspectionDetailPage({
               {commonT('cancel')}
             </Button>
             <Button
-              onClick={() => void handleCreateBundle()}
+              onClick={handleCreateBundle}
               disabled={creatingBundle}
             >
               {creatingBundle ? (
@@ -841,6 +899,41 @@ export default function InspectionDetailPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={prodStwConfirmOpen}
+        onOpenChange={(next) => {
+          setProdStwConfirmOpen(next);
+          if (!next) {
+            setProdStwAck(false);
+          }
+        }}
+        title={t('inspections.prodStwConfirmTitle')}
+        description={t('inspections.prodStwConfirmDesc', {
+          cluster:
+            report.cluster_name ||
+            t('inspections.detailPage.clusterFallback', {
+              clusterId: report.cluster_id,
+            }),
+          resources: stwRiskResourceText,
+        })}
+        cancelLabel={commonT('cancel')}
+        confirmLabel={t('inspections.detailPage.confirmCreate')}
+        confirmVariant='danger'
+        loading={creatingBundle}
+        disabled={!prodStwAck}
+        dialogTestId='detail-prod-stw-confirm-dialog'
+        confirmTestId='detail-prod-stw-confirm-action'
+        onConfirm={() => void executeCreateBundle()}
+      >
+        <Checkbox
+          id='detail-prod-stw-ack'
+          label={t('inspections.prodStwAckLabel')}
+          checked={prodStwAck}
+          onCheckedChange={(checked) => setProdStwAck(checked === true)}
+          data-testid='detail-prod-stw-ack-checkbox'
+        />
+      </ConfirmDialog>
 
       <Dialog open={execLogDialogOpen} onOpenChange={setExecLogDialogOpen}>
         <DialogContent className='max-h-[85vh] overflow-hidden flex flex-col sm:max-w-2xl'>

@@ -101,10 +101,19 @@ func MigrateWithDB(database *gorm.DB, dbType string) error {
 		return fmt.Errorf("auto migrate failed: %w", err)
 	}
 
+	if err := migrateVariableEnvironment(database.WithContext(ctx)); err != nil {
+		return fmt.Errorf("migrate variable environment: %w", err)
+	}
 	if err := database.AutoMigrate(&SchemaFlag{}); err != nil {
 		return fmt.Errorf("auto migrate schema flags failed: %w", err)
 	}
 
+	if err := migrateClusterEnvironment(database.WithContext(ctx)); err != nil {
+		return fmt.Errorf("migrate cluster environment: %w", err)
+	}
+	if err := migrateResourceEnvironmentDefaultDev(database.WithContext(ctx)); err != nil {
+		return fmt.Errorf("migrate resource environment default dev: %w", err)
+	}
 	if err := migrateSQLiteUnixTimes(database.WithContext(ctx), models); err != nil {
 		return fmt.Errorf("migrate SQLite Unix timestamps failed: %w", err)
 	}
@@ -412,6 +421,7 @@ func managedModels() []interface{} {
 		&monitoringapp.SyncAlertEpisode{},
 		&monitoringapp.ClusterRuleConfig{},
 		&monitoringapp.ClusterRuleOverride{},
+		&monitoringapp.ClusterRuleEnvironmentOverride{},
 		&monitoringapp.AlertNotificationDefaults{},
 		&diagnostics.SeatunnelErrorGroup{},
 		&diagnostics.SeatunnelErrorEvent{},

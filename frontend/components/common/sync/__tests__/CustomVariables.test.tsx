@@ -269,6 +269,7 @@ describe('CustomVariablesSection', () => {
     render(
       <CustomVariablesSection
         variables={items}
+        localConflicts={['TABLE_NAME']}
         onOpenCreate={vi.fn()}
         onOpenEdit={onOpenEdit}
         onDelete={onDelete}
@@ -277,6 +278,8 @@ describe('CustomVariablesSection', () => {
       />,
     );
 
+    expect(screen.getAllByText(/bundle_local_conflicts/)).toHaveLength(1);
+    expect(screen.getByText(/bundle_local_conflicts/).textContent).toContain('TABLE_NAME');
     expect(screen.getByText('{{TABLE_NAME}}')).toBeDefined();
     expect(screen.getByText('ods_orders')).toBeDefined();
     expect(screen.getByText('stringTypeBadge')).toBeDefined();
@@ -285,8 +288,38 @@ describe('CustomVariablesSection', () => {
     expect(screen.getByText('secretMaskedBadge')).toBeDefined();
     expect(screen.getByText('••••••••')).toBeDefined();
 
-    // Click reference copy
     fireEvent.click(screen.getByText('{{TABLE_NAME}}'));
     expect(onCopyRef).toHaveBeenCalledWith('TABLE_NAME');
+
+    const editButtons = screen.getAllByRole('button', {name: 'edit'});
+    expect(editButtons).toHaveLength(2);
+    fireEvent.click(editButtons[0]);
+    expect(onOpenEdit).toHaveBeenCalledWith(items[0]);
+
+    const deleteButtons = screen.getAllByRole('button', {name: 'delete'});
+    expect(deleteButtons).toHaveLength(2);
+    fireEvent.click(deleteButtons[0]);
+    expect(onDelete).toHaveBeenCalledWith('1');
+
+    const copyValueButton = screen.getByRole('button', {name: 'copyValue'});
+    fireEvent.click(copyValueButton);
+    expect(onCopyVal).toHaveBeenCalledWith('ods_orders');
+  });
+
+  it('uses localized showValue/hideValue labels without tabIndex=-1 on secret toggle', () => {
+    render(
+      <CustomVariableDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        variable={null}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('typeSecret'));
+    const toggle = screen.getByRole('button', {name: 'showValue'});
+    expect(toggle.getAttribute('tabindex')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', {name: 'hideValue'})).toBeDefined();
   });
 });

@@ -50,6 +50,7 @@ export interface JobListQuery {
   mode: 'streaming' | 'batch' | '';
   source?: 'stx' | 'external' | '';
   keyword: string;
+  environment?: string;
   clusterId?: number;
   sort: SyncJobListSort;
   order: 'asc' | 'desc';

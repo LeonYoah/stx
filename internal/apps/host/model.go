@@ -64,6 +64,7 @@ type Host struct {
 	ID          uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name        string     `json:"name" gorm:"size:100;uniqueIndex;not null"`
 	HostType    HostType   `json:"host_type" gorm:"size:20;not null;default:bare_metal;index"`
+	Environment string     `json:"environment" gorm:"size:32;not null;default:'dev';index"`
 	Description string     `json:"description" gorm:"type:text"`
 	Status      HostStatus `json:"status" gorm:"size:20;default:pending;index"`
 
@@ -149,6 +150,7 @@ func ValidateIPAddress(ip string) bool {
 type HostFilter struct {
 	Name        string      `json:"name"`
 	HostType    HostType    `json:"host_type"`
+	Environment *string     `json:"environment"`
 	IPAddress   string      `json:"ip_address"`
 	Status      HostStatus  `json:"status"`
 	AgentStatus AgentStatus `json:"agent_status"`
@@ -161,6 +163,7 @@ type HostInfo struct {
 	ID          uint       `json:"id"`
 	Name        string     `json:"name"`
 	HostType    HostType   `json:"host_type"`
+	Environment string     `json:"environment"`
 	Description string     `json:"description"`
 	Status      HostStatus `json:"status"`
 
@@ -209,6 +212,7 @@ func (h *Host) ToHostInfo(heartbeatTimeout time.Duration, since time.Time) *Host
 		ID:          h.ID,
 		Name:        h.Name,
 		HostType:    h.HostType,
+		Environment: h.Environment,
 		Description: h.Description,
 		Status:      h.Status,
 		CPUUsage:    h.CPUUsage,
@@ -307,6 +311,7 @@ func agentStatusToHostStatus(s AgentStatus) HostStatus {
 type CreateHostRequest struct {
 	Name        string   `json:"name" binding:"required,max=100"`
 	HostType    HostType `json:"host_type"`
+	Environment string   `json:"environment"`
 	Description string   `json:"description"`
 
 	IPAddress string `json:"ip_address"`
@@ -330,6 +335,7 @@ type CreateHostRequest struct {
 
 type UpdateHostRequest struct {
 	Name        *string `json:"name"`
+	Environment *string `json:"environment"`
 	Description *string `json:"description"`
 
 	IPAddress *string `json:"ip_address"`

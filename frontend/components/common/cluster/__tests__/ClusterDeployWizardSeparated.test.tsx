@@ -80,7 +80,8 @@ const mockPackagesState = {
 };
 
 vi.mock('next-intl', () => ({
-  useTranslations: () => (key: string) => key,
+  useTranslations: () => (key: string, args?: {hosts?: string}) =>
+    args?.hosts ?? key,
 }));
 
 vi.mock('motion/react', () => ({
@@ -117,7 +118,28 @@ vi.mock('@/components/arc/segmented-control/segmented-control', () => ({
 }));
 
 vi.mock('@/components/common/layout', () => ({
-  ConfirmDialog: () => null,
+  ConfirmDialog: ({
+    open,
+    description,
+    onOpenChange,
+    onConfirm,
+  }: {
+    open: boolean;
+    description: React.ReactNode;
+    onOpenChange: (open: boolean) => void;
+    onConfirm: () => void;
+  }) =>
+    open ? (
+      <div role='alertdialog'>
+        {description}
+        <button type='button' onClick={() => onOpenChange(false)}>
+          cancel-deploy
+        </button>
+        <button type='button' onClick={onConfirm}>
+          confirm-deploy
+        </button>
+      </div>
+    ) : null,
   DirtyCloseDialog: () => null,
   NeutralChip: ({children}: {children: React.ReactNode}) => <span>{children}</span>,
   SoftChip: ({children}: {children: React.ReactNode}) => <span>{children}</span>,
@@ -618,6 +640,16 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
   });
 
   it('locks deployment mode after cluster creation, removes deselected error node, and re-runs host whose javaHome changed', async () => {
+    getHostsSafeMock.mockResolvedValue({
+      success: true,
+      data: {
+        hosts: [
+          {...host(1), environment: 'prod'},
+          {...host(2), environment: 'prod'},
+        ],
+        total: 2,
+      },
+    });
     runPrecheckMock.mockResolvedValue(passedPrecheck);
     createClusterSafeMock.mockResolvedValue({
       success: true,
@@ -743,6 +775,19 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
     fireEvent.click(screen.getByRole('button', {name: 'common.next'}));
     fireEvent.click(screen.getByRole('button', {name: 'cluster.wizard.startDeploy'}));
 
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'host-1 (#1), host-2 (#2)',
+    );
+    expect(createClusterSafeMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('cancel-deploy'));
+    expect(createClusterSafeMock).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', {name: 'cluster.wizard.startDeploy'}),
+    );
+    fireEvent.click(screen.getByText('confirm-deploy'));
+    expect(createClusterSafeMock).toHaveBeenCalledWith(
+      expect.objectContaining({environment: 'prod'}),
+    );
     await waitFor(() => {
       expect(screen.getByTestId('deploy-status')).toHaveTextContent('failed');
     });
@@ -773,6 +818,10 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
     fireEvent.click(screen.getByRole('button', {name: 'common.next'}));
     fireEvent.click(screen.getByRole('button', {name: 'cluster.wizard.startDeploy'}));
 
+    expect(screen.getByRole('alert')).toHaveTextContent('host-1');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('host-2');
+    expect(stopNodeSafeMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('confirm-deploy'));
     await waitFor(() => {
       expect(removeNodeSafeMock).toHaveBeenCalledWith(99, 103);
     });
@@ -790,6 +839,9 @@ describe('ClusterDeployWizard multi-node precheck and retry interactions', () =>
         cluster_id: 99,
         java_home: '/opt/jdk17',
       }),
+    );
+    expect(updateClusterSafeMock.mock.calls[0][1]).not.toHaveProperty(
+      'environment',
     );
     expect(stopNodeSafeMock).toHaveBeenNthCalledWith(1, 99, 101);
     expect(stopNodeSafeMock).toHaveBeenNthCalledWith(2, 99, 102);

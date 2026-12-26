@@ -17,6 +17,12 @@
 
 'use client';
 
+import {
+  ProductionNodes,
+  ClusterProductionHosts,
+} from '@/components/common/host/HostEnvironment';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
 import {buildClusterDetailHref, clearConfigFocus, readConfigFocus} from '@/lib/observability-links';
 import {withAppBasePath} from '@/lib/app-path';
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
@@ -1795,6 +1801,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         title={cluster.name}
         badge={
           <div className='flex flex-wrap items-center gap-1.5'>
+            <EnvironmentBadge environment={cluster.environment} />
             <ClusterStatusChip
               cluster={{
                 infra_type: cluster.infra_type,
@@ -2039,6 +2046,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               <K8sNodesPanel
                 clusterId={clusterId}
                 cluster={cluster}
+                clusterName={cluster.name}
+                clusterEnvironment={cluster.environment}
                 readOnly={isTerminalAppInstance}
                 refreshTrigger={lifecyclePollEpoch}
                 onAfterMutate={() => void loadClusterData({silent: true})}
@@ -2079,6 +2088,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             <>
               <ClusterConfigs
                 clusterId={clusterId}
+                clusterName={cluster.name}
+                clusterEnvironment={cluster.environment}
                 focus={readConfigFocus(searchParams)}
                 onClearFocus={() => updateRouteQuery('configs')}
                 deploymentMode={cluster.deployment_mode}
@@ -2104,6 +2115,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
           {activeTab === 'plugins' ? (
             <ClusterPlugins
               clusterId={clusterId}
+              clusterName={cluster.name}
+              clusterEnvironment={cluster.environment}
               readOnly={!clusterCaps.canEdit || isTerminalAppInstance}
             />
           ) : null}
@@ -2226,6 +2239,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
                       <div className='space-y-5 border-t-[0.5px] border-border/80 pt-5'>
                         <RuntimeStorageEditor
                           clusterId={clusterId}
+                          clusterName={cluster.name}
+                          clusterEnvironment={cluster.environment}
                           clusterVersion={cluster.version}
                           kind={runtimeView}
                           readOnly={!clusterCaps.canEditConfigs || isTerminalAppInstance}
@@ -2347,6 +2362,9 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
 
       {clusterCaps.supportsUpgradeImage ? (
         <K8sUpgradeImageDialog
+          productionHosts={cluster.production_hosts}
+          clusterName={cluster.name}
+          clusterEnvironment={cluster.environment}
           open={k8sUpgradeOpen}
           onOpenChange={setK8sUpgradeOpen}
           clusterId={clusterId}
@@ -2381,6 +2399,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
       )}
 
       <AddNodeDialog
+        clusterName={cluster.name}
+        clusterEnvironment={cluster.environment}
         open={isAddNodeDialogOpen}
         onOpenChange={(next) => {
           setIsAddNodeDialogOpen(next);
@@ -2418,6 +2438,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
         cancelLabel={t('common.cancel')}
         onConfirm={handleDelete}
       >
+        <ClusterProductionHosts hosts={cluster.production_hosts} />
         <ClusterDeleteConfirmBody
           cluster={cluster}
           forceDelete={forceDelete}
@@ -2427,6 +2448,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
 
       <RemoveNodeDialog
         clusterId={clusterId}
+        clusterName={cluster.name}
+        clusterEnvironment={cluster.environment}
         node={nodeToRemove}
         onOpenChange={(next) => {
           if (!next) {
@@ -2453,6 +2476,8 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             <div className='max-h-[64vh] overflow-y-auto pr-1'>
               <ScaleOperationProgress
                 clusterId={clusterId}
+                clusterName={cluster.name}
+                clusterEnvironment={cluster.environment}
                 operationId={runningScaleOperation.id}
                 initial={runningScaleOperation}
                 onFinished={handleRunningScaleFinished}
@@ -2501,7 +2526,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               ? t('cluster.stop')
               : t('cluster.restart')
         }
-        confirmVariant={confirmBatchOp === 'stop' ? 'danger' : 'primary'}
+        confirmVariant={confirmBatchOp !== 'start' ? 'danger' : 'primary'}
         onConfirm={() => {
           const op = confirmBatchOp;
           setConfirmBatchOp(null);
@@ -2513,7 +2538,13 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             void handleBatchRestart();
           }
         }}
-      />
+      >
+        {confirmBatchOp !== 'start' ? (
+          <ProductionNodes
+            nodes={nodes.filter((n) => selectedNodeIds.has(n.id))}
+          />
+        ) : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={!!confirmNodeOp}
@@ -2563,7 +2594,7 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
               ? t('cluster.stop')
               : t('cluster.restart')
         }
-        confirmVariant={confirmNodeOp?.op === 'stop' ? 'danger' : 'primary'}
+        confirmVariant={confirmNodeOp?.op !== 'start' ? 'danger' : 'primary'}
         onConfirm={() => {
           if (!confirmNodeOp) {
             return;
@@ -2578,19 +2609,39 @@ export function ClusterDetail({clusterId}: ClusterDetailProps) {
             void handleNodeRestart(node);
           }
         }}
-      />
+      >
+        {confirmNodeOp && confirmNodeOp.op !== 'start' ? (
+          <ProductionNodes nodes={[confirmNodeOp.node]} />
+        ) : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={imapCleanupOpen}
         onOpenChange={setImapCleanupOpen}
-        title={t('cluster.runtimeStorage.cleanupConfirmTitle')}
-        description={t('cluster.runtimeStorage.cleanupConfirmDesc')}
+        title={
+          isProduction(cluster)
+            ? t('cluster.runtimeStorage.prodConfirmClearTitle')
+            : t('cluster.runtimeStorage.cleanupConfirmTitle')
+        }
+        description={
+          isProduction(cluster)
+            ? t('cluster.runtimeStorage.prodConfirmClearDesc', {
+                cluster: cluster.name,
+              })
+            : t('cluster.runtimeStorage.cleanupConfirmDesc')
+        }
         cancelLabel={t('common.cancel')}
         confirmLabel={t('cluster.runtimeStorage.cleanupImap')}
         confirmVariant='danger'
         loading={imapCleanupRunning}
         onConfirm={handleCleanupIMAP}
-      />
+        dialogTestId='imap-cleanup-confirm-dialog'
+        confirmTestId='imap-cleanup-confirm-submit'
+      >
+        {isProduction(cluster) ? (
+          <EnvironmentBadge environment={cluster.environment} />
+        ) : null}
+      </ConfirmDialog>
 
       <ArcDialog
         open={runtimeStoragePreviewOpen}

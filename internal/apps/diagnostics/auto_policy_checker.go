@@ -45,12 +45,20 @@ func NewAutoPolicyChecker(repo *Repository, service *Service) *AutoPolicyChecker
 	}
 }
 
+func (c *AutoPolicyChecker) listEnabledPoliciesForCluster(ctx context.Context, clusterID uint) ([]*InspectionAutoPolicy, error) {
+	clusterEnv := ""
+	if c.service != nil {
+		clusterEnv = c.service.resolveClusterEnvironment(ctx, clusterID)
+	}
+	return c.repo.ListEnabledPoliciesForClusterEnv(ctx, clusterID, clusterEnv)
+}
+
 func (c *AutoPolicyChecker) CheckJavaErrorTrigger(ctx context.Context, clusterID uint, exceptionClass string, messageSnippet string) error {
 	if c == nil || c.repo == nil || c.service == nil || clusterID == 0 {
 		return nil
 	}
 
-	policies, err := c.repo.ListEnabledPoliciesForCluster(ctx, clusterID)
+	policies, err := c.listEnabledPoliciesForCluster(ctx, clusterID)
 	if err != nil {
 		return fmt.Errorf("auto-policy: failed to list policies for cluster %d: %w", clusterID, err)
 	}
@@ -92,7 +100,7 @@ func (c *AutoPolicyChecker) CheckScheduledPolicies(ctx context.Context, clusterI
 		return nil
 	}
 
-	policies, err := c.repo.ListEnabledPoliciesForCluster(ctx, clusterID)
+	policies, err := c.listEnabledPoliciesForCluster(ctx, clusterID)
 	if err != nil {
 		return fmt.Errorf("auto-policy: failed to list scheduled policies for cluster %d: %w", clusterID, err)
 	}
@@ -145,7 +153,7 @@ func (c *AutoPolicyChecker) CheckAlertFiringPolicies(ctx context.Context, cluste
 		return nil
 	}
 
-	policies, err := c.repo.ListEnabledPoliciesForCluster(ctx, clusterID)
+	policies, err := c.listEnabledPoliciesForCluster(ctx, clusterID)
 	if err != nil {
 		return fmt.Errorf("auto-policy: failed to list alert-firing policies for cluster %d: %w", clusterID, err)
 	}
@@ -203,7 +211,7 @@ func (c *AutoPolicyChecker) CheckErrorSpikePolicies(ctx context.Context, cluster
 		return nil
 	}
 
-	policies, err := c.repo.ListEnabledPoliciesForCluster(ctx, clusterID)
+	policies, err := c.listEnabledPoliciesForCluster(ctx, clusterID)
 	if err != nil {
 		return fmt.Errorf("auto-policy: failed to list error-spike policies for cluster %d: %w", clusterID, err)
 	}

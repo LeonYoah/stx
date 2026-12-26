@@ -19,7 +19,13 @@
 
 import {RetentionToolbarButton} from '@/components/common/admin/retention/RetentionToolbarButton';
 import {useState, useEffect, useCallback} from 'react';
+import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {useTranslations} from 'next-intl';
+import {
+  EnvironmentFilterSelect,
+  environmentFilterToParam,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {
@@ -48,9 +54,25 @@ import {CommandTable} from './CommandTable';
 import {CommandDetail} from './CommandDetail';
 
 const DEFAULT_PAGE_SIZE = 10;
+const ENV_FILTERS: readonly EnvironmentFilterValue[] = [
+  'prod',
+  'test',
+  'dev',
+];
+
+function parseEnvironmentFilter(raw: string | null): EnvironmentFilterValue {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  if ((ENV_FILTERS as readonly string[]).includes(normalized)) {
+    return normalized as EnvironmentFilterValue;
+  }
+  return 'all';
+}
 
 export function CommandMain() {
   const t = useTranslations();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   const [commands, setCommands] = useState<CommandLogInfo[]>([]);
   const [total, setTotal] = useState(0);
@@ -59,12 +81,48 @@ export function CommandMain() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
   const [searchCommandId, setSearchCommandId] = useState('');
+  const [filterEnvironment, setFilterEnvironment] =
+    useState<EnvironmentFilterValue>(() =>
+      parseEnvironmentFilter(searchParams.get('environment')),
+    );
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterCommandType, setFilterCommandType] = useState<string>('all');
 
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [selectedCommand, setSelectedCommand] = useState<CommandLogInfo | null>(
     null,
+  );
+
+  useEffect(() => {
+    setFilterEnvironment(
+      parseEnvironmentFilter(searchParams.get('environment')),
+    );
+  }, [searchParams]);
+
+  const updateEnvironmentUrl = useCallback(
+    (nextEnv: EnvironmentFilterValue) => {
+      const next = new URLSearchParams(searchParams.toString());
+      const param = environmentFilterToParam(nextEnv);
+      if (param) {
+        next.set('environment', param);
+      } else {
+        next.delete('environment');
+      }
+      const search = next.toString();
+      router.replace(search ? `${pathname}?${search}` : pathname, {
+        scroll: false,
+      });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const handleEnvironmentChange = useCallback(
+    (nextEnv: EnvironmentFilterValue) => {
+      setFilterEnvironment(nextEnv);
+      setCurrentPage(1);
+      updateEnvironmentUrl(nextEnv);
+    },
+    [updateEnvironmentUrl],
   );
 
   const loadCommands = useCallback(async () => {
@@ -75,6 +133,7 @@ export function CommandMain() {
         size: pageSize,
         lite: 1,
         command_id: searchCommandId || undefined,
+        environment: environmentFilterToParam(filterEnvironment),
         status:
           filterStatus !== 'all' ? (filterStatus as CommandStatus) : undefined,
         command_type:
@@ -104,6 +163,7 @@ export function CommandMain() {
     currentPage,
     pageSize,
     searchCommandId,
+    filterEnvironment,
     filterStatus,
     filterCommandType,
     t,
@@ -140,9 +200,11 @@ export function CommandMain() {
 
   const handleClearFilters = () => {
     setSearchCommandId('');
+    setFilterEnvironment('all');
     setFilterStatus('all');
     setFilterCommandType('all');
     setCurrentPage(1);
+    updateEnvironmentUrl('all');
   };
 
   const totalPages = Math.ceil(total / pageSize);
@@ -207,7 +269,20 @@ export function CommandMain() {
           />
         </div>
 
-        <Select value={filterStatus} onValueChange={setFilterStatus}>
+        <EnvironmentFilterSelect
+          value={filterEnvironment}
+          onValueChange={handleEnvironmentChange}
+          ariaLabel={t('audit.envFilter')}
+          dataTestId='command-env-filter'
+        />
+
+        <Select
+          value={filterStatus}
+          onValueChange={(value) => {
+            setFilterStatus(value);
+            setCurrentPage(1);
+          }}
+        >
           <SelectTrigger className='w-[150px]'>
             <SelectValue placeholder={t('audit.status')} />
           </SelectTrigger>
@@ -231,7 +306,13 @@ export function CommandMain() {
           </SelectContent>
         </Select>
 
-        <Select value={filterCommandType} onValueChange={setFilterCommandType}>
+        <Select
+          value={filterCommandType}
+          onValueChange={(value) => {
+            setFilterCommandType(value);
+            setCurrentPage(1);
+          }}
+        >
           <SelectTrigger className='w-[150px]'>
             <SelectValue placeholder={t('audit.commandType')} />
           </SelectTrigger>
@@ -262,6 +343,7 @@ export function CommandMain() {
         <CommandTable
           commands={commands}
           loading={loading}
+          hasEnvFilter={filterEnvironment !== 'all'}
           currentPage={currentPage}
           totalPages={totalPages}
           total={total}

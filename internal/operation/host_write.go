@@ -22,7 +22,10 @@ import "fmt"
 // hostWriteOperationSpecs 登记主机新增和修改操作。
 // hostWriteOperationSpecs registers host create and update operations.
 func hostWriteOperationSpecs() []OperationSpec {
-	return []OperationSpec{
+	register := hostWriteOperation("host.register-clusters", []string{"host", "register-clusters"}, "Register discovered clusters", "POST", "/api/v1/hosts/:id/discover/confirm", "将指定安装目录中的集群纳入管理，并设置所属环境。", "stx host register-clusters 10 --install-dir /opt/seatunnel --environment test --confirm")
+	register.UsesAgent = true
+	register.Input = append(register.Input, InputSpec{Name: "id", Location: InputPath, Required: true, Description: "Host ID"})
+	return []OperationSpec{register,
 		hostWriteOperation(
 			"host.create", []string{"host", "create"}, "Create a host", "POST", "/api/v1/hosts",
 			"新增主机会保存连接信息，并允许后续安装 Agent 或管理运行环境。",

@@ -141,11 +141,17 @@ func (r *Repository) ListDiagnosticTasks(ctx context.Context, filter *Diagnostic
 	}
 	query := r.db.WithContext(ctx).Model(&DiagnosticTask{})
 	if filter != nil {
+		if filter.ClusterIDs != nil && len(filter.ClusterIDs) == 0 {
+			return []*DiagnosticTaskSummary{}, 0, nil
+		}
 		if !filter.IncludeAll && filter.OwnerUserID > 0 {
 			query = query.Where("created_by = ?", filter.OwnerUserID)
 		}
 		if filter.ClusterID > 0 {
 			query = query.Where("cluster_id = ?", filter.ClusterID)
+		}
+		if len(filter.ClusterIDs) > 0 {
+			query = query.Where("cluster_id IN ?", filter.ClusterIDs)
 		}
 		if status := strings.TrimSpace(string(filter.Status)); status != "" {
 			query = query.Where("status = ?", status)

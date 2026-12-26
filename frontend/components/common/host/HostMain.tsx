@@ -17,6 +17,7 @@
 
 'use client';
 
+import {HostEnvironmentFilter, ProductionHosts} from './HostEnvironment';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useTranslations} from 'next-intl';
@@ -54,6 +55,7 @@ import {
   usePagedSelection,
 } from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
+import {useAuth} from '@/hooks/use-auth';
 import {useServerListQuery} from '@/lib/hooks/use-server-list-query';
 import {notifyOnboardingResourcesChanged} from '@/lib/onboarding/events';
 import services from '@/lib/services';
@@ -89,6 +91,8 @@ export interface HostMainProps {
 
 export function HostMain({initialHostId = null}: HostMainProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const router = useRouter();
   const narrow = useDetailNarrow();
 
@@ -97,6 +101,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
       initialFilters: {
         name: '',
         hostType: ALL_VALUE,
+        environment: ALL_VALUE,
         status: ALL_VALUE,
       },
       defaultPageSize: DEFAULT_PAGE_SIZE,
@@ -123,6 +128,9 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     useState<PendingDetailAction | null>(null);
   const [guideHost, setGuideHost] = useState<HostInfo | null>(null);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const selectedHosts = useRef(
+    new Map<number, Pick<HostInfo, 'id' | 'name' | 'environment'>>(),
+  );
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchResult, setBatchResult] = useState<{
@@ -158,6 +166,12 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         current: page,
         size: pageSize,
         name: filters.name || undefined,
+        environment:
+          filters.environment === ALL_VALUE ||
+          filters.environment === 'none' ||
+          filters.environment === 'unset'
+            ? undefined
+            : filters.environment,
         host_type:
           filters.hostType !== ALL_VALUE
             ? (filters.hostType as HostType)
@@ -173,6 +187,9 @@ export function HostMain({initialHostId = null}: HostMainProps) {
       }
       if (result.success && result.data) {
         const nextHosts = result.data.hosts || [];
+        for (const {id, name, environment} of nextHosts) {
+          selectedHosts.current.set(id, {id, name, environment});
+        }
         setHosts(nextHosts);
         setTotal(result.data.total || 0);
         setError(null);
@@ -198,7 +215,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
   useEffect(() => {
     let active = true;
     const getUpgradeStatus = services.selfUpgrade?.getStatus;
-    if (!getUpgradeStatus) {
+    if (!isAdmin || !getUpgradeStatus) {
       return undefined;
     }
     void Promise.resolve(getUpgradeStatus.call(services.selfUpgrade))
@@ -211,7 +228,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAdmin]);
 
   const loadHostDetail = useCallback(
     async (hostId: number, seed?: HostInfo) => {
@@ -456,6 +473,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
 
   const filtersActive =
     Boolean(filters.name) ||
+    filters.environment !== ALL_VALUE ||
     filters.hostType !== ALL_VALUE ||
     filters.status !== ALL_VALUE;
 
@@ -536,15 +554,6 @@ export function HostMain({initialHostId = null}: HostMainProps) {
         }
       />
 
-      {hasLaggingOnlineAgent && !agentLagBannerDismissed ? (
-        <ArcAlert tone='warning' title={t('host.agentLagNotice', {version: controlPlaneVersion})} className='mb-3 flex items-center justify-between gap-3'>
-          <div className='flex shrink-0 items-center gap-2'>
-            <Button type='button' size='sm' variant='secondary' onClick={() => router.push('/system-upgrade')}>{t('host.agentLagAction')}</Button>
-            <Button type='button' size='sm' variant='ghost' onClick={() => setAgentLagBannerDismissed(true)}>{t('common.close')}</Button>
-          </div>
-        </ArcAlert>
-      ) : null}
-
       <div className={layout.toolbar}>
         <SegmentedControl
           label={t('host.status')}
@@ -586,15 +595,18 @@ export function HostMain({initialHostId = null}: HostMainProps) {
             label={t('host.hostType')}
             value={filters.hostType}
             onValueChange={(v) => patchFilters({hostType: v})}
-            displayValue={
-              filters.hostType === ALL_VALUE ? t('host.hostType') : undefined
-            }
             options={[
               {value: ALL_VALUE, label: t('host.allTypes')},
               {value: HostType.BARE_METAL, label: t('host.types.bareMetal')},
               {value: HostType.DOCKER, label: t('host.types.docker')},
               {value: HostType.KUBERNETES, label: t('host.types.kubernetes')},
             ]}
+          />
+        </div>
+        <div className={cn(layout.filterCtrl, layout.filterWmd)}>
+          <HostEnvironmentFilter
+            value={filters.environment}
+            onChange={(environment) => patchFilters({environment})}
           />
         </div>
         {filtersActive ? (
@@ -611,6 +623,32 @@ export function HostMain({initialHostId = null}: HostMainProps) {
 
       <div className={layout.split}>
         <div className={layout.listCol} data-mcols='hosts'>
+          {hasLaggingOnlineAgent && !agentLagBannerDismissed ? (
+            <ArcAlert
+              tone='warning'
+              title={t('host.agentLagNotice', {version: controlPlaneVersion})}
+              className='mb-2 flex items-center justify-between gap-3'
+            >
+              <div className='flex shrink-0 items-center gap-2'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  onClick={() => router.push('/system-upgrade')}
+                >
+                  {t('host.agentLagAction')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='ghost'
+                  onClick={() => setAgentLagBannerDismissed(true)}
+                >
+                  {t('common.close')}
+                </Button>
+              </div>
+            </ArcAlert>
+          ) : null}
           <TableCard
             loading={loading}
             hasData={hosts.length > 0}
@@ -629,10 +667,16 @@ export function HostMain({initialHostId = null}: HostMainProps) {
             }}
             empty={
               <EmptyState
-                title={t('host.noHosts')}
+                title={
+                  filtersActive
+                    ? filters.name
+                      ? `${t('common.noMatchingData')} ("${filters.name}")`
+                      : t('common.noMatchingData')
+                    : t('host.noHosts')
+                }
                 description={
                   filtersActive
-                    ? t('common.noMatchingData')
+                    ? t('workbenchStudio.pickerEmptyFiltered')
                     : t('host.description')
                 }
                 action={
@@ -761,6 +805,11 @@ export function HostMain({initialHostId = null}: HostMainProps) {
               {t('host.batchDeleteConfirmTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
+              <ProductionHosts
+                hosts={Array.from(selectedIds).flatMap(
+                  (id) => selectedHosts.current.get(id) ?? [],
+                )}
+              />
               {t('host.batchDeleteConfirmDesc', {count: selectedIds.size})}
             </AlertDialogDescription>
           </AlertDialogHeader>

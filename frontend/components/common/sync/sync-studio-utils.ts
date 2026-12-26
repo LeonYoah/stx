@@ -60,6 +60,7 @@ export interface EditorState {
   content: string;
   definition: SyncJSON;
   currentVersion: number;
+  unpublishedChanges?: boolean;
   status: string;
   createdBy?: number;
   canEdit?: boolean;
@@ -920,12 +921,23 @@ export function resolveVariableCompletionContext(
   };
 }
 
+type VariableLabel = (
+  key:
+    | 'customVariables'
+    | 'globalVariables'
+    | 'builtinTimeVariables'
+    | 'variableType'
+    | 'variableValue'
+    | 'optionalDescription',
+) => string;
+
 export function resolveVariableSuggestions(
   monaco: typeof Monaco,
   context: VariableCompletionContext,
   customVariables: VariableRow[],
   globalVariables: SyncGlobalVariable[],
   position: {lineNumber: number; column: number},
+  t: VariableLabel,
 ): Monaco.languages.CompletionItem[] {
   const range = {
     startLineNumber: position.lineNumber,
@@ -947,13 +959,13 @@ export function resolveVariableSuggestions(
 
     const valType = row.type || 'string';
     const isSecret = valType === 'secret';
-    const displayVal = isSecret ? '******' : row.value || '(空)';
+    const displayVal = isSecret ? '******' : row.value || '—';
     suggestions.push({
       label: key,
       kind: monaco?.languages?.CompletionItemKind?.Variable ?? 4,
-      detail: `[自定义变量] ${valType} = ${displayVal}`,
+      detail: `[${t('customVariables')}] ${valType} = ${displayVal}`,
       documentation: {
-        value: `**自定义变量**: \`${key}\`\n\n- **类型**: \`${valType}\`\n- **当前值**: \`${displayVal}\``,
+        value: `**${t('customVariables')}**: \`${key}\`\n\n- **${t('variableType')}**: \`${valType}\`\n- **${t('variableValue')}**: \`${displayVal}\``,
       },
       insertText: `${key}${insertSuffix}`,
       range,
@@ -970,13 +982,13 @@ export function resolveVariableSuggestions(
     seenKeys.add(key);
 
     const isSecret = gv.value_type === 'secret' || gv.value === '******';
-    const displayVal = isSecret ? '******' : gv.value || '(空)';
+    const displayVal = isSecret ? '******' : gv.value || '—';
     suggestions.push({
       label: key,
       kind: monaco?.languages?.CompletionItemKind?.Constant ?? 14,
-      detail: `[全局变量] ${gv.value_type || 'string'} = ${displayVal}`,
+      detail: `[${t('globalVariables')}] ${gv.value_type || 'string'} = ${displayVal}`,
       documentation: {
-        value: `**全局变量**: \`${key}\`\n\n- **类型**: \`${gv.value_type || 'string'}\`\n- **当前值**: \`${displayVal}\`${gv.description ? `\n- **说明**: ${gv.description}` : ''}`,
+        value: `**${t('globalVariables')}**: \`${key}\`\n\n- **${t('variableType')}**: \`${gv.value_type || 'string'}\`\n- **${t('variableValue')}**: \`${displayVal}\`${gv.description ? `\n- **${t('optionalDescription')}**: ${gv.description}` : ''}`,
       },
       insertText: `${key}${insertSuffix}`,
       range,
@@ -995,9 +1007,9 @@ export function resolveVariableSuggestions(
     suggestions.push({
       label: key,
       kind: monaco?.languages?.CompletionItemKind?.Keyword ?? 17,
-      detail: `[系统内置] ${sys.name}`,
+      detail: `[${t('builtinTimeVariables')}] ${sys.name}`,
       documentation: {
-        value: `**系统内置变量**: \`${key}\` (${sys.name})\n\n${sys.description}`,
+        value: `**${t('builtinTimeVariables')}**: \`${key}\` (${sys.name})\n\n${sys.description}`,
       },
       insertText: `${key}${insertSuffix}`,
       range,
@@ -1014,6 +1026,7 @@ export function resolveValueRegionVariableSuggestions(
   customVariables: VariableRow[],
   globalVariables: SyncGlobalVariable[],
   position: {lineNumber: number; column: number},
+  t: VariableLabel,
 ): Monaco.languages.CompletionItem[] {
   const range = {
     startLineNumber: position.lineNumber,
@@ -1034,13 +1047,13 @@ export function resolveValueRegionVariableSuggestions(
 
     const valType = row.type || 'string';
     const isSecret = valType === 'secret';
-    const displayVal = isSecret ? '******' : row.value || '(空)';
+    const displayVal = isSecret ? '******' : row.value || '—';
     suggestions.push({
       label: `{{${key}}}`,
       kind: monaco?.languages?.CompletionItemKind?.Variable ?? 4,
-      detail: `[自定义变量] ${valType} = ${displayVal}`,
+      detail: `[${t('customVariables')}] ${valType} = ${displayVal}`,
       documentation: {
-        value: `**自定义变量**: \`${key}\`\n\n- **类型**: \`${valType}\`\n- **当前值**: \`${displayVal}\``,
+        value: `**${t('customVariables')}**: \`${key}\`\n\n- **${t('variableType')}**: \`${valType}\`\n- **${t('variableValue')}**: \`${displayVal}\``,
       },
       insertText: `{{${key}}}`,
       range,
@@ -1057,13 +1070,13 @@ export function resolveValueRegionVariableSuggestions(
     seenKeys.add(key);
 
     const isSecret = gv.value_type === 'secret' || gv.value === '******';
-    const displayVal = isSecret ? '******' : gv.value || '(空)';
+    const displayVal = isSecret ? '******' : gv.value || '—';
     suggestions.push({
       label: `{{${key}}}`,
       kind: monaco?.languages?.CompletionItemKind?.Constant ?? 14,
-      detail: `[全局变量] ${gv.value_type || 'string'} = ${displayVal}`,
+      detail: `[${t('globalVariables')}] ${gv.value_type || 'string'} = ${displayVal}`,
       documentation: {
-        value: `**全局变量**: \`${key}\`\n\n- **类型**: \`${gv.value_type || 'string'}\`\n- **当前值**: \`${displayVal}\`${gv.description ? `\n- **说明**: ${gv.description}` : ''}`,
+        value: `**${t('globalVariables')}**: \`${key}\`\n\n- **${t('variableType')}**: \`${gv.value_type || 'string'}\`\n- **${t('variableValue')}**: \`${displayVal}\`${gv.description ? `\n- **${t('optionalDescription')}**: ${gv.description}` : ''}`,
       },
       insertText: `{{${key}}}`,
       range,
@@ -1082,9 +1095,9 @@ export function resolveValueRegionVariableSuggestions(
     suggestions.push({
       label: `{{${key}}}`,
       kind: monaco?.languages?.CompletionItemKind?.Keyword ?? 17,
-      detail: `[系统内置] ${sys.name}`,
+      detail: `[${t('builtinTimeVariables')}] ${sys.name}`,
       documentation: {
-        value: `**系统内置变量**: \`${key}\` (${sys.name})\n\n${sys.description}`,
+        value: `**${t('builtinTimeVariables')}**: \`${key}\` (${sys.name})\n\n${sys.description}`,
       },
       insertText: `{{${key}}}`,
       range,
@@ -2406,8 +2419,7 @@ export function formatSyncUserFacingError(
       title: t('undefinedVariableTitle') || '未定义的模板变量',
       description: cleanMessage,
       category: 'syntax',
-      suggestion:
-        '检测到任务配置中引用了未定义的 {{变量}}。请在右侧栏“自定义变量”或“全局变量”中配置该变量，或者在配置中为占位符加上双引号包裹。',
+      suggestion: t('undefinedVariableHelp'),
       raw:
         rawMessage.length > cleanMessage.length + 30 ? rawMessage : undefined,
     };
@@ -4089,6 +4101,7 @@ export function extractEditorState(task?: SyncTask | null): EditorState {
     content: task.content || '',
     definition: task.definition || {},
     currentVersion: task.current_version || 0,
+    unpublishedChanges: task.unpublished_changes,
     status: task.status || 'draft',
     createdBy: task.created_by,
     canEdit: task.can_edit ?? true,

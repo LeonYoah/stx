@@ -218,6 +218,9 @@ func (h *Handler) ListNotificationChannels(c *gin.Context) {
 }
 
 func (h *Handler) CreateNotificationChannel(c *gin.Context) {
+	if !requireProdAdmin(c, "仅管理员可创建通知渠道", "Only administrators can create notification channels") {
+		return
+	}
 	var req UpsertNotificationChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
@@ -237,6 +240,9 @@ func (h *Handler) CreateNotificationChannel(c *gin.Context) {
 }
 
 func (h *Handler) UpdateNotificationChannel(c *gin.Context) {
+	if !requireProdAdmin(c, "仅管理员可修改通知渠道", "Only administrators can update notification channels") {
+		return
+	}
 	channelID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid channel id"})
@@ -273,6 +279,9 @@ func notificationChannelUpsertStatusCode(err error) int {
 }
 
 func (h *Handler) DeleteNotificationChannel(c *gin.Context) {
+	if !requireProdAdmin(c, "仅管理员可删除通知渠道", "Only administrators can delete notification channels") {
+		return
+	}
 	channelID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, Response{ErrorMsg: "invalid channel id"})

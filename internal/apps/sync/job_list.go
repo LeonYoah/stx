@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 )
 
 const (
@@ -120,7 +121,35 @@ func jobAttentionOrderExpr() string {
 	return b.String()
 }
 
+func parseJobEnvironmentFilter(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return "", nil
+	}
+	if trimmed == "unset" {
+		return "unset", nil
+	}
+	parsed, err := environment.Parse(trimmed)
+	if err != nil || parsed == "" {
+		return "", fmt.Errorf("%w: environment must be dev, test, prod or unset", ErrInvalidJobListQuery)
+	}
+	return parsed, nil
+}
+
+func emptyJobStatusCounts() map[string]int64 {
+	counts := make(map[string]int64, len(jobStatusGroups))
+	for _, group := range jobStatusGroups {
+		counts[group.Name] = 0
+	}
+	return counts
+}
+
 func normalizeJobListFilter(filter *JobFilter) error {
+	env, err := parseJobEnvironmentFilter(filter.Environment)
+	if err != nil {
+		return err
+	}
+	filter.Environment = env
 	filter.Sort = strings.ToLower(strings.TrimSpace(filter.Sort))
 	filter.Order = strings.ToLower(strings.TrimSpace(filter.Order))
 	if filter.Order != "" && filter.Order != "asc" && filter.Order != "desc" {
@@ -160,6 +189,16 @@ func (s *Service) ListJobsWithOptions(ctx context.Context, actor executionapp.Ac
 	if err := normalizeJobListFilter(filter); err != nil {
 		return nil, err
 	}
+	if err := s.repo.resolveJobClusterFilter(ctx, filter); err != nil {
+		return nil, err
+	}
+	if filter.EmptyClusterMatch {
+		out := &JobListData{Total: 0, Items: []*JobInstance{}}
+		if opts.WithCounts {
+			out.StatusCounts = emptyJobStatusCounts()
+		}
+		return out, nil
+	}
 	if err := s.scopeJobFilterForActor(ctx, actor, filter); err != nil {
 		return nil, err
 	}
@@ -168,6 +207,21 @@ func (s *Service) ListJobsWithOptions(ctx context.Context, actor executionapp.Ac
 	if err != nil {
 		return nil, err
 	}
+	if len(jobs) > 0 {
+		clusterIDs := make([]uint, 0, len(jobs))
+		for _, job := range jobs {
+			if job != nil && job.ClusterID > 0 {
+				clusterIDs = append(clusterIDs, job.ClusterID)
+			}
+		}
+		if envMap := s.repo.mapClusterEnvironments(ctx, clusterIDs); len(envMap) > 0 {
+			for _, job := range jobs {
+				if job != nil && job.ClusterID > 0 {
+					job.ClusterEnvironment = envMap[job.ClusterID]
+				}
+			}
+		}
+	}
 
 	out := &JobListData{Total: total, Items: jobs}
 	if opts.WithCounts {
@@ -175,10 +229,7 @@ func (s *Service) ListJobsWithOptions(ctx context.Context, actor executionapp.Ac
 		if err != nil {
 			return nil, err
 		}
-		out.StatusCounts = map[string]int64{}
-		for _, group := range jobStatusGroups {
-			out.StatusCounts[group.Name] = 0
-		}
+		out.StatusCounts = emptyJobStatusCounts()
 		for status, count := range counts {
 			out.StatusCounts[jobStatusGroupOf(status)] += count
 		}

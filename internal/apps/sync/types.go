@@ -65,6 +65,7 @@ type PublishTaskRequest struct {
 }
 
 type CreateGlobalVariableRequest struct {
+	Env         string `json:"env"`
 	Key         string `json:"key" binding:"required"`
 	Value       string `json:"value"`
 	ValueType   string `json:"value_type"`
@@ -72,10 +73,12 @@ type CreateGlobalVariableRequest struct {
 }
 
 type UpdateGlobalVariableRequest struct {
-	Key         string `json:"key" binding:"required"`
-	Value       string `json:"value"`
-	ValueType   string `json:"value_type"`
-	Description string `json:"description"`
+	keepValue, keepDescription bool
+	Env                        *string `json:"env"`
+	Key                        string  `json:"key"`
+	Value                      string  `json:"value"`
+	ValueType                  string  `json:"value_type"`
+	Description                string  `json:"description"`
 }
 
 type RecoverTaskRequest struct {
@@ -143,9 +146,12 @@ type JobFilter struct {
 	Size            int
 	VisibleTaskIDs  []uint
 	Statuses        []JobStatus
-	Mode            string
-	ClusterID       uint
-	Keyword         string
+	Mode              string
+	ClusterID         uint
+	Environment       string
+	ClusterIDs        []uint
+	EmptyClusterMatch bool
+	Keyword           string
 	SinkTable       string
 	SourceTable     string
 	Source          JobSource

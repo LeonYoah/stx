@@ -66,6 +66,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/debugpprof"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
@@ -702,6 +703,8 @@ func Serve() {
 				monitoringRouter.GET("/cluster-rules/:key", monitoringHandler.GetClusterRuleView)
 				monitoringRouter.PUT("/cluster-rules/:key", monitoringHandler.PutClusterRule)
 				monitoringRouter.DELETE("/cluster-rules/:key", monitoringHandler.DeleteClusterRule)
+				monitoringRouter.PUT("/cluster-rules/:key/environments/:env", monitoringHandler.PutClusterRuleEnvironmentOverride)
+				monitoringRouter.DELETE("/cluster-rules/:key/environments/:env", monitoringHandler.DeleteClusterRuleEnvironmentOverride)
 				monitoringRouter.PUT("/cluster-rules/:key/clusters/:clusterId", monitoringHandler.PutClusterRuleOverride)
 				monitoringRouter.DELETE("/cluster-rules/:key/clusters/:clusterId", monitoringHandler.DeleteClusterRuleOverride)
 				monitoringRouter.GET("/alert-notification-defaults", monitoringHandler.GetAlertNotificationDefaults)
@@ -776,6 +779,7 @@ func Serve() {
 			discoveryService.SetClusterMatcher(clusterService)
 			logger.Debug(ctx, "cluster matcher wired into discovery service")
 			discoveryHandler := discovery.NewHandler(discoveryService)
+			discoveryHandler.AuditRepo = auditRepo
 
 			hostRouter.POST("/:id/discover", discoveryHandler.TriggerDiscovery)
 			hostRouter.POST("/:id/discover/confirm", discoveryHandler.ConfirmDiscovery)
@@ -828,6 +832,24 @@ func Serve() {
 			}
 
 			auditHandler := audit.NewHandler(auditRepo)
+			auditHandler.SetHostEnvironmentResolver(func(reqCtx context.Context) (map[uint]string, error) {
+				hosts, _, err := hostService.List(reqCtx, &host.HostFilter{})
+				if err != nil {
+					return nil, err
+				}
+				result := make(map[uint]string, len(hosts))
+				for _, item := range hosts {
+					if item == nil {
+						continue
+					}
+					env, err := environment.Parse(item.Environment)
+					if err != nil || env == "" {
+						continue
+					}
+					result[item.ID] = env
+				}
+				return result, nil
+			})
 
 			commandRouter := apiV1Router.Group("/commands")
 			commandRouter.Use(auth.LoginRequired())
@@ -1018,6 +1040,9 @@ func Serve() {
 			syncRouter.Use(auth.LoginRequired())
 			{
 				syncRouter.GET("/tree", syncHandler.GetTaskTree)
+				syncRouter.POST("/bundles/export", syncHandler.ExportBundle)
+				syncRouter.POST("/bundles/preflight", syncHandler.PreflightBundle)
+				syncRouter.POST("/bundles/import", syncHandler.ImportBundle)
 
 				syncTaskRouter := syncRouter.Group("/tasks")
 				{
@@ -1058,6 +1083,7 @@ func Serve() {
 					syncSchedulerRouter.GET("", syncHandler.ListSchedulerConnections)
 					syncSchedulerRouter.POST("", syncHandler.CreateSchedulerConnection)
 					syncSchedulerRouter.PUT("/:id", syncHandler.UpdateSchedulerConnection)
+					syncSchedulerRouter.DELETE("/:id", syncHandler.DeleteSchedulerConnection)
 					syncSchedulerRouter.GET("/:id/projects", syncHandler.ListDolphinProjects)
 					syncSchedulerRouter.GET("/:id/projects/:projectCode/workflows", syncHandler.ListDolphinWorkflows)
 					syncSchedulerRouter.GET("/:id/projects/:projectCode/workflows/:workflowCode", syncHandler.GetDolphinWorkflow)
@@ -1067,6 +1093,7 @@ func Serve() {
 				{
 					syncGlobalVarRouter.GET("", syncHandler.ListGlobalVariables)
 					syncGlobalVarRouter.POST("", syncHandler.CreateGlobalVariable)
+					syncGlobalVarRouter.POST("/replace", syncHandler.ReplaceSharedVariable)
 					syncGlobalVarRouter.PUT("/:id", syncHandler.UpdateGlobalVariable)
 					syncGlobalVarRouter.DELETE("/:id", syncHandler.DeleteGlobalVariable)
 				}
@@ -2302,6 +2329,7 @@ func (a *discoveryHostProviderAdapter) GetHostByID(ctx context.Context, hostID u
 		IPAddress:   h.IPAddress,
 		AgentID:     h.AgentID,
 		AgentStatus: string(h.AgentStatus),
+		Environment: h.Environment,
 	}, nil
 }
 
@@ -2317,6 +2345,7 @@ func (a *discoveryHostProviderAdapter) GetHostByAgentID(ctx context.Context, age
 		IPAddress:   h.IPAddress,
 		AgentID:     h.AgentID,
 		AgentStatus: string(h.AgentStatus),
+		Environment: h.Environment,
 	}, nil
 }
 

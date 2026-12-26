@@ -18,14 +18,20 @@ package sync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/prometheus/prometheus/model/labels"
 
+	"github.com/LeonYoah/stx/internal/apps/auth"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
@@ -859,4 +865,213 @@ func TestListJobsActiveWindowFilter(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestListJobsEnvironmentFilterAndStatusCounts(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	db := service.repo.db
+	if err := db.AutoMigrate(&clusterapp.Cluster{}); err != nil {
+		t.Fatalf("migrate clusters: %v", err)
+	}
+	clusters := []*clusterapp.Cluster{
+		{Name: "c-prod", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: "prod"},
+		{Name: "c-prod-alias", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: "Production"},
+		{Name: "c-test", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: "test"},
+		{Name: "c-dev", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: "dev"},
+		{Name: "c-empty", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: ""},
+		{Name: "c-empty-2", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: ""},
+		{Name: "c-unknown", DeploymentMode: clusterapp.DeploymentModeHybrid, Environment: "staging"},
+	}
+	for _, c := range clusters {
+		origEnv := c.Environment
+		if err := db.WithContext(ctx).Create(c).Error; err != nil {
+			t.Fatalf("create cluster %s: %v", c.Name, err)
+		}
+		if origEnv == "" {
+			if err := db.WithContext(ctx).Model(c).UpdateColumn("environment", "").Error; err != nil {
+				t.Fatalf("clear legacy cluster %s env: %v", c.Name, err)
+			}
+		}
+	}
+	task := &Task{NodeType: TaskNodeTypeFile, Name: "env-task", ClusterID: clusters[0].ID, Mode: TaskModeStreaming, CreatedBy: 1}
+	if err := db.WithContext(ctx).Create(task).Error; err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	jobs := []*JobInstance{
+		{TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1, SubmitSpec: JSONMap{"cluster_id": clusters[0].ID, "mode": "streaming"}},
+		{TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusFailed, CreatedBy: 1, SubmitSpec: JSONMap{"cluster_id": clusters[1].ID, "mode": "streaming"}},
+		{TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1, SubmitSpec: JSONMap{"cluster_id": clusters[2].ID, "mode": "streaming"}},
+		{TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusFailed, CreatedBy: 1, SubmitSpec: JSONMap{"cluster_id": clusters[3].ID, "mode": "streaming"}},
+		{TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusRunning, CreatedBy: 1, SubmitSpec: JSONMap{"cluster_id": clusters[4].ID, "mode": "streaming"}},
+		{TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusCanceled, CreatedBy: 1, SubmitSpec: JSONMap{"cluster_id": clusters[5].ID, "mode": "streaming"}},
+		{TaskID: task.ID, RunType: RunTypeRun, Status: JobStatusSuccess, CreatedBy: 1, SubmitSpec: JSONMap{"cluster_id": clusters[6].ID, "mode": "streaming"}},
+	}
+	for _, job := range jobs {
+		if err := db.WithContext(ctx).Create(job).Error; err != nil {
+			t.Fatalf("create job: %v", err)
+		}
+	}
+
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	cases := []struct {
+		name       string
+		filter     JobFilter
+		wantTotal  int64
+		wantCounts map[string]int64
+	}{
+		{
+			name:       "prod includes alias",
+			filter:     JobFilter{Environment: "prod"},
+			wantTotal:  2,
+			wantCounts: map[string]int64{JobStatusGroupRunning: 1, JobStatusGroupFailed: 1, JobStatusGroupFinished: 0, JobStatusGroupCanceled: 0},
+		},
+		{
+			name:       "test",
+			filter:     JobFilter{Environment: "test"},
+			wantTotal:  1,
+			wantCounts: map[string]int64{JobStatusGroupFinished: 1, JobStatusGroupRunning: 0, JobStatusGroupFailed: 0},
+		},
+		{
+			name:       "dev",
+			filter:     JobFilter{Environment: "dev"},
+			wantTotal:  1,
+			wantCounts: map[string]int64{JobStatusGroupFailed: 1, JobStatusGroupRunning: 0},
+		},
+		{
+			name:       "unset matches empty and null only",
+			filter:     JobFilter{Environment: "unset"},
+			wantTotal:  2,
+			wantCounts: map[string]int64{JobStatusGroupRunning: 1, JobStatusGroupCanceled: 1, JobStatusGroupFinished: 0},
+		},
+		{
+			name:       "cluster_id matching env",
+			filter:     JobFilter{Environment: "prod", ClusterID: clusters[0].ID},
+			wantTotal:  1,
+			wantCounts: map[string]int64{JobStatusGroupRunning: 1, JobStatusGroupFailed: 0},
+		},
+		{
+			name:       "cluster_id mismatching env returns empty and zero counts",
+			filter:     JobFilter{Environment: "prod", ClusterID: clusters[2].ID},
+			wantTotal:  0,
+			wantCounts: map[string]int64{JobStatusGroupRunning: 0, JobStatusGroupFailed: 0, JobStatusGroupPending: 0, JobStatusGroupStopping: 0, JobStatusGroupCanceled: 0, JobStatusGroupFinished: 0},
+		},
+		{
+			name:       "status filter keeps status counts scoped to env",
+			filter:     JobFilter{Environment: "prod", Statuses: []JobStatus{JobStatusRunning}},
+			wantTotal:  1,
+			wantCounts: map[string]int64{JobStatusGroupRunning: 1, JobStatusGroupFailed: 1},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := tc.filter
+			data, err := service.ListJobsWithOptions(ctx, admin, &filter, JobListOptions{WithCounts: true})
+			if err != nil {
+				t.Fatalf("ListJobsWithOptions: %v", err)
+			}
+			if data.Total != tc.wantTotal {
+				t.Fatalf("total = %d, want %d", data.Total, tc.wantTotal)
+			}
+			for group, want := range tc.wantCounts {
+				if data.StatusCounts[group] != want {
+					t.Fatalf("status_counts[%s] = %d, want %d (%+v)", group, data.StatusCounts[group], want, data.StatusCounts)
+				}
+			}
+			if tc.filter.Environment != "" {
+				wantEnv := tc.filter.Environment
+				if wantEnv == "unset" {
+					wantEnv = ""
+				}
+				for _, item := range data.Items {
+					if item.ClusterEnvironment != wantEnv {
+						t.Fatalf("job %d cluster_environment = %q, want %q", item.ID, item.ClusterEnvironment, wantEnv)
+					}
+				}
+			}
+		})
+	}
+
+	direct, directTotal, err := service.ListJobs(ctx, &JobFilter{IncludeAll: true, Environment: "prod", Size: 20})
+	if err != nil || directTotal != 2 || len(direct) != 2 {
+		t.Fatalf("direct ListJobs(env=prod) = (len=%d, total=%d, err=%v), want 2", len(direct), directTotal, err)
+	}
+	directEmpty, directEmptyTotal, err := service.ListJobs(ctx, &JobFilter{IncludeAll: true, Environment: "prod", ClusterID: clusters[2].ID, Size: 20})
+	if err != nil || directEmptyTotal != 0 || len(directEmpty) != 0 {
+		t.Fatalf("direct ListJobs mismatch = (len=%d, total=%d, err=%v), want 0", len(directEmpty), directEmptyTotal, err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	handler := NewHandler(service)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.SetUserToContext(c, &auth.User{ID: 1, Username: "admin", IsActive: true, IsAdmin: true})
+		c.Next()
+	})
+	router.GET("/api/v1/sync/jobs", handler.ListJobs)
+
+	for _, bad := range []string{"staging", "all", "invalid"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/sync/jobs?environment="+bad, nil)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("environment=%s status = %d, want 400: %s", bad, resp.Code, resp.Body.String())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/sync/jobs?environment=unset&with_counts=1", nil)
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("environment=unset status = %d: %s", resp.Code, resp.Body.String())
+	}
+	var apiResp struct {
+		Data JobListData `json:"data"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &apiResp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if apiResp.Data.Total != 2 || apiResp.Data.StatusCounts[JobStatusGroupRunning] != 1 || apiResp.Data.StatusCounts[JobStatusGroupCanceled] != 1 {
+		t.Fatalf("unexpected unset API response: %+v", apiResp.Data)
+	}
+
+	t.Run("unset matches SQL NULL in legacy nullable clusters table", func(t *testing.T) {
+		legacySvc := newTestSyncService(t)
+		legacyDB := legacySvc.repo.db
+		if err := legacyDB.WithContext(ctx).Exec("CREATE TABLE clusters (id INTEGER PRIMARY KEY, name VARCHAR(100), environment VARCHAR(32))").Error; err != nil {
+			t.Fatalf("create legacy clusters table: %v", err)
+		}
+		if err := legacyDB.WithContext(ctx).Exec("INSERT INTO clusters (id, name, environment) VALUES (1, 'c-null', NULL), (2, 'c-empty', ''), (3, 'c-prod', 'prod')").Error; err != nil {
+			t.Fatalf("insert legacy clusters: %v", err)
+		}
+		var rows []struct {
+			ID uint
+		}
+		if err := legacyDB.WithContext(ctx).Raw("SELECT id FROM clusters ORDER BY id").Scan(&rows).Error; err != nil || len(rows) != 3 {
+			t.Fatalf("query legacy clusters: %v len=%d", err, len(rows))
+		}
+		for _, r := range []struct {
+			cid    uint
+			status JobStatus
+		}{
+			{rows[0].ID, JobStatusRunning},
+			{rows[1].ID, JobStatusCanceled},
+			{rows[2].ID, JobStatusFailed},
+		} {
+			if err := legacyDB.WithContext(ctx).Create(&JobInstance{
+				RunType: RunTypeRun, Status: r.status, CreatedBy: 1,
+				SubmitSpec: JSONMap{"cluster_id": r.cid, "mode": "streaming"},
+			}).Error; err != nil {
+				t.Fatalf("create legacy job: %v", err)
+			}
+		}
+		got, err := legacySvc.ListJobsWithOptions(ctx, admin, &JobFilter{Environment: "unset"}, JobListOptions{WithCounts: true})
+		if err != nil {
+			t.Fatalf("legacy unset list: %v", err)
+		}
+		if got.Total != 2 || got.StatusCounts[JobStatusGroupRunning] != 1 || got.StatusCounts[JobStatusGroupCanceled] != 1 || got.StatusCounts[JobStatusGroupFailed] != 0 {
+			t.Fatalf("unexpected legacy unset result: total=%d counts=%+v", got.Total, got.StatusCounts)
+		}
+	})
 }

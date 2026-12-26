@@ -17,6 +17,15 @@
 
 'use client';
 
+import {
+  HostEnvironmentSummary,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
+import {
+  EnvironmentPicker,
+  normalizeEnvironment,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {useAuth} from '@/hooks/use-auth';
 import {withAppBasePath} from '@/lib/app-path';
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
@@ -85,6 +94,7 @@ import {
   supportsSeatunnelEventChannel,
 } from '@/lib/seatunnel-version';
 import services from '@/lib/services';
+import {loadSelectableHosts} from './host-selection';
 import type {
   ClusterInfo,
   K8sAppConfigSourceMode,
@@ -248,6 +258,11 @@ export function K8sAppTemplateDialog({
   const [name, setName] = useState('');
   const [clusterCode, setClusterCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
+  const [manualEnvironment, setEnvironment] = useState<string>();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
+  const hostFilter = useHostFilter();
+  const {reset: resetHostFilter} = hostFilter;
   const [description, setDescription] = useState('');
   const [hostId, setHostId] = useState<number>(0);
   const [namespace, setNamespace] = useState('seatunnel');
@@ -337,6 +352,12 @@ export function K8sAppTemplateDialog({
     () => k8sHosts.find((h) => h.id === hostId) ?? null,
     [hostId, k8sHosts],
   );
+  const environment =
+    normalizeEnvironment(manualEnvironment) ||
+    normalizeEnvironment(
+      template ? template.environment : selectedHost?.environment,
+    ) ||
+    'dev';
   const effectiveAccessMode: 'in_cluster' | 'external' =
     selectedHost?.k8s_access_mode === 'external' ? 'external' : 'in_cluster';
 
@@ -345,6 +366,7 @@ export function K8sAppTemplateDialog({
       JSON.stringify({
         name,
         clusterCode,
+        environment,
         description,
         namespace,
         image,
@@ -396,6 +418,7 @@ export function K8sAppTemplateDialog({
       checkpointDirectory,
       checkpointPvc,
       clusterCode,
+      environment,
       description,
       enableEventChannel,
       enableHazelcastRestV1,
@@ -444,8 +467,10 @@ export function K8sAppTemplateDialog({
 
   useEffect(() => {
     if (!open) {
+      resetHostFilter();
       return;
     }
+    resetHostFilter();
     setStep(1);
     setPrecheckResult(null);
     setPrecheckError(null);
@@ -612,9 +637,11 @@ export function K8sAppTemplateDialog({
       const initProxyNodePort = rawNodePort > 0 ? String(rawNodePort) : '';
       const initProxyExtUrl = String(jpCfg['external_url'] || '');
 
+      const initEnv = normalizeEnvironment(template.environment) || 'dev';
       setName(initName);
       setClusterCode(initCode);
       setCodeTouched(true);
+      setEnvironment(initEnv);
       setDescription(initDesc);
       setHostId(template.k8s_host_id || 0);
       setNamespace(initNs);
@@ -666,6 +693,7 @@ export function K8sAppTemplateDialog({
       initialSnapshotRef.current = JSON.stringify({
         name: initName,
         clusterCode: initCode,
+        environment: initEnv,
         description: initDesc,
         namespace: initNs,
         image: initImg,
@@ -718,6 +746,7 @@ export function K8sAppTemplateDialog({
     setName('');
     setClusterCode('');
     setCodeTouched(false);
+    setEnvironment(undefined);
     setDescription('');
     setHostId(0);
     setNamespace('seatunnel');
@@ -769,6 +798,7 @@ export function K8sAppTemplateDialog({
     initialSnapshotRef.current = JSON.stringify({
       name: '',
       clusterCode: '',
+      environment: 'dev',
       description: '',
       namespace: 'seatunnel',
       image: '',
@@ -815,7 +845,7 @@ export function K8sAppTemplateDialog({
       javaProxyNodePort: '',
       javaProxyExternalUrl: '',
     });
-  }, [open, template]);
+  }, [open, template, resetHostFilter]);
 
   const isDirty =
     open &&
@@ -835,7 +865,7 @@ export function K8sAppTemplateDialog({
 
   const refreshK8sHosts = useCallback(
     async (forceReselect = false) => {
-      const res = await services.host.getHostsSafe({current: 1, size: 100});
+      const res = await loadSelectableHosts();
       if (!res.success || !res.data) {
         return;
       }
@@ -877,7 +907,7 @@ export function K8sAppTemplateDialog({
       return;
     }
     let cancelled = false;
-    void services.host.getHostsSafe({current: 1, size: 100}).then((res) => {
+    void loadSelectableHosts().then((res) => {
       if (cancelled || !res.success || !res.data) {
         return;
       }
@@ -1297,6 +1327,9 @@ export function K8sAppTemplateDialog({
     return {
       name: name.trim(),
       cluster_code: clusterCode.trim() || undefined,
+      ...(!template || environment !== (template.environment || '')
+        ? {environment}
+        : {}),
       description: description.trim() || undefined,
       host_id: hostId,
       namespace: namespace.trim() || 'default',
@@ -1576,6 +1609,13 @@ export function K8sAppTemplateDialog({
 
               {step === 1 ? (
                 <div className='space-y-4' data-testid='k8s-app-step-1'>
+                  <EnvironmentPicker
+                    value={environment}
+                    disabled={isEdit && !isAdmin}
+                    disabledReason={t('workbenchStudio.onlyAdminCanManageEnv')}
+                    allowProduction={isAdmin}
+                    onChange={setEnvironment}
+                  />
                   <section className='space-y-3 border-b-[0.5px] border-border/80 pb-4'>
                     <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
                       <Input
@@ -1604,49 +1644,59 @@ export function K8sAppTemplateDialog({
                       />
                     </div>
 
-                    <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                      <div className='space-y-1'>
-                        <Select
-                          label={t('cluster.k8s.targetHost')}
-                          value={hostId ? String(hostId) : ''}
-                          disabled={isEdit || k8sHosts.length === 0}
-                          onValueChange={(v) => {
-                            setHostId(Number(v) || 0);
+                    <div className='space-y-2'>
+                      {!isEdit ? hostFilter.control : null}
+                      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start'>
+                        <div className='min-w-0 space-y-1'>
+                          <Select
+                            label={t('cluster.k8s.targetHost')}
+                            value={hostId ? String(hostId) : ''}
+                            disabled={isEdit || k8sHosts.length === 0}
+                            onValueChange={(v) => {
+                              setHostId(Number(v) || 0);
+                              setSubmitError(null);
+                              setHostStaleNotice(false);
+                              if (precheckResult) {
+                                setPrecheckStale(true);
+                              }
+                            }}
+                            placeholder={t('cluster.k8s.selectHost')}
+                            empty={hostFilter.empty}
+                            {...hostFilter.select(k8sHosts, hostId, (h) =>
+                              h.k8s_namespace
+                                ? `${h.name} (${h.k8s_namespace})`
+                                : h.name,
+                            )}
+                          />
+                          <HostEnvironmentSummary
+                            hosts={selectedHost ? [selectedHost] : []}
+                            environment={environment}
+                            badge
+                          />
+                          {k8sHosts.length === 0 ? (
+                            <p className='text-xs text-destructive'>
+                              {t('cluster.k8s.appHostRequired')}
+                            </p>
+                          ) : null}
+                        </div>
+                        <K8sResourceCombobox
+                          mode='single'
+                          label={t('cluster.k8s.namespace')}
+                          value={namespace}
+                          disabled={isEdit}
+                          onChange={(nextNs) => {
+                            setNamespace(nextNs);
                             setSubmitError(null);
-                            setHostStaleNotice(false);
                             if (precheckResult) {
                               setPrecheckStale(true);
                             }
                           }}
-                          placeholder={t('cluster.k8s.selectHost')}
-                          options={k8sHosts.map((h) => ({
-                            value: String(h.id),
-                            label: `${h.name}${h.k8s_namespace ? ` (${h.k8s_namespace})` : ''}`,
-                          }))}
+                          options={namespaces}
+                          placeholder='seatunnel'
+                          inputClassName='font-mono text-xs'
+                          data-testid='k8s-app-namespace-input'
                         />
-                        {k8sHosts.length === 0 ? (
-                          <p className='text-xs text-destructive'>
-                            {t('cluster.k8s.appHostRequired')}
-                          </p>
-                        ) : null}
                       </div>
-                      <K8sResourceCombobox
-                        mode='single'
-                        label={t('cluster.k8s.namespace')}
-                        value={namespace}
-                        disabled={isEdit}
-                        onChange={(nextNs) => {
-                          setNamespace(nextNs);
-                          setSubmitError(null);
-                          if (precheckResult) {
-                            setPrecheckStale(true);
-                          }
-                        }}
-                        options={namespaces}
-                        placeholder='seatunnel'
-                        inputClassName='font-mono text-xs'
-                        data-testid='k8s-app-namespace-input'
-                      />
                     </div>
 
                     <K8sImagePicker

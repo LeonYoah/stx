@@ -29,6 +29,8 @@ import (
 
 	"github.com/LeonYoah/stx/internal/testutil/dbtest"
 
+	"github.com/LeonYoah/stx/internal/apps/auth"
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/db"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
@@ -192,7 +194,7 @@ func newTestSyncService(t *testing.T) *Service {
 	t.Helper()
 
 	database, _ := dbtest.Open(t, dbtest.WithPrefix("sync_svc"))
-	if err := database.AutoMigrate(&Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
+	if err := database.AutoMigrate(&auth.User{}, &Task{}, &TaskVersion{}, &JobInstance{}, &JobTable{}, &GlobalVariable{}, &PreviewSession{}, &PreviewTable{}, &PreviewRow{}, &PreviewSchemaEvent{}, &SchedulerConnection{}, &TaskSchedulerBinding{}, &JobTombstone{}); err != nil {
 		t.Fatalf("failed to migrate sync models: %v", err)
 	}
 
@@ -798,8 +800,10 @@ func TestBuildConfigToolContentRequestIncludesAnalysisParallelism(t *testing.T) 
 func TestResolveTaskContentAppliesGlobalAndCustomVariables(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
+	service.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{1: {ID: 1, Environment: "dev"}}})
 	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:   "global_env",
+		Env:   "dev",
 		Value: "prod",
 	}, 1); err != nil {
 		t.Fatalf("create global variable failed: %v", err)
@@ -807,6 +811,7 @@ func TestResolveTaskContentAppliesGlobalAndCustomVariables(t *testing.T) {
 
 	task := &Task{
 		Name:          "demo",
+		ClusterID:     1,
 		ContentFormat: ContentFormatHOCON,
 		Content:       "env = {{global_env}}\nsource = {{custom_name}}\nkeep = ${seatunnel.native}",
 		Definition: JSONMap{
@@ -829,14 +834,17 @@ func TestResolveTaskContentAppliesGlobalAndCustomVariables(t *testing.T) {
 func TestResolveTaskContentPrefersCustomVariablesAndKeepsComplexValues(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
+	service.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{1: {ID: 1, Environment: "dev"}}})
 	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:   "jdbc_url",
+		Env:   "dev",
 		Value: "jdbc://mysql:3306/global",
 	}, 1); err != nil {
 		t.Fatalf("create global variable failed: %v", err)
 	}
 	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:   "query_text",
+		Env:   "dev",
 		Value: `select * from "global.table"`,
 	}, 1); err != nil {
 		t.Fatalf("create global variable failed: %v", err)
@@ -844,6 +852,7 @@ func TestResolveTaskContentPrefersCustomVariablesAndKeepsComplexValues(t *testin
 
 	task := &Task{
 		Name:          "complex",
+		ClusterID:     1,
 		ContentFormat: ContentFormatHOCON,
 		Content:       "url = {{jdbc_url}}\nquery = {{query_text}}",
 		Definition: JSONMap{
@@ -1003,6 +1012,7 @@ func TestCreateGlobalVariableRejectsReservedBuiltinVariableKey(t *testing.T) {
 
 	_, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:   "system.biz.date",
+		Env:   "dev",
 		Value: "20260328",
 	}, 1)
 	if !errors.Is(err, ErrReservedBuiltinVariableKey) {
@@ -1044,9 +1054,11 @@ func TestIsReservedBuiltinVariableKey(t *testing.T) {
 func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
+	service.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{1: {ID: 1, Environment: "dev"}}})
 
 	created, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:       "db_password",
+		Env:       "dev",
 		Value:     "SuperSecret123!",
 		ValueType: GlobalVariableTypeSecret,
 	}, 1)
@@ -1080,6 +1092,7 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 
 	task := &Task{
 		Name:          "secret-task",
+		ClusterID:     1,
 		ContentFormat: ContentFormatHOCON,
 		Content:       "password = \"{{db_password}}\"",
 	}
@@ -1093,7 +1106,7 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected task content to contain real password, got:\n%s", resolved)
 	}
 
-	updated, err := service.UpdateGlobalVariable(ctx, created.ID, &UpdateGlobalVariableRequest{
+	updated, err := service.UpdateGlobalVariableForActor(ctx, executionapp.Actor{UserID: 1}, created.ID, &UpdateGlobalVariableRequest{
 		Key:         "db_password",
 		Value:       "",
 		ValueType:   GlobalVariableTypeSecret,
@@ -1116,7 +1129,7 @@ func TestGlobalVariableSecretMaskingAndResolution(t *testing.T) {
 		t.Fatalf("expected retained original password, got:\n%s", resolvedAfterEmptyUpdate)
 	}
 
-	_, err = service.UpdateGlobalVariable(ctx, created.ID, &UpdateGlobalVariableRequest{
+	_, err = service.UpdateGlobalVariableForActor(ctx, executionapp.Actor{UserID: 1}, created.ID, &UpdateGlobalVariableRequest{
 		Key:       "db_password",
 		Value:     "BrandNewPassword456#",
 		ValueType: GlobalVariableTypeSecret,
@@ -1143,27 +1156,26 @@ func TestGlobalVariablePermissions(t *testing.T) {
 	user2Actor := executionapp.Actor{UserID: 102, IsAdmin: false}
 	adminActor := executionapp.Actor{UserID: 1, IsAdmin: true}
 
-	created, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
+	created, err := service.CreateGlobalVariableForActor(ctx, user1Actor, &CreateGlobalVariableRequest{
 		Key:         "user101_var",
+		Env:         "dev",
 		Value:       "val101",
 		ValueType:   GlobalVariableTypeString,
 		Description: "created by user 101",
-	}, 101)
-	if err != nil {
-		t.Fatalf("user 101 create global variable failed: %v", err)
-	}
-
-	_, err = service.UpdateGlobalVariableForActor(ctx, user2Actor, created.ID, &UpdateGlobalVariableRequest{
-		Key:   "user101_var",
-		Value: "hacked",
 	})
-	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
-		t.Fatalf("expected ErrGlobalVariablePermissionDenied for other user, got: %v", err)
+	if err != nil {
+		t.Fatalf("user 101 create dev variable failed: %v", err)
 	}
 
-	err = service.DeleteGlobalVariableForActor(ctx, user2Actor, created.ID)
-	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
-		t.Fatalf("expected ErrGlobalVariablePermissionDenied for delete by other user, got: %v", err)
+	updatedByOther, err := service.UpdateGlobalVariableForActor(ctx, user2Actor, created.ID, &UpdateGlobalVariableRequest{
+		Key:   "user101_var",
+		Value: "val101_collab",
+	})
+	if err != nil {
+		t.Fatalf("other non-admin update dev variable failed: %v", err)
+	}
+	if updatedByOther.Value != "val101_collab" {
+		t.Fatalf("expected updated value val101_collab, got %s", updatedByOther.Value)
 	}
 
 	updated, err := service.UpdateGlobalVariableForActor(ctx, user1Actor, created.ID, &UpdateGlobalVariableRequest{
@@ -1171,7 +1183,7 @@ func TestGlobalVariablePermissions(t *testing.T) {
 		Value: "val101_updated",
 	})
 	if err != nil {
-		t.Fatalf("creator 101 update own variable failed: %v", err)
+		t.Fatalf("creator 101 update dev variable failed: %v", err)
 	}
 	if updated.Value != "val101_updated" {
 		t.Fatalf("expected updated value val101_updated, got %s", updated.Value)
@@ -1188,10 +1200,140 @@ func TestGlobalVariablePermissions(t *testing.T) {
 		t.Fatalf("expected admin override value, got %s", adminUpdated.Value)
 	}
 
-	if err := service.DeleteGlobalVariableForActor(ctx, adminActor, created.ID); err != nil {
-		t.Fatalf("admin delete variable failed: %v", err)
+	if err := service.DeleteGlobalVariableForActor(ctx, user2Actor, created.ID); err != nil {
+		t.Fatalf("non-admin delete dev variable failed: %v", err)
 	}
 }
+
+func TestGlobalVariableProductionTargetPermissions(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	owner := executionapp.Actor{UserID: 101}
+	other := executionapp.Actor{UserID: 102}
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+	_, err := service.CreateGlobalVariableForActor(ctx, admin, &CreateGlobalVariableRequest{
+		Key:   "NO_COMMON",
+		Value: "default-value",
+	})
+	if !errors.Is(err, ErrGlobalVariableValueInvalid) {
+		t.Fatalf("expected empty env create to fail with ErrGlobalVariableValueInvalid, got %v", err)
+	}
+
+	_, err = service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{
+		Key:   "MISSING_PROD",
+		Value: "created-value",
+		Env:   "production",
+	})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected non-admin prod create to be denied, got %v", err)
+	}
+
+	prod, err := service.CreateGlobalVariableForActor(ctx, admin, &CreateGlobalVariableRequest{
+		Key:   "PROD_ONLY",
+		Value: "production-value",
+		Env:   "production",
+	})
+	if err != nil {
+		t.Fatalf("admin create production variable failed: %v", err)
+	}
+	if prod.Env != "prod" {
+		t.Fatalf("expected normalized prod environment, got %q", prod.Env)
+	}
+
+	devRow, err := service.CreateGlobalVariableForActor(ctx, owner, &CreateGlobalVariableRequest{
+		Key:   "PROD_ONLY",
+		Value: "dev-value",
+		Env:   "dev",
+	})
+	if err != nil {
+		t.Fatalf("non-admin create dev row for prod key failed: %v", err)
+	}
+	if devRow.Env != "dev" {
+		t.Fatalf("expected dev environment, got %q", devRow.Env)
+	}
+
+	_, err = service.UpdateGlobalVariableForActor(ctx, owner, prod.ID, &UpdateGlobalVariableRequest{Value: "hacked"})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected non-admin prod update to be denied, got %v", err)
+	}
+	if err := service.DeleteGlobalVariableForActor(ctx, owner, prod.ID); !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected non-admin prod delete to be denied, got %v", err)
+	}
+	stored, err := service.repo.GetGlobalVariableByID(ctx, prod.ID)
+	if err != nil {
+		t.Fatalf("reload production variable failed: %v", err)
+	}
+	if stored.Value != "production-value" {
+		t.Fatalf("denied update changed production value to %q", stored.Value)
+	}
+
+	moveTarget, err := service.CreateGlobalVariableForActor(ctx, other, &CreateGlobalVariableRequest{Key: "MOVE_SOURCE", Value: "source-value", Env: "test"})
+	if err != nil {
+		t.Fatalf("create test variable failed: %v", err)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, other, moveTarget.ID, &UpdateGlobalVariableRequest{Env: stringPtr("production")})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected move into production to be denied, got %v", err)
+	}
+	storedMove, err := service.repo.GetGlobalVariableByID(ctx, moveTarget.ID)
+	if err != nil {
+		t.Fatalf("reload test variable failed: %v", err)
+	}
+	if storedMove.Env != "test" || storedMove.Value != "source-value" {
+		t.Fatalf("denied move changed source variable: %#v", storedMove)
+	}
+
+	legacy := &GlobalVariable{Key: "LEGACY_EMPTY", Env: "", Value: "value"}
+	err = service.repo.CreateGlobalVariable(ctx, legacy)
+	if err != nil {
+		t.Fatalf("create legacy variable failed: %v", err)
+	}
+	_, err = service.UpdateGlobalVariableForActor(ctx, other, legacy.ID, &UpdateGlobalVariableRequest{Value: "changed"})
+	if !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected legacy update by non-admin to be denied, got %v", err)
+	}
+	if err := service.DeleteGlobalVariableForActor(ctx, other, legacy.ID); !errors.Is(err, ErrGlobalVariablePermissionDenied) {
+		t.Fatalf("expected legacy delete by non-admin to be denied, got %v", err)
+	}
+	if err := service.DeleteGlobalVariableForActor(ctx, admin, legacy.ID); err != nil {
+		t.Fatalf("admin legacy delete failed: %v", err)
+	}
+}
+
+func TestGlobalVariableCreatorNamesAreBatchEnriched(t *testing.T) {
+	service := newTestSyncService(t)
+	ctx := context.Background()
+	users := []*auth.User{
+		{ID: 101, Username: "alice", Nickname: "Alice Name", IsActive: true},
+		{ID: 102, Username: "bob", IsActive: true},
+	}
+	if err := service.repo.db.Create(&users).Error; err != nil {
+		t.Fatalf("create users failed: %v", err)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "CREATOR_NICK", Env: "dev", Value: "one"}, 101); err != nil {
+		t.Fatalf("create nickname variable failed: %v", err)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "CREATOR_USER", Env: "test", Value: "two"}, 102); err != nil {
+		t.Fatalf("create username variable failed: %v", err)
+	}
+	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "CREATOR_MISSING", Env: "prod", Value: "three"}, 999); err != nil {
+		t.Fatalf("create missing creator variable failed: %v", err)
+	}
+	items, _, err := service.ListGlobalVariablesPaginated(ctx, 1, 20)
+	if err != nil {
+		t.Fatalf("list variables failed: %v", err)
+	}
+	names := make(map[string]string, len(items))
+	for _, item := range items {
+		names[item.Key] = item.CreatedByName
+	}
+	if names["CREATOR_NICK"] != "Alice Name" || names["CREATOR_USER"] != "bob" || names["CREATOR_MISSING"] != "" {
+		t.Fatalf("unexpected creator names: %#v", names)
+	}
+}
+
+func stringPtr(value string) *string { return &value }
 
 func TestCreateTaskRejectsReservedCustomVariableKey(t *testing.T) {
 	service := newTestSyncService(t)
@@ -2887,14 +3029,16 @@ func TestTaskAccessLevelPermissions(t *testing.T) {
 func TestLegacyPlaintextGlobalVariableStillResolves(t *testing.T) {
 	service := newTestSyncService(t)
 	ctx := context.Background()
+	service.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{1: {ID: 1, Environment: "dev"}}})
 	if err := service.repo.CreateGlobalVariable(ctx, &GlobalVariable{
 		Key:       "legacy_password",
+		Env:       "dev",
 		Value:     "legacy-plain-secret",
 		ValueType: GlobalVariableTypeSecret,
 	}); err != nil {
 		t.Fatalf("create legacy plaintext global variable failed: %v", err)
 	}
-	resolved, err := service.resolveTaskVariables(ctx, &Task{}, nil)
+	resolved, err := service.resolveTaskVariables(ctx, &Task{ClusterID: 1}, nil)
 	if err != nil {
 		t.Fatalf("resolveTaskVariables failed: %v", err)
 	}
@@ -2907,6 +3051,7 @@ func TestInvalidCiphertextGlobalVariableDoesNotBlockUnrelatedTasks(t *testing.T)
 	ctx := context.Background()
 	if err := service.repo.CreateGlobalVariable(ctx, &GlobalVariable{
 		Key:       "broken_password",
+		Env:       "dev",
 		Value:     secretbox.EncryptedPrefix + "invalid",
 		ValueType: GlobalVariableTypeSecret,
 	}); err != nil {
@@ -2921,6 +3066,7 @@ func TestInvalidCiphertextGlobalVariableDoesNotBlockUnrelatedTasks(t *testing.T)
 	}
 	if _, err := service.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{
 		Key:       "ciphertext_password",
+		Env:       "dev",
 		Value:     secretbox.EncryptedPrefix + "invalid",
 		ValueType: GlobalVariableTypeSecret,
 	}, 1); !errors.Is(err, ErrGlobalVariableValueInvalid) {

@@ -34,9 +34,10 @@ const (
 )
 
 type WorkspaceBootstrapRequest struct {
-	ClusterID *uint
-	Source    string
-	AlertID   string
+	ClusterID   *uint
+	Environment string
+	Source      string
+	AlertID     string
 }
 
 type WorkspaceBootstrapData struct {
@@ -57,6 +58,7 @@ type WorkspaceTab struct {
 type ClusterOption struct {
 	ClusterID          uint                     `json:"cluster_id"`
 	ClusterName        string                   `json:"cluster_name"`
+	Environment        string                   `json:"environment,omitempty"`
 	InfraType          string                   `json:"infra_type"`
 	SupportedResources []DiagnosticResourceCode `json:"supported_resources"`
 }

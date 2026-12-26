@@ -501,6 +501,7 @@ describe('ClusterMain', () => {
   it('opens K8sUpgradeImageDialog instead of bare-metal wizard from table row and quick detail for K8s cluster', async () => {
     const k8sCluster = makeCluster({
       id: 14,
+      production_hosts: [{id: 35, name: 'production-k8s'}],
       name: 'k8s-session-demo',
       cluster_code: 'k8s-session-demo',
       infra_type: 'kubernetes_session',
@@ -543,8 +544,11 @@ describe('ClusterMain', () => {
       await screen.findByTestId('k8s-upgrade-image-dialog'),
     ).toBeInTheDocument();
     expect(mockPush).not.toHaveBeenCalled();
+    expect(within(screen.getByTestId('k8s-upgrade-image-dialog')).getByRole('alert')).toHaveTextContent('production-k8s (#35)');
+    expect(upgradeK8sImage).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', {name: zh.common.cancel}));
+    expect(upgradeK8sImage).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(
         screen.queryByTestId('k8s-upgrade-image-dialog'),

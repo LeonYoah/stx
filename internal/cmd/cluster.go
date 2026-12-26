@@ -106,7 +106,7 @@ func newClusterLogModeUpdateCommand(storeProvider authStoreProvider) *cobra.Comm
 
 func newClusterCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var name, description, deploymentMode, version, installDir, requestFile, configFile, nodesFile string
+	var environment, name, description, deploymentMode, version, installDir, requestFile, configFile, nodesFile string
 	command := &cobra.Command{
 		Use:     "create",
 		Short:   "Create a cluster",
@@ -124,6 +124,7 @@ func newClusterCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 				}
 				body = map[string]any{"name": strings.TrimSpace(name), "deployment_mode": strings.TrimSpace(deploymentMode), "version": strings.TrimSpace(version)}
 				setChangedString(command, body, "description", description)
+				setChangedString(command, body, "environment", environment)
 				setChangedString(command, body, "install-dir", installDir)
 				if err := setJSONFileValue(body, "config", configFile); err != nil {
 					return err
@@ -137,6 +138,7 @@ func newClusterCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	}
 	addSecureWriteFlags(command, &options)
 	command.Flags().StringVar(&name, "name", "", "Cluster name")
+	command.Flags().StringVar(&environment, "environment", "", "Cluster environment (dev, test, prod or empty to clear)")
 	command.Flags().StringVar(&description, "description", "", "Cluster description")
 	command.Flags().StringVar(&deploymentMode, "deployment-mode", "", "Deployment mode: separate or hybrid")
 	command.Flags().StringVar(&version, "version", "", "SeaTunnel version")
@@ -149,7 +151,7 @@ func newClusterCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 
 func newClusterUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var name, description, version, installDir, requestFile, configFile string
+	var environment, name, description, version, installDir, requestFile, configFile string
 	command := &cobra.Command{
 		Use:     "update <id>",
 		Short:   "Update a cluster",
@@ -164,6 +166,7 @@ func newClusterUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 				body = make(map[string]any)
 				setChangedString(command, body, "name", name)
 				setChangedString(command, body, "description", description)
+				setChangedString(command, body, "environment", environment)
 				setChangedString(command, body, "version", version)
 				setChangedString(command, body, "install-dir", installDir)
 				if err := setJSONFileValue(body, "config", configFile); err != nil {
@@ -179,6 +182,7 @@ func newClusterUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	}
 	addSecureWriteFlags(command, &options)
 	command.Flags().StringVar(&name, "name", "", "Cluster name")
+	command.Flags().StringVar(&environment, "environment", "", "Cluster environment (dev, test, prod or empty to clear)")
 	command.Flags().StringVar(&description, "description", "", "Cluster description")
 	command.Flags().StringVar(&version, "version", "", "SeaTunnel version")
 	command.Flags().StringVar(&installDir, "install-dir", "", "Default SeaTunnel installation directory")
@@ -417,7 +421,7 @@ func readJSONFile(path string, target any) error {
 
 func newClusterKubernetesCreateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var name, k8sNamespace, managementSource, accessMode, image, version, deploymentMode string
+	var environment, name, k8sNamespace, managementSource, accessMode, image, version, deploymentMode string
 	var hybridWorkloadName, masterWorkloadName, workerWorkloadName, masterWorkloadKind, workerWorkloadKind string
 	var masterServiceName, clusterServiceName, labelSelector, externalBaseURL, javaProxyMode, requestFile string
 	var hostID int64
@@ -461,6 +465,7 @@ func newClusterKubernetesCreateCommand(storeProvider authStoreProvider) *cobra.C
 	command.Flags().StringVar(&name, "name", "", "Cluster name")
 	command.Flags().StringVar(&k8sNamespace, "k8s-namespace", "", "Target Kubernetes namespace")
 	command.Flags().StringVar(&managementSource, "management-source", "", "adopted or stx_deployed")
+	bindings.bindString(command, &environment, "environment", "", "Cluster environment (dev, test, prod or empty)")
 	bindings.bindString(command, &accessMode, "access-mode", "", "Kubernetes access mode (in_cluster or external)")
 	command.Flags().Int64Var(&hostID, "host-id", 0, "Kubernetes host ID")
 	bindings.bindString(command, &image, "image", "", "SeaTunnel image")
@@ -641,6 +646,7 @@ func newClusterK8sPrecheckCommand(storeProvider authStoreProvider) *cobra.Comman
 }
 
 type k8sAppTemplateOptions struct {
+	environment             string
 	name                    string
 	description             string
 	clusterCode             string
@@ -679,6 +685,7 @@ type k8sAppTemplateOptions struct {
 func addK8sAppTemplateFlags(command *cobra.Command, opts *k8sAppTemplateOptions, omitEmptyPullSecrets bool) *bodyFlagSet {
 	bindings := &bodyFlagSet{}
 	bindings.bindString(command, &opts.name, "name", "", "Template cluster name")
+	bindings.bindString(command, &opts.environment, "environment", "", "Cluster environment (dev, test, prod or empty)")
 	bindings.bindString(command, &opts.description, "description", "", "Template description")
 	bindings.bindString(command, &opts.clusterCode, "cluster-code", "", "Optional Kubernetes cluster code")
 	bindings.bindInt64(command, &opts.hostID, "host-id", 0, "Kubernetes host ID")

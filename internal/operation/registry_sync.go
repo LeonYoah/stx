@@ -51,6 +51,7 @@ func syncOperationSpecs() []OperationSpec {
 		{Name: "status_group", Location: InputQuery, Required: false, Description: "Filter by status group, comma-separated: running|failed|pending|stopping|canceled|finished"},
 		{Name: "mode", Location: InputQuery, Required: false, Description: "Filter by job mode: streaming|batch"},
 		{Name: "source", Location: InputQuery, Required: false, Description: "Filter by job source: stx (submitted by STX) | external (discovered on the cluster)"},
+		{Name: "environment", Location: InputQuery, Required: false, Description: "Filter by cluster environment: prod|test|dev|unset"},
 		{Name: "cluster_id", Location: InputQuery, Required: false, Description: "Filter by cluster ID"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Job, task, or sink/source table name (fuzzy), engine job ID or platform job ID (exact)"},
 		{Name: "sink_table", Flag: "sink-table", Aliases: []string{"sink_table"}, Location: InputQuery, Required: false, Description: "Filter by sink table name or path (fuzzy)"},
@@ -122,12 +123,16 @@ func syncOperationSpecs() []OperationSpec {
 	}
 
 	variablePaginationInputs := []InputSpec{
+		{Name: "env", Location: InputQuery, Description: "Filter shared values by dev, test, prod or common"},
 		{Name: "page", Location: InputQuery, Required: false, Description: "Page number starting from 1"},
 		{Name: "page_size", Location: InputQuery, Required: false, Description: "Number of items per page"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Search keyword for variable key or remark"},
 	}
 
 	specs = append(specs,
+		syncOp("sync.bundle.export", []string{"sync", "bundle", "export"}, "Export task bundle", "POST", "/api/v1/sync/bundles/export", RiskR0, "", nil, "stx sync bundle export --ids 42 -o tasks.json", false, false),
+		syncOp("sync.bundle.preflight", []string{"sync", "bundle", "preflight"}, "Preview task bundle import", "POST", "/api/v1/sync/bundles/preflight", RiskR0, "", nil, "stx sync bundle preflight -f tasks.json --cluster 2", false, false),
+		syncOp("sync.bundle.import", []string{"sync", "bundle", "import"}, "Import task bundle as drafts", "POST", "/api/v1/sync/bundles/import", RiskR1, "导入任务草稿，覆盖会追加版本。", syncWriteInputs(false, nil), "stx sync bundle import -f tasks.json --cluster 2 --conflict rename --confirm", false, false),
 		syncOp("sync.tree", []string{"sync", "tree"}, "Get sync workspace task tree", "GET", "/api/v1/sync/tree", RiskR0, "", nil, "stx sync tree", true, false),
 		syncOp("sync.task.list", []string{"sync", "task", "list"}, "List sync tasks", "GET", "/api/v1/sync/tasks", RiskR0, "", taskPaginationInputs, "stx sync task list --cluster_id 1", true, false),
 		syncOp("sync.task.get", []string{"sync", "task", "get"}, "Get one sync task", "GET", "/api/v1/sync/tasks/:id", RiskR0, "", taskIDInput, "stx sync task get 1", true, false),
@@ -195,10 +200,11 @@ func syncOperationSpecs() []OperationSpec {
 	)
 
 	specs = append(specs,
-		syncOp("sync.variable.list", []string{"sync", "variable", "list"}, "List global sync variables", "GET", "/api/v1/sync/global-variables", RiskR0, "", variablePaginationInputs, "stx sync variable list", true, false),
-		syncOp("sync.variable.create", []string{"sync", "variable", "create"}, "Create a global sync variable", "POST", "/api/v1/sync/global-variables", RiskR1, "创建全局变量，供所有同步任务引用。", syncWriteInputs(false, nil), "stx sync variable create --confirm", false, false),
-		syncOp("sync.variable.update", []string{"sync", "variable", "update"}, "Update a global sync variable", "PUT", "/api/v1/sync/global-variables/:id", RiskR1, "更新全局变量值，会影响后续引用该变量的任务运行。", syncWriteInputs(false, variableIDInput), "stx sync variable update 1 --confirm", false, false),
-		syncOp("sync.variable.delete", nil, "Delete a global sync variable", "DELETE", "/api/v1/sync/global-variables/:id", RiskR1, "删除全局变量，引用该变量的任务可能解析失败。", syncWriteInputs(false, variableIDInput), "", false, false),
+		syncOp("sync.variable.list", []string{"sync", "variable", "list"}, "List shared variables", "GET", "/api/v1/sync/global-variables", RiskR0, "", variablePaginationInputs, "stx sync variable list", true, false),
+		syncOp("sync.variable.replace", []string{"sync", "variable", "replace"}, "Replace shared variable values atomically", "POST", "/api/v1/sync/global-variables/replace", RiskR1, "保存共享变量，转换配置方式会替换原值。", syncWriteInputs(false, nil), "stx sync variable replace --request-file values.json --confirm", false, false),
+		syncOp("sync.variable.create", []string{"sync", "variable", "create"}, "Create a shared variable", "POST", "/api/v1/sync/global-variables", RiskR1, "创建共享变量，供所有同步任务引用。", syncWriteInputs(false, nil), "stx sync variable create --confirm", false, false),
+		syncOp("sync.variable.update", []string{"sync", "variable", "update"}, "Update a shared variable", "PUT", "/api/v1/sync/global-variables/:id", RiskR1, "更新共享变量值，会影响后续引用该变量的任务运行。", syncWriteInputs(false, variableIDInput), "stx sync variable update 1 --confirm", false, false),
+		syncOp("sync.variable.delete", nil, "Delete a shared variable", "DELETE", "/api/v1/sync/global-variables/:id", RiskR1, "删除共享变量，引用该变量的任务可能解析失败。", syncWriteInputs(false, variableIDInput), "", false, false),
 	)
 
 	connectionIDInput := []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Scheduler connection ID"}}
@@ -216,6 +222,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.scheduler.connection.list", []string{"sync", "scheduler", "connection", "list"}, "List scheduler connections", "GET", "/api/v1/sync/scheduler-connections", RiskR0, "", nil, "stx sync scheduler connection list", true, false),
 		syncOp("sync.scheduler.connection.create", []string{"sync", "scheduler", "connection", "create"}, "Create a scheduler connection", "POST", "/api/v1/sync/scheduler-connections", RiskR1, "保存 DolphinScheduler API 地址和令牌，供后续推送使用。", syncWriteInputs(true, nil), "stx sync scheduler connection create --confirm", false, false),
 		syncOp("sync.scheduler.connection.update", []string{"sync", "scheduler", "connection", "update"}, "Update a scheduler connection", "PUT", "/api/v1/sync/scheduler-connections/:id", RiskR1, "更新调度器连接；空令牌表示保留原值。", syncWriteInputs(true, connectionIDInput), "stx sync scheduler connection update 1 --confirm", false, false),
+		syncOp("sync.scheduler.connection.delete", nil, "Delete a scheduler connection", "DELETE", "/api/v1/sync/scheduler-connections/:id", RiskR1, "删除调度器连接，依赖该连接的任务推送可能失败。", syncWriteInputs(false, connectionIDInput), "", false, false),
 		syncOp("sync.scheduler.connection.projects", []string{"sync", "scheduler", "connection", "projects"}, "List DolphinScheduler projects on a connection", "GET", "/api/v1/sync/scheduler-connections/:id/projects", RiskR0, "", connectionIDInput, "stx sync scheduler connection projects 1", true, false),
 		syncOp("sync.scheduler.connection.workflows", []string{"sync", "scheduler", "connection", "workflows"}, "List DolphinScheduler workflows in a project", "GET", "/api/v1/sync/scheduler-connections/:id/projects/:projectCode/workflows", RiskR0, "", connectionProjectInputs, "stx sync scheduler connection workflows 1 100", true, false),
 		syncOp("sync.scheduler.connection.workflow.get", []string{"sync", "scheduler", "connection", "workflow"}, "Get a DolphinScheduler workflow definition", "GET", "/api/v1/sync/scheduler-connections/:id/projects/:projectCode/workflows/:workflowCode", RiskR0, "", connectionWorkflowInputs, "stx sync scheduler connection workflow 1 100 200", true, false),

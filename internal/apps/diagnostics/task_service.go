@@ -218,14 +218,47 @@ func (s *Service) GetDiagnosticTaskDetail(ctx context.Context, taskID uint) (*Di
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
 	}
-	return s.repo.GetDiagnosticTaskByID(ctx, taskID)
+	task, err := s.repo.GetDiagnosticTaskByID(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task != nil {
+		task.ClusterEnvironment = s.resolveClusterEnvironment(ctx, task.ClusterID)
+	}
+	return task, nil
 }
 
 func (s *Service) ListDiagnosticTasks(ctx context.Context, filter *DiagnosticTaskListFilter) ([]*DiagnosticTaskSummary, int64, error) {
 	if s == nil || s.repo == nil {
 		return nil, 0, ErrDiagnosticsRepositoryUnavailable
 	}
-	return s.repo.ListDiagnosticTasks(ctx, filter)
+	if filter == nil {
+		filter = &DiagnosticTaskListFilter{}
+	} else {
+		clone := *filter
+		filter = &clone
+	}
+	if filter.Environment != "" {
+		clusterIDs, err := s.resolveClusterIDsForEnvironment(ctx, filter.Environment)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(clusterIDs) == 0 || (filter.ClusterID > 0 && !uintSliceContains(clusterIDs, filter.ClusterID)) {
+			return []*DiagnosticTaskSummary{}, 0, nil
+		}
+		filter.ClusterIDs = clusterIDs
+	}
+	items, total, err := s.repo.ListDiagnosticTasks(ctx, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	clusterEnvs := s.resolveClusterEnvironmentsMap(ctx, clusterIDsOfTasks(items))
+	for _, item := range items {
+		if item != nil {
+			item.ClusterEnvironment = clusterEnvs[item.ClusterID]
+		}
+	}
+	return items, total, nil
 }
 
 func (s *Service) ListDiagnosticTaskSteps(ctx context.Context, taskID uint) ([]*DiagnosticTaskStep, error) {

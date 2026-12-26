@@ -19,6 +19,7 @@
 
 import {useTranslations} from 'next-intl';
 import {Badge} from '@/components/ui/badge';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {TruncatedText} from '@/components/common/layout';
 import {
   AnimatedGlobeIcon as Globe,
@@ -280,23 +281,31 @@ export function AuditLogTable({logs, onOpenTrace}: AuditLogTableProps) {
             <Badge variant='outline' className='max-w-full min-w-0'>
               <TruncatedText text={getResourceTypeLabel(log.resource_type, t)} />
             </Badge>
-            <TruncatedText
-              text={formatResourceDisplay(
-                log.resource_type,
-                log.resource_id || '',
-                log.resource_name || '',
-                log.details,
-                t,
-              )}
-              tooltip={
-                <div>
-                  <p>ID: {log.resource_id || '-'}</p>
-                  <p>Name: {log.resource_name || '-'}</p>
-                </div>
-              }
-              alwaysTooltip
-              className={layout.sub}
-            />
+            <div className='flex min-w-0 items-center gap-1.5'>
+              <TruncatedText
+                text={formatResourceDisplay(
+                  log.resource_type,
+                  log.resource_id || '',
+                  log.resource_name || '',
+                  log.details,
+                  t,
+                )}
+                tooltip={
+                  <div>
+                    <p>{t('audit.tooltipId', {id: log.resource_id || '-'})}</p>
+                    <p>{t('audit.tooltipName', {name: log.resource_name || '-'})}</p>
+                  </div>
+                }
+                alwaysTooltip
+                className={cn(layout.sub, 'min-w-0')}
+              />
+              {log.environment?.trim() ? (
+                <EnvironmentBadge
+                  environment={log.environment}
+                  className='shrink-0 px-1.5 py-0 text-[10px]'
+                />
+              ) : null}
+            </div>
             <div>
               {log.command_count && log.request_id && onOpenTrace ? (
                 <button

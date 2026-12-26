@@ -25,6 +25,9 @@ import {AnimatedRotateCcwIcon as RotateCcw} from '@/components/icons/animated';
 
 import services from '@/lib/services';
 import {Button} from '@/components/arc/button/button';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {ConfirmDialog} from '@/components/common/layout';
+import {isProduction} from '@/components/common/sync/environment';
 import type {
   ScaleOperationInfo,
   ScaleStepState,
@@ -35,6 +38,8 @@ const POLL_INTERVAL_MS = 2000;
 
 export interface ScaleOperationProgressProps {
   clusterId: number;
+  clusterName?: string;
+  clusterEnvironment?: string;
   operationId: number;
 
   initial?: ScaleOperationInfo | null;
@@ -61,15 +66,21 @@ function StepIcon({status}: {status: ScaleStepStatus}) {
 
 export function ScaleOperationProgress({
   clusterId,
+  clusterName,
+  clusterEnvironment,
   operationId,
   initial,
   onFinished,
 }: ScaleOperationProgressProps) {
   const t = useTranslations('cluster.scale');
+  const commonT = useTranslations('common');
+  const isProd = isProduction({environment: clusterEnvironment});
+  const displayClusterName = clusterName || `#${clusterId}`;
   const [operation, setOperation] = useState<ScaleOperationInfo | null>(
     initial ?? null,
   );
   const [retrying, setRetrying] = useState(false);
+  const [prodRetryOpen, setProdRetryOpen] = useState(false);
   const finishedRef = useRef<string>('');
   const onFinishedRef = useRef(onFinished);
   useEffect(() => {
@@ -124,7 +135,7 @@ export function ScaleOperationProgress({
     onFinishedRef.current?.(operation);
   }, [operation]);
 
-  const handleRetry = async () => {
+  const executeRetry = async () => {
     setRetrying(true);
     try {
       const result = await services.clusterScale.retryOperation(
@@ -142,6 +153,19 @@ export function ScaleOperationProgress({
     }
   };
 
+  const handleRetry = () => {
+    if (isProd) {
+      setProdRetryOpen(true);
+      return;
+    }
+    void executeRetry();
+  };
+
+  const handleConfirmProdRetry = async () => {
+    await executeRetry();
+    setProdRetryOpen(false);
+  };
+
   const plannedSteps = operation?.plan?.steps ?? [];
   const steps: ScaleStepState[] =
     operation && operation.steps.length > 0
@@ -153,12 +177,18 @@ export function ScaleOperationProgress({
   return (
     <div className='space-y-3'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h4 className='text-sm font-semibold'>{t('progressTitle')}</h4>
+        <div className='flex flex-wrap items-center gap-2'>
+          <h4 className='text-sm font-semibold'>{t('progressTitle')}</h4>
+          {clusterEnvironment !== undefined ? (
+            <EnvironmentBadge environment={clusterEnvironment} />
+          ) : null}
+        </div>
         {status === 'failed' && operation?.retryable && (
           <Button
             type='button'
             size='sm'
             variant='secondary'
+            data-testid='scale-operation-retry'
             onClick={handleRetry}
             loading={retrying}
           >
@@ -178,7 +208,7 @@ export function ScaleOperationProgress({
             <div className='min-w-0 flex-1'>
               <div className='flex flex-wrap items-center gap-x-2'>
                 <span className='font-medium'>{t(`steps.${step.name}`)}</span>
-                <span className='text-xs text-muted-foreground'>
+                <span className='text-xs tabular-nums text-muted-foreground'>
                   {t(`stepStatus.${step.status}`)}
                   {step.attempts > 1 &&
                     ` · ${t('attempts', {count: step.attempts})}`}
@@ -220,10 +250,32 @@ export function ScaleOperationProgress({
         </ul>
       )}
       {status === 'failed' && (
-        <p className='break-words text-sm font-medium text-red-600'>
+        <p className='break-words text-sm font-medium text-destructive'>
           {t('operationFailed', {error: operation?.error || '-'})}
         </p>
       )}
+
+      <ConfirmDialog
+        open={prodRetryOpen}
+        onOpenChange={setProdRetryOpen}
+        title={t('prodConfirmTitle')}
+        description={t('prodConfirmDesc', {
+          cluster: displayClusterName,
+          action: t(
+            `kind.${operation?.kind === 'scale_in' ? 'scale_in' : 'scale_out'}`,
+          ),
+          count: 1,
+        })}
+        cancelLabel={commonT('cancel')}
+        confirmLabel={t('retry')}
+        confirmVariant={operation?.kind === 'scale_in' ? 'danger' : 'primary'}
+        loading={retrying}
+        onConfirm={handleConfirmProdRetry}
+        dialogTestId='scale-retry-prod-confirm-dialog'
+        confirmTestId='scale-retry-prod-confirm-submit'
+      >
+        <EnvironmentBadge environment={clusterEnvironment} />
+      </ConfirmDialog>
     </div>
   );
 }

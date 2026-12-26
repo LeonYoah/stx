@@ -61,6 +61,7 @@ func setupMetricEvaluatorTestDB(t *testing.T) (*gorm.DB, func()) {
 		&NotificationDelivery{},
 		&NotificationRoute{},
 		&ClusterRuleConfig{},
+		&ClusterRuleEnvironmentOverride{},
 		&ClusterRuleOverride{},
 		&AlertNotificationDefaults{},
 		&RemoteAlertRecord{},

@@ -51,7 +51,7 @@ func TestAutoPolicyCreateIsIdempotentForCLI(t *testing.T) {
 	handler := NewHandler(service)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		auth.SetUserToContext(c, &auth.User{ID: 9, Username: "cli-user", IsActive: true})
+		auth.SetUserToContext(c, &auth.User{ID: 9, Username: "cli-user", IsActive: true, IsAdmin: true})
 		c.Next()
 	})
 	router.POST("/api/v1/diagnostics/auto-policies", handler.CreateAutoPolicy)

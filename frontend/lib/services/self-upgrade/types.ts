@@ -175,6 +175,7 @@ export interface AgentNodeUpgrade {
 }
 
 export interface AgentVersionInfo {
+  host_environment?: string;
   host_id: number;
   host_name: string;
   ip_address?: string;

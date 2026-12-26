@@ -30,20 +30,21 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
 	installerapp "github.com/LeonYoah/stx/internal/apps/installer"
 	pluginapp "github.com/LeonYoah/stx/internal/apps/plugin"
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/LeonYoah/stx/internal/seatunnel"
-	appsv1 "k8s.io/api/apps/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 var ErrK8sHostInvalid = errors.New("cluster: k8s host invalid or not kubernetes type")
@@ -63,6 +64,7 @@ func (s *Service) SetK8sPreviewSinkJarLoader(loader k8s.PreviewSinkJarLoader) {
 type K8sHostTypeChecker func(ctx context.Context, hostID uint) (isK8s bool, err error)
 
 type K8sClusterCreateRequest struct {
+	Environment string `json:"environment"`
 	Name        string `json:"name" binding:"required"`
 	ClusterCode string `json:"cluster_code"`
 	Description string `json:"description"`
@@ -264,6 +266,10 @@ type CreateKubernetesResult struct {
 }
 
 func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateRequest) (*CreateKubernetesResult, error) {
+	env, envErr := environment.ParseResource(req.Environment)
+	if envErr != nil {
+		return nil, envErr
+	}
 	if s.k8sManager == nil {
 		return nil, errors.New("cluster: k8s dependencies not configured")
 	}
@@ -319,6 +325,7 @@ func (s *Service) CreateKubernetes(ctx context.Context, req *K8sClusterCreateReq
 	}
 	cluster := &Cluster{
 		Name:           resolvedReq.Name,
+		Environment:    env,
 		ClusterCode:    code,
 		Description:    resolvedReq.Description,
 		Version:        effectiveVersion,
@@ -1316,12 +1323,16 @@ func (h *Handler) CreateKubernetesCluster(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error_msg": httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
+	if !h.checkCreateEnvironmentAdmin(c, req.Environment) {
+		return
+	}
 	result, err := h.service.CreateKubernetes(c.Request.Context(), &req)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": err.Error()})
 		return
 	}
 	if result != nil {
+		h.recordClusterEnvironment(c, "create", result.Cluster)
 		result.Cluster = maskClusterEntityConfigForResponse(result.Cluster)
 	}
 	c.JSON(http.StatusOK, gin.H{"error_msg": "", "data": result})
@@ -1532,7 +1543,7 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 		resultStatus = "failed"
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, clusterAuditUserID(c), clusterAuditUsername(c),
-		"cluster.k8s.pod.logs.read", "cluster_k8s_pod_logs", audit.UintID(cluster.ID)+"/"+podName, "", audit.AuditDetails{
+		"cluster.k8s.pod.logs.read", "cluster_k8s_pod_logs", audit.UintID(cluster.ID)+"/"+podName, "", withClusterEnvironment(audit.AuditDetails{
 			"risk_level":         "R0",
 			"result_status":      resultStatus,
 			"client_type":        clusterAuditClientType(c),
@@ -1544,7 +1555,7 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 			"has_filter":         filter != "",
 			"context":            contextLines,
 			"log_bytes_returned": len(logs),
-		})
+		}, cluster.Environment))
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": audit.RedactText(err.Error())})
 		return

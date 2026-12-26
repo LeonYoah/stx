@@ -20,6 +20,11 @@
 import Link from 'next/link';
 import {useFormatter, useTranslations} from 'next-intl';
 import {TriangleAlert, CircleAlert} from 'lucide-react';
+import {
+  EnvironmentBadge,
+  normalizeEnvironment,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {TruncatedText} from '@/components/common/layout';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {buildAlertsHref} from '@/lib/observability-links';
 import type {HomeAttentionItem} from '@/lib/services/dashboard';
@@ -38,7 +43,15 @@ export function AttentionStrip({
 }) {
   const t = useTranslations('dashboard.home.attention');
   const format = useFormatter();
-  const visible = items.slice(0, MAX_ITEMS);
+  const visible = items
+    .map((item, index) => ({
+      item,
+      index,
+      isProd: normalizeEnvironment(item.cluster_environment) === 'prod',
+    }))
+    .sort((a, b) => Number(b.isProd) - Number(a.isProd) || a.index - b.index)
+    .slice(0, MAX_ITEMS)
+    .map((entry) => entry.item);
 
   if (visible.length === 0) {
     return (
@@ -70,6 +83,7 @@ export function AttentionStrip({
                   maximumFractionDigits: 0,
                 })
               : item.detail;
+        const hasEnv = Boolean(item.cluster_environment?.trim());
         const body = (
           <>
             <Icon
@@ -81,16 +95,24 @@ export function AttentionStrip({
               )}
               aria-hidden='true'
             />
-            <span className='text-muted-foreground'>
+            {hasEnv ? (
+              <EnvironmentBadge
+                environment={item.cluster_environment}
+                className='shrink-0 px-1.5 py-0 text-[10px]'
+              />
+            ) : null}
+            <span className='shrink-0 text-muted-foreground'>
               {t(`kind.${item.kind}`)}
             </span>
-            <span className='max-w-[16rem] truncate font-medium text-foreground'>
-              {item.title}
-            </span>
+            <TruncatedText
+              text={item.title}
+              className='max-w-[16rem] font-medium text-foreground'
+            />
             {detail ? (
-              <span className='max-w-[14rem] truncate text-muted-foreground'>
-                {detail}
-              </span>
+              <TruncatedText
+                text={detail}
+                className='max-w-[14rem] tabular-nums text-muted-foreground'
+              />
             ) : null}
           </>
         );

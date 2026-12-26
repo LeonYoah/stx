@@ -72,15 +72,43 @@ func (s *Service) ListNotificationDeliveries(ctx context.Context, filter *Notifi
 	if filter.PageSize > 200 {
 		filter.PageSize = 200
 	}
+	filterEnv, err := parseMonitoringEnvironmentFilter(filter.Environment)
+	if err != nil {
+		return nil, err
+	}
+	filter.Environment = filterEnv
 
-	rows, total, err := s.repo.ListNotificationDeliveries(ctx, filter)
+	envMap := s.listClusterEnvironments(ctx)
+	repoFilter := *filter
+	repoFilter.ClusterIDs = nil
+	repoFilter.ExcludeClusterIDs = nil
+	if filterEnv != "" {
+		matched, assigned := clusterIDsForEnvironmentFilter(envMap, filterEnv)
+		if filterEnv != monitoringEnvFilterUnset && len(matched) == 0 {
+			return &NotificationDeliveryListData{
+				GeneratedAt: timex.Now(),
+				Page:        filter.Page,
+				PageSize:    filter.PageSize,
+				Total:       0,
+				Deliveries:  []*NotificationDeliveryDTO{},
+			}, nil
+		}
+		repoFilter.ClusterIDs = matched
+		repoFilter.ExcludeClusterIDs = assigned
+	}
+
+	rows, total, err := s.repo.ListNotificationDeliveries(ctx, &repoFilter)
 	if err != nil {
 		return nil, err
 	}
 
 	items := make([]*NotificationDeliveryDTO, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, toNotificationDeliveryDTO(row))
+		dto := toNotificationDeliveryDTO(row)
+		if dto != nil {
+			dto.Environment = resolveClusterEnvironmentFromMap(envMap, row.ClusterID)
+		}
+		items = append(items, dto)
 	}
 
 	return &NotificationDeliveryListData{
@@ -173,27 +201,36 @@ func sendNotificationRaw(ctx context.Context, channel *NotificationChannel, payl
 }
 
 func buildRemoteAlertMessageTitle(record *RemoteAlertRecord, eventType NotificationDeliveryEventType) string {
+	return buildRemoteAlertMessageTitleForEnv(record, eventType, "")
+}
+
+func buildRemoteAlertMessageTitleForEnv(record *RemoteAlertRecord, eventType NotificationDeliveryEventType, env string) string {
 	if record == nil {
-		return "[STX][告警] 远程告警"
+		return prependEnvPrefixToTitle("[STX][告警] 远程告警", env)
 	}
 	eventLabel := "告警"
 	if eventType == NotificationDeliveryEventTypeResolved {
 		eventLabel = "恢复"
 	}
-	return fmt.Sprintf(
+	title := fmt.Sprintf(
 		"[STX][%s][%s] %s",
 		eventLabel,
 		resolveAlertSeverityLabelZH(strings.TrimSpace(record.Severity)),
 		strings.TrimSpace(firstNonEmpty(record.AlertName, "远程告警")),
 	)
+	return prependEnvPrefixToTitle(title, env)
 }
 
 func buildRemoteAlertMessageText(record *RemoteAlertRecord, eventType NotificationDeliveryEventType) string {
+	return buildRemoteAlertMessageTextForEnv(record, eventType, "")
+}
+
+func buildRemoteAlertMessageTextForEnv(record *RemoteAlertRecord, eventType NotificationDeliveryEventType, env string) string {
 	if record == nil {
 		return "STX 远程告警"
 	}
-	parts := []string{buildRemoteAlertMessageTitle(record, eventType)}
-	for _, field := range buildRemoteAlertMessageFields(record, eventType) {
+	parts := []string{buildRemoteAlertMessageTitleForEnv(record, eventType, env)}
+	for _, field := range buildRemoteAlertMessageFieldsForEnv(record, eventType, env) {
 		if strings.TrimSpace(field.Value) == "" {
 			continue
 		}
@@ -203,15 +240,19 @@ func buildRemoteAlertMessageText(record *RemoteAlertRecord, eventType Notificati
 }
 
 func buildRemoteAlertMessageHTML(record *RemoteAlertRecord, eventType NotificationDeliveryEventType) string {
+	return buildRemoteAlertMessageHTMLForEnv(record, eventType, "")
+}
+
+func buildRemoteAlertMessageHTMLForEnv(record *RemoteAlertRecord, eventType NotificationDeliveryEventType, env string) string {
 	if record == nil {
 		return ""
 	}
-	fields := buildRemoteAlertMessageFields(record, eventType)
+	fields := buildRemoteAlertMessageFieldsForEnv(record, eventType, env)
 	if len(fields) == 0 {
 		return ""
 	}
 
-	title := buildRemoteAlertMessageTitle(record, eventType)
+	title := buildRemoteAlertMessageTitleForEnv(record, eventType, env)
 	visual := resolveLocalAlertMessageVisual(eventType)
 
 	var builder strings.Builder
@@ -253,6 +294,10 @@ func buildRemoteAlertMessageHTML(record *RemoteAlertRecord, eventType Notificati
 }
 
 func buildRemoteAlertMessageFields(record *RemoteAlertRecord, eventType NotificationDeliveryEventType) []localAlertMessageField {
+	return buildRemoteAlertMessageFieldsForEnv(record, eventType, "")
+}
+
+func buildRemoteAlertMessageFieldsForEnv(record *RemoteAlertRecord, eventType NotificationDeliveryEventType, env string) []localAlertMessageField {
 	if record == nil {
 		return []localAlertMessageField{}
 	}
@@ -265,6 +310,7 @@ func buildRemoteAlertMessageFields(record *RemoteAlertRecord, eventType Notifica
 		{Label: "级别", Value: resolveAlertSeverityLabelZH(strings.TrimSpace(record.Severity))},
 		{Label: "触发时间", Value: formatAlertNotificationTime(time.Unix(record.StartsAt, 0).UTC())},
 	}
+	fields = insertEnvFieldAfterCluster(fields, env)
 	if eventType == NotificationDeliveryEventTypeResolved && record.ResolvedAt != nil {
 		fields = append(fields, localAlertMessageField{Label: "恢复时间", Value: formatAlertNotificationTime(record.ResolvedAt.UTC())})
 	}

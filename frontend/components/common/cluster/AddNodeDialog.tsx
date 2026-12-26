@@ -17,6 +17,11 @@
 
 'use client';
 
+import {
+  HostEnvironmentSummary,
+  ProductionHosts,
+  useHostFilter,
+} from '@/components/common/host/HostEnvironment';
 import {useEffect, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
@@ -24,6 +29,7 @@ import {Loader2} from 'lucide-react';
 import {AnimatedRefreshCwIcon as RefreshCw} from '@/components/icons/animated';
 
 import services from '@/lib/services';
+import {loadSelectableHosts} from './host-selection';
 import {Alert as ArcAlert} from '@/components/arc/alert/alert';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -32,6 +38,7 @@ import {Input} from '@/components/arc/input/input';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {HelpPopover, TableLoadingBar} from '@/components/common/layout';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {JavaHomePicker} from '@/components/common/java/JavaHomePicker';
 import {HelpHint} from '@/components/common/HelpHint';
 import {AgentStatus, HostInfo} from '@/lib/services/host/types';
@@ -47,13 +54,16 @@ import {
   ScalePlan,
   getScaleInProgressDetail,
 } from '@/lib/services/cluster';
-import {ScalePlanView} from './scale/ScalePlanView';
+import {isProduction} from '@/components/common/sync/environment';
+import {ScalePlanView, ScaleProdConfirmDialog} from './scale/ScalePlanView';
 import {ScaleOperationProgress} from './scale/ScaleOperationProgress';
 
 interface AddNodeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   clusterId: number;
+  clusterName?: string;
+  clusterEnvironment?: string;
   deploymentMode: DeploymentMode;
 
   clusterConfig?: ClusterConfig;
@@ -82,14 +92,20 @@ export function AddNodeDialog({
   open,
   onOpenChange,
   clusterId,
+  clusterName,
+  clusterEnvironment,
+  existingNodes = [],
   deploymentMode,
   onSuccess,
 }: AddNodeDialogProps) {
   const t = useTranslations();
   const ts = useTranslations('cluster.scale');
   const isHybrid = deploymentMode === DeploymentMode.HYBRID;
+  const isProd = isProduction({environment: clusterEnvironment});
+  const displayClusterName = clusterName || `#${clusterId}`;
 
   const [step, setStep] = useState<WizardStep>('host');
+  const hostFilter = useHostFilter();
   const [hosts, setHosts] = useState<HostInfo[]>([]);
   const [loadingHosts, setLoadingHosts] = useState(false);
   const [hostId, setHostId] = useState('');
@@ -109,6 +125,7 @@ export function AddNodeDialog({
   const [rollingRestart, setRollingRestart] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [prodConfirmOpen, setProdConfirmOpen] = useState(false);
   const [operationId, setOperationId] = useState<number | null>(null);
   const [initialOperation, setInitialOperation] =
     useState<ScaleOperationInfo | null>(null);
@@ -116,6 +133,7 @@ export function AddNodeDialog({
   const resetState = () => {
     setStep('host');
     setHostId('');
+    hostFilter.reset();
     setRole('');
     setPlan(null);
     setPlanLoading(false);
@@ -129,6 +147,7 @@ export function AddNodeDialog({
     setRestartAck(false);
     setRollingRestart(false);
     setSubmitting(false);
+    setProdConfirmOpen(false);
     setOperationId(null);
     setInitialOperation(null);
   };
@@ -141,9 +160,7 @@ export function AddNodeDialog({
     let cancelled = false;
     const loadHosts = async () => {
       setLoadingHosts(true);
-      const result = await services.host.getHostsSafe({
-        current: 1,
-        size: 100,
+      const result = await loadSelectableHosts({
         agent_status: AgentStatus.INSTALLED,
       });
       if (cancelled) {
@@ -211,7 +228,7 @@ export function AddNodeDialog({
 
   const markDirty = () => setDirty(true);
 
-  const handleSubmit = async () => {
+  const executeSubmit = async () => {
     if (!plan) {
       return;
     }
@@ -250,6 +267,17 @@ export function AddNodeDialog({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = () => {
+    if (!plan) {
+      return;
+    }
+    if (isProd) {
+      setProdConfirmOpen(true);
+      return;
+    }
+    void executeSubmit();
   };
 
   const handleFinished = (operation: ScaleOperationInfo) => {
@@ -316,11 +344,6 @@ export function AddNodeDialog({
     </ol>
   );
 
-  const hostOptions = hosts.map((host) => ({
-    value: host.id.toString(),
-    label: host.ip_address ? `${host.name} (${host.ip_address})` : host.name,
-  }));
-
   const renderHostStep = () => (
     <div className='space-y-4'>
       <div className='space-y-2'>
@@ -334,6 +357,7 @@ export function AddNodeDialog({
             data-testid='add-node-host-hint'
           />
         </div>
+        {hostFilter.control}
         {loadingHosts ? (
           <div className='flex h-9 items-center gap-2 text-sm text-muted-foreground'>
             <Loader2 className='h-4 w-4 animate-spin' />
@@ -349,9 +373,17 @@ export function AddNodeDialog({
             value={hostId}
             onValueChange={setHostId}
             placeholder={t('cluster.selectHostPlaceholder')}
-            options={hostOptions}
+            empty={hostFilter.empty}
+            {...hostFilter.select(hosts, Number(hostId), (host) =>
+              host.ip_address ? `${host.name} (${host.ip_address})` : host.name,
+            )}
           />
         )}
+        <HostEnvironmentSummary
+          hosts={hosts.filter((h) => h.id === Number(hostId))}
+          environment={clusterEnvironment}
+          badge
+        />
       </div>
 
       <div className='space-y-2'>
@@ -426,6 +458,26 @@ export function AddNodeDialog({
       </section>
     );
   };
+
+  const affectedHostIds = new Set([
+    Number(hostId),
+    ...(plan?.requires_restart_ack
+      ? plan.loopback_nodes.map((n) => n.host_id)
+      : []),
+    ...(rollingRestart && plan?.rolling_restart?.available
+      ? plan.rolling_restart.nodes.map((n) => n.host_id)
+      : []),
+  ]);
+  const affectedHosts = [
+    ...hosts.filter((h) => affectedHostIds.has(h.id)),
+    ...existingNodes
+      .filter((n) => affectedHostIds.has(n.host_id))
+      .map((n) => ({
+        id: n.host_id,
+        name: n.host_name,
+        environment: n.host_environment,
+      })),
+  ];
 
   const renderPlanStep = () =>
     plan && (
@@ -540,6 +592,8 @@ export function AddNodeDialog({
         <div>
           <ScalePlanView
             plan={plan}
+            clusterName={clusterName}
+            clusterEnvironment={clusterEnvironment}
             restartAck={restartAck}
             onRestartAckChange={setRestartAck}
             extraSteps={
@@ -549,11 +603,13 @@ export function AddNodeDialog({
             }
           />
           {renderRollingRestart()}
+          <ProductionHosts hosts={affectedHosts} />
         </div>
       </div>
     );
 
   return (
+    <>
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className='arc-compact w-[min(94vw,920px)]!'
@@ -562,12 +618,14 @@ export function AddNodeDialog({
         <div className='space-y-4'>
           {renderStepIndicator()}
 
-          <div className='max-h-[60vh] overflow-y-auto pr-1'>
+          <div className='max-h-[60dvh] overflow-y-auto pr-1'>
             {step === 'host' && renderHostStep()}
             {step === 'plan' && renderPlanStep()}
             {step === 'execute' && operationId !== null && (
               <ScaleOperationProgress
                 clusterId={clusterId}
+                clusterName={clusterName}
+                clusterEnvironment={clusterEnvironment}
                 operationId={operationId}
                 initial={initialOperation}
                 onFinished={handleFinished}
@@ -619,18 +677,21 @@ export function AddNodeDialog({
                   <RefreshCw className='size-3.5' aria-hidden />
                   {ts('recheck')}
                 </Button>
-                <Button
-                  type='button'
-                  size='sm'
-                  onClick={handleSubmit}
-                  disabled={!canSubmit}
-                  loading={submitting}
-                  title={
+                <DisabledReasonTooltip
+                  reason={
                     plan && !plan.can_submit ? ts('cannotSubmit') : undefined
                   }
                 >
-                  {ts('submitScaleOut')}
-                </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    onClick={handleSubmit}
+                    disabled={!canSubmit}
+                    loading={submitting}
+                  >
+                    {ts('submitScaleOut')}
+                  </Button>
+                </DisabledReasonTooltip>
               </>
             )}
             {step === 'execute' && (
@@ -647,5 +708,19 @@ export function AddNodeDialog({
         </div>
       </DialogContent>
     </Dialog>
+    <ScaleProdConfirmDialog
+      open={prodConfirmOpen}
+      onOpenChange={setProdConfirmOpen}
+      clusterName={displayClusterName}
+      clusterEnvironment={clusterEnvironment}
+      kind='scale_out'
+      count={1}
+      loading={submitting}
+      onConfirm={async () => {
+        await executeSubmit();
+        setProdConfirmOpen(false);
+      }}
+    />
+    </>
   );
 }

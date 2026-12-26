@@ -73,9 +73,8 @@ type ClusterRuleOverrideEffective struct {
 // ClusterRuleOverrideView 是 API 返回的一条集群例外：原值 + 生效结果。
 // ClusterRuleOverrideView is one cluster override in the API: raw layer values plus the
 // resolved effective result.
-type ClusterRuleOverrideView struct {
-	ClusterID       uint                          `json:"cluster_id"`
-	ClusterName     string                        `json:"cluster_name"`
+type ClusterRuleEnvironmentOverrideView struct {
+	Environment     string                        `json:"environment"`
 	Enabled         *bool                         `json:"enabled"`
 	Threshold       *float64                      `json:"threshold"`
 	ForSeconds      *int                          `json:"for_seconds"`
@@ -84,6 +83,20 @@ type ClusterRuleOverrideView struct {
 	ChannelIDs      []uint                        `json:"channel_ids"`
 	ReceiverUserIDs []uint64                      `json:"receiver_user_ids"`
 	Effective       *ClusterRuleOverrideEffective `json:"effective"`
+}
+
+type ClusterRuleOverrideView struct {
+	ClusterID          uint                          `json:"cluster_id"`
+	ClusterName        string                        `json:"cluster_name"`
+	ClusterEnvironment string                        `json:"cluster_environment,omitempty"`
+	Enabled            *bool                         `json:"enabled"`
+	Threshold          *float64                      `json:"threshold"`
+	ForSeconds         *int                          `json:"for_seconds"`
+	Severity           *string                       `json:"severity"`
+	NotifyMode         *string                       `json:"notify_mode"`
+	ChannelIDs         []uint                        `json:"channel_ids"`
+	ReceiverUserIDs    []uint64                      `json:"receiver_user_ids"`
+	Effective          *ClusterRuleOverrideEffective `json:"effective"`
 }
 
 // ClusterRuleView 是 GET /cluster-rules 的单条响应：顶层为生效值，global 为全局层原值。
@@ -106,10 +119,11 @@ type ClusterRuleView struct {
 	NotifyMode             string                     `json:"notify_mode"`
 	ChannelIDs             []uint                     `json:"channel_ids"`
 	ReceiverUserIDs        []uint64                   `json:"receiver_user_ids"`
-	HasGlobalConfig        bool                       `json:"has_global_config"`
-	Global                 *ClusterRuleLayerView      `json:"global"`
-	Overrides              []*ClusterRuleOverrideView `json:"overrides"`
-	OverrideCount          int                        `json:"override_count"`
+	HasGlobalConfig        bool                                  `json:"has_global_config"`
+	Global                 *ClusterRuleLayerView                 `json:"global"`
+	EnvironmentOverrides   []*ClusterRuleEnvironmentOverrideView `json:"environment_overrides"`
+	Overrides              []*ClusterRuleOverrideView            `json:"overrides"`
+	OverrideCount          int                                   `json:"override_count"`
 	ExternalChannelMissing bool                       `json:"external_channel_missing"`
 }
 
@@ -255,18 +269,46 @@ func (s *Service) buildClusterRuleViews(ctx context.Context, keys []string) ([]*
 		} else {
 			view.Global = &ClusterRuleLayerView{}
 		}
+		for _, env := range layers.overrideEnvs(def.Key) {
+			envOverride := layers.envOverride(def.Key, env)
+			envEffective := resolveClusterRuleFromLayersForEnv(def, layers, 0, env)
+			envView := &ClusterRuleEnvironmentOverrideView{
+				Environment:     env,
+				Enabled:         envOverride.Enabled,
+				Threshold:       envOverride.Threshold,
+				ForSeconds:      envOverride.ForSeconds,
+				Severity:        envOverride.Severity,
+				ChannelIDs:      unmarshalAlertPolicyChannelIDs(envOverride.ChannelIDsJSON),
+				ReceiverUserIDs: unmarshalAlertPolicyReceiverUserIDs(envOverride.ReceiverUserIDsJSON),
+				Effective: &ClusterRuleOverrideEffective{
+					Enabled:                envEffective.Enabled,
+					Severity:               resolveRuleSeverity(envEffective),
+					Threshold:              envEffective.Threshold,
+					ForSeconds:             envEffective.ForSeconds,
+					ExternalChannelMissing: clusterRuleExternalChannelMissing(envEffective, enabledChannels),
+				},
+			}
+			if mode := strings.TrimSpace(envOverride.NotifyMode); mode != "" {
+				envView.NotifyMode = &mode
+			}
+			view.EnvironmentOverrides = append(view.EnvironmentOverrides, envView)
+		}
+		if view.EnvironmentOverrides == nil {
+			view.EnvironmentOverrides = []*ClusterRuleEnvironmentOverrideView{}
+		}
 		for _, clusterID := range layers.overrideClusterIDs(def.Key) {
 			override := layers.override(def.Key, clusterID)
 			overrideEffective := resolveClusterRuleFromLayers(def, layers, clusterID)
 			overrideView := &ClusterRuleOverrideView{
-				ClusterID:       clusterID,
-				ClusterName:     clusterNames[clusterID],
-				Enabled:         override.Enabled,
-				Threshold:       override.Threshold,
-				ForSeconds:      override.ForSeconds,
-				Severity:        override.Severity,
-				ChannelIDs:      unmarshalAlertPolicyChannelIDs(override.ChannelIDsJSON),
-				ReceiverUserIDs: unmarshalAlertPolicyReceiverUserIDs(override.ReceiverUserIDsJSON),
+				ClusterID:          clusterID,
+				ClusterName:        clusterNames[clusterID],
+				ClusterEnvironment: layers.clusterEnv(clusterID),
+				Enabled:            override.Enabled,
+				Threshold:          override.Threshold,
+				ForSeconds:         override.ForSeconds,
+				Severity:           override.Severity,
+				ChannelIDs:         unmarshalAlertPolicyChannelIDs(override.ChannelIDsJSON),
+				ReceiverUserIDs:    unmarshalAlertPolicyReceiverUserIDs(override.ReceiverUserIDsJSON),
 				Effective: &ClusterRuleOverrideEffective{
 					Enabled:                overrideEffective.Enabled,
 					Severity:               resolveRuleSeverity(overrideEffective),

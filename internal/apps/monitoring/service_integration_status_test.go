@@ -218,7 +218,7 @@ func TestService_ScrapeTargets_translatesOnlineNodes(t *testing.T) {
 		Status:         cluster.ClusterStatusRunning,
 		InstallDir:     "/opt/seatunnel",
 		CreatedBy:      1,
-		Config:         map[string]interface{}{"env": "prod"},
+		Environment:    "prod",
 	}
 	if err := database.WithContext(ctx).Create(testCluster).Error; err != nil {
 		t.Fatalf("failed to create cluster: %v", err)

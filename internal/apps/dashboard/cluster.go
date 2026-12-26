@@ -74,6 +74,7 @@ type RunningJobCounter interface {
 type ClusterCard struct {
 	ID             uint     `json:"id"`
 	Name           string   `json:"name"`
+	Environment    string   `json:"environment,omitempty"`
 	Version        string   `json:"version"`
 	InfraType      string   `json:"infra_type"`
 	HealthStatus   string   `json:"health_status"`
@@ -128,6 +129,7 @@ type DashboardSeries struct {
 type ClusterDashboard struct {
 	Source        string            `json:"source"`
 	Reason        string            `json:"reason,omitempty"`
+	Environment   string            `json:"environment,omitempty"`
 	Range         string            `json:"range"`
 	StartMs       int64             `json:"start_ms"`
 	EndMs         int64             `json:"end_ms"`
@@ -157,6 +159,10 @@ func NewClusterDashboardService(health ClusterHealthSource, clusters ClusterNode
 }
 
 func (s *ClusterDashboardService) GetClusterDashboard(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window) (*ClusterDashboard, error) {
+	return s.GetClusterDashboardForEnvironment(ctx, clusterID, rangeKey, custom, "")
+}
+
+func (s *ClusterDashboardService) GetClusterDashboardForEnvironment(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window, envFilter string) (*ClusterDashboard, error) {
 	now := s.now().UTC()
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
 	if err != nil {
@@ -171,16 +177,20 @@ func (s *ClusterDashboardService) GetClusterDashboard(ctx context.Context, clust
 		cell = step
 	}
 	out := &ClusterDashboard{
-		Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(), StepSeconds: step, CellSeconds: cell,
+		Environment: envFilter, Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(), StepSeconds: step, CellSeconds: cell,
 		Clusters: []ClusterCard{}, Nodes: []ClusterNodeRow{}, Series: []DashboardSeries{},
 	}
-	meta := s.fillInventory(ctx, out, clusterID)
+	meta := s.fillInventory(ctx, out, clusterID, envFilter)
 
 	if reason := promquery.UnavailableReason(); reason != "" {
 		out.Source, out.Reason = promquery.SourceNone, reason
 		return out, nil
 	}
 	out.Source = promquery.SourcePrometheus
+	if envFilter != "" && (len(meta.matchedClusterIDs) == 0 || (clusterID > 0 && !meta.targetMatched)) {
+		out.Signals = &ClusterSignals{}
+		return out, nil
+	}
 	s.fillMetrics(ctx, out, clusterID, start, end, step, cell, meta)
 	return out, nil
 }
@@ -188,6 +198,9 @@ func (s *ClusterDashboardService) GetClusterDashboard(ctx context.Context, clust
 type clusterInventoryMeta struct {
 	k8sExternalInstanceByCluster map[uint]string
 	podHazelcastAddrByRow        map[uint]map[string]string
+	matchedClusterIDs            []uint
+	targetMatched                bool
+	hasEnvFilter                 bool
 }
 
 func newClusterInventoryMeta() *clusterInventoryMeta {
@@ -430,8 +443,9 @@ func (s *ClusterDashboardService) fillBareMetalInventoryNodes(ctx context.Contex
 	}
 }
 
-func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *ClusterDashboard, clusterID uint) *clusterInventoryMeta {
+func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *ClusterDashboard, clusterID uint, envFilter string) *clusterInventoryMeta {
 	meta := newClusterInventoryMeta()
+	meta.hasEnvFilter = envFilter != ""
 	if s.clusters == nil {
 		return meta
 	}
@@ -460,15 +474,26 @@ func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *Cluste
 			running = counts
 		}
 	}
-	sort.Slice(clusters, func(i, j int) bool { return clusters[i].ID < clusters[j].ID })
+	sort.Slice(clusters, func(i, j int) bool {
+		pi, pj := environmentPriority(clusters[i].Environment), environmentPriority(clusters[j].Environment)
+		if pi != pj {
+			return pi < pj
+		}
+		return clusters[i].ID < clusters[j].ID
+	})
 	matchedCluster := false
 	for _, c := range clusters {
 		if !isRuntimeDashboardCluster(c) {
 			continue
 		}
+		if !matchesEnvironment(c.Environment, envFilter) {
+			continue
+		}
+		meta.matchedClusterIDs = append(meta.matchedClusterIDs, c.ID)
 		card := ClusterCard{
 			ID:           c.ID,
 			Name:         c.Name,
+			Environment:  normalizeStoredEnvironment(c.Environment),
 			Version:      c.Version,
 			InfraType:    infra.Effective(c.InfraType),
 			HealthStatus: "unknown",
@@ -485,6 +510,7 @@ func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *Cluste
 		}
 		if clusterID > 0 && c.ID == clusterID {
 			matchedCluster = true
+			meta.targetMatched = true
 		}
 		if c.Capabilities().IsKubernetes {
 			s.fillK8sInventoryNodes(ctx, out, c, meta)
@@ -493,7 +519,9 @@ func (s *ClusterDashboardService) fillInventory(ctx context.Context, out *Cluste
 		s.fillBareMetalInventoryNodes(ctx, out, c)
 	}
 	if clusterID > 0 && !matchedCluster {
-		if target := s.lookupCluster(ctx, clusterID); target != nil {
+		if target := s.lookupCluster(ctx, clusterID); target != nil && matchesEnvironment(target.Environment, envFilter) {
+			meta.targetMatched = true
+			meta.matchedClusterIDs = append(meta.matchedClusterIDs, target.ID)
 			caps := target.Capabilities()
 			if caps.IsKubernetes && caps.HasRuntimePods {
 				s.fillK8sInventoryNodes(ctx, out, target, meta)
@@ -517,9 +545,16 @@ type promTask struct {
 
 func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterDashboard, clusterID uint, start, end time.Time, step, cell int, meta *clusterInventoryMeta) {
 	all := `job="seatunnel_engine_http"`
+	if meta != nil && meta.hasEnvFilter {
+		if len(meta.matchedClusterIDs) == 0 {
+			out.Signals = &ClusterSignals{}
+			return
+		}
+		all = appendLabelSelector(all, clusterSelectorForIDs(meta.matchedClusterIDs))
+	}
 	sel := all
 	if clusterID > 0 {
-		sel += fmt.Sprintf(`,cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
+		sel = appendLabelSelector(`job="seatunnel_engine_http"`, clusterSelectorForIDs([]uint{clusterID}))
 	}
 	heapSel := fmt.Sprintf(`jvm_memory_bytes_used{%[1]s,area="heap"}`, sel)
 	heapMaxSel := fmt.Sprintf(`jvm_memory_bytes_max{%[1]s,area="heap"}`, sel)
@@ -528,7 +563,9 @@ func (s *ClusterDashboardService) fillMetrics(ctx context.Context, out *ClusterD
 	heapExprNow := fmt.Sprintf(`100 * max by (cluster_id, instance) (%s) / max by (cluster_id, instance) (clamp_min(%s, 1))`, heapSel, heapMaxSel)
 	k8sSel := `job="seatunnel_k8s_container"`
 	if clusterID > 0 {
-		k8sSel += fmt.Sprintf(`,cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
+		k8sSel = appendLabelSelector(k8sSel, clusterSelectorForIDs([]uint{clusterID}))
+	} else if meta != nil && meta.hasEnvFilter {
+		k8sSel = appendLabelSelector(k8sSel, clusterSelectorForIDs(meta.matchedClusterIDs))
 	}
 	containerMemWorkingSel := fmt.Sprintf(`stx_k8s_container_memory_working_set_bytes{%s}`, k8sSel)
 	containerMemLimitSel := fmt.Sprintf(`stx_k8s_container_memory_limit_bytes{%s}`, k8sSel)
@@ -871,12 +908,17 @@ func (h *ClusterDashboardHandler) GetClusterDashboard(c *gin.Context) {
 		}
 		clusterID = uint(parsed)
 	}
+	envFilter, err := parseEnvironmentQuery(c.Query("environment"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: invalidEnvironmentMessage(c.Request.Context())})
+		return
+	}
 	window, err := promquery.ParseWindow(c.Query("start"), c.Query("end"), time.Now())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: err.Error()})
 		return
 	}
-	data, err := h.service.GetClusterDashboard(c.Request.Context(), clusterID, c.Query("range"), window)
+	data, err := h.service.GetClusterDashboardForEnvironment(c.Request.Context(), clusterID, c.Query("range"), window, envFilter)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrInvalidClusterDashboardQuery) {

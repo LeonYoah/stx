@@ -80,6 +80,7 @@ func setupMonitoringNodeOfflineTestDB(t *testing.T) (*gorm.DB, func()) {
 		&AlertState{},
 		&RemoteAlertRecord{},
 		&ClusterRuleConfig{},
+		&ClusterRuleEnvironmentOverride{},
 		&ClusterRuleOverride{},
 		&AlertNotificationDefaults{},
 		&SyncAlertEpisode{},

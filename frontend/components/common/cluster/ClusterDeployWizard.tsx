@@ -17,6 +17,13 @@
 
 'use client';
 
+import {
+  inferredEnvironment,
+  ProductionHosts,
+} from '@/components/common/host/HostEnvironment';
+import {normalizeEnvironment} from './ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
+import type {HostInfo} from '@/lib/services/host/types';
 import React, {useState, useCallback, useEffect, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
@@ -34,6 +41,7 @@ import {ChevronLeft, ChevronRight, PlayCircle} from 'lucide-react';
 import {AnimatedLayersIcon as Layers, AnimatedXIcon as X} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
 import services from '@/lib/services';
+import {loadSelectableHosts} from './host-selection';
 import {usePackages} from '@/hooks/use-installer';
 import {
   buildSeatunnelInstallDir,
@@ -95,6 +103,11 @@ import {
 
 type DeployInfraTarget = 'bare_metal' | 'kubernetes';
 
+const INITIAL_K8S_WIZARD_STATE: K8sWizardFormState = {
+  ...INITIAL_K8S_WIZARD_FORM,
+  environment: 'dev',
+};
+
 export interface ClusterDeployWizardProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -111,19 +124,36 @@ export function ClusterDeployWizard({
   const [infraTarget, setInfraTarget] =
     useState<DeployInfraTarget>('bare_metal');
   const [k8sForm, setK8sForm] = useState<K8sWizardFormState>(
-    INITIAL_K8S_WIZARD_FORM,
+    INITIAL_K8S_WIZARD_STATE,
   );
   const [k8sDeploying, setK8sDeploying] = useState(false);
+  const [selectedK8sHost, setSelectedK8sHost] = useState<HostInfo | null>(null);
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   const prevStepRef = useRef(0);
   const stepDirection = currentStepIndex < prevStepRef.current ? 'back' : 'forward';
   useEffect(() => {
     prevStepRef.current = currentStepIndex;
   }, [currentStepIndex]);
-  const [config, setConfig] = useState<ClusterDeployConfig>(
+  const [manualEnvironment, setManualEnvironment] = useState<string>();
+  const [productionDeploy, setProductionDeploy] = useState<
+    'initial' | 'retry' | null
+  >(null);
+  const [rawConfig, setConfig] = useState<ClusterDeployConfig>(
     defaultClusterDeployConfig,
   );
   const [hostsWithRole, setHostsWithRole] = useState<HostWithRole[]>([]);
+  const config = useMemo(
+    () => ({
+      ...rawConfig,
+      environment:
+        normalizeEnvironment(manualEnvironment) ||
+        inferredEnvironment(
+          hostsWithRole.filter((h) => h.selected).map((h) => h.host),
+        ) ||
+        'dev',
+    }),
+    [manualEnvironment, rawConfig, hostsWithRole],
+  );
   const [loadingHosts, setLoadingHosts] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [deployProgress, setDeployProgress] = useState(0);
@@ -133,6 +163,7 @@ export function ClusterDeployWizard({
   const [deployError, setDeployError] = useState<string | null>(null);
   const [deployWarnings, setDeployWarnings] = useState<string[]>([]);
   const [createdClusterId, setCreatedClusterId] = useState<number | null>(null);
+  const savedEnvironment = useRef<string | undefined>(undefined);
   const completedInstallKeysRef = useRef<Set<string>>(new Set());
 
   const [deployCancelOpen, setDeployCancelOpen] = useState(false);
@@ -184,7 +215,7 @@ export function ClusterDeployWizard({
   const loadHosts = useCallback(async () => {
     setLoadingHosts(true);
     try {
-      const result = await services.host.getHostsSafe({current: 1, size: 100});
+      const result = await loadSelectableHosts();
       if (result.success && result.data) {
         const availableHosts = (result.data.hosts || []).filter(
           (h) =>
@@ -516,6 +547,9 @@ export function ClusterDeployWizard({
 
   const updateConfig = useCallback(
     (updates: Partial<ClusterDeployConfig>) => {
+      if (updates.environment !== undefined) {
+        setManualEnvironment(updates.environment);
+      }
       if (updates.version !== undefined) {
         versionUserTouchedRef.current = true;
       }
@@ -836,6 +870,7 @@ export function ClusterDeployWizard({
           cluster_code: config.clusterCode
             ? config.clusterCode.trim()
             : undefined,
+          environment: config.environment,
           description: config.description || undefined,
           deployment_mode: config.deploymentMode,
           version: config.version,
@@ -854,17 +889,25 @@ export function ClusterDeployWizard({
 
         clusterId = clusterResult.data.id;
         setCreatedClusterId(clusterId);
+        savedEnvironment.current = config.environment;
+        setManualEnvironment(config.environment);
       } else {
         const updateResult = await services.cluster.updateClusterSafe(
           clusterId,
           {
             name: config.name,
+            ...(config.environment !== savedEnvironment.current
+              ? {environment: config.environment}
+              : {}),
             description: config.description || undefined,
             version: config.version,
             install_dir: config.installDir,
             config: clusterConfig,
           },
         );
+        if (updateResult.success) {
+          savedEnvironment.current = config.environment;
+        }
         if (!updateResult.success) {
           updateStep(
             'create_cluster',
@@ -1209,6 +1252,31 @@ export function ClusterDeployWizard({
     wizardSteps.length,
   ]);
 
+  const bareMetalProductionHosts = selectedHosts
+    .map((item) => item.host)
+    .filter((host) => isProduction(host));
+  const k8sProductionHosts = useMemo(() => {
+    if (infraTarget !== 'kubernetes') {
+      return [];
+    }
+    const targets: Array<Pick<HostInfo, 'id' | 'name' | 'environment'>> = [];
+    if (selectedK8sHost && isProduction(selectedK8sHost)) {
+      targets.push({
+        id: selectedK8sHost.id,
+        name: selectedK8sHost.name,
+        environment: selectedK8sHost.environment,
+      });
+    } else if (isProduction({environment: k8sForm.environment})) {
+      targets.push({
+        id: k8sForm.host_id || 0,
+        name: selectedK8sHost?.name || k8sForm.name || 'Kubernetes',
+        environment: k8sForm.environment,
+      });
+    }
+    return targets;
+  }, [infraTarget, selectedK8sHost, k8sForm.environment, k8sForm.host_id, k8sForm.name]);
+  const productionHosts =
+    infraTarget === 'kubernetes' ? k8sProductionHosts : bareMetalProductionHosts;
   const handleNext = useCallback(() => {
     if (currentStep.id === 'plugins') {
       setCurrentStepIndex(currentStepIndex + 1);
@@ -1234,11 +1302,13 @@ export function ClusterDeployWizard({
     if (infraTarget === 'kubernetes') {
       return (
         k8sForm.name.trim().length > 0 ||
+        Boolean(k8sForm.environmentManual) ||
         k8sForm.description.trim().length > 0
       );
     }
     return (
       config.name.trim().length > 0 ||
+      manualEnvironment !== undefined ||
       config.description.trim().length > 0 ||
       selectedHosts.length > 0 ||
       config.selectedPlugins.length > 0
@@ -1246,8 +1316,10 @@ export function ClusterDeployWizard({
   }, [
     infraTarget,
     k8sForm.name,
+    k8sForm.environmentManual,
     k8sForm.description,
     config.name,
+    manualEnvironment,
     config.description,
     selectedHosts.length,
     config.selectedPlugins.length,
@@ -1266,11 +1338,14 @@ export function ClusterDeployWizard({
   const closeNow = useCallback(() => {
     setInfraTarget('bare_metal');
     k8sEventChannelUserSet.current = false;
-    setK8sForm(INITIAL_K8S_WIZARD_FORM);
+    setK8sForm(INITIAL_K8S_WIZARD_STATE);
+    setSelectedK8sHost(null);
     setK8sDeploying(false);
     versionUserTouchedRef.current = false;
     setCurrentStepIndex(0);
     setConfig(defaultClusterDeployConfig);
+    setManualEnvironment(undefined);
+    setProductionDeploy(null);
     setHostsWithRole([]);
     setDeployStatus('idle');
     setDeployProgress(0);
@@ -1402,10 +1477,23 @@ export function ClusterDeployWizard({
   const renderStepContent = () => {
     if (infraTarget === 'kubernetes') {
       const patchK8s = (partial: Partial<K8sWizardFormState>) =>
-        setK8sForm((prev) => ({...prev, ...partial}));
+        setK8sForm((prev) => {
+          const next = {...prev, ...partial};
+          if (partial.environment !== undefined && !partial.environmentManual) {
+            next.environment =
+              normalizeEnvironment(partial.environment) || 'dev';
+          }
+          return next;
+        });
       switch (currentStep.id) {
         case 'basic':
-          return <K8sBasicContent form={k8sForm} patch={patchK8s} />;
+          return (
+            <K8sBasicContent
+              form={k8sForm}
+              patch={patchK8s}
+              onSelectedHostChange={setSelectedK8sHost}
+            />
+          );
         case 'hosts':
           return (
             <K8sResourcesStep
@@ -1439,7 +1527,11 @@ export function ClusterDeployWizard({
               deployWarnings={deployWarnings}
               deploySteps={deploySteps}
               deploying={k8sDeploying}
-              onRetry={handleK8sDeploy}
+              onRetry={() =>
+                productionHosts.length
+                  ? setProductionDeploy('retry')
+                  : void handleK8sDeploy()
+              }
               onBackToPlugins={() => {
                 setDeployStatus('idle');
                 setDeployProgress(0);
@@ -1481,6 +1573,8 @@ export function ClusterDeployWizard({
       case 'hosts':
         return (
           <ClusterHostsStep
+            environment={config.environment}
+            onEnvironmentChange={setManualEnvironment}
             hostsWithRole={hostsWithRole}
             loadingHosts={loadingHosts}
             deploymentMode={config.deploymentMode}
@@ -1535,7 +1629,11 @@ export function ClusterDeployWizard({
             deployWarnings={deployWarnings}
             deploySteps={deploySteps}
             deploying={deploying}
-            onRetry={handleDeploy}
+            onRetry={() =>
+              productionHosts.length
+                ? setProductionDeploy('retry')
+                : void handleDeploy()
+            }
             onBackToPlugins={() => {
               setDeployStatus('idle');
               setDeployProgress(0);
@@ -1572,7 +1670,7 @@ export function ClusterDeployWizard({
         }}
       >
       <DialogContent
-        className='arc-compact w-[min(95vw,1040px)]! h-[86vh]! max-h-[850px]!'
+        className='arc-compact w-[min(95vw,1040px)]! h-[86dvh]! max-h-[850px]!'
         bodyClassName='p-0! flex min-h-0 flex-1 flex-col overflow-hidden'
         title={
           <span className='flex items-center gap-2.5'>
@@ -1682,6 +1780,15 @@ export function ClusterDeployWizard({
                           if (!canProceed() || deploying) {
                             return;
                           }
+                          if (
+                            (currentStep.id === 'plugins' ||
+                              (currentStep.id === 'precheck' &&
+                                infraTarget === 'kubernetes')) &&
+                            productionHosts.length
+                          ) {
+                            setProductionDeploy('initial');
+                            return;
+                          }
                           handleNext();
                         }}
                         aria-disabled={!canProceed() || deploying ? 'true' : undefined}
@@ -1711,6 +1818,32 @@ export function ClusterDeployWizard({
       </DialogContent>
     </Dialog>
 
+    <ConfirmDialog
+      open={productionDeploy !== null}
+      onOpenChange={(open) => {
+        if (!open) {
+          setProductionDeploy(null);
+        }
+      }}
+      title={t('cluster.wizard.startDeploy')}
+      description={<ProductionHosts hosts={productionHosts} />}
+      cancelLabel={t('common.cancel')}
+      confirmLabel={t('cluster.wizard.startDeploy')}
+      confirmVariant='danger'
+      onConfirm={() => {
+        const mode = productionDeploy;
+        setProductionDeploy(null);
+        if (mode === 'initial') {
+          handleNext();
+        } else if (mode === 'retry') {
+          if (infraTarget === 'kubernetes') {
+            void handleK8sDeploy();
+          } else {
+            void handleDeploy();
+          }
+        }
+      }}
+    />
     <ConfirmDialog
       open={deployCancelOpen}
       onOpenChange={setDeployCancelOpen}

@@ -30,7 +30,7 @@ func ActionsForGroup(group string) []string {
 	case "lifecycle":
 		return []string{"start", "stop", "restart", "start_node", "stop_node", "restart_node", "crashed", "restart_failed"}
 	case "install":
-		return []string{"install", "uninstall", "download", "download_all", "upload_dependency", "add_dependency"}
+		return []string{"install", "uninstall", "download", "download_all", "upload_dependency", "add_dependency", "import", "export"}
 	case "diagnose":
 		return []string{"diagnostics.file.read", "diagnostics.file.preview", "diagnostics.bundle.download"}
 	case "task":

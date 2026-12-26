@@ -41,6 +41,7 @@ func newGeneratedCommands(storeProvider authStoreProvider) []*cobra.Command {
 	if err != nil {
 		panic(fmt.Sprintf("build generated CLI commands: %v", err))
 	}
+	attachEnvListTableRenderers(commands)
 	return commands
 }
 

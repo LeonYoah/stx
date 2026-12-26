@@ -71,6 +71,11 @@ func TestConfigPrecedenceAndAliases(t *testing.T) {
 	t.Setenv("STX_TEST_MYSQL_DB", "")
 	t.Setenv("TEST_MYSQL_DB", "")
 	t.Setenv("STX_TEST_MYSQL_PASSWORD", "")
+	t.Setenv("TEST_MYSQL_PASSWORD", "mysql_fallback_pw")
+	if got := MySQLConfig().Password; got != "mysql_fallback_pw" {
+		t.Fatalf("expected mysql fallback password %q, got %q", "mysql_fallback_pw", got)
+	}
+	t.Setenv("TEST_MYSQL_PASSWORD", "")
 	mysqlCfg := MySQLConfig()
 	if mysqlCfg.Port != 3307 || mysqlCfg.Database != "legacy_mysql" || mysqlCfg.Password != "" {
 		t.Fatalf("unexpected mysql config: %+v", mysqlCfg)

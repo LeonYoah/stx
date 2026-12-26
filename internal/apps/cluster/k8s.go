@@ -1543,7 +1543,7 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 		resultStatus = "failed"
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, clusterAuditUserID(c), clusterAuditUsername(c),
-		"cluster.k8s.pod.logs.read", "cluster_k8s_pod_logs", audit.UintID(cluster.ID)+"/"+podName, "", audit.AuditDetails{
+		"cluster.k8s.pod.logs.read", "cluster_k8s_pod_logs", audit.UintID(cluster.ID)+"/"+podName, "", withClusterEnvironment(audit.AuditDetails{
 			"risk_level":         "R0",
 			"result_status":      resultStatus,
 			"client_type":        clusterAuditClientType(c),
@@ -1555,7 +1555,7 @@ func (h *Handler) GetK8sPodLogsHandler(c *gin.Context) {
 			"has_filter":         filter != "",
 			"context":            contextLines,
 			"log_bytes_returned": len(logs),
-		})
+		}, cluster.Environment))
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), gin.H{"error_msg": audit.RedactText(err.Error())})
 		return

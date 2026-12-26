@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/gin-gonic/gin"
 )
 
@@ -73,6 +74,7 @@ func RecordFromGin(c *gin.Context, repo *Repository, userID uint64, username, ac
 		}
 		applyAuditDetailLinks(log, details)
 	}
+	applyAuditEnvironment(log)
 	return repo.CreateAuditLog(c.Request.Context(), log)
 }
 
@@ -123,6 +125,7 @@ func RecordFromGinNoUser(repo *Repository, req *http.Request, userID uint64, use
 		}
 		applyAuditDetailLinks(log, details)
 	}
+	applyAuditEnvironment(log)
 	return repo.CreateAuditLog(req.Context(), log)
 }
 
@@ -150,6 +153,21 @@ func applyAuditDetailLinks(log *AuditLog, details AuditDetails) {
 	if log.RequestID == "" {
 		log.RequestID = auditDetailString(details, "request_id")
 	}
+}
+
+func applyAuditEnvironment(log *AuditLog) {
+	if log == nil {
+		return
+	}
+	raw := strings.TrimSpace(log.Environment)
+	if raw == "" && log.Details != nil {
+		raw = auditDetailString(log.Details, "environment")
+	}
+	if parsed, err := environment.Parse(raw); err == nil {
+		log.Environment = parsed
+		return
+	}
+	log.Environment = ""
 }
 
 func auditDetailString(details AuditDetails, key string) string {

@@ -67,7 +67,7 @@ const channels: NotificationChannel[] = [
   },
 ];
 
-function delivery() {
+function delivery(environment?: string) {
   return {
     id: 1,
     alert_id: 'remote:fp:1',
@@ -76,6 +76,7 @@ function delivery() {
     policy_id: 9,
     cluster_id: '6',
     cluster_name: 'prod-st-1',
+    environment,
     alert_name: '节点离线',
     channel_id: 3,
     channel_name: 'ops-webhook',
@@ -89,13 +90,13 @@ function delivery() {
   };
 }
 
-function renderPanel(total = 1) {
+function renderPanel(total = 1, environment?: string) {
   listNotificationDeliveries.mockResolvedValue({
     generated_at: '2026-11-19T00:00:00Z',
     page: 1,
     page_size: 10,
     total,
-    deliveries: total > 0 ? [delivery()] : [],
+    deliveries: total > 0 ? [delivery(environment)] : [],
   });
   const onViewChange = vi.fn();
   render(
@@ -153,5 +154,54 @@ describe('DeliveriesPanel', () => {
   it('shows the empty state when there are no deliveries', async () => {
     renderPanel(0);
     expect(await screen.findByText('暂无投递记录')).toBeInTheDocument();
+  });
+
+  it('renders inline EnvironmentBadge and forwards environment filter while resetting page', async () => {
+    renderPanel(25, 'prod');
+    await screen.findByText('节点离线');
+    expect(screen.getByText('生产')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '下一页'}));
+    await waitFor(() =>
+      expect(listNotificationDeliveries).toHaveBeenCalledWith({
+        page: 2,
+        page_size: 10,
+      }),
+    );
+
+    const envSelect = screen.getByTestId('deliveries-env-filter');
+    fireEvent.click(envSelect);
+    fireEvent.click(await screen.findByRole('option', {name: '生产'}));
+    await waitFor(() =>
+      expect(listNotificationDeliveries).toHaveBeenLastCalledWith({
+        page: 1,
+        page_size: 10,
+        environment: 'prod',
+      }),
+    );
+  });
+
+  it('shows environment-specific empty description when filtered by environment', async () => {
+    listNotificationDeliveries.mockResolvedValue({
+      generated_at: '2026-11-19T00:00:00Z',
+      page: 1,
+      page_size: 10,
+      total: 0,
+      deliveries: [],
+    });
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <DeliveriesPanel
+          view='deliveries'
+          onViewChange={vi.fn()}
+          channels={channels}
+        />
+      </NextIntlClientProvider>,
+    );
+    await screen.findByText('暂无投递记录');
+    fireEvent.click(screen.getByTestId('deliveries-env-filter'));
+    fireEvent.click(await screen.findByRole('option', {name: '测试'}));
+    expect(
+      await screen.findByText(zh.monitoring.deliveriesEnvEmptyDesc),
+    ).toBeInTheDocument();
   });
 });

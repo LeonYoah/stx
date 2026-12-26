@@ -52,6 +52,7 @@ import type {
   NotificationChannelTestRequest,
   AlertNotificationDefaults,
   ClusterRule,
+  ClusterRuleEnvironment,
   ClusterRuleLayerRequest,
   NotifiableUserListData,
   PlatformHealthData,
@@ -526,7 +527,13 @@ export class MonitoringService extends BaseService {
     const data = await this.get<ClusterRule[] | {rules?: ClusterRule[]}>(
       '/cluster-rules',
     );
-    return Array.isArray(data) ? data : (data.rules ?? []);
+    const rules = Array.isArray(data) ? data : (data.rules ?? []);
+    return rules.map((rule) => ({
+      ...rule,
+      environment_overrides: Array.isArray(rule.environment_overrides)
+        ? rule.environment_overrides
+        : [],
+    }));
   }
 
   /**
@@ -534,7 +541,13 @@ export class MonitoringService extends BaseService {
    * 获取单条集群级告警规则。
    */
   static async getClusterRule(key: string): Promise<ClusterRule> {
-    return this.get<ClusterRule>(`/cluster-rules/${key}`);
+    const rule = await this.get<ClusterRule>(`/cluster-rules/${key}`);
+    return {
+      ...rule,
+      environment_overrides: Array.isArray(rule.environment_overrides)
+        ? rule.environment_overrides
+        : [],
+    };
   }
 
   /**
@@ -546,6 +559,26 @@ export class MonitoringService extends BaseService {
     payload: ClusterRuleLayerRequest,
   ): Promise<ClusterRule> {
     return this.put<ClusterRule>(`/cluster-rules/${key}`, payload);
+  }
+
+  static async updateClusterRuleEnvironmentOverride(
+    key: string,
+    env: ClusterRuleEnvironment,
+    payload: ClusterRuleLayerRequest,
+  ): Promise<ClusterRule> {
+    return this.put<ClusterRule>(
+      `/cluster-rules/${key}/environments/${env}`,
+      payload,
+    );
+  }
+
+  static async deleteClusterRuleEnvironmentOverride(
+    key: string,
+    env: ClusterRuleEnvironment,
+  ): Promise<{key: string}> {
+    return this.delete<{key: string}>(
+      `/cluster-rules/${key}/environments/${env}`,
+    );
   }
 
   /**

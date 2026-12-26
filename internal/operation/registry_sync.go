@@ -51,6 +51,7 @@ func syncOperationSpecs() []OperationSpec {
 		{Name: "status_group", Location: InputQuery, Required: false, Description: "Filter by status group, comma-separated: running|failed|pending|stopping|canceled|finished"},
 		{Name: "mode", Location: InputQuery, Required: false, Description: "Filter by job mode: streaming|batch"},
 		{Name: "source", Location: InputQuery, Required: false, Description: "Filter by job source: stx (submitted by STX) | external (discovered on the cluster)"},
+		{Name: "environment", Location: InputQuery, Required: false, Description: "Filter by cluster environment: prod|test|dev|unset"},
 		{Name: "cluster_id", Location: InputQuery, Required: false, Description: "Filter by cluster ID"},
 		{Name: "keyword", Location: InputQuery, Required: false, Description: "Job, task, or sink/source table name (fuzzy), engine job ID or platform job ID (exact)"},
 		{Name: "sink_table", Flag: "sink-table", Aliases: []string{"sink_table"}, Location: InputQuery, Required: false, Description: "Filter by sink table name or path (fuzzy)"},

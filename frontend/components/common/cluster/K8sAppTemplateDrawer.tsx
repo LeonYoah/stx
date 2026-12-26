@@ -847,6 +847,8 @@ export function K8sAppTemplateDrawer({
                 <ClusterConfigs
                   key={`configs-${cluster.id}-${localRefreshTick}`}
                   clusterId={cluster.id}
+                  clusterName={cluster.name}
+                  clusterEnvironment={cluster.environment}
                   deploymentMode={cluster.deployment_mode}
                   onConfigChanged={() => void loadTemplate({silent: true})}
                   isKubernetes={caps.isKubernetes}
@@ -883,6 +885,8 @@ export function K8sAppTemplateDrawer({
                     <ClusterPlugins
                       key={`plugins-${cluster.id}-${localRefreshTick}`}
                       clusterId={cluster.id}
+                      clusterName={cluster.name}
+                      clusterEnvironment={cluster.environment}
                       compact
                     />
                   </section>

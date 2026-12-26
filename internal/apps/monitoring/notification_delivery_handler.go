@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/locale"
 	"github.com/gin-gonic/gin"
 )
 
@@ -135,6 +136,18 @@ func (h *Handler) ListNotificationDeliveries(c *gin.Context) {
 	}
 	if clusterID := strings.TrimSpace(c.Query("cluster_id")); clusterID != "" {
 		filter.ClusterID = clusterID
+	}
+	if rawEnv := strings.TrimSpace(c.Query("environment")); rawEnv != "" {
+		env, err := parseMonitoringEnvironmentFilter(rawEnv)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, Response{
+				ErrorMsg: locale.Pick(c.Request.Context(),
+					"environment 参数无效，仅支持 dev、test、prod 或 unset",
+					"invalid environment, expected dev, test, prod or unset"),
+			})
+			return
+		}
+		filter.Environment = env
 	}
 	if startTimeStr := strings.TrimSpace(c.Query("start_time")); startTimeStr != "" {
 		startTime, err := time.Parse(time.RFC3339, startTimeStr)

@@ -25,11 +25,23 @@ import type {
   AlertScope,
   AlertSeverity,
   ClusterRule,
+  ClusterRuleEnvironment,
+  ClusterRuleEnvironmentOverride,
+  ClusterRuleLayer,
   ClusterRuleLayerRequest,
   ClusterRuleOverride,
   ClusterRuleThreshold,
   NotificationChannel,
 } from '@/lib/services/monitoring';
+import {normalizeEnvironment} from '../cluster/ClusterEnvironment';
+
+export const RULE_ENVIRONMENTS: readonly ClusterRuleEnvironment[] = [
+  'prod',
+  'test',
+  'dev',
+];
+
+export type ResolvedRuleSource = 'global' | 'env' | 'cluster';
 
 export type MonitoringTranslator = ReturnType<typeof useTranslations<'monitoring'>>;
 
@@ -148,6 +160,9 @@ export function formatRuleThreshold(
  */
 export interface ResolvedClusterRuleView {
   isClusterView: boolean;
+  source: ResolvedRuleSource;
+  environment?: ClusterRuleEnvironment | null;
+  envOverride: ClusterRuleEnvironmentOverride | null;
   override: ClusterRuleOverride | null;
   isOverridden: boolean;
   enabled: boolean;
@@ -157,26 +172,32 @@ export interface ResolvedClusterRuleView {
   externalChannelMissing: boolean;
 }
 
-export function resolveRuleForCluster(
+export function findEnvOverride(
+  rule: Pick<ClusterRule, 'environment_overrides'>,
+  environment?: string | null,
+): ClusterRuleEnvironmentOverride | null {
+  const normalized = normalizeEnvironment(environment);
+  if (!normalized) {
+    return null;
+  }
+  return (
+    (rule.environment_overrides ?? []).find(
+      (item) => item.environment === normalized,
+    ) ?? null
+  );
+}
+
+export function resolveRuleForEnvironment(
   rule: ClusterRule,
-  clusterId: number | null,
+  env: ClusterRuleEnvironment,
 ): ResolvedClusterRuleView {
-  if (clusterId == null) {
+  const envOverride = findEnvOverride(rule, env);
+  if (!envOverride) {
     return {
       isClusterView: false,
-      override: null,
-      isOverridden: rule.override_count > 0,
-      enabled: rule.enabled,
-      severity: rule.severity,
-      threshold: rule.threshold,
-      forSeconds: rule.for_seconds,
-      externalChannelMissing: rule.external_channel_missing,
-    };
-  }
-  const override = rule.overrides.find((o) => o.cluster_id === clusterId) ?? null;
-  if (!override) {
-    return {
-      isClusterView: true,
+      source: 'global',
+      environment: env,
+      envOverride: null,
       override: null,
       isOverridden: false,
       enabled: rule.enabled,
@@ -186,10 +207,13 @@ export function resolveRuleForCluster(
       externalChannelMissing: rule.external_channel_missing,
     };
   }
-  const eff = override.effective;
+  const eff = envOverride.effective;
   return {
-    isClusterView: true,
-    override,
+    isClusterView: false,
+    source: 'env',
+    environment: env,
+    envOverride,
+    override: null,
     isOverridden: true,
     enabled: eff.enabled,
     severity: eff.severity,
@@ -201,57 +225,141 @@ export function resolveRuleForCluster(
   };
 }
 
-/**
- * 拼装单集群覆盖的紧凑差异摘要，仅列出相对全局已修改的字段。
- * Format a compact one-line diff summary showing only fields overridden relative to global.
- */
-export function formatOverrideDiffSummary(
+export function resolveRuleForCluster(
+  rule: ClusterRule,
+  clusterId: number | null,
+  clusterEnvironment?: string,
+): ResolvedClusterRuleView {
+  const envCount = rule.environment_overrides?.length ?? 0;
+  if (clusterId == null) {
+    return {
+      isClusterView: false,
+      source: 'global',
+      environment: null,
+      envOverride: null,
+      override: null,
+      isOverridden: rule.override_count > 0 || envCount > 0,
+      enabled: rule.enabled,
+      severity: rule.severity,
+      threshold: rule.threshold,
+      forSeconds: rule.for_seconds,
+      externalChannelMissing: rule.external_channel_missing,
+    };
+  }
+  const override = rule.overrides.find((o) => o.cluster_id === clusterId) ?? null;
+  const resolvedEnv = normalizeEnvironment(
+    override?.cluster_environment ?? clusterEnvironment,
+  );
+  const envOverride = findEnvOverride(rule, resolvedEnv);
+  if (override) {
+    const eff = override.effective;
+    return {
+      isClusterView: true,
+      source: 'cluster',
+      environment: resolvedEnv || null,
+      envOverride,
+      override,
+      isOverridden: true,
+      enabled: eff.enabled,
+      severity: eff.severity,
+      threshold: rule.threshold
+        ? {...rule.threshold, value: eff.threshold}
+        : null,
+      forSeconds: eff.for_seconds,
+      externalChannelMissing: eff.external_channel_missing,
+    };
+  }
+  if (envOverride) {
+    const eff = envOverride.effective;
+    return {
+      isClusterView: true,
+      source: 'env',
+      environment: resolvedEnv || null,
+      envOverride,
+      override: null,
+      isOverridden: true,
+      enabled: eff.enabled,
+      severity: eff.severity,
+      threshold: rule.threshold
+        ? {...rule.threshold, value: eff.threshold}
+        : null,
+      forSeconds: eff.for_seconds,
+      externalChannelMissing: eff.external_channel_missing,
+    };
+  }
+  return {
+    isClusterView: true,
+    source: 'global',
+    environment: resolvedEnv || null,
+    envOverride: null,
+    override: null,
+    isOverridden: false,
+    enabled: rule.enabled,
+    severity: rule.severity,
+    threshold: rule.threshold,
+    forSeconds: rule.for_seconds,
+    externalChannelMissing: rule.external_channel_missing,
+  };
+}
+
+export function formatLayerDiffSummary(
   rule: Pick<ClusterRule, 'threshold'>,
-  override: ClusterRuleOverride,
+  layer: ClusterRuleLayer,
   channels: Pick<NotificationChannel, 'id' | 'name'>[],
   t: MonitoringTranslator,
 ): string {
   const parts: string[] = [];
-  if (override.enabled != null) {
-    parts.push(override.enabled ? t('diffEnabledOn') : t('diffEnabledOff'));
+  if (layer.enabled != null) {
+    parts.push(layer.enabled ? t('diffEnabledOn') : t('diffEnabledOff'));
   }
-  if (override.threshold != null && rule.threshold) {
+  if (layer.threshold != null && rule.threshold) {
     parts.push(
       formatThresholdValue(
         {
           operator: rule.threshold.operator,
-          value: override.threshold,
+          value: layer.threshold,
           unit: rule.threshold.unit,
         },
         t,
       ),
     );
   }
-  if (override.for_seconds != null) {
-    parts.push(formatForDuration(override.for_seconds, t));
+  if (layer.for_seconds != null) {
+    parts.push(formatForDuration(layer.for_seconds, t));
   }
-  if (override.severity != null) {
+  if (layer.severity != null) {
     parts.push(
-      override.severity === 'critical'
+      layer.severity === 'critical'
         ? t('severityCritical')
         : t('severityWarning'),
     );
   }
-  if (override.notify_mode != null) {
-    if (override.notify_mode === 'custom') {
-      const names = (override.channel_ids ?? [])
+  if (layer.notify_mode != null) {
+    if (layer.notify_mode === 'custom') {
+      const names = (layer.channel_ids ?? [])
         .map((id) => channels.find((c) => c.id === id)?.name)
         .filter((n): n is string => Boolean(n));
       parts.push(
-        names.length ? `${t('diffNotifyCustom')} (${names.join('、')})` : t('diffNotifyCustom'),
+        names.length
+          ? `${t('diffNotifyCustom')} (${names.join('、')})`
+          : t('diffNotifyCustom'),
       );
-    } else if (override.notify_mode === 'default') {
+    } else if (layer.notify_mode === 'default') {
       parts.push(t('diffNotifyDefault'));
     } else {
       parts.push(t('notifyNone'));
     }
   }
   return parts.length > 0 ? parts.join(' · ') : t('overrideAllInheritedDiff');
+}
+
+export function formatOverrideDiffSummary(
+  rule: Pick<ClusterRule, 'threshold'>,
+  override: ClusterRuleOverride,
+  channels: Pick<NotificationChannel, 'id' | 'name'>[],
+  t: MonitoringTranslator,
+): string {
+  return formatLayerDiffSummary(rule, override, channels, t);
 }
 
 /** 检查集群覆盖草稿是否所有字段都处于继承态（无任何有效覆盖）。 / Whether every field in an override draft inherits global. */

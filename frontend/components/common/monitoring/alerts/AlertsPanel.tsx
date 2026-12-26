@@ -48,6 +48,14 @@ import {
   AnimatedXIcon as X,
 } from '@/components/icons/animated';
 import {AlertStatusChip, DeliveryChip, SeverityChip} from '../status-chips';
+import {
+  EnvironmentBadge,
+  EnvironmentFilterSelect,
+  environmentFilterToParam,
+  normalizeEnvironment,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
 import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -89,6 +97,7 @@ import {cn} from '@/lib/utils';
 import {
   alertRowStatus,
   alertScopeOf,
+  findEnvOverride,
   formatAgo,
   formatRuleThreshold,
   isCritical,
@@ -122,6 +131,7 @@ const FILTER_KEYS = [
   'scope',
   'status',
   'severity',
+  'environment',
   'cluster_id',
   'q',
   'page',
@@ -150,11 +160,29 @@ export interface AlertFilters {
   scope: string;
   status: string;
   severity: string;
+  environment: EnvironmentFilterValue;
   clusterId: string;
   query: string;
   page: number;
   startTime: string;
   endTime: string;
+}
+
+function readEnvironmentFilter(raw: string | null): EnvironmentFilterValue {
+  if (raw === 'prod' || raw === 'test' || raw === 'dev' || raw === 'unset') {
+    return raw;
+  }
+  return 'all';
+}
+
+function matchesEnvironmentFilter(
+  clusterEnvironment: string | undefined,
+  filter: EnvironmentFilterValue,
+): boolean {
+  if (filter === 'all') {
+    return true;
+  }
+  return (normalizeEnvironment(clusterEnvironment) || 'unset') === filter;
 }
 
 function readFilters(
@@ -165,6 +193,7 @@ function readFilters(
     scope: sp.get('scope') ?? 'all',
     status: sp.get('status') ?? '',
     severity: sp.get('severity') ?? '',
+    environment: readEnvironmentFilter(sp.get('environment')),
     clusterId: sp.get('cluster_id') ?? initialClusterId ?? '',
     query: sp.get('q') ?? '',
     page: Math.max(1, Number(sp.get('page')) || 1),
@@ -207,6 +236,10 @@ export function buildAlertInstanceParams(
   }
   if (f.severity === 'warning' || f.severity === 'critical') {
     params.severity = f.severity;
+  }
+  const envParam = environmentFilterToParam(f.environment);
+  if (envParam) {
+    params.environment = envParam;
   }
   if (f.clusterId) {
     params.cluster_id = f.clusterId;
@@ -277,8 +310,17 @@ export function AlertsPanel({
       ),
     [searchParams, initialClusterId],
   );
-  const {scope, status, severity, clusterId, query, page, startTime, endTime} =
-    filters;
+  const {
+    scope,
+    status,
+    severity,
+    environment,
+    clusterId,
+    query,
+    page,
+    startTime,
+    endTime,
+  } = filters;
 
   const [rows, setRows] = useState<AlertInstance[]>([]);
   const [total, setTotal] = useState(0);
@@ -293,8 +335,14 @@ export function AlertsPanel({
     stats: null,
   });
   const [clusterOptions, setClusterOptions] = useState<
-    {value: string; label: string}[]
+    {value: string; label: string; environment?: string}[]
   >([]);
+  const [clustersLoaded, setClustersLoaded] = useState(false);
+  const [prodConfirm, setProdConfirm] = useState<
+    | {kind: 'silence' | 'close'; mode: 'single'; alert: AlertInstance}
+    | {kind: 'silence' | 'close'; mode: 'batch'; clusterLabel: string}
+    | null
+  >(null);
   const [active, setActive] = useState<AlertInstance | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [memoriesVersion, setMemoriesVersion] = useState(0);
@@ -316,6 +364,9 @@ export function AlertsPanel({
       }
       if (next.severity) {
         params.set('severity', next.severity);
+      }
+      if (next.environment && next.environment !== 'all') {
+        params.set('environment', next.environment);
       }
       if (next.clusterId) {
         params.set('cluster_id', next.clusterId);
@@ -379,13 +430,19 @@ export function AlertsPanel({
           total: unfiltered?.total ?? 0,
           stats: unfiltered?.stats ?? null,
         });
-        const items = clusters?.clusters ?? [];
-        setClusterOptions(
-          items.map((c: {id: number; name: string}) => ({
-            value: String(c.id),
-            label: c.name,
-          })),
-        );
+        if (clusters) {
+          const items = clusters.clusters ?? [];
+          setClusterOptions(
+            items.map(
+              (c: {id: number; name: string; environment?: string}) => ({
+                value: String(c.id),
+                label: c.name,
+                environment: c.environment,
+              }),
+            ),
+          );
+          setClustersLoaded(true);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -420,6 +477,58 @@ export function AlertsPanel({
     [],
   );
 
+  const filteredClusterOptions = useMemo(
+    () =>
+      clusterOptions.filter((c) =>
+        matchesEnvironmentFilter(c.environment, environment),
+      ),
+    [clusterOptions, environment],
+  );
+
+  const handleEnvironmentChange = useCallback(
+    (nextEnv: EnvironmentFilterValue) => {
+      const keepCluster =
+        Boolean(clusterId) &&
+        (nextEnv === 'all' ||
+          !clustersLoaded ||
+          clusterOptions.some(
+            (c) =>
+              c.value === clusterId &&
+              matchesEnvironmentFilter(c.environment, nextEnv),
+          ));
+      writeFilters(
+        {
+          environment: nextEnv,
+          ...(clusterId && !keepCluster ? {clusterId: ''} : {}),
+        },
+        true,
+      );
+    },
+    [clusterId, clusterOptions, clustersLoaded, writeFilters],
+  );
+
+  const clusterEnvMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of clusterOptions) {
+      if (c.environment) {
+        map.set(c.value, c.environment);
+      }
+    }
+    return map;
+  }, [clusterOptions]);
+
+  const alertEnvironment = useCallback(
+    (alert: AlertInstance) =>
+      alert.environment || clusterEnvMap.get(alert.cluster_id) || undefined,
+    [clusterEnvMap],
+  );
+
+  const isProdAlert = useCallback(
+    (alert: AlertInstance) =>
+      isProduction({environment: alertEnvironment(alert)}),
+    [alertEnvironment],
+  );
+
   const runAction = useCallback(
     async (alert: AlertInstance, kind: 'ack' | 'silence' | 'close') => {
       setActionBusy(true);
@@ -440,6 +549,17 @@ export function AlertsPanel({
       }
     },
     [patchInstance],
+  );
+
+  const requestAction = useCallback(
+    (alert: AlertInstance, kind: 'ack' | 'silence' | 'close') => {
+      if ((kind === 'silence' || kind === 'close') && isProdAlert(alert)) {
+        setProdConfirm({kind, mode: 'single', alert});
+        return;
+      }
+      void runAction(alert, kind);
+    },
+    [isProdAlert, runAction],
   );
 
   const pageItems = useMemo(() => {
@@ -522,9 +642,37 @@ export function AlertsPanel({
     [rows, selected, patchInstance],
   );
 
+  const requestBatch = useCallback(
+    (kind: 'ack' | 'silence' | 'close') => {
+      if (kind === 'silence' || kind === 'close') {
+        const prodTargets = rows.filter((a) => {
+          if (!selected.has(a.alert_id)) {
+            return false;
+          }
+          const eligible =
+            kind === 'close'
+              ? a.status !== 'closed'
+              : alertRowStatus(a) === 'firing';
+          return eligible && isProdAlert(a);
+        });
+        if (prodTargets.length > 0) {
+          const names = Array.from(
+            new Set(
+              prodTargets.map((a) => a.cluster_name || a.cluster_id || '-'),
+            ),
+          );
+          setProdConfirm({kind, mode: 'batch', clusterLabel: names.join('、')});
+          return;
+        }
+      }
+      void runBatch(kind);
+    },
+    [isProdAlert, rows, runBatch, selected],
+  );
+
   useEffect(() => {
     setSelected(new Set());
-  }, [scope, clusterId, setSelected]);
+  }, [scope, environment, clusterId, setSelected]);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const runDelete = useCallback(async () => {
@@ -552,16 +700,17 @@ export function AlertsPanel({
   }, [selected, setSelected]);
 
   const hasActiveFilter = Boolean(
-    status || severity || clusterId || scope !== 'all',
+    status || severity || environment !== 'all' || clusterId || scope !== 'all',
   );
   const anyFilterActive = Boolean(
     status ||
-    severity ||
-    clusterId ||
-    query.trim() ||
-    startTime ||
-    endTime ||
-    scope !== 'all',
+      severity ||
+      environment !== 'all' ||
+      clusterId ||
+      query.trim() ||
+      startTime ||
+      endTime ||
+      scope !== 'all',
   );
   const clearAllFilters = useCallback(
     () =>
@@ -569,6 +718,7 @@ export function AlertsPanel({
         {
           status: '',
           severity: '',
+          environment: 'all',
           clusterId: '',
           query: '',
           startTime: '',
@@ -792,6 +942,15 @@ export function AlertsPanel({
             ]}
           />
         </div>
+        <div className={cn(layout.filterCtrl, styles.envFilterW)}>
+          <EnvironmentFilterSelect
+            value={environment}
+            onValueChange={handleEnvironmentChange}
+            ariaLabel={t('envFilter')}
+            dataTestId='alerts-env-filter'
+            className='w-full min-w-[172px]'
+          />
+        </div>
         <div className={cn(layout.filterCtrl, styles.filterW)}>
           <Combobox
             label={t('colCluster')}
@@ -806,7 +965,7 @@ export function AlertsPanel({
             placeholder={t('colCluster')}
             options={[
               {value: ALL_VALUE, label: t('scopeAll')},
-              ...clusterOptions,
+              ...filteredClusterOptions,
             ]}
           />
         </div>
@@ -866,7 +1025,9 @@ export function AlertsPanel({
                       ? t('emptyFilteredWithFiring', {
                           count: segStats.stats?.firing ?? 0,
                         })
-                      : t('emptyFilteredDesc')
+                      : environment !== 'all'
+                        ? t('alertsEnvEmptyDesc')
+                        : t('emptyFilteredDesc')
                     : t('emptyAlertsDesc')
                 }
                 action={
@@ -983,10 +1144,16 @@ export function AlertsPanel({
                         ? t('scopeCluster')
                         : t('scopeJob')}
                     </NeutralChip>
-                    <TruncatedText
-                      text={alert.cluster_name}
-                      className={layout.sub}
-                    />
+                    <div className={styles.clusterInline}>
+                      <EnvironmentBadge
+                        environment={alertEnvironment(alert)}
+                        className='shrink-0'
+                      />
+                      <TruncatedText
+                        text={alert.cluster_name}
+                        className={layout.sub}
+                      />
+                    </div>
                     <span className={cn(layout.sub, styles.num, styles.nowrap)}>
                       {ago(alert.firing_at || alert.created_at)}
                     </span>
@@ -1014,7 +1181,7 @@ export function AlertsPanel({
                             label: t('actionSilence'),
                             icon: <BellOff className='size-4' aria-hidden />,
                             disabled: rowStatus !== 'firing' || actionBusy,
-                            onSelect: () => void runAction(alert, 'silence'),
+                            onSelect: () => requestAction(alert, 'silence'),
                           },
                           {
                             label: t('actionClose'),
@@ -1022,7 +1189,7 @@ export function AlertsPanel({
                             destructive: true,
                             separatorBefore: true,
                             disabled: alert.status === 'closed' || actionBusy,
-                            onSelect: () => void runAction(alert, 'close'),
+                            onSelect: () => requestAction(alert, 'close'),
                           },
                         ]}
                       />
@@ -1036,6 +1203,7 @@ export function AlertsPanel({
                 <MobileAlertCard
                   key={alert.alert_id}
                   alert={alert}
+                  environment={alertEnvironment(alert)}
                   ago={ago}
                   hasMemory={alertMemoryMap.get(alert.alert_id) ?? false}
                   onOpen={() => setActive(alert)}
@@ -1075,7 +1243,7 @@ export function AlertsPanel({
               size='sm'
               variant='secondary'
               disabled={batchBusy}
-              onClick={() => void runBatch('silence')}
+              onClick={() => requestBatch('silence')}
             >
               {t('actionSilence')}
             </Button>
@@ -1084,7 +1252,7 @@ export function AlertsPanel({
               size='sm'
               variant='secondary'
               disabled={batchBusy}
-              onClick={() => void runBatch('close')}
+              onClick={() => requestBatch('close')}
             >
               {t('actionClose')}
             </Button>
@@ -1114,6 +1282,57 @@ export function AlertsPanel({
             dialogTestId='alert-delete-confirm'
             confirmTestId='alert-delete-confirm-action'
           />
+          <ConfirmDialog
+            open={prodConfirm != null}
+            onOpenChange={(open) => {
+              if (!open) {
+                setProdConfirm(null);
+              }
+            }}
+            title={
+              prodConfirm?.kind === 'close'
+                ? t('prodAlertCloseConfirmTitle')
+                : t('prodAlertSilenceConfirmTitle')
+            }
+            description={
+              prodConfirm
+                ? t(
+                    prodConfirm.kind === 'close'
+                      ? 'prodAlertCloseConfirmDesc'
+                      : 'prodAlertSilenceConfirmDesc',
+                    {
+                      cluster:
+                        prodConfirm.mode === 'single'
+                          ? prodConfirm.alert.cluster_name ||
+                            prodConfirm.alert.cluster_id ||
+                            '-'
+                          : prodConfirm.clusterLabel,
+                    },
+                  )
+                : undefined
+            }
+            cancelLabel={t('deleteConfirmCancel')}
+            confirmLabel={
+              prodConfirm?.kind === 'close'
+                ? t('actionClose')
+                : t('actionSilence')
+            }
+            confirmVariant={prodConfirm?.kind === 'close' ? 'danger' : 'primary'}
+            onConfirm={() => {
+              const pending = prodConfirm;
+              setProdConfirm(null);
+              if (!pending) {
+                return;
+              }
+              if (pending.mode === 'single') {
+                void runAction(pending.alert, pending.kind);
+              } else {
+                void runBatch(pending.kind);
+              }
+            }}
+            dialogTestId='prod-alert-confirm'
+            confirmTestId='prod-alert-confirm-action'
+          />
         </div>
 
         <DetailHost
@@ -1131,13 +1350,14 @@ export function AlertsPanel({
             <AlertDetailBody
               key={drawerAlert.alert_id}
               alert={drawerAlert}
+              environment={alertEnvironment(drawerAlert)}
               ago={ago}
               memoriesVersion={memoriesVersion}
               onMemorySaved={() => setMemoriesVersion((v) => v + 1)}
               onNavigateDiagnostics={navigateToDiagnostics}
               onOpenRule={onOpenRule}
               onAck={() => void runAction(drawerAlert, 'ack')}
-              onSilence={() => void runAction(drawerAlert, 'silence')}
+              onSilence={() => requestAction(drawerAlert, 'silence')}
             />
           ) : null}
         </DetailHost>
@@ -1148,11 +1368,13 @@ export function AlertsPanel({
 
 function MobileAlertCard({
   alert,
+  environment,
   ago,
   hasMemory,
   onOpen,
 }: {
   alert: AlertInstance;
+  environment?: string;
   ago: (iso?: string | null) => string;
   hasMemory: boolean;
   onOpen: () => void;
@@ -1191,7 +1413,10 @@ function MobileAlertCard({
             ? t('scopeCluster')
             : t('scopeJob')}
         </NeutralChip>
-        <span className={styles.truncate}>{alert.cluster_name}</span>
+        <span className={styles.clusterInline}>
+          <EnvironmentBadge environment={environment} className='shrink-0' />
+          <span className={styles.truncate}>{alert.cluster_name}</span>
+        </span>
         <span className={cn(styles.nowrap, styles.num)}>
           {ago(alert.firing_at || alert.created_at)}
         </span>
@@ -1202,6 +1427,7 @@ function MobileAlertCard({
 
 function AlertDetailBody({
   alert,
+  environment,
   ago,
   memoriesVersion,
   onMemorySaved,
@@ -1211,6 +1437,7 @@ function AlertDetailBody({
   onSilence,
 }: {
   alert: AlertInstance;
+  environment?: string;
   ago: (iso?: string | null) => string;
   memoriesVersion: number;
   onMemorySaved: () => void;
@@ -1276,6 +1503,7 @@ function AlertDetailBody({
   const override = rule?.overrides?.find(
     (o) => String(o.cluster_id) === alert.cluster_id,
   );
+  const envOverride = rule ? findEnvOverride(rule, environment) : null;
   const timelineEvents = useMemo<TimelineEvent[]>(() => {
     const evs: {key: string; at?: string | null; note?: string}[] = [
       {key: 'triggered', at: alert.firing_at || alert.created_at},
@@ -1324,6 +1552,7 @@ function AlertDetailBody({
           }
         />
         <StatusCell status={rowStatus} t={t} />
+        <EnvironmentBadge environment={environment} className='ml-auto shrink-0' />
       </div>
 
       <div className={layout.detailScroll}>
@@ -1358,7 +1587,11 @@ function AlertDetailBody({
                 {rule ? (
                   <span className={layout.muted}>
                     {' · '}
-                    {override ? t('fromException') : t('fromGlobal')}
+                    {override
+                      ? t('fromException')
+                      : envOverride
+                        ? t('sourceEnv')
+                        : t('fromGlobal')}
                     {' · '}
                     <span className={styles.nowrap}>
                       {formatRuleThreshold(rule, t)}
@@ -1385,8 +1618,11 @@ function AlertDetailBody({
               <span className={styles.kvKey}>
                 {tMc('alerts.belongCluster')}
               </span>
-              <span className={styles.kvVal}>
-                {alert.cluster_name || alert.cluster_id || '-'}
+              <span className={cn(styles.kvVal, styles.clusterInline)}>
+                <EnvironmentBadge environment={environment} className='shrink-0' />
+                <span className={styles.truncate}>
+                  {alert.cluster_name || alert.cluster_id || '-'}
+                </span>
               </span>
             </div>
             {alert.source_ref?.hostname ? (

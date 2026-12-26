@@ -39,11 +39,16 @@ import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {
+  ConfirmDialog,
   HelpPopover,
   TableLoadingBar,
   TruncatedText,
   WorkspaceHeader,
 } from '@/components/common/layout';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
+import type {ClusterInfo} from '@/lib/services/cluster/types';
 import {Pagination} from '@/components/ui/pagination';
 import {HELP_HINT_DELAY_MS, HelpHint} from '@/components/common/HelpHint';
 import {Progress} from '@/components/ui/progress';
@@ -88,6 +93,8 @@ import {formatDateTimeTz} from '@/lib/timezone';
 
 interface ClusterUpgradeExecuteProps {
   clusterId: number;
+  clusterName?: string;
+  clusterEnvironment?: string;
 }
 
 const ACTIVE_TASK_STATUSES: UpgradeTask['status'][] = [
@@ -97,11 +104,18 @@ const ACTIVE_TASK_STATUSES: UpgradeTask['status'][] = [
 ];
 const EXECUTION_PANES_HEIGHT_CLASS = 'xl:h-[680px]';
 
-export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
+export function ClusterUpgradeExecute({
+  clusterId,
+  clusterName,
+  clusterEnvironment,
+}: ClusterUpgradeExecuteProps) {
   const t = useTranslations('stUpgrade');
   const commonT = useTranslations('common');
   const router = useRouter();
   const searchParams = useSearchParams();
+
+  const [cluster, setCluster] = useState<ClusterInfo | null>(null);
+  const [prodConfirmOpen, setProdConfirmOpen] = useState(false);
 
   const [plan, setPlan] = useState<UpgradePlanRecord | null>(null);
   const [task, setTask] = useState<UpgradeTask | null>(null);
@@ -288,6 +302,31 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
     void loadInitialState();
   }, [loadInitialState]);
 
+  useEffect(() => {
+    if (clusterEnvironment !== undefined && clusterName !== undefined) {
+      return;
+    }
+    if (!services.cluster?.getClusterSafe) {
+      return;
+    }
+    let cancelled = false;
+    void services.cluster
+      .getClusterSafe(clusterId)
+      .then((res) => {
+        if (!cancelled && res?.success && res.data) {
+          setCluster(res.data);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [clusterEnvironment, clusterId, clusterName]);
+
+  const effectiveEnvironment = clusterEnvironment ?? cluster?.environment;
+  const effectiveClusterName = clusterName ?? cluster?.name ?? `#${clusterId}`;
+  const isProd = isProduction({environment: effectiveEnvironment});
+
   const hasActiveTask = useMemo(() => {
     if (!task) {
       return false;
@@ -335,7 +374,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
     }
   });
 
-  const handleStartExecution = async () => {
+  const executeStart = async () => {
     if (!plan) {
       toast.error(t('missingPlan'));
       return;
@@ -364,6 +403,23 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
     } finally {
       setStarting(false);
     }
+  };
+
+  const handleStartExecution = () => {
+    if (!plan) {
+      toast.error(t('missingPlan'));
+      return;
+    }
+    if (isProd) {
+      setProdConfirmOpen(true);
+      return;
+    }
+    void executeStart();
+  };
+
+  const handleConfirmProdStart = async () => {
+    await executeStart();
+    setProdConfirmOpen(false);
   };
 
   const currentPlan = task?.plan || plan;
@@ -612,6 +668,7 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
         title={t('executeTitle')}
         subtitle={
           <span className='inline-flex flex-wrap items-center gap-1.5 tabular-nums'>
+            <EnvironmentBadge environment={effectiveEnvironment} />
             <span>
               {currentPlan
                 ? `${currentPlan.source_version} → ${currentPlan.target_version}`
@@ -650,16 +707,28 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
               ]}
             />
             {showPrimaryExecutionButton ? (
-              <Button
-                size='sm'
-                data-testid='upgrade-execute-start'
-                onClick={handleStartExecution}
-                loading={starting}
-                disabled={!plan || hasActiveTask}
+              <DisabledReasonTooltip
+                reason={
+                  !plan
+                    ? t('missingPlan')
+                    : hasActiveTask
+                      ? t('pollingActive')
+                      : null
+                }
               >
-                <PlayCircle className='size-3.5' aria-hidden />
-                {startExecutionLabel}
-              </Button>
+                <span className='inline-flex'>
+                  <Button
+                    size='sm'
+                    data-testid='upgrade-execute-start'
+                    onClick={handleStartExecution}
+                    loading={starting}
+                    disabled={!plan || hasActiveTask}
+                  >
+                    <PlayCircle className='size-3.5' aria-hidden />
+                    {startExecutionLabel}
+                  </Button>
+                </span>
+              </DisabledReasonTooltip>
             ) : null}
           </div>
         }
@@ -715,16 +784,20 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
         <div data-testid='upgrade-execute-success'>
           <ArcAlert tone='success' title={t('upgradeCompletedTitle')}>
             <div className='mt-2 flex flex-wrap gap-2'>
-              <Button
-                variant='secondary'
-                size='sm'
-                onClick={handleStartExecution}
-                loading={starting}
-                disabled={!plan}
-              >
-                <RefreshCw className='size-3.5' aria-hidden />
-                {t('restartCurrentPlan')}
-              </Button>
+              <DisabledReasonTooltip reason={!plan ? t('missingPlan') : null}>
+                <span className='inline-flex'>
+                  <Button
+                    variant='secondary'
+                    size='sm'
+                    onClick={handleStartExecution}
+                    loading={starting}
+                    disabled={!plan}
+                  >
+                    <RefreshCw className='size-3.5' aria-hidden />
+                    {t('restartCurrentPlan')}
+                  </Button>
+                </span>
+              </DisabledReasonTooltip>
               <Button
                 variant='secondary'
                 size='sm'
@@ -741,16 +814,20 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
       {canRestartExecution ? (
         <ArcAlert tone='warning' title={t('restartExecutionTitle')}>
           <div className='mt-2 flex flex-wrap items-center gap-2'>
-            <Button
-              size='sm'
-              data-testid='upgrade-execute-restart'
-              onClick={handleStartExecution}
-              loading={starting}
-              disabled={!plan}
-            >
-              <RefreshCw className='size-3.5' aria-hidden />
-              {t('restartCurrentPlan')}
-            </Button>
+            <DisabledReasonTooltip reason={!plan ? t('missingPlan') : null}>
+              <span className='inline-flex'>
+                <Button
+                  size='sm'
+                  data-testid='upgrade-execute-restart'
+                  onClick={handleStartExecution}
+                  loading={starting}
+                  disabled={!plan}
+                >
+                  <RefreshCw className='size-3.5' aria-hidden />
+                  {t('restartCurrentPlan')}
+                </Button>
+              </span>
+            </DisabledReasonTooltip>
             <HelpPopover
               label={t('restartCurrentPlan')}
               content={t('restartExecutionDescription')}
@@ -1261,6 +1338,26 @@ export function ClusterUpgradeExecute({clusterId}: ClusterUpgradeExecuteProps) {
           </section>
         </div>
       )}
+
+      <ConfirmDialog
+        open={prodConfirmOpen}
+        onOpenChange={setProdConfirmOpen}
+        title={t('prodConfirmExecuteTitle')}
+        description={t('prodConfirmExecuteDesc', {
+          cluster: effectiveClusterName,
+          fromVersion: currentPlan.source_version,
+          toVersion: currentPlan.target_version,
+        })}
+        cancelLabel={commonT('cancel')}
+        confirmLabel={t('prodConfirmExecuteAction')}
+        confirmVariant='danger'
+        loading={starting}
+        onConfirm={handleConfirmProdStart}
+        dialogTestId='upgrade-prod-confirm-dialog'
+        confirmTestId='upgrade-prod-confirm-submit'
+      >
+        <EnvironmentBadge environment={effectiveEnvironment} />
+      </ConfirmDialog>
     </div>
   );
 }

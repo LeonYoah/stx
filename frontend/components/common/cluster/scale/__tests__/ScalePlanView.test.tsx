@@ -18,12 +18,29 @@
 // 伸缩计划视图：阻断 / 提醒分级展示，回环重启与作业风险必须显式勾选确认。
 // Scaling plan view: blocking / warning tiers, and loopback restart and job risk need explicit acknowledgement.
 
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
-import {describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
-import type {ScalePlan} from '@/lib/services/cluster';
-import {ScalePlanView} from '../ScalePlanView';
+import type {ScaleOperationInfo, ScalePlan} from '@/lib/services/cluster';
+import {ScalePlanView, ScaleProdConfirmDialog} from '../ScalePlanView';
+import {ScaleOperationProgress} from '../ScaleOperationProgress';
+
+const getOperation = vi.hoisted(() => vi.fn());
+const retryOperation = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/toast', () => ({
+  toast: {error: vi.fn(), success: vi.fn(), warning: vi.fn()},
+}));
+
+vi.mock('@/lib/services', () => ({
+  default: {
+    clusterScale: {
+      getOperation,
+      retryOperation,
+    },
+  },
+}));
 
 function basePlan(overrides: Partial<ScalePlan> = {}): ScalePlan {
   return {
@@ -168,5 +185,109 @@ describe('ScalePlanView', () => {
       <ScalePlanView plan={basePlan()} extraSteps={['rolling_restart']} />,
     );
     expect(screen.getByText('滚动重启现有节点')).toBeInTheDocument();
+  });
+
+  it('displays EnvironmentBadge when clusterEnvironment is passed', () => {
+    renderView(<ScalePlanView plan={basePlan()} clusterEnvironment='prod' />);
+    expect(screen.getByText(zh.workbenchStudio.production)).toBeInTheDocument();
+  });
+
+  it('renders ScaleProdConfirmDialog and invokes onConfirm', () => {
+    const onConfirm = vi.fn();
+    renderView(
+      <ScaleProdConfirmDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        clusterName='orders-prod'
+        clusterEnvironment='prod'
+        kind='scale_out'
+        count={1}
+        onConfirm={onConfirm}
+      />,
+    );
+    expect(screen.getByTestId('scale-prod-confirm-dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('scale-prod-confirm-submit'));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ScaleOperationProgress retry production confirmation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function makeFailedOp(): ScaleOperationInfo {
+    return {
+      id: 77,
+      execution_id: 'exec-77',
+      cluster_id: 1,
+      host_id: 2,
+      node_ids: [2],
+      kind: 'scale_out',
+      status: 'failed',
+      current_step: 'validate_plan',
+      loopback_restart_ack: false,
+      jobs_risk_ack: false,
+      retryable: true,
+      error: 'boom',
+      warnings: [],
+      plan: null,
+      steps: [{name: 'validate_plan', status: 'failed', attempts: 1}],
+      created_by: 1,
+      created_by_name: 'tester',
+      created_at: '2026-12-26T00:00:00Z',
+      updated_at: '2026-12-26T00:00:00Z',
+    };
+  }
+
+  it('requires prod confirm before retrying failed scale operation on prod', async () => {
+    const failed = makeFailedOp();
+    getOperation.mockResolvedValue(failed);
+    retryOperation.mockResolvedValue({operation: {...failed, status: 'running'}});
+
+    renderView(
+      <ScaleOperationProgress
+        clusterId={1}
+        clusterName='orders-prod'
+        clusterEnvironment='prod'
+        operationId={77}
+        initial={failed}
+      />,
+    );
+
+    expect(screen.getByText(zh.workbenchStudio.production)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('scale-operation-retry'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scale-retry-prod-confirm-dialog')).toBeInTheDocument();
+    });
+    expect(retryOperation).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('scale-retry-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(retryOperation).toHaveBeenCalledWith(1, 77);
+    });
+  });
+
+  it('retries failed scale operation directly on dev', async () => {
+    const failed = makeFailedOp();
+    getOperation.mockResolvedValue(failed);
+    retryOperation.mockResolvedValue({operation: {...failed, status: 'running'}});
+
+    renderView(
+      <ScaleOperationProgress
+        clusterId={1}
+        clusterName='orders-dev'
+        clusterEnvironment='dev'
+        operationId={77}
+        initial={failed}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('scale-operation-retry'));
+    await waitFor(() => {
+      expect(retryOperation).toHaveBeenCalledWith(1, 77);
+    });
+    expect(screen.queryByTestId('scale-retry-prod-confirm-dialog')).not.toBeInTheDocument();
   });
 });

@@ -21,8 +21,14 @@ import {useMemo} from 'react';
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
 import {ArrowUpRight, X} from 'lucide-react';
+import {Button} from '@/components/arc/button/button';
+import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {LineChart} from '@/components/arc/line-chart/line-chart';
 import {Sparkline} from '@/components/charts/sparkline';
+import {
+  EnvironmentBadge,
+  environmentFilterToParam,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {SoftChip, TruncatedText, type ChipTone} from '@/components/common/layout';
 import {Progress} from '@/components/ui/progress';
 import {
@@ -161,9 +167,12 @@ export function HostsTab({
   const tHome = useTranslations('dashboard.home');
   const tObs = useTranslations('observability');
 
+  const envFilter = query.environment ?? 'all';
+  const envParam = environmentFilterToParam(envFilter);
   const resource = usePolledResource<HomeHostDashboard>(
     JSON.stringify([
       'home-hosts',
+      envParam ?? 'all',
       query.clusterId ?? 'all',
       query.range,
       query.start,
@@ -172,6 +181,7 @@ export function HostsTab({
     () =>
       HomeService.getHosts({
         cluster_id: query.clusterId,
+        environment: envParam,
         ...(query.start && query.end
           ? {start: query.start, end: query.end}
           : {range: query.range}),
@@ -190,7 +200,7 @@ export function HostsTab({
   const activeFocus = useFocusPanelHighlight(
     query.focus ?? '',
     Boolean(data) && hosts.length > 0,
-    `hosts:${query.clusterId ?? 'all'}:${hostFilter}`,
+    `hosts:${envParam ?? 'all'}:${query.clusterId ?? 'all'}:${hostFilter}`,
   );
 
   const panelTitle = (item: HomeDetailPanel) =>
@@ -245,9 +255,28 @@ export function HostsTab({
         </div>
       ) : !data || hosts.length === 0 ? (
         <DashboardPanel>
-          <p className='py-10 text-center text-xs text-muted-foreground'>
-            {t('emptyDescription')}
-          </p>
+          {envFilter !== 'all' ? (
+            <EmptyState
+              title={tHome('envEmptyTitle')}
+              description={tHome('envEmptyDesc')}
+              action={
+                update ? (
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='secondary'
+                    onClick={() => update({environment: undefined, page: 1})}
+                  >
+                    {tHome('clearEnvFilter')}
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <p className='py-10 text-center text-xs text-muted-foreground'>
+              {t('emptyDescription')}
+            </p>
+          )}
         </DashboardPanel>
       ) : (
         hosts.map((item, idx) => (
@@ -416,6 +445,10 @@ function HostCard({
             <ArrowUpRight className='size-3.5 opacity-60' aria-hidden />
           </Link>
         </h3>
+        <EnvironmentBadge
+          environment={host.environment}
+          className='shrink-0 px-1.5 py-0 text-[10px]'
+        />
         {isK8sHost ? (
           <>
             {k8sAddress ? (

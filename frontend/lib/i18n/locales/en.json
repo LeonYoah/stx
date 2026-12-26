@@ -831,7 +831,13 @@
           "routeEmpty": "No significant slow routes in 5m",
           "errorRouteEmpty": "No 5xx in 5m"
         }
-      }
+      },
+      "envFilter": "Environment",
+      "envMismatchTitle": "Selected cluster is not in this environment",
+      "envMismatchDesc": "Switch the environment filter or select a cluster in the current environment.",
+      "envEmptyTitle": "No clusters or hosts in this environment",
+      "envEmptyDesc": "Switch the environment filter or assign environments to clusters and hosts.",
+      "clearEnvFilter": "Show all environments"
     }
   },
   "auth": {
@@ -2165,7 +2171,11 @@
       "filteredCount": "Filtered {filtered} items (total {total})",
       "open": "Open",
       "rawHexPreview": "View Hex",
-      "fileType": "Type"
+      "fileType": "Type",
+      "prodConfirmSaveTitle": "Confirm updating production runtime storage",
+      "prodConfirmSaveDesc": "Target cluster {cluster} is production. Changing runtime storage may affect checkpoints and recovery.",
+      "prodConfirmClearTitle": "Confirm clearing production runtime storage",
+      "prodConfirmClearDesc": "Target cluster {cluster} is production. Clearing stops using the current runtime storage config."
     },
     "stxJavaProxy": {
       "title": "STX Java Proxy",
@@ -2356,7 +2366,9 @@
       "rollingRestartLabel": "Rolling-restart existing nodes after scaling out ({count}: {names})",
       "rollingRestartDesc": "Nodes restart one at a time, each continuing only after it recovers and sees every member.",
       "rollingRestartHintLabel": "Rolling restart",
-      "rollingRestartWhyHint": "Hazelcast reads the member list only at startup and, after a split, only looks for peers in that list; existing nodes can find the new node again after a split only once restarted."
+      "rollingRestartWhyHint": "Hazelcast reads the member list only at startup and, after a split, only looks for peers in that list; existing nodes can find the new node again after a split only once restarted.",
+      "prodConfirmTitle": "Confirm production cluster scaling",
+      "prodConfirmDesc": "Target cluster {cluster} is production. This action will {action} {count} nodes. Verify capacity and running jobs."
     },
     "eventChannel": {
       "title": "SeaTunnel event reporting",
@@ -2992,7 +3004,9 @@
       "deleteEphemeralTitle": "Delete Ephemeral Instance",
       "confirmDeleteEphemeralAction": "Delete Instance",
       "batchDeleteEphemeralDesc": "{count, plural, one {Removes # ephemeral instance (cancelling its K8s Job if still running) without affecting the parent template or STX Java Proxy.} other {Removes # ephemeral instances (cancelling their K8s Jobs if still running) without affecting parent templates or STX Java Proxy.}}",
-      "batchDeleteAppTemplatesDesc": "{count, plural, one {Removes # Application template, its STX-managed ConfigMap, and STX Java Proxy without deleting existing job history.} other {Removes # Application templates, their STX-managed ConfigMaps, and STX Java Proxy without deleting existing job history.}}"
+      "batchDeleteAppTemplatesDesc": "{count, plural, one {Removes # Application template, its STX-managed ConfigMap, and STX Java Proxy without deleting existing job history.} other {Removes # Application templates, their STX-managed ConfigMaps, and STX Java Proxy without deleting existing job history.}}",
+      "prodConfirmOpTitle": "Confirm production Kubernetes operation",
+      "prodConfirmOpDesc": "Target cluster {cluster} is production. About to run \"{action}\". Verify replicas, images, and the maintenance window."
     },
     "removeClusterTitle": "Remove Cluster",
     "removeClusterConfirmDesc": "Only removes cluster {name} from STX. Running SeaTunnel processes and files on the hosts will not be stopped or deleted.",
@@ -3134,7 +3148,14 @@
       "cluster_logs_search": "Search cluster node logs",
       "cluster_node_logs_read": "Read node logs",
       "diagnostics_triage_read": "Read cluster triage snapshot",
-      "diagnostics_k8s_pod_exec": "Execute Kubernetes pod diagnostics"
+      "diagnostics_k8s_pod_exec": "Execute Kubernetes pod diagnostics",
+      "diagnostics_auto-policy_create": "Create auto-inspection policy",
+      "diagnostics_auto-policy_update": "Update auto-inspection policy",
+      "diagnostics_auto-policy_delete": "Delete auto-inspection policy",
+      "diagnostics_inspection_run": "Run cluster inspection",
+      "diagnostics_resource_run": "Run diagnostic collection",
+      "diagnostics_task_create": "Create diagnostic task",
+      "diagnostics_task_start": "Start diagnostic task"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -3205,11 +3226,21 @@
       "cluster_logs": "Cluster logs",
       "cluster_node_logs": "Node logs",
       "cluster_triage": "Cluster triage snapshot",
-      "kubernetes_pod": "Kubernetes pod"
+      "kubernetes_pod": "Kubernetes pod",
+      "monitoring_cluster_rule_env_override": "Cluster alert rule env override",
+      "diagnostic_task": "Diagnostic task",
+      "inspection_auto_policy": "Auto-inspection policy"
     },
     "clusterNodeResourceName": "Node {nodeId} in cluster {clusterId}",
     "clusterNodeWithName": "{clusterName} (Node {nodeId})",
-    "triggerManualFollowup": "Manual follow-up"
+    "triggerManualFollowup": "Manual follow-up",
+    "environment": "Environment",
+    "allEnvironments": "All environments",
+    "envFilter": "Filter by environment",
+    "tooltipId": "ID: {id}",
+    "tooltipName": "Name: {name}",
+    "noCommandsInEnv": "No matching commands in this environment",
+    "noAuditLogsInEnv": "No matching audit logs in this environment"
   },
   "config": {
     "title": "Config Management",
@@ -3355,7 +3386,18 @@
     "switchLogModeConfirmTitle": "Switch Job Log Output Mode?",
     "switchLogModeConfirmDesc": "Switch job log output mode to \"{mode}\"? This rewrites and syncs log4j2.properties across all cluster nodes and takes effect after a cluster restart.",
     "switchLogModeConfirmAction": "Switch Mode",
-    "switchLogModeError": "Failed to switch log output mode"
+    "switchLogModeError": "Failed to switch log output mode",
+    "prodConfirmSaveTitle": "Confirm saving production config",
+    "prodConfirmSaveDesc": "Saving {file} for production cluster {cluster} (version {version}). Verify the changes before continuing.",
+    "prodConfirmPromoteTitle": "Confirm promoting to production template",
+    "prodConfirmPromoteDesc": "Promoting this node config to the {file} template of production cluster {cluster}. Subsequent syncs will use it.",
+    "prodConfirmSyncTitle": "Confirm syncing production config",
+    "prodConfirmSyncDesc": "Syncing {file} from the template in production cluster {cluster}. Verify target nodes and config diffs.",
+    "prodConfirmRollbackTitle": "Confirm rolling back production config",
+    "prodConfirmRollbackDesc": "Rolling back {file} in production cluster {cluster} to version {version}. Verify the impact before continuing.",
+    "fallbackNodeName": "Node {id}",
+    "unsavedSwitchTitle": "Unsaved changes",
+    "unsavedSwitchDesc": "Unsaved config edits will be lost if you close or switch. Continue?"
   },
   "plugin": {
     "marketplace": "Plugin Marketplace",
@@ -3709,7 +3751,11 @@
     "cleanAllProfiles": "Clear All",
     "allProfilesSelected": "Select All",
     "dependencySnapshotBadge": "Dependencies: {count}",
-    "viewDependencyDetails": "Configure Dependencies"
+    "viewDependencyDetails": "Configure Dependencies",
+    "prodConfirmInstallTitle": "Confirm installing plugin on production cluster",
+    "prodConfirmInstallDesc": "Target cluster {cluster} is production. About to install plugin {plugin}. Verify plugin version and dependencies before continuing.",
+    "prodConfirmUninstallTitle": "Confirm uninstalling plugin from production cluster",
+    "prodConfirmUninstallDesc": "Target cluster {cluster} is production. About to uninstall plugin {name}. Uninstalling may affect jobs using this plugin."
   },
   "installer": {
     "packageManagement": "Package Management",
@@ -5521,7 +5567,9 @@
     "filters": {
       "cluster": "Filter by cluster",
       "allClusters": "All Clusters",
-      "noClusterMatch": "No matching clusters"
+      "noClusterMatch": "No matching clusters",
+      "environment": "Environment",
+      "allEnvironments": "All environments"
     },
     "boundaries": {
       "title": "Current Boundaries"
@@ -5762,7 +5810,10 @@
         "info": "{count} info"
       },
       "emptyDesc": "Try different filters",
-      "emptyAllDesc": "Reports appear here after an inspection runs"
+      "emptyAllDesc": "Reports appear here after an inspection runs",
+      "prodStwConfirmTitle": "Confirm heavy collection on production",
+      "prodStwConfirmDesc": "Target cluster {cluster} is production. Selected items ({resources}) may cause brief STW pauses or elevated CPU and disk usage.",
+      "prodStwAckLabel": "I understand the production pause risk and confirm continuing"
     },
     "resourceSelector": {
       "loading": "Loading diagnostics resources…",
@@ -5771,7 +5822,10 @@
       "adminOnly": "Admin only",
       "unsupportedForCluster": "Unsupported for cluster",
       "briefPause": "Brief pause",
-      "highRiskFullGC": "High risk · may trigger Full GC (admin only)"
+      "highRiskFullGC": "High risk · may trigger Full GC (admin only)",
+      "prodStwWarning": "Production reminder: this action may cause brief pauses. Run during off-peak hours if possible.",
+      "adminOnlyTooltip": "Only admins can run this collection item",
+      "unsupportedClusterTooltip": "Unsupported for this cluster type"
     },
     "resourceParams": {
       "title": "Advanced options",
@@ -5875,7 +5929,14 @@
       "triggerGroups": {
         "rule": "Rule trigger",
         "schedule": "Scheduled trigger"
-      }
+      },
+      "scopeLabel": "Scope",
+      "scopeAll": "All clusters",
+      "scopeEnv": "By environment",
+      "scopeEnvBadge": "{env} environment",
+      "scopeAllRequired": "Select an environment or a specific cluster.",
+      "adminOnlyProdOrGlobalPolicy": "Only admins can manage production or global auto-inspection policies",
+      "scopeSpecificCluster": "Specific cluster"
     },
     "tasks": {
       "title": "Diagnosis Execution",
@@ -6228,7 +6289,10 @@
     "unifyVariantsConfirmDescription": "Applies the selected variant of {configType} to all {count} node groups. The other variants and their edits will be discarded.",
     "unifyVariantsCancel": "Cancel",
     "unifyVariantsConfirmAction": "Unify",
-    "unifyVariantsSuccess": "{configType} unified into a single config"
+    "unifyVariantsSuccess": "{configType} unified into a single config",
+    "prodConfirmExecuteTitle": "Confirm starting production upgrade",
+    "prodConfirmExecuteDesc": "Target cluster {cluster} is production. Upgrading from {fromVersion} to {toVersion}. Confirm backups and the maintenance window.",
+    "prodConfirmExecuteAction": "Start upgrade"
   },
   "jobTable": {
     "searchPlaceholder": "Job, task, table or engine job ID",
@@ -8631,7 +8695,33 @@
     "deleteConfirmTitle": "Delete {count} alerts?",
     "deleteConfirmDesc": "Only recovered alerts are deleted; alerts that have not recovered are skipped. Their handling records and notification delivery records are removed too, and local alerts also remove their process events. This cannot be undone.",
     "deleteConfirmCancel": "Cancel",
-    "deleteConfirmAction": "Delete alerts"
+    "deleteConfirmAction": "Delete alerts",
+    "envFilter": "Environment",
+    "layerGlobal": "Global default",
+    "layerEnv": "Environment override",
+    "layerCluster": "Cluster override",
+    "envOverrideTitle": "Environment overrides",
+    "envOverrideSubtitle": "Rule overrides for the {env} environment",
+    "envOverrideAdd": "Add environment override",
+    "envOverrideEmpty": "No environment overrides yet. All environments inherit the global default.",
+    "envOverrideDeletePrompt": "Delete the rule override for {env}? It will revert to inheriting the global default.",
+    "contextEnvCount": "{count} env overrides",
+    "sourceEnv": "Environment override",
+    "sourceEnvLabel": "Env override ({env})",
+    "inheritingEnvValue": "Inheriting {env} environment override",
+    "inheritingGlobalFallback": "Inheriting global default",
+    "restoreInheritEnv": "Inherit from environment",
+    "prodAlertSilenceConfirmTitle": "Confirm silencing production alert",
+    "prodAlertSilenceConfirmDesc": "This alert belongs to production cluster {cluster}. Notifications pause while silenced.",
+    "prodAlertCloseConfirmTitle": "Confirm closing production alert",
+    "prodAlertCloseConfirmDesc": "This alert belongs to production cluster {cluster}. Closing ends this alert record.",
+    "adminOnlyGlobalRule": "Only admins can edit global rules",
+    "adminOnlyProdEnvRule": "Only admins can edit production rule overrides",
+    "adminOnlyProdClusterRule": "Only admins can edit production cluster overrides",
+    "adminOnlyNotifyDefaults": "Only admins can edit notification defaults",
+    "adminOnlyNotifyChannels": "Only admins can manage notification channels",
+    "alertsEnvEmptyDesc": "No matching alerts in this environment.",
+    "deliveriesEnvEmptyDesc": "No matching notification deliveries in this environment."
   },
   "theme": {
     "toDark": "Switch to dark mode",

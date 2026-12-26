@@ -102,6 +102,7 @@ var k8sOptionalHostPanelKeys = map[string]bool{
 type HomeHostEntry struct {
 	ID               uint          `json:"id"`
 	Name             string        `json:"name"`
+	Environment      string        `json:"environment,omitempty"`
 	IP               string        `json:"ip"`
 	HostType         string        `json:"host_type"`
 	Status           string        `json:"status,omitempty"`
@@ -119,6 +120,7 @@ type HomeHostEntry struct {
 type HostDashboard struct {
 	Source        string          `json:"source"`
 	Reason        string          `json:"reason,omitempty"`
+	Environment   string          `json:"environment,omitempty"`
 	Range         string          `json:"range"`
 	StartMs       int64           `json:"start_ms"`
 	EndMs         int64           `json:"end_ms"`
@@ -184,6 +186,10 @@ func (s *HostDashboardService) hostLivenessBounds() (time.Duration, time.Time) {
 }
 
 func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window) (*HostDashboard, error) {
+	return s.GetHostDashboardForEnvironment(ctx, clusterID, rangeKey, custom, "")
+}
+
+func (s *HostDashboardService) GetHostDashboardForEnvironment(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window, envFilter string) (*HostDashboard, error) {
 	now := s.now().UTC()
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
 	if err != nil {
@@ -194,7 +200,7 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		step = promquery.AutoStep(end.Sub(start))
 	}
 	out := &HostDashboard{
-		Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(),
+		Environment: envFilter, Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(),
 		StepSeconds: step, Hosts: []HomeHostEntry{},
 	}
 
@@ -205,18 +211,39 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 	allowed := map[uint]bool(nil)
 	k8sClusterFilter := ""
 	if clusterID > 0 && s.clusters != nil {
+		var targetCluster *cluster.Cluster
 		if getter, ok := s.clusters.(hostClusterGetter); ok {
 			if c, getErr := getter.Get(ctx, clusterID); getErr == nil && c != nil {
-				if c.Capabilities().IsKubernetes {
-					allowed = map[uint]bool{}
-					k8sHostID := resolveClusterK8sHostID(c)
-					if k8sHostID > 0 {
-						allowed[k8sHostID] = true
+				targetCluster = c
+			}
+		} else if lister, ok := s.clusters.(dashboardClusterLister); ok {
+			if listed, _, listErr := lister.List(ctx, &cluster.ClusterFilter{Scope: cluster.ClusterScopeAll, Page: 1, PageSize: 1000}); listErr == nil {
+				for _, item := range listed {
+					if item != nil && item.ID == clusterID {
+						targetCluster = item
+						break
 					}
-					k8sClusterFilter = fmt.Sprintf(`,cluster_id="%d"`, clusterID)
-				} else if !c.Capabilities().SupportsAgentMonitorConfig {
-					allowed = map[uint]bool{}
 				}
+			}
+		}
+		if envFilter != "" && (targetCluster == nil || !matchesEnvironment(targetCluster.Environment, envFilter)) {
+			if reason := promquery.UnavailableReason(); reason != "" {
+				out.Source, out.Reason = promquery.SourceNone, reason
+			} else {
+				out.Source = promquery.SourcePrometheus
+			}
+			return out, nil
+		}
+		if targetCluster != nil {
+			if targetCluster.Capabilities().IsKubernetes {
+				allowed = map[uint]bool{}
+				k8sHostID := resolveClusterK8sHostID(targetCluster)
+				if k8sHostID > 0 {
+					allowed[k8sHostID] = true
+				}
+				k8sClusterFilter = fmt.Sprintf(`,cluster_id="%d"`, clusterID)
+			} else if !targetCluster.Capabilities().SupportsAgentMonitorConfig {
+				allowed = map[uint]bool{}
 			}
 		}
 		if allowed == nil {
@@ -231,6 +258,13 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 				}
 			}
 		}
+	} else if clusterID > 0 && envFilter != "" {
+		if reason := promquery.UnavailableReason(); reason != "" {
+			out.Source, out.Reason = promquery.SourceNone, reason
+		} else {
+			out.Source = promquery.SourcePrometheus
+		}
+		return out, nil
 	}
 	entries := []*host.Host{}
 	for _, item := range hosts {
@@ -240,12 +274,22 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		if item.HostType != "" && item.HostType != host.HostTypeBareMetal && item.HostType != host.HostTypeKubernetes {
 			continue
 		}
-		if allowed != nil && !allowed[item.ID] {
+		if allowed != nil {
+			if !allowed[item.ID] {
+				continue
+			}
+		} else if !matchesEnvironment(item.Environment, envFilter) {
 			continue
 		}
 		entries = append(entries, item)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	sort.Slice(entries, func(i, j int) bool {
+		pi, pj := environmentPriority(entries[i].Environment), environmentPriority(entries[j].Environment)
+		if pi != pj {
+			return pi < pj
+		}
+		return entries[i].ID < entries[j].ID
+	})
 
 	if reason := promquery.UnavailableReason(); reason != "" {
 		out.Source, out.Reason = promquery.SourceNone, reason
@@ -267,6 +311,7 @@ func (s *HostDashboardService) GetHostDashboard(ctx context.Context, clusterID u
 		entry := HomeHostEntry{
 			ID:               item.ID,
 			Name:             item.Name,
+			Environment:      normalizeStoredEnvironment(item.Environment),
 			IP:               item.IPAddress,
 			HostType:         string(hostType),
 			Status:           string(info.Status),
@@ -499,12 +544,17 @@ func (h *HostDashboardHandler) GetHostDashboard(c *gin.Context) {
 		}
 		clusterID = uint(parsed)
 	}
+	envFilter, err := parseEnvironmentQuery(c.Query("environment"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: invalidEnvironmentMessage(c.Request.Context())})
+		return
+	}
 	window, err := promquery.ParseWindow(c.Query("start"), c.Query("end"), time.Now())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: err.Error()})
 		return
 	}
-	data, err := h.service.GetHostDashboard(c.Request.Context(), clusterID, c.Query("range"), window)
+	data, err := h.service.GetHostDashboardForEnvironment(c.Request.Context(), clusterID, c.Query("range"), window, envFilter)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrInvalidClusterDashboardQuery) {

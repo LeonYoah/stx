@@ -696,6 +696,12 @@ func (h *Handler) ListJobs(c *gin.Context) {
 			filter.ExcludeRunTypes = append(filter.ExcludeRunTypes, RunType(strings.ToLower(runType)))
 		}
 	}
+	if env, err := parseJobEnvironmentFilter(c.Query("environment")); err != nil {
+		c.JSON(http.StatusBadRequest, JobListResponse{ErrorMsg: err.Error()})
+		return
+	} else {
+		filter.Environment = env
+	}
 	if clusterID := strings.TrimSpace(c.Query("cluster_id")); clusterID != "" {
 		parsed, err := strconv.ParseUint(clusterID, 10, 64)
 		if err != nil {

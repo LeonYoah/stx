@@ -20,10 +20,21 @@ import {useTranslations} from 'next-intl';
 import {Select} from '@/components/arc/select/select';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {SoftChip} from '@/components/common/layout';
+import {cn} from '@/lib/utils';
 import {isProduction} from '../sync/environment';
 
 export const variableEnvironments = ['dev', 'test', 'prod'] as const;
 export type NormalizedEnvironment = '' | (typeof variableEnvironments)[number];
+export type EnvironmentFilterValue = 'all' | 'prod' | 'test' | 'dev' | 'unset';
+
+export function environmentFilterToParam(
+  value?: EnvironmentFilterValue | '',
+): 'prod' | 'test' | 'dev' | 'unset' | undefined {
+  if (!value || value === 'all') {
+    return undefined;
+  }
+  return value;
+}
 
 export function normalizeEnvironment(
   environment?: string | null,
@@ -121,10 +132,71 @@ export function EnvironmentPicker({
   return picker;
 }
 
-export function EnvironmentBadge({environment}: {environment?: string}) {
+export interface EnvironmentFilterSelectProps {
+  value: EnvironmentFilterValue;
+  onValueChange: (value: EnvironmentFilterValue) => void;
+  className?: string;
+  ariaLabel?: string;
+  dataTestId?: string;
+  includeUnset?: boolean;
+  disabled?: boolean;
+}
+
+export function EnvironmentFilterSelect({
+  value,
+  onValueChange,
+  className,
+  ariaLabel,
+  dataTestId,
+  includeUnset = true,
+  disabled = false,
+}: EnvironmentFilterSelectProps) {
+  const t = useTranslations('workbenchStudio');
+  const envs: EnvironmentFilterValue[] = includeUnset
+    ? ['all', 'prod', 'test', 'dev', 'unset']
+    : ['all', 'prod', 'test', 'dev'];
+  const optionLabel = (env: EnvironmentFilterValue) => {
+    if (env === 'all') {
+      return t('allEnvs');
+    }
+    if (env === 'prod') {
+      return t('production');
+    }
+    if (env === 'test') {
+      return t('testEnv');
+    }
+    if (env === 'dev') {
+      return t('developmentEnv');
+    }
+    return t('unsetEnv');
+  };
+  return (
+    <Select
+      aria-label={ariaLabel ?? t('variableEnv')}
+      disabled={disabled}
+      data-testid={dataTestId}
+      className={cn('w-[180px] min-w-[172px] shrink-0', className)}
+      options={envs.map((env) => ({
+        value: env,
+        label: optionLabel(env),
+      }))}
+      value={value || 'all'}
+      onValueChange={(next) => onValueChange(next as EnvironmentFilterValue)}
+    />
+  );
+}
+
+export function EnvironmentBadge({
+  environment,
+  className,
+}: {
+  environment?: string;
+  className?: string;
+}) {
   const t = useTranslations('workbenchStudio');
   const normalized = normalizeEnvironment(environment);
   const trimmed = environment?.trim() ?? '';
+  const isCustom = !normalized && Boolean(trimmed);
   const label =
     normalized || !trimmed ? t(environmentLabelKey(normalized)) : trimmed;
   return (
@@ -136,6 +208,12 @@ export function EnvironmentBadge({environment}: {environment?: string}) {
             ? 'blue'
             : 'muted'
       }
+      truncate={isCustom}
+      className={cn(
+        'whitespace-nowrap',
+        isCustom && 'max-w-[104px]',
+        className,
+      )}
     >
       {label}
     </SoftChip>

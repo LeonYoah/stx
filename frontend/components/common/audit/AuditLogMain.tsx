@@ -28,6 +28,12 @@ import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import {Select} from '@/components/arc/select/select';
 import {
+  EnvironmentFilterSelect,
+  environmentFilterToParam,
+  environmentLabelKey,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {
   ArcDateRangePicker,
   TableCard,
   WorkspaceHeader,
@@ -75,6 +81,7 @@ type AuditFilters = {
   source: string;
   actionGroup: string;
   resourceType: string;
+  environment: string;
   startDate: string;
   endDate: string;
 };
@@ -84,6 +91,7 @@ const INITIAL_FILTERS: AuditFilters = {
   source: ALL_VALUE,
   actionGroup: ALL_VALUE,
   resourceType: ALL_VALUE,
+  environment: ALL_VALUE,
   startDate: '',
   endDate: '',
 };
@@ -101,6 +109,7 @@ export function AuditLogMain() {
   } = useServerListQuery({
     initialFilters: INITIAL_FILTERS,
     defaultPageSize: DEFAULT_PAGE_SIZE,
+    urlSync: {filterKeys: ['environment']},
   });
 
   const [usernameDraft, setUsernameDraft] = useState(filters.username);
@@ -138,6 +147,9 @@ export function AuditLogMain() {
           filters.actionGroup !== ALL_VALUE ? filters.actionGroup : undefined,
         resource_type:
           filters.resourceType !== ALL_VALUE ? filters.resourceType : undefined,
+        environment: environmentFilterToParam(
+          filters.environment as EnvironmentFilterValue,
+        ),
         start_time: startTime,
         end_time: endTime,
       };
@@ -191,6 +203,7 @@ export function AuditLogMain() {
     filters.source !== ALL_VALUE ||
     filters.actionGroup !== ALL_VALUE ||
     filters.resourceType !== ALL_VALUE ||
+    filters.environment !== ALL_VALUE ||
     Boolean(filters.startDate) ||
     Boolean(filters.endDate);
 
@@ -198,6 +211,15 @@ export function AuditLogMain() {
     const parts: string[] = [];
     if (filters.username) {
       parts.push(filters.username);
+    }
+    if (filters.environment !== ALL_VALUE) {
+      parts.push(
+        t(
+          `workbenchStudio.${environmentLabelKey(
+            filters.environment === 'unset' ? '' : filters.environment,
+          )}`,
+        ),
+      );
     }
     if (filters.source !== ALL_VALUE) {
       parts.push(
@@ -267,6 +289,14 @@ export function AuditLogMain() {
                 commitUsername();
               }
             }}
+          />
+        </div>
+        <div className={cn(layout.filterCtrl, 'shrink-0')}>
+          <EnvironmentFilterSelect
+            value={(filters.environment || ALL_VALUE) as EnvironmentFilterValue}
+            onValueChange={(v) => patchFilters({environment: v})}
+            ariaLabel={t('audit.envFilter')}
+            dataTestId='audit-env-filter'
           />
         </div>
         <div className={cn(layout.filterCtrl, layout.filterWsm)}>
@@ -373,9 +403,13 @@ export function AuditLogMain() {
                   title={t('audit.noAuditLogs')}
                   description={
                     filtersActive
-                      ? activeFilterSummary
-                        ? `${t('common.noMatchingData')} (${activeFilterSummary})`
-                        : t('common.noMatchingData')
+                      ? filters.environment !== ALL_VALUE
+                        ? activeFilterSummary
+                          ? `${t('audit.noAuditLogsInEnv')} (${activeFilterSummary})`
+                          : t('audit.noAuditLogsInEnv')
+                        : activeFilterSummary
+                          ? `${t('common.noMatchingData')} (${activeFilterSummary})`
+                          : t('common.noMatchingData')
                       : t('audit.noAuditLogsHint')
                   }
                   action={

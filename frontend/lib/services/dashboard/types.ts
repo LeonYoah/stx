@@ -317,6 +317,7 @@ export interface OverviewStats {
 export interface ClusterSummary {
   id: number;
   name: string;
+  environment?: string;
   /** DB status; may be "unhealthy" when running but 0 nodes online */
   status: string;
   deployment_mode: string;
@@ -335,6 +336,7 @@ export interface ClusterSummary {
 export interface HostSummary {
   id: number;
   name: string;
+  environment?: string;
   ip_address: string;
   is_online: boolean;
   agent_status: string;

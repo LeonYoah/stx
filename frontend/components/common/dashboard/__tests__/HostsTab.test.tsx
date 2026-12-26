@@ -124,6 +124,7 @@ const payload = (source: 'prometheus' | 'none'): HomeHostDashboard => ({
 
 const query: DashboardQuery = {
   tab: 'hosts',
+  environment: 'all',
   clusterId: undefined,
   status: '',
   mode: '',
@@ -154,6 +155,7 @@ describe('HostsTab', () => {
     expect(await screen.findByText('t1')).toBeTruthy();
     expect(home.getHosts).toHaveBeenCalledWith({
       cluster_id: undefined,
+      environment: undefined,
       range: '1h',
     });
     expect(await screen.findByTestId('host-panel-1-cpu')).toBeTruthy();
@@ -255,5 +257,38 @@ describe('HostsTab', () => {
     expect(screen.getByTestId('host-panel-9-active_pods')).toBeTruthy();
     expect(screen.getByTestId('host-panel-9-fs')).toHaveTextContent('PVC 存储');
     expect(screen.getByTestId('host-panel-9-fs')).toHaveTextContent('42%');
+  });
+
+  it('propagates environment, renders EnvironmentBadge, and shows env empty state', async () => {
+    home.getHosts.mockResolvedValue({
+      ...payload('none'),
+      hosts: [{...payload('none').hosts[0]!, environment: 'prod'}],
+    });
+    const {unmount} = render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HostsTab query={{...query, environment: 'prod'}} />
+      </NextIntlClientProvider>,
+    );
+    expect(await screen.findByText('t1')).toBeTruthy();
+    expect(home.getHosts).toHaveBeenCalledWith({
+      cluster_id: undefined,
+      environment: 'prod',
+      range: '1h',
+    });
+    expect(screen.getByText('生产')).toBeInTheDocument();
+    unmount();
+
+    home.getHosts.mockResolvedValue({...payload('none'), hosts: []});
+    const update = vi.fn();
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HostsTab query={{...query, environment: 'dev'}} update={update} />
+      </NextIntlClientProvider>,
+    );
+    expect(
+      await screen.findByText(zh.dashboard.home.envEmptyTitle),
+    ).toBeInTheDocument();
+    screen.getByRole('button', {name: zh.dashboard.home.clearEnvFilter}).click();
+    expect(update).toHaveBeenCalledWith({environment: undefined, page: 1});
   });
 });

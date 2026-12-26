@@ -33,6 +33,13 @@ import {LayoutGroup, motion} from 'motion/react';
 import {Alert} from '@/components/arc/alert/alert';
 import {SeverityChip} from '../status-chips';
 import {
+  EnvironmentBadge,
+  environmentLabelKey,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {useAuth} from '@/hooks/use-auth';
+import {
   NeutralChip,
   SegmentedPanelTransition,
   TruncatedText,
@@ -54,10 +61,16 @@ import type {ClusterInfo} from '@/lib/services/cluster';
 import type {
   AlertNotificationDefaults,
   ClusterRule,
+  ClusterRuleEnvironment,
   ClusterRuleLayerRequest,
 } from '@/lib/services/monitoring';
 import {cn} from '@/lib/utils';
-import {formatRuleThreshold, resolveRuleForCluster} from '../monitoring-utils';
+import {
+  RULE_ENVIRONMENTS,
+  formatRuleThreshold,
+  resolveRuleForCluster,
+  resolveRuleForEnvironment,
+} from '../monitoring-utils';
 import {useViewMorph, type ViewMorph} from '@/lib/animations/view-morph';
 import {DetailHost, useDetailNarrow} from '@/components/common/layout';
 import {DirtyCloseDialog} from '@/components/common/layout';
@@ -80,7 +93,11 @@ type RuleStatusFilter = 'all' | 'enabled' | 'disabled' | 'exceptions';
 type RuleSort = 'default' | 'name' | 'severity';
 type PendingNav =
   | {type: 'key'; key: string | null}
-  | {type: 'cluster'; clusterId: number | null};
+  | {
+      type: 'context';
+      clusterId: number | null;
+      environment: ClusterRuleEnvironment | null;
+    };
 
 const PAGE_SIZE = 10;
 const RULE_SCOPE_ORDER = ['cluster', 'job'] as const;
@@ -117,6 +134,9 @@ export function RulesPanel({
   onConfigureNotify,
 }: RulesPanelProps) {
   const t = useTranslations('monitoring');
+  const tStudio = useTranslations('workbenchStudio');
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const locale = useLocale();
   const router = useRouter();
   const pathname = usePathname();
@@ -137,6 +157,8 @@ export function RulesPanel({
     initialActiveKey ?? null,
   );
   const [contextClusterId, setContextClusterId] = useState<number | null>(null);
+  const [contextEnvironment, setContextEnvironment] =
+    useState<ClusterRuleEnvironment | null>(null);
   const [ruleDirty, setRuleDirty] = useState(false);
   const [pendingNav, setPendingNav] = useState<PendingNav | null>(null);
   const view = searchParams.get('view') === 'grid' ? 'grid' : 'list';
@@ -154,6 +176,7 @@ export function RulesPanel({
     layers: {
       key: string;
       clusterId: number | null;
+      environment: ClusterRuleEnvironment | null;
       existed: boolean;
       raw: ClusterRuleLayerRequest | null;
     }[];
@@ -196,6 +219,66 @@ export function RulesPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const clusterEnvMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const c of clusters) {
+      if (c.environment) {
+        map.set(c.id, c.environment);
+      }
+    }
+    for (const r of rules) {
+      for (const ov of r.overrides) {
+        if (ov.cluster_environment && !map.has(ov.cluster_id)) {
+          map.set(ov.cluster_id, ov.cluster_environment);
+        }
+      }
+    }
+    return map;
+  }, [clusters, rules]);
+
+  const resolveForCurrentContext = useCallback(
+    (rule: ClusterRule) => {
+      if (contextEnvironment != null) {
+        return resolveRuleForEnvironment(rule, contextEnvironment);
+      }
+      return resolveRuleForCluster(
+        rule,
+        contextClusterId,
+        contextClusterId != null
+          ? clusterEnvMap.get(contextClusterId)
+          : undefined,
+      );
+    },
+    [contextClusterId, contextEnvironment, clusterEnvMap],
+  );
+
+  const contextLockReason = useMemo(() => {
+    if (isAdmin) {
+      return undefined;
+    }
+    if (contextEnvironment != null) {
+      return contextEnvironment === 'prod'
+        ? t('adminOnlyProdEnvRule')
+        : undefined;
+    }
+    if (contextClusterId != null) {
+      return isProduction({environment: clusterEnvMap.get(contextClusterId)})
+        ? t('adminOnlyProdClusterRule')
+        : undefined;
+    }
+    return t('adminOnlyGlobalRule');
+  }, [isAdmin, contextEnvironment, contextClusterId, clusterEnvMap, t]);
+
+  const envOverrideCounts = useMemo(() => {
+    const map = new Map<ClusterRuleEnvironment, number>();
+    for (const r of rules) {
+      for (const ov of r.environment_overrides ?? []) {
+        map.set(ov.environment, (map.get(ov.environment) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [rules]);
+
   const clusterOverrideCounts = useMemo(() => {
     const map = new Map<number, number>();
     for (const r of rules) {
@@ -207,17 +290,37 @@ export function RulesPanel({
   }, [rules]);
 
   const contextOptions = useMemo(() => {
-    const base = [{value: 'global', label: t('contextGlobal')}];
+    const base: {value: string; label: string; keywords?: string[]}[] = [
+      {value: 'global', label: t('layerGlobal')},
+    ];
+    for (const env of RULE_ENVIRONMENTS) {
+      const envName = tStudio(environmentLabelKey(env));
+      const cnt = envOverrideCounts.get(env) ?? 0;
+      base.push({
+        value: `env:${env}`,
+        label:
+          cnt > 0
+            ? `${t('layerEnv')} · ${envName} (${t('contextEnvCount', {count: cnt})})`
+            : `${t('layerEnv')} · ${envName}`,
+        keywords: [env, envName],
+      });
+    }
     const seen = new Set<number>();
     for (const c of clusters) {
       seen.add(c.id);
       const cnt = clusterOverrideCounts.get(c.id) ?? 0;
+      const envName = c.environment
+        ? tStudio(environmentLabelKey(c.environment))
+        : '';
       base.push({
         value: String(c.id),
         label:
           cnt > 0
             ? t('contextClusterCount', {name: c.name, count: cnt})
-            : c.name,
+            : envName
+              ? `${c.name} · ${envName}`
+              : c.name,
+        keywords: envName ? [c.environment ?? '', envName] : undefined,
       });
     }
     for (const [id, cnt] of clusterOverrideCounts.entries()) {
@@ -233,12 +336,19 @@ export function RulesPanel({
       }
     }
     return base;
-  }, [clusters, clusterOverrideCounts, rules, t]);
+  }, [
+    clusters,
+    clusterOverrideCounts,
+    envOverrideCounts,
+    rules,
+    t,
+    tStudio,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = rules.filter((r) => {
-      const resolved = resolveRuleForCluster(r, contextClusterId);
+      const resolved = resolveForCurrentContext(r);
       if (statusFilter === 'enabled' && !resolved.enabled) {
         return false;
       }
@@ -268,23 +378,19 @@ export function RulesPanel({
     if (sort === 'severity') {
       return [...list].sort(
         (a, b) =>
-          Number(
-            resolveRuleForCluster(b, contextClusterId).severity === 'critical',
-          ) -
-          Number(
-            resolveRuleForCluster(a, contextClusterId).severity === 'critical',
-          ),
+          Number(resolveForCurrentContext(b).severity === 'critical') -
+          Number(resolveForCurrentContext(a).severity === 'critical'),
       );
     }
     return list;
-  }, [rules, contextClusterId, statusFilter, query, locale, sort]);
+  }, [rules, resolveForCurrentContext, statusFilter, query, locale, sort]);
 
   const segCounts = useMemo(() => {
     let enabled = 0;
     let disabled = 0;
     let exceptions = 0;
     for (const r of rules) {
-      const resolved = resolveRuleForCluster(r, contextClusterId);
+      const resolved = resolveForCurrentContext(r);
       if (resolved.enabled) {
         enabled += 1;
       } else {
@@ -295,12 +401,12 @@ export function RulesPanel({
       }
     }
     return {all: rules.length, enabled, disabled, exceptions};
-  }, [rules, contextClusterId]);
+  }, [rules, resolveForCurrentContext]);
 
   const [page, setPage] = useState(1);
   useEffect(() => {
     setPage(1);
-  }, [statusFilter, query, sort, view, contextClusterId]);
+  }, [statusFilter, query, sort, view, contextClusterId, contextEnvironment]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pageItems = filtered.slice(
@@ -334,21 +440,25 @@ export function RulesPanel({
     [activeKey, ruleDirty],
   );
 
-  const requestContextCluster = useCallback(
-    (clusterId: number | null) => {
-      if (clusterId === contextClusterId) {
+  const requestContext = useCallback(
+    (clusterId: number | null, environment: ClusterRuleEnvironment | null) => {
+      if (
+        clusterId === contextClusterId &&
+        environment === contextEnvironment
+      ) {
         return;
       }
       if (ruleDirty && activeKey != null) {
-        setPendingNav({type: 'cluster', clusterId});
+        setPendingNav({type: 'context', clusterId, environment});
         return;
       }
       setContextClusterId(clusterId);
+      setContextEnvironment(environment);
       setUndo(null);
       setRuleDirty(false);
       setPendingNav(null);
     },
-    [contextClusterId, ruleDirty, activeKey],
+    [contextClusterId, contextEnvironment, ruleDirty, activeKey],
   );
 
   const commitPending = useCallback(() => {
@@ -359,6 +469,7 @@ export function RulesPanel({
       setActiveKey(pendingNav.key);
     } else {
       setContextClusterId(pendingNav.clusterId);
+      setContextEnvironment(pendingNav.environment);
       setUndo(null);
     }
     setRuleDirty(false);
@@ -386,12 +497,55 @@ export function RulesPanel({
 
   const toggleEnabled = useCallback(
     async (rule: ClusterRule, on: boolean) => {
-      if (toggling.has(rule.key)) {
+      if (toggling.has(rule.key) || contextLockReason) {
         return;
       }
       setToggling((s) => new Set(s).add(rule.key));
       setError(null);
       const snapshotRule = rule;
+      if (contextEnvironment != null) {
+        const envOv =
+          (rule.environment_overrides ?? []).find(
+            (o) => o.environment === contextEnvironment,
+          ) ?? null;
+        setRules((rs) =>
+          rs.map((r) => {
+            if (r.key !== rule.key || !envOv) {
+              return r;
+            }
+            return {
+              ...r,
+              environment_overrides: (r.environment_overrides ?? []).map((o) =>
+                o.environment === contextEnvironment
+                  ? {...o, enabled: on, effective: {...o.effective, enabled: on}}
+                  : o,
+              ),
+            };
+          }),
+        );
+        try {
+          const body = envOv ? layerBody(envOv, {enabled: on}) : {enabled: on};
+          const updated =
+            await services.monitoring.updateClusterRuleEnvironmentOverride(
+              rule.key,
+              contextEnvironment,
+              body,
+            );
+          setRules((rs) => rs.map((r) => (r.key === rule.key ? updated : r)));
+        } catch (err) {
+          setRules((rs) =>
+            rs.map((r) => (r.key === rule.key ? snapshotRule : r)),
+          );
+          setError(err instanceof Error ? err.message : String(err));
+        } finally {
+          setToggling((s) => {
+            const next = new Set(s);
+            next.delete(rule.key);
+            return next;
+          });
+        }
+        return;
+      }
       if (contextClusterId == null) {
         setRules((rs) =>
           rs.map((r) => (r.key === rule.key ? {...r, enabled: on} : r)),
@@ -458,15 +612,18 @@ export function RulesPanel({
         });
       }
     },
-    [toggling, contextClusterId],
+    [toggling, contextClusterId, contextEnvironment, contextLockReason],
   );
 
   const batchSet = useCallback(
     async (enabled: boolean) => {
+      if (contextLockReason) {
+        return;
+      }
       const targets = rules.filter(
         (r) =>
           selected.has(r.key) &&
-          resolveRuleForCluster(r, contextClusterId).enabled !== enabled,
+          resolveForCurrentContext(r).enabled !== enabled,
       );
       if (targets.length === 0) {
         setSelected(new Set());
@@ -475,10 +632,24 @@ export function RulesPanel({
       setBatchBusy(true);
       setError(null);
       const prevLayers = targets.map((r) => {
+        if (contextEnvironment != null) {
+          const envOv =
+            (r.environment_overrides ?? []).find(
+              (o) => o.environment === contextEnvironment,
+            ) ?? null;
+          return {
+            key: r.key,
+            clusterId: null,
+            environment: contextEnvironment,
+            existed: envOv != null,
+            raw: envOv ? layerBody(envOv, {}) : null,
+          };
+        }
         if (contextClusterId == null) {
           return {
             key: r.key,
             clusterId: null,
+            environment: null,
             existed: true,
             raw: layerBody(r.global, {}),
           };
@@ -488,13 +659,26 @@ export function RulesPanel({
         return {
           key: r.key,
           clusterId: contextClusterId,
+          environment: null,
           existed: ov != null,
           raw: ov ? layerBody(ov, {}) : null,
         };
       });
       try {
         for (const r of targets) {
-          if (contextClusterId == null) {
+          if (contextEnvironment != null) {
+            const envOv =
+              (r.environment_overrides ?? []).find(
+                (o) => o.environment === contextEnvironment,
+              ) ?? null;
+            const updated =
+              await services.monitoring.updateClusterRuleEnvironmentOverride(
+                r.key,
+                contextEnvironment,
+                envOv ? layerBody(envOv, {enabled}) : {enabled},
+              );
+            setRules((rs) => rs.map((x) => (x.key === r.key ? updated : x)));
+          } else if (contextClusterId == null) {
             const updated = await services.monitoring.updateClusterRule(
               r.key,
               layerBody(r.global, {enabled}),
@@ -522,7 +706,16 @@ export function RulesPanel({
         setSelected(new Set());
       }
     },
-    [rules, selected, contextClusterId, load],
+    [
+      rules,
+      selected,
+      contextClusterId,
+      contextEnvironment,
+      contextLockReason,
+      resolveForCurrentContext,
+      load,
+      setSelected,
+    ],
   );
 
   const undoBatch = useCallback(async () => {
@@ -533,8 +726,25 @@ export function RulesPanel({
     setUndo(null);
     setBatchBusy(true);
     try {
-      for (const {key, clusterId, existed, raw} of layers) {
-        if (clusterId == null) {
+      for (const {key, clusterId, environment, existed, raw} of layers) {
+        if (environment != null) {
+          if (existed && raw) {
+            const updated =
+              await services.monitoring.updateClusterRuleEnvironmentOverride(
+                key,
+                environment,
+                raw,
+              );
+            setRules((rs) => rs.map((x) => (x.key === key ? updated : x)));
+          } else {
+            await services.monitoring.deleteClusterRuleEnvironmentOverride(
+              key,
+              environment,
+            );
+            const fresh = await services.monitoring.getClusterRule(key);
+            setRules((rs) => rs.map((x) => (x.key === key ? fresh : x)));
+          }
+        } else if (clusterId == null) {
           if (raw) {
             const updated = await services.monitoring.updateClusterRule(
               key,
@@ -637,19 +847,32 @@ export function RulesPanel({
             <div className={cn(layout.filterCtrl, styles.filterWlg)}>
               <Combobox
                 label={t('contextLabel')}
-                value={contextClusterId != null ? String(contextClusterId) : 'global'}
+                value={
+                  contextClusterId != null
+                    ? String(contextClusterId)
+                    : contextEnvironment
+                      ? `env:${contextEnvironment}`
+                      : 'global'
+                }
                 onValueChange={(v) => {
                   if (!v || v === 'global') {
-                    requestContextCluster(null);
+                    requestContext(null, null);
+                    return;
+                  }
+                  if (v.startsWith('env:')) {
+                    const env = v.slice(4) as ClusterRuleEnvironment;
+                    if (RULE_ENVIRONMENTS.includes(env)) {
+                      requestContext(null, env);
+                    }
                     return;
                   }
                   const id = Number(v);
                   if (Number.isFinite(id) && id > 0) {
-                    requestContextCluster(id);
+                    requestContext(id, null);
                   }
                 }}
                 options={contextOptions}
-                placeholder={t('contextGlobal')}
+                placeholder={t('layerGlobal')}
                 emptyMessage={t('comboboxEmpty')}
               />
             </div>
@@ -810,6 +1033,13 @@ export function RulesPanel({
                         key={rule.key}
                         rule={rule}
                         contextClusterId={contextClusterId}
+                        contextEnvironment={contextEnvironment}
+                        clusterEnvironment={
+                          contextClusterId != null
+                            ? clusterEnvMap.get(contextClusterId)
+                            : undefined
+                        }
+                        lockReason={contextLockReason}
                         active={activeKey === rule.key}
                         morph={morph}
                         flyOrigin={flyOriginRef}
@@ -822,6 +1052,9 @@ export function RulesPanel({
                   <RuleListView
                     rules={pageItems}
                     contextClusterId={contextClusterId}
+                    contextEnvironment={contextEnvironment}
+                    clusterEnvMap={clusterEnvMap}
+                    lockReason={contextLockReason}
                     activeKey={activeKey}
                     selected={selected}
                     toggling={toggling}
@@ -842,24 +1075,45 @@ export function RulesPanel({
                 busy={batchBusy}
                 onClear={() => setSelected(new Set())}
               >
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='secondary'
-                  disabled={batchBusy}
-                  onClick={() => void batchSet(true)}
-                >
-                  {t('batchEnable')}
-                </Button>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='secondary'
-                  disabled={batchBusy}
-                  onClick={() => void batchSet(false)}
-                >
-                  {t('batchDisable')}
-                </Button>
+                {contextLockReason ? (
+                  <>
+                    <DisabledReasonTooltip reason={contextLockReason}>
+                      <span className='inline-flex' tabIndex={0}>
+                        <Button type='button' size='sm' variant='secondary' disabled>
+                          {t('batchEnable')}
+                        </Button>
+                      </span>
+                    </DisabledReasonTooltip>
+                    <DisabledReasonTooltip reason={contextLockReason}>
+                      <span className='inline-flex' tabIndex={0}>
+                        <Button type='button' size='sm' variant='secondary' disabled>
+                          {t('batchDisable')}
+                        </Button>
+                      </span>
+                    </DisabledReasonTooltip>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='secondary'
+                      disabled={batchBusy}
+                      onClick={() => void batchSet(true)}
+                    >
+                      {t('batchEnable')}
+                    </Button>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='secondary'
+                      disabled={batchBusy}
+                      onClick={() => void batchSet(false)}
+                    >
+                      {t('batchDisable')}
+                    </Button>
+                  </>
+                )}
               </BatchBar>
             ) : undo ? (
               <BatchBar
@@ -906,15 +1160,17 @@ export function RulesPanel({
           >
             {drawerRule ? (
               <RuleDetailPanel
-                key={`${drawerRule.key}:${contextClusterId ?? 'global'}`}
+                key={`${drawerRule.key}:${contextEnvironment ?? contextClusterId ?? 'global'}`}
                 rule={drawerRule}
                 contextClusterId={contextClusterId}
+                contextEnvironment={contextEnvironment}
                 clusters={clusters}
+                isAdmin={isAdmin}
                 onClose={() => requestKey(null)}
                 onSaved={applySaved}
                 onToggleEnabled={toggleEnabled}
                 onConfigureNotify={onConfigureNotify}
-                onSwitchToGlobal={() => requestContextCluster(null)}
+                onSwitchToGlobal={() => requestContext(null, null)}
                 onDirtyChange={setRuleDirty}
               />
             ) : null}
@@ -942,6 +1198,9 @@ export function RulesPanel({
 function RuleListView({
   rules,
   contextClusterId,
+  contextEnvironment,
+  clusterEnvMap,
+  lockReason,
   activeKey,
   selected,
   toggling,
@@ -954,6 +1213,9 @@ function RuleListView({
 }: {
   rules: ClusterRule[];
   contextClusterId: number | null;
+  contextEnvironment: ClusterRuleEnvironment | null;
+  clusterEnvMap: Map<number, string>;
+  lockReason?: string;
   activeKey: string | null;
   selected: Set<string>;
   toggling: Set<string>;
@@ -1010,13 +1272,26 @@ function RuleListView({
         <span>{t('colStatus')}</span>
         <span className='hidden lg:block'>{t('colThreshold')}</span>
         <span className={layout.right}>
-          {contextClusterId != null ? t('colSource') : t('colExceptions')}
+          {contextClusterId != null || contextEnvironment != null
+            ? t('colSource')
+            : t('colExceptions')}
         </span>
         <span className={layout.right}>{t('fieldEnabled')}</span>
       </motion.div>
       <div className={layout.tableScroll} ref={listRef}>
         {rules.map((rule) => {
-          const resolved = resolveRuleForCluster(rule, contextClusterId);
+          const resolved =
+            contextEnvironment != null
+              ? resolveRuleForEnvironment(rule, contextEnvironment)
+              : resolveRuleForCluster(
+                  rule,
+                  contextClusterId,
+                  contextClusterId != null
+                    ? clusterEnvMap.get(contextClusterId)
+                    : undefined,
+                );
+          const totalOverrides =
+            rule.override_count + (rule.environment_overrides?.length ?? 0);
           const name = locale === 'en' ? rule.name_en || rule.name : rule.name;
           const description =
             locale === 'en'
@@ -1128,26 +1403,50 @@ function RuleListView({
                 )}
               </span>
               <span className={cn(layout.sub, styles.num, layout.right)}>
-                {contextClusterId != null ? (
-                  resolved.isOverridden ? (
-                    <NeutralChip>{t('sourceCustom')}</NeutralChip>
+                {contextClusterId != null || contextEnvironment != null ? (
+                  resolved.source === 'cluster' ? (
+                    <NeutralChip>{t('layerCluster')}</NeutralChip>
+                  ) : resolved.source === 'env' ? (
+                    <span className={cn(styles.clusterInline, 'justify-end')}>
+                      <EnvironmentBadge
+                        environment={resolved.environment ?? undefined}
+                        className='shrink-0'
+                      />
+                      <NeutralChip>{t('sourceEnv')}</NeutralChip>
+                    </span>
                   ) : (
-                    t('sourceGlobal')
+                    t('layerGlobal')
                   )
-                ) : rule.override_count > 0 ? (
-                  rule.override_count
+                ) : totalOverrides > 0 ? (
+                  totalOverrides
                 ) : (
                   '—'
                 )}
               </span>
               <div className={layout.rowActions}>
-                <Switch
-                  checked={resolved.enabled}
-                  disabled={toggling.has(rule.key)}
-                  onCheckedChange={(on) => void onToggleEnabled(rule, on)}
-                  aria-label={t('fieldEnabled')}
-                  onClick={(e) => e.stopPropagation()}
-                />
+                {lockReason ? (
+                  <DisabledReasonTooltip reason={lockReason}>
+                    <span
+                      className='inline-flex'
+                      tabIndex={0}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Switch
+                        checked={resolved.enabled}
+                        disabled
+                        aria-label={t('fieldEnabled')}
+                      />
+                    </span>
+                  </DisabledReasonTooltip>
+                ) : (
+                  <Switch
+                    checked={resolved.enabled}
+                    disabled={toggling.has(rule.key)}
+                    onCheckedChange={(on) => void onToggleEnabled(rule, on)}
+                    aria-label={t('fieldEnabled')}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                )}
               </div>
             </motion.div>
           );
@@ -1160,6 +1459,9 @@ function RuleListView({
 function RuleCard({
   rule,
   contextClusterId,
+  contextEnvironment,
+  clusterEnvironment,
+  lockReason,
   active,
   morph,
   flyOrigin,
@@ -1168,6 +1470,9 @@ function RuleCard({
 }: {
   rule: ClusterRule;
   contextClusterId: number | null;
+  contextEnvironment: ClusterRuleEnvironment | null;
+  clusterEnvironment?: string;
+  lockReason?: string;
   active: boolean;
   morph: ViewMorph;
   flyOrigin: RefObject<HTMLElement | null>;
@@ -1176,7 +1481,10 @@ function RuleCard({
 }) {
   const t = useTranslations('monitoring');
   const locale = useLocale();
-  const resolved = resolveRuleForCluster(rule, contextClusterId);
+  const resolved =
+    contextEnvironment != null
+      ? resolveRuleForEnvironment(rule, contextEnvironment)
+      : resolveRuleForCluster(rule, contextClusterId, clusterEnvironment);
   const name = locale === 'en' ? rule.name_en || rule.name : rule.name;
   const description =
     locale === 'en'
@@ -1188,13 +1496,17 @@ function RuleCard({
       targetRef: descRef,
       content: description,
     });
+  const totalOverrides =
+    rule.override_count + (rule.environment_overrides?.length ?? 0);
   const metaSuffix =
-    contextClusterId != null
-      ? resolved.isOverridden
-        ? ` · ${t('sourceCustom')}`
-        : ''
-      : rule.override_count > 0
-        ? ` · ${t('exceptions', {count: rule.override_count})}`
+    contextClusterId != null || contextEnvironment != null
+      ? resolved.source === 'cluster'
+        ? ` · ${t('layerCluster')}`
+        : resolved.source === 'env'
+          ? ` · ${t('sourceEnv')}`
+          : ''
+      : totalOverrides > 0
+        ? ` · ${t('exceptions', {count: totalOverrides})}`
         : '';
   return (
     <motion.div
@@ -1292,13 +1604,29 @@ function RuleCard({
           )}
           {metaSuffix}
         </span>
-        <Switch
-          checked={resolved.enabled}
-          onCheckedChange={onToggleEnabled}
-          onClick={(e) => e.stopPropagation()}
-          aria-label={t('fieldEnabled')}
-          className='shrink-0'
-        />
+        {lockReason ? (
+          <DisabledReasonTooltip reason={lockReason}>
+            <span
+              className='inline-flex shrink-0'
+              tabIndex={0}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Switch
+                checked={resolved.enabled}
+                disabled
+                aria-label={t('fieldEnabled')}
+              />
+            </span>
+          </DisabledReasonTooltip>
+        ) : (
+          <Switch
+            checked={resolved.enabled}
+            onCheckedChange={onToggleEnabled}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={t('fieldEnabled')}
+            className='shrink-0'
+          />
+        )}
       </motion.div>
     </motion.div>
   );

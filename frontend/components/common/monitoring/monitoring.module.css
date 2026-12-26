@@ -34,7 +34,34 @@
 
 .filterWlg {
   flex: none;
-  width: 196px;
+  width: 236px;
+}
+
+.envFilterW {
+  flex: none;
+  width: 180px;
+  min-width: 172px;
+}
+
+.clusterInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rightNum {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.layerBadgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 /* ---------------- stats strip ---------------- */

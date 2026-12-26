@@ -363,7 +363,15 @@ export class SyncService extends BaseService {
   }
 
   static async listJobs(params?: SyncJobListParams): Promise<SyncJobListData> {
-    const data = await this.get<SyncJobListData>('/jobs', params);
+    const query = params
+      ? {
+          ...params,
+          ...(params.environment !== undefined
+            ? {environment: params.environment.trim() || undefined}
+            : {}),
+        }
+      : undefined;
+    const data = await this.get<SyncJobListData>('/jobs', query);
 
     return {...data, items: data?.items ?? []};
   }

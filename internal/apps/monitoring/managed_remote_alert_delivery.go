@@ -328,7 +328,8 @@ func (s *Service) sendManagedRemoteAlertPolicyNotification(
 	if err != nil {
 		return nil, err
 	}
-	payload, err := buildManagedRemoteAlertPolicyPayload(channel, record, policy, eventType, recipients)
+	env := s.resolveClusterEnvironmentByIDString(ctx, record.ClusterID)
+	payload, err := buildManagedRemoteAlertPolicyPayloadForEnv(channel, record, policy, eventType, recipients, env)
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +343,17 @@ func buildManagedRemoteAlertPolicyPayload(
 	eventType NotificationDeliveryEventType,
 	recipients []string,
 ) (interface{}, error) {
+	return buildManagedRemoteAlertPolicyPayloadForEnv(channel, record, policy, eventType, recipients, "")
+}
+
+func buildManagedRemoteAlertPolicyPayloadForEnv(
+	channel *NotificationChannel,
+	record *RemoteAlertRecord,
+	policy *AlertPolicy,
+	eventType NotificationDeliveryEventType,
+	recipients []string,
+	env string,
+) (interface{}, error) {
 	if channel == nil {
 		return nil, fmt.Errorf("notification channel not found")
 	}
@@ -349,8 +361,9 @@ func buildManagedRemoteAlertPolicyPayload(
 		return nil, fmt.Errorf("remote alert record is required")
 	}
 
-	title := buildRemoteAlertMessageTitle(record, eventType)
-	message := buildRemoteAlertMessageText(record, eventType)
+	normalizedEnv := normalizeClusterEnvironment(env)
+	title := buildRemoteAlertMessageTitleForEnv(record, eventType, normalizedEnv)
+	message := buildRemoteAlertMessageTextForEnv(record, eventType, normalizedEnv)
 	labels := parseRemoteAlertLabels(record)
 	annotations := parseRemoteAlertAnnotations(record)
 	alert := map[string]interface{}{
@@ -367,6 +380,9 @@ func buildManagedRemoteAlertPolicyPayload(
 		"labels":       labels,
 		"annotations":  annotations,
 		"starts_at":    time.Unix(record.StartsAt, 0).UTC().Format(time.RFC3339),
+	}
+	if normalizedEnv != "" {
+		alert["environment"] = normalizedEnv
 	}
 	if record.ResolvedAt != nil {
 		alert["resolved_at"] = record.ResolvedAt.UTC().Format(time.RFC3339)
@@ -398,7 +414,7 @@ func buildManagedRemoteAlertPolicyPayload(
 		return &emailNotificationPayload{
 			Subject: title,
 			Text:    message,
-			HTML:    buildRemoteAlertMessageHTML(record, eventType),
+			HTML:    buildRemoteAlertMessageHTMLForEnv(record, eventType, normalizedEnv),
 			To:      recipients,
 		}, nil
 	default:

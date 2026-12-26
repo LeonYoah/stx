@@ -81,18 +81,49 @@ func (r *Repository) GetAutoPolicyByID(ctx context.Context, id uint) (*Inspectio
 // ListAutoPolicies 返回分页自动巡检策略，支持可选集群过滤。
 // clusterID 为 nil 表示全部，指向 0 表示仅全局策略。
 func (r *Repository) ListAutoPolicies(ctx context.Context, clusterID *uint, page, pageSize int) ([]*InspectionAutoPolicy, int64, error) {
+	return r.ListAutoPoliciesByFilter(ctx, clusterID, nil, "", page, pageSize)
+}
+
+func (r *Repository) ListAutoPoliciesByFilter(ctx context.Context, clusterID *uint, clusterIDs []uint, envFilter string, page, pageSize int) ([]*InspectionAutoPolicy, int64, error) {
 	if r == nil || r.db == nil {
 		return nil, 0, ErrDiagnosticsRepositoryUnavailable
 	}
 
 	query := r.db.WithContext(ctx).Model(&InspectionAutoPolicy{})
 	if clusterID != nil {
-		query = query.Where("cluster_id = ?", *clusterID)
+		if *clusterID == 0 {
+			query = query.Where("cluster_id = 0")
+			if envFilter == "unset" {
+				query = query.Where("(environment = '' OR environment IS NULL)")
+			} else if envFilter != "" {
+				query = query.Where("environment = ?", envFilter)
+			}
+		} else {
+			if envFilter != "" && !uintSliceContains(clusterIDs, *clusterID) {
+				return []*InspectionAutoPolicy{}, 0, nil
+			}
+			query = query.Where("cluster_id = ?", *clusterID)
+		}
+	} else if envFilter == "unset" {
+		if len(clusterIDs) > 0 {
+			query = query.Where("(cluster_id IN ? OR (cluster_id = 0 AND (environment = '' OR environment IS NULL)))", clusterIDs)
+		} else {
+			query = query.Where("cluster_id = 0 AND (environment = '' OR environment IS NULL)")
+		}
+	} else if envFilter != "" {
+		if len(clusterIDs) > 0 {
+			query = query.Where("(cluster_id IN ? OR (cluster_id = 0 AND environment = ?))", clusterIDs, envFilter)
+		} else {
+			query = query.Where("cluster_id = 0 AND environment = ?", envFilter)
+		}
 	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
+	}
+	if total == 0 {
+		return []*InspectionAutoPolicy{}, 0, nil
 	}
 
 	page, pageSize = normalizePagination(page, pageSize)
@@ -118,12 +149,22 @@ func (r *Repository) ListAllEnabledPolicies(ctx context.Context) ([]*InspectionA
 }
 
 func (r *Repository) ListEnabledPoliciesForCluster(ctx context.Context, clusterID uint) ([]*InspectionAutoPolicy, error) {
+	return r.ListEnabledPoliciesForClusterEnv(ctx, clusterID, "")
+}
+
+func (r *Repository) ListEnabledPoliciesForClusterEnv(ctx context.Context, clusterID uint, clusterEnv string) ([]*InspectionAutoPolicy, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
 	}
+	env := normalizeClusterEnvironment(clusterEnv)
+	query := r.db.WithContext(ctx).Where("enabled = ?", true)
+	if env == "" {
+		query = query.Where("(cluster_id = ? OR (cluster_id = 0 AND (environment = '' OR environment IS NULL)))", clusterID)
+	} else {
+		query = query.Where("(cluster_id = ? OR (cluster_id = 0 AND (environment = '' OR environment IS NULL OR environment = ?)))", clusterID, env)
+	}
 	var policies []*InspectionAutoPolicy
-	if err := r.db.WithContext(ctx).
-		Where("enabled = ? AND cluster_id IN ?", true, []uint{clusterID, 0}).
+	if err := query.
 		Order("cluster_id DESC, id ASC").
 		Find(&policies).Error; err != nil {
 		return nil, err

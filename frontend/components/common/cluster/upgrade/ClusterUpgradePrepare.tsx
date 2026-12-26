@@ -80,13 +80,18 @@ import {UpgradeSteps} from './UpgradeSteps';
 import {HelpHint} from '@/components/common/HelpHint';
 import {JavaHomePicker} from '@/components/common/java/JavaHomePicker';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {getIssueCategoryLabel} from './utils';
 
 interface ClusterUpgradePrepareProps {
   clusterId: number;
+  clusterEnvironment?: string;
 }
 
-export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
+export function ClusterUpgradePrepare({
+  clusterId,
+  clusterEnvironment,
+}: ClusterUpgradePrepareProps) {
   const t = useTranslations('stUpgrade');
   const commonT = useTranslations('common');
   const wizardT = useTranslations('cluster.wizard');
@@ -516,6 +521,7 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
         title={t('prepareTitle')}
         subtitle={
           <span className='inline-flex flex-wrap items-center gap-1.5'>
+            <EnvironmentBadge environment={clusterEnvironment ?? cluster?.environment} />
             <span className='tabular-nums'>
               {cluster
                 ? `${cluster.name} · ${t('currentVersion')}: ${cluster.version || '-'}`
@@ -928,21 +934,33 @@ export function ClusterUpgradePrepare({clusterId}: ClusterUpgradePrepareProps) {
                     </Button>
                   ) : null}
                   {issuesByCategory.config && hasConfigMissingIssue ? (
-                    <Button
-                      variant='secondary'
-                      size='sm'
-                      onClick={() => void handleInitClusterConfigs()}
-                      data-testid='upgrade-prepare-init-configs'
-                      loading={initializingConfigs}
-                      disabled={
-                        runningPrecheck ||
-                        !precheck?.node_targets?.[0]?.source_install_dir
+                    <DisabledReasonTooltip
+                      reason={
+                        runningPrecheck
+                          ? t('runningPrecheck')
+                          : !precheck?.node_targets?.[0]?.source_install_dir
+                            ? t('sourceInstallDir')
+                            : null
                       }
                     >
-                      {initializingConfigs
-                        ? t('initializingClusterConfigs')
-                        : t('initClusterConfigs')}
-                    </Button>
+                      <span className='inline-flex'>
+                        <Button
+                          variant='secondary'
+                          size='sm'
+                          onClick={() => void handleInitClusterConfigs()}
+                          data-testid='upgrade-prepare-init-configs'
+                          loading={initializingConfigs}
+                          disabled={
+                            runningPrecheck ||
+                            !precheck?.node_targets?.[0]?.source_install_dir
+                          }
+                        >
+                          {initializingConfigs
+                            ? t('initializingClusterConfigs')
+                            : t('initClusterConfigs')}
+                        </Button>
+                      </span>
+                    </DisabledReasonTooltip>
                   ) : null}
                 </div>
               ) : null}

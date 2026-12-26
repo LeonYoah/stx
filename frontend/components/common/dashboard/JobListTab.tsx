@@ -68,6 +68,10 @@ import {
 } from '@/components/common/sync/job-table';
 import {restoreModeRestriction} from '@/components/common/sync/job-table/job-recovery';
 import type {JobDetailTab} from '@/components/common/sync/job-detail/types';
+import {
+  EnvironmentBadge,
+  environmentFilterToParam,
+} from '../cluster/ClusterEnvironment';
 import {isProduction} from '../sync/environment';
 import type {DashboardQuery} from './use-dashboard-query';
 
@@ -95,6 +99,7 @@ interface PendingJobConfirm {
 
 interface ProdTarget {
   cluster: string;
+  environment?: string;
   version: number;
   id: number;
 }
@@ -128,6 +133,7 @@ export function JobListTab({
   const tRecover = useTranslations('jobTable.recoverDialog');
   const tAlert = useTranslations('syncAlert');
   const tStudio = useTranslations('workbenchStudio');
+  const tHome = useTranslations('dashboard.home');
   const tCommon = useTranslations('common');
   const {resolvedTheme} = useTheme();
   const monacoTheme = resolvedTheme === 'light' ? 'vs' : 'vs-dark';
@@ -146,6 +152,7 @@ export function JobListTab({
     () => new Set(RECOVERABLE_JOB_STATUSES),
   );
   const [prodCheck, setProdCheck] = useState<ProdCheckState>(EMPTY_PROD_CHECK);
+  const [prodCheckRetry, setProdCheckRetry] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
 
@@ -163,6 +170,7 @@ export function JobListTab({
           ? query.source
           : '',
       keyword: query.q,
+      environment: environmentFilterToParam(query.environment),
       clusterId: query.clusterId,
       sort: VALID_SORTS.includes(query.sort)
         ? (query.sort as SyncJobListSort)
@@ -350,6 +358,7 @@ export function JobListTab({
           }
           targets.push({
             cluster: cluster.name,
+            environment: cluster.environment,
             id: job.id,
             version: task?.current_version ?? job.task_version,
           });
@@ -378,7 +387,7 @@ export function JobListTab({
     return () => {
       cancelled = true;
     };
-  }, [confirm, tStudio]);
+  }, [confirm, prodCheckRetry, tStudio]);
 
   const runRowAction = useCallback(
     async (
@@ -933,11 +942,21 @@ export function JobListTab({
             </p>
             <ul className='max-h-[40dvh] space-y-0.5 overflow-auto font-sans text-xs tabular-nums text-foreground'>
               {visibleProdTargets.map((target) => (
-                <li key={target.id} className='[overflow-wrap:anywhere]'>
-                  {target.cluster} · {tStudio('production')} · #{target.id} ·{' '}
-                  {target.version
-                    ? `v${target.version}`
-                    : tStudio('versionUnknown')}
+                <li
+                  key={target.id}
+                  className='flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]'
+                >
+                  <span>{target.cluster}</span>
+                  <EnvironmentBadge
+                    environment={target.environment}
+                    className='shrink-0 px-1.5 py-0 text-[10px]'
+                  />
+                  <span>
+                    #{target.id} ·{' '}
+                    {target.version
+                      ? `v${target.version}`
+                      : tStudio('versionUnknown')}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -953,13 +972,25 @@ export function JobListTab({
           </p>
         ) : null}
         {prodCheck.error ? (
-          <p
-            className='rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive'
+          <div
+            className='flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive'
             role='alert'
             data-testid='home-job-prod-error'
           >
-            {prodCheck.error}
-          </p>
+            <span className='min-w-0 [overflow-wrap:anywhere]'>
+              {prodCheck.error}
+            </span>
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              className='shrink-0'
+              onClick={() => setProdCheckRetry((value) => value + 1)}
+              data-testid='home-job-prod-retry'
+            >
+              {tHome('retry')}
+            </Button>
+          </div>
         ) : null}
       </ConfirmDialog>
 

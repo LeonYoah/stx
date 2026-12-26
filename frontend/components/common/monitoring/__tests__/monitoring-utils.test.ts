@@ -22,11 +22,14 @@
 import {describe, expect, it} from 'vitest';
 import type {ClusterRule} from '@/lib/services/monitoring';
 import {
+  findEnvOverride,
   formatForDuration,
+  formatLayerDiffSummary,
   formatOverrideDiffSummary,
   formatRuleThreshold,
   isEmptyOverrideDraft,
   resolveRuleForCluster,
+  resolveRuleForEnvironment,
   thresholdUnitLabel,
   type MonitoringTranslator,
 } from '../monitoring-utils';
@@ -205,5 +208,70 @@ describe('formatOverrideDiffSummary & formatForDuration', () => {
       }),
     ).toBe(true);
     expect(isEmptyOverrideDraft({enabled: false})).toBe(false);
+  });
+});
+
+describe('3-layer environment override resolution', () => {
+  const threeLayerRule: ClusterRule = {
+    ...sampleRule,
+    environment_overrides: [
+      {
+        environment: 'prod',
+        enabled: true,
+        threshold: 70,
+        for_seconds: null,
+        severity: 'critical',
+        notify_mode: null,
+        channel_ids: [],
+        receiver_user_ids: [],
+        effective: {
+          enabled: true,
+          severity: 'critical',
+          threshold: 70,
+          for_seconds: 600,
+          external_channel_missing: false,
+        },
+      },
+    ],
+  };
+
+  it('finds normalized environment override and resolves env view', () => {
+    expect(findEnvOverride(threeLayerRule, 'production')?.environment).toBe('prod');
+    expect(findEnvOverride(threeLayerRule, 'dev')).toBeNull();
+    const envView = resolveRuleForEnvironment(threeLayerRule, 'prod');
+    expect(envView.source).toBe('env');
+    expect(envView.isOverridden).toBe(true);
+    expect(envView.threshold?.value).toBe(70);
+    expect(envView.severity).toBe('critical');
+    const devView = resolveRuleForEnvironment(threeLayerRule, 'dev');
+    expect(devView.source).toBe('global');
+    expect(devView.isOverridden).toBe(false);
+    expect(devView.threshold?.value).toBe(85);
+  });
+
+  it('applies Cluster > Environment > Global precedence', () => {
+    const clusterHit = resolveRuleForCluster(threeLayerRule, 6, 'prod');
+    expect(clusterHit.source).toBe('cluster');
+    expect(clusterHit.threshold?.value).toBe(75);
+
+    const envFallback = resolveRuleForCluster(threeLayerRule, 99, 'prod');
+    expect(envFallback.source).toBe('env');
+    expect(envFallback.threshold?.value).toBe(70);
+    expect(envFallback.severity).toBe('critical');
+
+    const globalFallback = resolveRuleForCluster(threeLayerRule, 99, 'dev');
+    expect(globalFallback.source).toBe('global');
+    expect(globalFallback.threshold?.value).toBe(85);
+  });
+
+  it('formats diff summary for environment overrides', () => {
+    expect(
+      formatLayerDiffSummary(
+        threeLayerRule,
+        threeLayerRule.environment_overrides![0],
+        [],
+        zh,
+      ),
+    ).toBe('开启 · > 70% · 严重');
   });
 });

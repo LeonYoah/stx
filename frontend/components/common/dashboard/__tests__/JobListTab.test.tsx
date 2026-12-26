@@ -111,6 +111,7 @@ const listData: SyncJobListData = {
 
 const baseQuery: DashboardQuery = {
   tab: 'list',
+  environment: 'all',
   clusterId: undefined,
   status: '',
   mode: '',
@@ -185,6 +186,21 @@ describe('JobListTab', () => {
       with_counts: 1,
       with_live: 1,
     });
+  });
+
+  it.each(['prod', 'test', 'dev', 'unset'] as const)(
+    'forwards environment=%s to the job list query',
+    async (environment) => {
+      renderTab({environment});
+      await screen.findByTestId('home-job-row-1');
+      expect(sync.listJobs.mock.calls[0][0]).toMatchObject({environment});
+    },
+  );
+
+  it('omits environment when dashboard environment is all', async () => {
+    renderTab({environment: 'all'});
+    await screen.findByTestId('home-job-row-1');
+    expect(sync.listJobs.mock.calls[0][0]).not.toHaveProperty('environment');
   });
 
   it('maps the header range onto the active-window list params', async () => {
@@ -550,5 +566,28 @@ describe('JobListTab', () => {
     renderTab();
     fireEvent.click(await screen.findByTestId('home-job-row-2'));
     expect(screen.getByTestId('detail-host').textContent).toBe('2');
+  });
+
+  it('offers retry when prod environment check fails', async () => {
+    cluster.getCluster
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({
+        id: 8,
+        name: 'live-west',
+        environment: 'prod',
+      });
+    sync.getTask.mockResolvedValue({
+      cluster_id: 8,
+      status: 'published',
+      current_version: 5,
+    });
+    renderTab();
+    const row = await screen.findByTestId('home-job-row-2');
+    fireEvent.click(within(row).getByRole('button', {name: '恢复'}));
+    const errorBox = await screen.findByTestId('home-job-prod-error');
+    expect(errorBox).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('home-job-prod-retry'));
+    const warning = await screen.findByTestId('home-job-prod-warning');
+    expect(warning.textContent).toMatch(/live-west.*生产.*v5/);
   });
 });

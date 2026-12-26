@@ -28,16 +28,24 @@ import type {
   DiagnosticsTabKey,
   DiagnosticsWorkspaceBootstrapData,
 } from '@/lib/services/diagnostics';
-import {Card, CardContent} from '@/components/ui/card';
+import {Skeleton} from '@/components/ui/skeleton';
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from '@/components/arc/tabs/tabs';
+import {
+  environmentFilterToParam,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {WorkspaceHeader, ModuleNavTabs} from '@/components/common/layout';
 import {TroubleshootingMemoryCenter} from '@/components/common/troubleshooting';
-import {DiagnosticsClusterFilter} from './DiagnosticsClusterFilter';
+import {DiagnosticsEnvClusterFilter} from './DiagnosticsClusterFilter';
+import {
+  clusterMatchesEnvironment,
+  parseEnvironmentFilter,
+} from './diagnostics-env-utils';
 import {ErrorsPanel} from './errors/ErrorsPanel';
 import {InspectionsPanel} from './inspections/InspectionsPanel';
 import type {InspectionsView} from './inspections/InspectionsPanel';
@@ -91,6 +99,10 @@ export function DiagnosticsWorkspace() {
   );
 
   const selectedClusterId = searchParams.get('cluster_id') || 'all';
+  const environmentFilter = parseEnvironmentFilter(
+    searchParams.get('environment'),
+  );
+  const environmentParam = environmentFilterToParam(environmentFilter);
   const source = searchParams.get('source') || '';
   const alertId = searchParams.get('alert_id') || '';
   const groupId = searchParams.get('group_id') || '';
@@ -132,6 +144,7 @@ export function DiagnosticsWorkspace() {
           : 0;
       const result = await services.diagnostics.getWorkspaceBootstrapSafe({
         cluster_id: clusterIDValue > 0 ? clusterIDValue : undefined,
+        environment: environmentParam,
         source: source || undefined,
         alert_id: alertId || undefined,
       });
@@ -145,27 +158,66 @@ export function DiagnosticsWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, [alertId, selectedClusterId, source, t]);
+  }, [alertId, environmentParam, selectedClusterId, source, t]);
 
   useEffect(() => {
     void loadBootstrap();
   }, [loadBootstrap]);
 
+  const rawClusterOptions = useMemo(
+    () => bootstrap?.cluster_options || [],
+    [bootstrap?.cluster_options],
+  );
+
+  const clusterOptions = useMemo(
+    () =>
+      rawClusterOptions.filter((item) =>
+        clusterMatchesEnvironment(item, environmentFilter),
+      ),
+    [environmentFilter, rawClusterOptions],
+  );
+
   useEffect(() => {
     if (!bootstrap) {
       return;
     }
-    if (searchParams.get('cluster_id')) {
+    if (selectedClusterId !== 'all' && environmentParam) {
+      const parsed = Number.parseInt(selectedClusterId, 10);
+      const stillValid = clusterOptions.some(
+        (item) => item.cluster_id === parsed,
+      );
+      if (!stillValid) {
+        updateQuery({
+          cluster_id: null,
+          source: null,
+          alert_id: null,
+          group_id: null,
+          report_id: null,
+          finding_id: null,
+          task_id: null,
+          policy_id: null,
+          auto_policy_id: null,
+        });
+        return;
+      }
+    }
+    if (environmentParam || searchParams.get('cluster_id')) {
       return;
     }
-    const options = bootstrap.cluster_options || [];
-    if (options.length !== 1) {
+    if (clusterOptions.length !== 1) {
       return;
     }
-    const soleId = String(options[0].cluster_id);
+    const soleId = String(clusterOptions[0].cluster_id);
     rememberPreferredClusterId(soleId);
     updateQuery({cluster_id: soleId});
-  }, [bootstrap, searchParams, updateQuery]);
+  }, [
+    bootstrap,
+    clusterOptions,
+    environmentParam,
+    searchParams,
+    selectedClusterId,
+    updateQuery,
+  ]);
 
   const handleTabChange = useCallback(
     (value: string) => {
@@ -190,6 +242,48 @@ export function DiagnosticsWorkspace() {
       updateQuery({tab: target});
     }
   }, [pendingTab, updateQuery]);
+
+  const handleEnvironmentChange = useCallback(
+    (nextEnv: EnvironmentFilterValue) => {
+      const nextParam = environmentFilterToParam(nextEnv);
+      const currentClusterId =
+        selectedClusterId !== 'all'
+          ? Number.parseInt(selectedClusterId, 10)
+          : undefined;
+      const currentCluster = currentClusterId
+        ? rawClusterOptions.find((item) => item.cluster_id === currentClusterId)
+        : undefined;
+      const mismatch =
+        Boolean(currentClusterId) &&
+        Boolean(nextParam) &&
+        (!currentCluster ||
+          !clusterMatchesEnvironment(currentCluster, nextEnv));
+      updateQuery({
+        environment: nextParam ?? null,
+        ...(mismatch
+          ? {
+              cluster_id: null,
+              source: null,
+              alert_id: null,
+              group_id: null,
+              report_id: null,
+              finding_id: null,
+              task_id: null,
+              policy_id: null,
+              auto_policy_id: null,
+            }
+          : {
+              group_id: null,
+              report_id: null,
+              finding_id: null,
+              task_id: null,
+              policy_id: null,
+              auto_policy_id: null,
+            }),
+      });
+    },
+    [rawClusterOptions, selectedClusterId, updateQuery],
+  );
 
   const handleClusterChange = useCallback(
     (clusterId: number | undefined) => {
@@ -241,7 +335,6 @@ export function DiagnosticsWorkspace() {
     selectedClusterId !== 'all'
       ? Number.parseInt(selectedClusterId, 10)
       : undefined;
-  const clusterOptions = bootstrap?.cluster_options || [];
 
   return (
     <div className='arc-compact flex min-h-0 flex-1 flex-col gap-3.5'>
@@ -291,16 +384,21 @@ export function DiagnosticsWorkspace() {
         />
 
         {loading && !bootstrap ? (
-          <Card>
-            <CardContent className='py-8 text-sm text-muted-foreground'>
-              {t('loading')}
-            </CardContent>
-          </Card>
+          <div className='space-y-3' aria-busy='true' aria-label={t('loading')}>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Skeleton className='h-8 w-52' />
+              <Skeleton className='h-8 w-[180px]' />
+              <Skeleton className='h-8 w-[200px]' />
+            </div>
+            <Skeleton className='h-[420px] w-full rounded-lg' />
+          </div>
         ) : null}
 
         <TabsContent value='errors' className='min-h-0 flex-1 flex flex-col'>
           {activeTab === 'errors' ? (
             <ErrorsPanel
+              environment={environmentFilter}
+              onEnvironmentChange={handleEnvironmentChange}
               clusterId={clusterIdNumber}
               clusterOptions={clusterOptions}
               groupId={groupId ? Number.parseInt(groupId, 10) : undefined}
@@ -314,6 +412,8 @@ export function DiagnosticsWorkspace() {
         <TabsContent value='inspections' className='min-h-0 flex-1'>
           {activeTab === 'inspections' ? (
             <InspectionsPanel
+              environment={environmentFilter}
+              onEnvironmentChange={handleEnvironmentChange}
               clusterId={clusterIdNumber}
               clusterOptions={clusterOptions}
               reportId={reportId ? Number.parseInt(reportId, 10) : undefined}
@@ -346,10 +446,12 @@ export function DiagnosticsWorkspace() {
             <TroubleshootingMemoryCenter
               clusterId={clusterIdNumber}
               clusterFilter={
-                <DiagnosticsClusterFilter
-                  value={clusterIdNumber}
+                <DiagnosticsEnvClusterFilter
+                  environment={environmentFilter}
+                  onEnvironmentChange={handleEnvironmentChange}
+                  clusterId={clusterIdNumber}
                   clusterOptions={clusterOptions}
-                  onChange={handleClusterChange}
+                  onClusterChange={handleClusterChange}
                 />
               }
             />

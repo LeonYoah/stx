@@ -413,4 +413,88 @@ describe('InstallPluginDialog ready-on-open stability', () => {
     const restartErr = await screen.findByTestId('plugin-restart-error');
     expect(restartErr).toHaveTextContent('node unreachable');
   });
+
+  it('requires prod confirm before installing onto a prod cluster and installs directly on dev', async () => {
+    getClusters.mockResolvedValue({
+      clusters: [
+        {
+          id: 5,
+          name: 'orders-prod',
+          environment: 'prod',
+          status: 'running',
+          infra_type: 'bare_metal',
+          version: '2.3.12',
+          online_nodes: 1,
+          health_status: 'healthy',
+        },
+        {
+          id: 6,
+          name: 'orders-dev',
+          environment: 'dev',
+          status: 'running',
+          infra_type: 'bare_metal',
+          version: '2.3.12',
+          online_nodes: 1,
+          health_status: 'healthy',
+        },
+      ],
+    });
+    installPluginAndWait.mockResolvedValue(undefined);
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <InstallPluginDialog
+          open
+          onOpenChange={vi.fn()}
+          plugin={samplePlugin}
+          version='2.3.12'
+          selectedProfileKeys={['mysql']}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await screen.findByText('orders-prod');
+    expect(screen.getByText(zh.workbenchStudio.production)).toBeInTheDocument();
+    expect(screen.getByText(zh.workbenchStudio.developmentEnv)).toBeInTheDocument();
+
+    const installBtns = await screen.findAllByRole('button', {
+      name: zh.plugin.install,
+    });
+    await waitFor(() => expect(installBtns[0]).not.toBeDisabled());
+
+    fireEvent.click(installBtns[0]);
+    const confirmDialog = await screen.findByTestId(
+      'plugin-install-prod-confirm-dialog',
+    );
+    expect(confirmDialog.textContent).toContain('orders-prod');
+    expect(installPluginAndWait).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('plugin-install-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(installPluginAndWait).toHaveBeenCalledWith(
+        5,
+        'jdbc',
+        '2.3.12',
+        undefined,
+        ['mysql'],
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('plugin-install-prod-confirm-dialog'),
+      ).toBeNull();
+    });
+
+    fireEvent.click(installBtns[1]);
+    await waitFor(() => {
+      expect(installPluginAndWait).toHaveBeenCalledWith(
+        6,
+        'jdbc',
+        '2.3.12',
+        undefined,
+        ['mysql'],
+      );
+    });
+    expect(screen.queryByTestId('plugin-install-prod-confirm-dialog')).toBeNull();
+  });
 });

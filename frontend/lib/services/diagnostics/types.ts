@@ -40,6 +40,7 @@ export interface DiagnosticsWorkspaceTab {
 export interface DiagnosticsClusterOption {
   cluster_id: number;
   cluster_name: string;
+  environment?: string;
   infra_type?: string;
   supported_resources?: DiagnosticsResourceCode[];
 }
@@ -68,6 +69,7 @@ export interface DiagnosticsWorkspaceBootstrapData {
 
 export interface DiagnosticsWorkspaceBootstrapParams {
   cluster_id?: number;
+  environment?: string;
   source?: string;
   alert_id?: string;
 }
@@ -83,6 +85,7 @@ export interface DiagnosticsErrorGroup {
   first_seen_at: string;
   last_seen_at: string;
   last_cluster_id: number;
+  cluster_environment?: string;
   last_node_id: number;
   last_host_id: number;
   last_host_name?: string;
@@ -94,6 +97,7 @@ export interface DiagnosticsErrorEvent {
   error_group_id: number;
   fingerprint: string;
   cluster_id: number;
+  cluster_environment?: string;
   node_id: number;
   host_id: number;
   host_name?: string;
@@ -133,6 +137,7 @@ export interface DiagnosticsErrorGroupDetailData {
 
 export interface DiagnosticsErrorGroupListParams {
   cluster_id?: number;
+  environment?: string;
   node_id?: number;
   host_id?: number;
   role?: string;
@@ -150,6 +155,7 @@ export interface DiagnosticsErrorGroupListParams {
 export interface DiagnosticsErrorEventListParams {
   group_id?: number;
   cluster_id?: number;
+  environment?: string;
   node_id?: number;
   host_id?: number;
   role?: string;
@@ -165,6 +171,7 @@ export interface DiagnosticsErrorEventListParams {
 export interface DiagnosticsInspectionReport {
   id: number;
   cluster_id: number;
+  cluster_environment?: string;
   status: DiagnosticsInspectionReportStatus;
   trigger_source: DiagnosticsInspectionTriggerSource;
   lookback_minutes: number;
@@ -222,6 +229,7 @@ export interface DiagnosticsInspectionReportDetailData {
 
 export interface DiagnosticsInspectionReportListParams {
   cluster_id?: number;
+  environment?: string;
   status?: DiagnosticsInspectionReportStatus;
   trigger_source?: DiagnosticsInspectionTriggerSource;
   auto_policy_id?: number;
@@ -532,6 +540,7 @@ export interface DiagnosticsTaskLog {
 export interface DiagnosticsTaskSummary {
   id: number;
   cluster_id: number;
+  cluster_environment?: string;
   trigger_source: DiagnosticsTaskSourceType;
   status: DiagnosticsTaskStatus;
   lookback_minutes?: number;
@@ -550,6 +559,7 @@ export interface DiagnosticsTaskSummary {
 export interface DiagnosticsTask {
   id: number;
   cluster_id: number;
+  cluster_environment?: string;
   trigger_source: DiagnosticsTaskSourceType;
   source_ref: DiagnosticsTaskSourceRef;
   options: DiagnosticsTaskOptions;
@@ -575,6 +585,7 @@ export interface DiagnosticsTask {
 
 export interface DiagnosticsTaskListParams {
   cluster_id?: number;
+  environment?: string;
   trigger_source?: DiagnosticsTaskSourceType;
   status?: DiagnosticsTaskStatus;
   page?: number;
@@ -670,6 +681,8 @@ export interface InspectionConditionItem {
 export interface InspectionAutoPolicy {
   id: number;
   cluster_id: number;
+  environment?: string;
+  cluster_environment?: string;
   name: string;
   enabled: boolean;
   conditions: InspectionConditionItem[];
@@ -694,6 +707,7 @@ export interface InspectionAutoPolicyListData {
 
 export interface CreateInspectionAutoPolicyRequest {
   cluster_id: number;
+  environment?: string;
   name: string;
   enabled?: boolean;
   conditions: InspectionConditionItem[];
@@ -705,6 +719,7 @@ export interface CreateInspectionAutoPolicyRequest {
 
 export interface UpdateInspectionAutoPolicyRequest {
   name?: string;
+  environment?: string;
   enabled?: boolean;
   conditions?: InspectionConditionItem[];
   cooldown_minutes?: number;

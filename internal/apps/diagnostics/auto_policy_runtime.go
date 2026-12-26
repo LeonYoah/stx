@@ -64,14 +64,20 @@ func (s *Service) runAutoPolicyEvaluationRound(ctx context.Context, now time.Tim
 			logger.WarnF(ctx, "[DiagnosticsAutoPolicy] list enabled policies failed: %v", err)
 		} else if len(enabledPolicies) > 0 {
 			hasGlobal := false
+			targetedEnvs := make(map[string]struct{})
 			targetedClusters := make(map[uint]struct{}, len(enabledPolicies))
 			for _, p := range enabledPolicies {
 				if p == nil {
 					continue
 				}
 				if p.ClusterID == 0 {
-					hasGlobal = true
-					break
+					env := normalizeClusterEnvironment(p.Environment)
+					if env == "" {
+						hasGlobal = true
+						break
+					}
+					targetedEnvs[env] = struct{}{}
+					continue
 				}
 				targetedClusters[p.ClusterID] = struct{}{}
 			}
@@ -84,7 +90,9 @@ func (s *Service) runAutoPolicyEvaluationRound(ctx context.Context, now time.Tim
 						continue
 					}
 					if !hasGlobal {
-						if _, ok := targetedClusters[item.ID]; !ok {
+						_, clusterTargeted := targetedClusters[item.ID]
+						_, envTargeted := targetedEnvs[normalizeClusterEnvironment(item.Environment)]
+						if !clusterTargeted && !envTargeted {
 							continue
 						}
 					}

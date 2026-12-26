@@ -535,6 +535,7 @@ export type SyncJobListParams = {
   status_group?: string;
   mode?: SyncTaskMode;
   source?: SyncJobSource;
+  environment?: string;
   cluster_id?: number;
   keyword?: string;
   sink_table?: string;

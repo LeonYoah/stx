@@ -29,10 +29,15 @@ import {toast} from '@/lib/toast';
 import {needsImapCheckpointMonitorWorkaround} from '@/lib/seatunnel-version';
 import services from '@/lib/services';
 import {S3PathStyleField, type S3PathStyleChoice} from '@/components/common/cluster/S3PathStyleField';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {ConfirmDialog} from '@/components/common/layout';
+import {isProduction} from '@/components/common/sync/environment';
 import type {RuntimeStorageSpec} from '@/lib/services/cluster/types';
 
 interface RuntimeStorageEditorProps {
   clusterId: number;
+  clusterName?: string;
+  clusterEnvironment?: string;
   clusterVersion?: string;
   kind: 'checkpoint' | 'imap';
   spec?: RuntimeStorageSpec;
@@ -51,6 +56,8 @@ const S3_INSTANCE = 'org.apache.hadoop.fs.s3a.InstanceProfileCredentialsProvider
 
 export function RuntimeStorageEditor({
   clusterId,
+  clusterName,
+  clusterEnvironment,
   clusterVersion,
   kind,
   spec,
@@ -58,6 +65,9 @@ export function RuntimeStorageEditor({
   onApplied,
 }: RuntimeStorageEditorProps) {
   const t = useTranslations();
+  const isProd = isProduction({environment: clusterEnvironment});
+  const displayClusterName = clusterName || `#${clusterId}`;
+  const [prodConfirmOpen, setProdConfirmOpen] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [storageType, setStorageType] = useState('LOCAL_FILE');
   const [namespace, setNamespace] = useState('');
@@ -160,7 +170,7 @@ export function RuntimeStorageEditor({
     setError('');
   }, [kind]);
 
-  const handleSave = async () => {
+  const executeSave = async () => {
     if (readOnly) {
       return;
     }
@@ -253,12 +263,33 @@ export function RuntimeStorageEditor({
     onApplied?.();
   };
 
+  const handleSave = () => {
+    if (readOnly) {
+      return;
+    }
+    if (isProd) {
+      setProdConfirmOpen(true);
+      return;
+    }
+    void executeSave();
+  };
+
+  const handleConfirmProdSave = async () => {
+    await executeSave();
+    setProdConfirmOpen(false);
+  };
+
+  const isDisablingImap = kind === 'imap' && !enabled;
+
   return (
     <fieldset disabled={readOnly} className='space-y-4' data-testid={`runtime-storage-${kind}-editor`}>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div>
-          <div className='text-sm font-semibold text-foreground'>
-            {t('cluster.runtimeStorage.editTitle')}
+          <div className='flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground'>
+            <span>{t('cluster.runtimeStorage.editTitle')}</span>
+            {clusterEnvironment !== undefined ? (
+              <EnvironmentBadge environment={clusterEnvironment} />
+            ) : null}
           </div>
           <p className='text-xs text-muted-foreground'>
             {t('cluster.runtimeStorage.editHint')}
@@ -535,13 +566,41 @@ export function RuntimeStorageEditor({
             type='button'
             size='sm'
             data-testid={`runtime-storage-${kind}-save`}
-            onClick={() => void handleSave()}
+            onClick={handleSave}
             loading={saving}
           >
             {t('cluster.runtimeStorage.saveAndTest')}
           </Button>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={prodConfirmOpen}
+        onOpenChange={setProdConfirmOpen}
+        title={
+          isDisablingImap
+            ? t('cluster.runtimeStorage.prodConfirmClearTitle')
+            : t('cluster.runtimeStorage.prodConfirmSaveTitle')
+        }
+        description={
+          isDisablingImap
+            ? t('cluster.runtimeStorage.prodConfirmClearDesc', {
+                cluster: displayClusterName,
+              })
+            : t('cluster.runtimeStorage.prodConfirmSaveDesc', {
+                cluster: displayClusterName,
+              })
+        }
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('cluster.runtimeStorage.saveAndTest')}
+        confirmVariant={isDisablingImap ? 'danger' : 'primary'}
+        loading={saving}
+        onConfirm={handleConfirmProdSave}
+        dialogTestId={`runtime-storage-${kind}-prod-confirm-dialog`}
+        confirmTestId={`runtime-storage-${kind}-prod-confirm-submit`}
+      >
+        <EnvironmentBadge environment={clusterEnvironment} />
+      </ConfirmDialog>
     </fieldset>
   );
 }

@@ -23,6 +23,12 @@ import {ConfigType, ConfigTypeNames, type ConfigInfo} from '@/lib/services/confi
 import {ClusterConfigs} from '../ClusterConfigs';
 
 const getClusterConfigs = vi.hoisted(() => vi.fn());
+const updateConfig = vi.hoisted(() => vi.fn());
+const syncTemplateToAllNodes = vi.hoisted(() => vi.fn());
+const syncFromTemplate = vi.hoisted(() => vi.fn());
+const promoteConfig = vi.hoisted(() => vi.fn());
+const getConfigVersions = vi.hoisted(() => vi.fn());
+const rollbackConfig = vi.hoisted(() => vi.fn());
 const getNodesSafe = vi.hoisted(() => vi.fn());
 const getK8sConfigDefaults = vi.hoisted(() => vi.fn());
 const updateK8sConfigMapFile = vi.hoisted(() => vi.fn());
@@ -37,6 +43,12 @@ vi.mock('@/lib/services/config', async () => {
     ConfigService: {
       ...actual.ConfigService,
       getClusterConfigs,
+      updateConfig,
+      syncTemplateToAllNodes,
+      syncFromTemplate,
+      promoteConfig,
+      getConfigVersions,
+      rollbackConfig,
     },
   };
 });
@@ -629,5 +641,185 @@ describe('ClusterConfigs', () => {
     const diffView = await screen.findByTestId('cluster-configs-app-diff-view');
     expect(diffView).toHaveTextContent('interval: 10000');
     expect(diffView).toHaveTextContent('interval: 30000');
+  });
+
+  it('gates save, sync, promote, and rollback behind prod confirm on prod bare-metal clusters', async () => {
+    const templateCfg: ConfigInfo = {
+      id: 1,
+      cluster_id: 50,
+      host_id: null,
+      config_type: ConfigType.SEATUNNEL,
+      file_path: 'seatunnel.yaml',
+      content: 'seatunnel:\n  engine:\n    backup-count: 1',
+      version: 2,
+      is_template: true,
+      match_template: true,
+      updated_at: '2026-12-20T00:00:00Z',
+      updated_by: 1,
+    };
+    const nodeCfg: ConfigInfo = {
+      ...templateCfg,
+      id: 10,
+      host_id: 201,
+      host_name: 'prod-node-1',
+      host_ip: '10.0.0.1',
+      content: 'seatunnel:\n  engine:\n    backup-count: 2',
+      is_template: false,
+      match_template: false,
+    };
+    getClusterConfigs.mockResolvedValue([templateCfg, nodeCfg]);
+    getNodesSafe.mockResolvedValue({
+      success: true,
+      data: [{id: 1, host_id: 201, host_name: 'prod-node-1', host_ip: '10.0.0.1'}],
+    });
+    updateConfig.mockResolvedValue({push_error: ''});
+    syncTemplateToAllNodes.mockResolvedValue({synced_count: 1});
+    syncFromTemplate.mockResolvedValue({push_error: ''});
+    promoteConfig.mockResolvedValue({synced_count: 1});
+    getConfigVersions.mockResolvedValue([
+      {id: 101, config_id: 1, version: 2, content: templateCfg.content, comment: 'current', created_at: '2026-12-20T00:00:00Z', created_by: 1},
+      {id: 100, config_id: 1, version: 1, content: 'seatunnel:\n  engine: {}', comment: 'init', created_at: '2026-12-19T00:00:00Z', created_by: 1},
+    ]);
+    rollbackConfig.mockResolvedValue({push_error: ''});
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={50}
+          clusterName='orders-prod'
+          clusterEnvironment='prod'
+          deploymentMode='hybrid'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await screen.findByTestId('cluster-configs-template-edit');
+    expect(screen.getByText(zhMessages.workbenchStudio.production)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('cluster-configs-template-edit'));
+    fireEvent.click(screen.getByTestId('cluster-configs-save-only'));
+    const saveConfirm = await screen.findByTestId('cluster-configs-prod-confirm-dialog');
+    expect(saveConfirm.textContent).toContain('orders-prod');
+    expect(updateConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('cluster-configs-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(updateConfig).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTestId('cluster-configs-template-edit'));
+    fireEvent.click(screen.getByTestId('cluster-configs-save-primary'));
+    await screen.findByTestId('cluster-configs-prod-confirm-dialog');
+    expect(updateConfig).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('cluster-configs-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(updateConfig).toHaveBeenCalledTimes(2);
+      expect(syncTemplateToAllNodes).toHaveBeenCalledWith(50, ConfigType.SEATUNNEL);
+    });
+
+    fireEvent.click(screen.getByTestId('cluster-configs-node-sync-10'));
+    await screen.findByTestId('cluster-configs-prod-confirm-dialog');
+    expect(syncFromTemplate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('cluster-configs-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(syncFromTemplate).toHaveBeenCalledWith(10, expect.any(Object));
+    });
+
+    fireEvent.click(screen.getByTestId('cluster-configs-node-promote-10'));
+    await screen.findByTestId('cluster-configs-prod-confirm-dialog');
+    expect(promoteConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('cluster-configs-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(promoteConfig).toHaveBeenCalledWith(10, expect.any(Object));
+    });
+
+    fireEvent.click(screen.getByTestId('cluster-configs-template-sync-all'));
+    await screen.findByTestId('cluster-configs-prod-confirm-dialog');
+    expect(syncTemplateToAllNodes).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('cluster-configs-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(syncTemplateToAllNodes).toHaveBeenCalledTimes(2);
+    });
+
+    fireEvent.click(screen.getByTestId('cluster-configs-template-versions'));
+    fireEvent.click(await screen.findByTestId('cluster-configs-version-preview-100'));
+    fireEvent.click(await screen.findByTestId('cluster-configs-version-rollback-100'));
+    await screen.findByTestId('cluster-configs-prod-confirm-dialog');
+    expect(rollbackConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('cluster-configs-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(rollbackConfig).toHaveBeenCalledWith(1, expect.objectContaining({version: 1}));
+    });
+  });
+
+  it('upgrades reset confirm dialog on prod K8s app template without double confirmation and skips prod confirm on dev', async () => {
+    const customSeatunnel =
+      'seatunnel:\n  engine:\n    checkpoint:\n      interval: 30000';
+    getClusterConfigs.mockResolvedValue([
+      makeTemplateConfig('seatunnel.yaml', customSeatunnel),
+    ]);
+    getK8sConfigDefaults.mockResolvedValue(STANDARD_APP_DEFAULTS);
+
+    const view = render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={31}
+          clusterName='app-prod'
+          clusterEnvironment='prod'
+          deploymentMode='separated'
+          isKubernetes={true}
+          isK8sAppTemplate={true}
+          appConfigSourceMode='stx_managed'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    await screen.findByTestId('cluster-configs-app-reset-file');
+    fireEvent.click(screen.getByTestId('cluster-configs-app-reset-file'));
+    const resetDialog = await screen.findByTestId('cluster-configs-reset-confirm-dialog');
+    expect(resetDialog.textContent).toContain(zhMessages.config.prodConfirmSaveTitle);
+    expect(resetDialog.textContent).toContain('app-prod');
+    expect(resetK8sAppConfigMapFile).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('cluster-configs-reset-confirm-submit'));
+    await waitFor(() => {
+      expect(resetK8sAppConfigMapFile).toHaveBeenCalledWith(31, 'seatunnel.yaml');
+    });
+    expect(screen.queryByTestId('cluster-configs-prod-confirm-dialog')).toBeNull();
+    view.unmount();
+
+    getClusterConfigs.mockResolvedValue([
+      {
+        id: 2,
+        cluster_id: 51,
+        host_id: null,
+        config_type: ConfigType.SEATUNNEL,
+        file_path: 'seatunnel.yaml',
+        content: 'seatunnel:\n  engine: {}',
+        version: 1,
+        is_template: true,
+        match_template: true,
+        updated_at: '2026-12-20T00:00:00Z',
+        updated_by: 1,
+      },
+    ]);
+    updateConfig.mockClear();
+    updateConfig.mockResolvedValue({push_error: ''});
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zhMessages}>
+        <ClusterConfigs
+          clusterId={51}
+          clusterName='orders-dev'
+          clusterEnvironment='dev'
+          deploymentMode='hybrid'
+        />
+      </NextIntlClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId('cluster-configs-template-edit'));
+    fireEvent.click(screen.getByTestId('cluster-configs-save-only'));
+    await waitFor(() => {
+      expect(updateConfig).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByTestId('cluster-configs-prod-confirm-dialog')).toBeNull();
   });
 });

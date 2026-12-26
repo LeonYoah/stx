@@ -225,9 +225,9 @@ func TestMonitoringReadOperationsExposeSupportedFilters(t *testing.T) {
 	expectedQueries := map[string][]string{
 		"monitoring.alert-policy.list":           {"policy_type", "task_id"},
 		"monitoring.alert-policy.execution.list": {"status", "event_type", "start_time", "end_time", "page", "page_size"},
-		"monitoring.alert-instance.list":         {"source_type", "scope", "cluster_id", "severity", "status", "lifecycle_status", "handling_status", "start_time", "end_time", "page", "page_size"},
+		"monitoring.alert-instance.list":         {"source_type", "scope", "cluster_id", "environment", "severity", "status", "lifecycle_status", "handling_status", "start_time", "end_time", "page", "page_size"},
 		"monitoring.remote-alert.list":           {"cluster_id", "status", "start_time", "end_time", "page", "page_size"},
-		"monitoring.notification-delivery.list":  {"policy_id", "channel_id", "status", "event_type", "cluster_id", "start_time", "end_time", "page", "page_size"},
+		"monitoring.notification-delivery.list":  {"policy_id", "channel_id", "status", "event_type", "cluster_id", "environment", "start_time", "end_time", "page", "page_size"},
 	}
 
 	for operationID, names := range expectedQueries {
@@ -374,7 +374,7 @@ func TestRegistryContainsDiscoveryOperationAndLegacyExceptions(t *testing.T) {
 	for _, exception := range RouteExceptions() {
 		exceptions[exception.Method+" "+exception.Route] = exception
 	}
-	require.Len(t, RouteExceptions(), 35)
+	require.Len(t, RouteExceptions(), 37)
 	require.Contains(t, exceptions, "GET /api/v1/version")
 	require.Contains(t, exceptions, "POST /api/v1/sync/engine-events/:cluster_id")
 	require.Contains(t, exceptions, "POST /api/v1/auth/login")
@@ -387,6 +387,8 @@ func TestRegistryContainsDiscoveryOperationAndLegacyExceptions(t *testing.T) {
 		"DELETE /api/v1/diagnostics/auto-policies/:id",
 		"DELETE /api/v1/monitoring/alert-policies/:id",
 		"DELETE /api/v1/monitoring/cluster-rules/:key",
+		"PUT /api/v1/monitoring/cluster-rules/:key/environments/:env",
+		"DELETE /api/v1/monitoring/cluster-rules/:key/environments/:env",
 		"DELETE /api/v1/monitoring/cluster-rules/:key/clusters/:clusterId",
 		"DELETE /api/v1/monitoring/notification-channels/:id",
 		"DELETE /api/v1/plugins/:name/dependencies/:depId",

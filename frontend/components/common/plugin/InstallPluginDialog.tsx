@@ -18,8 +18,11 @@
 'use client';
 
 import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
-import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {ConfirmDialog} from '@/components/common/layout';
 import {TruncatedText} from '@/components/common/layout/TruncatedText';
+import {isProduction} from '@/components/common/sync/environment';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {useTranslations} from 'next-intl';
@@ -172,6 +175,8 @@ export function InstallPluginDialog({
   );
   const [pendingRestartCluster, setPendingRestartCluster] =
     useState<PendingRestartCluster | null>(null);
+  const [pendingInstallCluster, setPendingInstallCluster] =
+    useState<ClusterInfo | null>(null);
   const [restartingClusterId, setRestartingClusterId] = useState<number | null>(
     null,
   );
@@ -532,16 +537,7 @@ export function InstallPluginDialog({
     }
   };
 
-  const handleInstall = async (clusterId: number) => {
-    if (!isDownloaded) {
-      toast.error(t('plugin.downloadFirst'));
-      return;
-    }
-    if (profilesMissingForInstall) {
-      toast.info(t('plugin.confirmProfilesBeforeInstall'));
-      return;
-    }
-
+  const executeInstall = async (clusterId: number) => {
     setOperatingClusterId(clusterId);
     try {
       await PluginService.installPluginAndWait(
@@ -584,6 +580,25 @@ export function InstallPluginDialog({
     } finally {
       setOperatingClusterId(null);
     }
+  };
+
+  const handleInstall = (clusterId: number) => {
+    if (!isDownloaded) {
+      toast.error(t('plugin.downloadFirst'));
+      return;
+    }
+    if (profilesMissingForInstall) {
+      toast.info(t('plugin.confirmProfilesBeforeInstall'));
+      return;
+    }
+    const targetCluster = clusterStatuses.find(
+      (item) => item.cluster.id === clusterId,
+    )?.cluster;
+    if (targetCluster && isProduction(targetCluster)) {
+      setPendingInstallCluster(targetCluster);
+      return;
+    }
+    void executeInstall(clusterId);
   };
 
   const handleConfirmClusterRestart = async () => {
@@ -677,6 +692,7 @@ export function InstallPluginDialog({
     if (!downloading && !operatingClusterId) {
       setError(null);
       setDownloadProgress(null);
+      setPendingInstallCluster(null);
       setPendingRestartCluster(null);
       setRestartError(null);
       onOpenChange(false);
@@ -1144,6 +1160,11 @@ export function InstallPluginDialog({
                                   <span className='font-medium'>
                                     {cluster.name}
                                   </span>
+                                  {cluster.environment ? (
+                                    <EnvironmentBadge
+                                      environment={cluster.environment}
+                                    />
+                                  ) : null}
                                 </div>
                               </TableCell>
                               <TableCell>
@@ -1314,6 +1335,42 @@ export function InstallPluginDialog({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(pendingInstallCluster)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && operatingClusterId === null) {
+            setPendingInstallCluster(null);
+          }
+        }}
+        title={t('plugin.prodConfirmInstallTitle')}
+        description={
+          pendingInstallCluster
+            ? t('plugin.prodConfirmInstallDesc', {
+                cluster: pendingInstallCluster.name,
+                plugin: plugin.display_name || plugin.name,
+              })
+            : ''
+        }
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('plugin.install')}
+        loading={
+          pendingInstallCluster !== null &&
+          operatingClusterId === pendingInstallCluster.id
+        }
+        dialogTestId='plugin-install-prod-confirm-dialog'
+        confirmTestId='plugin-install-prod-confirm-submit'
+        onConfirm={async () => {
+          if (!pendingInstallCluster) {
+            return;
+          }
+          const targetId = pendingInstallCluster.id;
+          await executeInstall(targetId);
+          setPendingInstallCluster(null);
+        }}
+      >
+        <EnvironmentBadge environment={pendingInstallCluster?.environment} />
+      </ConfirmDialog>
 
       <AlertDialog
         open={Boolean(pendingRestartCluster)}

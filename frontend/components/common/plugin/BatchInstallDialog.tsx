@@ -26,6 +26,13 @@ import {
 } from '@/lib/cluster-preference';
 import {isBareMetalInfra} from '@/lib/infra';
 import {
+  EnvironmentBadge,
+  environmentLabelKey,
+  normalizeEnvironment,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {ConfirmDialog} from '@/components/common/layout';
+import {isProduction} from '@/components/common/sync/environment';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -54,6 +61,7 @@ interface Cluster {
   name: string;
   version: string;
   infra_type?: string;
+  environment?: string;
 }
 
 interface BatchInstallDialogProps {
@@ -81,6 +89,7 @@ export function BatchInstallDialog({
   const [selectedClusterId, setSelectedClusterId] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [prodConfirmOpen, setProdConfirmOpen] = useState(false);
   const [installStatuses, setInstallStatuses] = useState<InstallStatus[]>([]);
 
   const loadClusters = useCallback(async () => {
@@ -121,10 +130,15 @@ export function BatchInstallDialog({
       void loadClusters();
 
       setInstallStatuses([]);
+      setProdConfirmOpen(false);
     }
   }, [open, loadClusters]);
 
-  const handleBatchInstall = async () => {
+  const selectedCluster = clusters.find(
+    (cluster) => String(cluster.id) === selectedClusterId,
+  );
+
+  const executeBatchInstall = async () => {
     if (!selectedClusterId || plugins.length === 0) {return;}
 
     setInstalling(true);
@@ -191,6 +205,15 @@ export function BatchInstallDialog({
     }
   };
 
+  const handleBatchInstall = () => {
+    if (!selectedClusterId || plugins.length === 0) {return;}
+    if (selectedCluster && isProduction(selectedCluster)) {
+      setProdConfirmOpen(true);
+      return;
+    }
+    void executeBatchInstall();
+  };
+
   const completedCount = installStatuses.filter(
     (s) => s.status === 'success' || s.status === 'error'
   ).length;
@@ -211,6 +234,7 @@ export function BatchInstallDialog({
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[500px]">
         <DialogHeader className="border-b-[0.5px] border-border/80 bg-muted/10 px-6 pt-5 pb-4">
@@ -247,17 +271,31 @@ export function BatchInstallDialog({
                     {t('plugin.noMatchingClusters', { version })}
                   </SelectItem>
                 ) : (
-                  clusters.map((cluster) => (
-                    <SelectItem key={cluster.id} value={cluster.id.toString()}>
-                      {cluster.name} (v{cluster.version})
-                      {isSoleDefaultCluster(clusters, cluster.id)
-                        ? ` · ${t('cluster.defaultBadge')}`
-                        : ''}
-                    </SelectItem>
-                  ))
+                  clusters.map((cluster) => {
+                    const normalizedEnv = normalizeEnvironment(cluster.environment);
+                    const envText = cluster.environment
+                      ? normalizedEnv
+                        ? t(`workbenchStudio.${environmentLabelKey(normalizedEnv)}`)
+                        : cluster.environment.trim()
+                      : '';
+                    return (
+                      <SelectItem key={cluster.id} value={cluster.id.toString()}>
+                        {cluster.name} (v{cluster.version})
+                        {envText ? ` · ${envText}` : ''}
+                        {isSoleDefaultCluster(clusters, cluster.id)
+                          ? ` · ${t('cluster.defaultBadge')}`
+                          : ''}
+                      </SelectItem>
+                    );
+                  })
                 )}
               </SelectContent>
             </Select>
+            {selectedCluster && selectedCluster.environment ? (
+              <div className="pt-1">
+                <EnvironmentBadge environment={selectedCluster.environment} />
+              </div>
+            ) : null}
           </div>
 
           <div className="space-y-2.5 border-t-[0.5px] border-border/80 pt-5">
@@ -320,6 +358,7 @@ export function BatchInstallDialog({
           <Button
             onClick={handleBatchInstall}
             disabled={!selectedClusterId || installing || plugins.length === 0}
+            data-testid="plugin-batch-install-submit"
           >
             {installing ? (
               <>
@@ -333,5 +372,31 @@ export function BatchInstallDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <ConfirmDialog
+      open={prodConfirmOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !installing) {
+          setProdConfirmOpen(false);
+        }
+      }}
+      title={t('plugin.prodConfirmInstallTitle')}
+      description={t('plugin.prodConfirmInstallDesc', {
+        cluster: selectedCluster?.name || '',
+        plugin: plugins.map((item) => item.display_name || item.name).join(', '),
+      })}
+      cancelLabel={t('common.cancel')}
+      confirmLabel={t('plugin.installToCluster')}
+      loading={installing}
+      dialogTestId="plugin-batch-install-prod-confirm-dialog"
+      confirmTestId="plugin-batch-install-prod-confirm-submit"
+      onConfirm={() => {
+        setProdConfirmOpen(false);
+        void executeBatchInstall();
+      }}
+    >
+      <EnvironmentBadge environment={selectedCluster?.environment} />
+    </ConfirmDialog>
+    </>
   );
 }

@@ -55,6 +55,7 @@ import {
   usePagedSelection,
 } from '@/components/common/layout';
 import layout from '@/components/common/layout/list-detail.module.css';
+import {useAuth} from '@/hooks/use-auth';
 import {useServerListQuery} from '@/lib/hooks/use-server-list-query';
 import {notifyOnboardingResourcesChanged} from '@/lib/onboarding/events';
 import services from '@/lib/services';
@@ -90,6 +91,8 @@ export interface HostMainProps {
 
 export function HostMain({initialHostId = null}: HostMainProps) {
   const t = useTranslations();
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const router = useRouter();
   const narrow = useDetailNarrow();
 
@@ -212,7 +215,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
   useEffect(() => {
     let active = true;
     const getUpgradeStatus = services.selfUpgrade?.getStatus;
-    if (!getUpgradeStatus) {
+    if (!isAdmin || !getUpgradeStatus) {
       return undefined;
     }
     void Promise.resolve(getUpgradeStatus.call(services.selfUpgrade))
@@ -225,7 +228,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAdmin]);
 
   const loadHostDetail = useCallback(
     async (hostId: number, seed?: HostInfo) => {
@@ -686,16 +689,7 @@ export function HostMain({initialHostId = null}: HostMainProps) {
                     >
                       {t('common.clearFilters')}
                     </Button>
-                  ) : (
-                    <Button
-                      type='button'
-                      size='sm'
-                      onClick={() => setIsCreateDialogOpen(true)}
-                    >
-                      <Plus className='size-3.5' aria-hidden />
-                      {t('host.createHost')}
-                    </Button>
-                  )
+                  ) : undefined
                 }
               />
             }

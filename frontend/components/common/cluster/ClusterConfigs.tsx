@@ -50,6 +50,8 @@ import {
   SoftChip,
   TableLoadingBar,
 } from '@/components/common/layout';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
 import layout from '@/components/common/layout/list-detail.module.css';
 import {Skeleton} from '@/components/ui/skeleton';
 import {
@@ -81,6 +83,8 @@ import {cn} from '@/lib/utils';
 
 interface ClusterConfigsProps {
   clusterId: number;
+  clusterName?: string;
+  clusterEnvironment?: string;
   focus?: ConfigFocus;
   onClearFocus?: () => void;
   deploymentMode: string;
@@ -92,6 +96,13 @@ interface ClusterConfigsProps {
   appConfigSourceMode?: ClusterAppConfigSourceMode;
   readOnly?: boolean;
 }
+
+type PendingProdConfigAction =
+  | {kind: 'save'; syncAfterSave: boolean}
+  | {kind: 'promote'; config: ConfigInfo}
+  | {kind: 'sync_from_template'; config: ConfigInfo}
+  | {kind: 'sync_all'}
+  | {kind: 'rollback'; version: number};
 
 const K8S_APP_STANDARD_FILE_ORDER: string[] = [
   ConfigType.SEATUNNEL,
@@ -348,6 +359,8 @@ function shouldWarnHazelcastClusterNameChange(
 
 export function ClusterConfigs({
   clusterId,
+  clusterName,
+  clusterEnvironment,
   focus,
   onClearFocus,
   deploymentMode,
@@ -360,6 +373,8 @@ export function ClusterConfigs({
   readOnly = false,
 }: ClusterConfigsProps) {
   const t = useTranslations();
+  const isProd = isProduction({environment: clusterEnvironment});
+  const displayClusterName = clusterName || `#${clusterId}`;
   const isExternalRefReadOnly =
     isK8sAppTemplate && (readOnly || appConfigSourceMode === 'external_ref');
   const effectiveReadOnly = readOnly || isExternalRefReadOnly;
@@ -467,6 +482,9 @@ export function ClusterConfigs({
   const [initLoading, setInitLoading] = useState(false);
   const [syncAllLoading, setSyncAllLoading] = useState(false);
   const [logModeSwitching, setLogModeSwitching] = useState(false);
+  const [pendingProdAction, setPendingProdAction] =
+    useState<PendingProdConfigAction | null>(null);
+  const [prodActionRunning, setProdActionRunning] = useState(false);
 
   const [nodeFilter, setNodeFilter] = useState<'all' | 'matched' | 'mismatched'>(
     'all',
@@ -846,6 +864,14 @@ export function ClusterConfigs({
     }
   };
 
+  const requestSave = async (syncAfterSave: boolean) => {
+    if (isProd) {
+      setPendingProdAction({kind: 'save', syncAfterSave});
+      return;
+    }
+    await beginSave(syncAfterSave);
+  };
+
   const handleSave = async (syncAfterSave = false) => {
     if (effectiveReadOnly) {
       return;
@@ -862,7 +888,7 @@ export function ClusterConfigs({
       setPortChangeConfirmOpen(true);
       return;
     }
-    await beginSave(syncAfterSave);
+    await requestSave(syncAfterSave);
   };
 
   const handleSmartRepair = async () => {
@@ -909,7 +935,7 @@ export function ClusterConfigs({
     }
   };
 
-  const handleRollback = async (version: number) => {
+  const executeRollback = async (version: number) => {
     if (effectiveReadOnly || !versionConfig) {
       return;
     }
@@ -935,7 +961,18 @@ export function ClusterConfigs({
     }
   };
 
-  const handlePromote = async (config: ConfigInfo) => {
+  const handleRollback = (version: number) => {
+    if (effectiveReadOnly || !versionConfig) {
+      return;
+    }
+    if (isProd) {
+      setPendingProdAction({kind: 'rollback', version});
+      return;
+    }
+    void executeRollback(version);
+  };
+
+  const executePromote = async (config: ConfigInfo) => {
     if (effectiveReadOnly) {
       return;
     }
@@ -963,7 +1000,18 @@ export function ClusterConfigs({
     }
   };
 
-  const handleSyncFromTemplate = async (config: ConfigInfo) => {
+  const handlePromote = (config: ConfigInfo) => {
+    if (effectiveReadOnly) {
+      return;
+    }
+    if (isProd) {
+      setPendingProdAction({kind: 'promote', config});
+      return;
+    }
+    void executePromote(config);
+  };
+
+  const executeSyncFromTemplate = async (config: ConfigInfo) => {
     if (effectiveReadOnly) {
       return;
     }
@@ -983,6 +1031,17 @@ export function ClusterConfigs({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('config.syncFailed'));
     }
+  };
+
+  const handleSyncFromTemplate = (config: ConfigInfo) => {
+    if (effectiveReadOnly) {
+      return;
+    }
+    if (isProd) {
+      setPendingProdAction({kind: 'sync_from_template', config});
+      return;
+    }
+    void executeSyncFromTemplate(config);
   };
 
   const handleOpenInitDialog = () => {
@@ -1020,7 +1079,7 @@ export function ClusterConfigs({
     }
   };
 
-  const handleSyncToAllNodes = async () => {
+  const executeSyncToAllNodes = async () => {
     if (effectiveReadOnly || !templateConfig) {
       return;
     }
@@ -1051,6 +1110,127 @@ export function ClusterConfigs({
       );
     } finally {
       setSyncAllLoading(false);
+    }
+  };
+
+  const handleSyncToAllNodes = () => {
+    if (effectiveReadOnly || !templateConfig) {
+      return;
+    }
+    if (isProd) {
+      setPendingProdAction({kind: 'sync_all'});
+      return;
+    }
+    void executeSyncToAllNodes();
+  };
+
+  const prodConfirmMeta = useMemo(() => {
+    if (!pendingProdAction) {
+      return null;
+    }
+    if (pendingProdAction.kind === 'save') {
+      const file = getConfigDisplayName(
+        editingConfig?.file_path || editingConfig?.config_type,
+      );
+      return {
+        title: t('config.prodConfirmSaveTitle'),
+        description: t('config.prodConfirmSaveDesc', {
+          cluster: displayClusterName,
+          file,
+          version: editingConfig?.version ?? '-',
+        }),
+        confirmLabel:
+          !isKubernetes &&
+          editingConfig?.is_template &&
+          pendingProdAction.syncAfterSave
+            ? t('config.saveAndSync')
+            : t('common.save'),
+        variant: 'primary' as const,
+      };
+    }
+    if (pendingProdAction.kind === 'promote') {
+      return {
+        title: t('config.prodConfirmPromoteTitle'),
+        description: t('config.prodConfirmPromoteDesc', {
+          cluster: displayClusterName,
+          file: getConfigDisplayName(
+            pendingProdAction.config.file_path ||
+              pendingProdAction.config.config_type,
+          ),
+        }),
+        confirmLabel: t('config.promoteToCluster'),
+        variant: 'danger' as const,
+      };
+    }
+    if (pendingProdAction.kind === 'sync_from_template') {
+      return {
+        title: t('config.prodConfirmSyncTitle'),
+        description: t('config.prodConfirmSyncDesc', {
+          cluster: displayClusterName,
+          file: getConfigDisplayName(
+            pendingProdAction.config.file_path ||
+              pendingProdAction.config.config_type,
+          ),
+        }),
+        confirmLabel: t('config.syncFromTemplate'),
+        variant: 'danger' as const,
+      };
+    }
+    if (pendingProdAction.kind === 'sync_all') {
+      return {
+        title: t('config.prodConfirmSyncTitle'),
+        description: t('config.prodConfirmSyncDesc', {
+          cluster: displayClusterName,
+          file: getConfigDisplayName(selectedConfigType),
+        }),
+        confirmLabel: t('config.syncToAllNodes'),
+        variant: 'danger' as const,
+      };
+    }
+    return {
+      title: t('config.prodConfirmRollbackTitle'),
+      description: t('config.prodConfirmRollbackDesc', {
+        cluster: displayClusterName,
+        file: getConfigDisplayName(
+          versionConfig?.file_path || versionConfig?.config_type,
+        ),
+        version: pendingProdAction.version,
+      }),
+      confirmLabel: t('config.rollback'),
+      variant: 'danger' as const,
+    };
+  }, [
+    displayClusterName,
+    editingConfig,
+    getConfigDisplayName,
+    isKubernetes,
+    pendingProdAction,
+    selectedConfigType,
+    t,
+    versionConfig,
+  ]);
+
+  const handleConfirmProdAction = async () => {
+    if (!pendingProdAction) {
+      return;
+    }
+    const action = pendingProdAction;
+    setProdActionRunning(true);
+    try {
+      if (action.kind === 'save') {
+        await beginSave(action.syncAfterSave);
+      } else if (action.kind === 'promote') {
+        await executePromote(action.config);
+      } else if (action.kind === 'sync_from_template') {
+        await executeSyncFromTemplate(action.config);
+      } else if (action.kind === 'sync_all') {
+        await executeSyncToAllNodes();
+      } else {
+        await executeRollback(action.version);
+      }
+      setPendingProdAction(null);
+    } finally {
+      setProdActionRunning(false);
     }
   };
 
@@ -1309,6 +1489,9 @@ export function ClusterConfigs({
                 <h3 className='truncate font-mono text-sm font-semibold text-foreground'>
                   {getConfigDisplayName(selectedConfigType)}
                 </h3>
+                {isProd ? (
+                  <EnvironmentBadge environment={clusterEnvironment} />
+                ) : null}
                 {getConfigDisplayName(selectedConfigType) !== selectedConfigType ? (
                   <NeutralChip className='font-mono'>
                     {selectedConfigType}
@@ -1973,6 +2156,9 @@ export function ClusterConfigs({
           }}
         >
           <div className='space-y-4'>
+            {isProd ? (
+              <EnvironmentBadge environment={clusterEnvironment} />
+            ) : null}
             <div className='space-y-2'>
               <div className='flex items-center justify-between gap-3'>
                 <label
@@ -2120,7 +2306,7 @@ export function ClusterConfigs({
             setPortChangeConfirmOpen(true);
             return;
           }
-          await beginSave(pendingSaveSync);
+          await requestSave(pendingSaveSync);
         }}
       >
         <p className='text-sm leading-relaxed whitespace-pre-line text-foreground/90'>
@@ -2142,7 +2328,7 @@ export function ClusterConfigs({
         confirmLabel={t('common.confirm')}
         onConfirm={async () => {
           setPortChangeConfirmOpen(false);
-          await beginSave(pendingSaveSync);
+          await requestSave(pendingSaveSync);
         }}
       >
         <ul className='list-disc space-y-1 pl-5 text-sm text-muted-foreground'>
@@ -2487,22 +2673,30 @@ export function ClusterConfigs({
         open={resetConfirmOpen}
         onOpenChange={setResetConfirmOpen}
         title={
-          isSelectedStandardAppFile
-            ? t('cluster.k8s.appConfigResetConfirmTitle', {
-                file: selectedConfigType,
-              })
-            : t('cluster.k8s.appConfigRemoveConfirmTitle', {
-                file: selectedConfigType,
-              })
+          isProd
+            ? t('config.prodConfirmSaveTitle')
+            : isSelectedStandardAppFile
+              ? t('cluster.k8s.appConfigResetConfirmTitle', {
+                  file: selectedConfigType,
+                })
+              : t('cluster.k8s.appConfigRemoveConfirmTitle', {
+                  file: selectedConfigType,
+                })
         }
         description={
-          isSelectedStandardAppFile
-            ? t('cluster.k8s.appConfigResetConfirmDesc', {
-                file: selectedConfigType,
+          isProd
+            ? t('config.prodConfirmSaveDesc', {
+                cluster: displayClusterName,
+                file: getConfigDisplayName(selectedConfigType),
+                version: templateConfig?.version ?? '-',
               })
-            : t('cluster.k8s.appConfigRemoveConfirmDesc', {
-                file: selectedConfigType,
-              })
+            : isSelectedStandardAppFile
+              ? t('cluster.k8s.appConfigResetConfirmDesc', {
+                  file: selectedConfigType,
+                })
+              : t('cluster.k8s.appConfigRemoveConfirmDesc', {
+                  file: selectedConfigType,
+                })
         }
         cancelLabel={t('common.cancel')}
         confirmLabel={
@@ -2512,8 +2706,32 @@ export function ClusterConfigs({
         }
         confirmVariant='danger'
         loading={resettingFile}
+        dialogTestId='cluster-configs-reset-confirm-dialog'
+        confirmTestId='cluster-configs-reset-confirm-submit'
         onConfirm={() => void handleResetAppConfigFile()}
-      />
+      >
+        {isProd ? <EnvironmentBadge environment={clusterEnvironment} /> : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={pendingProdAction !== null && prodConfirmMeta !== null}
+        onOpenChange={(open) => {
+          if (!open && !prodActionRunning) {
+            setPendingProdAction(null);
+          }
+        }}
+        title={prodConfirmMeta?.title ?? ''}
+        description={prodConfirmMeta?.description}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={prodConfirmMeta?.confirmLabel ?? t('common.confirm')}
+        confirmVariant={prodConfirmMeta?.variant ?? 'primary'}
+        loading={prodActionRunning}
+        dialogTestId='cluster-configs-prod-confirm-dialog'
+        confirmTestId='cluster-configs-prod-confirm-submit'
+        onConfirm={handleConfirmProdAction}
+      >
+        <EnvironmentBadge environment={clusterEnvironment} />
+      </ConfirmDialog>
     </section>
   );
 }

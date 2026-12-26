@@ -831,7 +831,13 @@
           "routeEmpty": "近 5 分钟无显著慢接口",
           "errorRouteEmpty": "近 5 分钟无 5xx"
         }
-      }
+      },
+      "envFilter": "环境",
+      "envMismatchTitle": "当前环境不包含所选集群",
+      "envMismatchDesc": "请切换环境筛选，或改选当前环境下的集群。",
+      "envEmptyTitle": "当前环境下没有集群或主机",
+      "envEmptyDesc": "可切换环境筛选，或先为集群和主机设置环境。",
+      "clearEnvFilter": "查看全部环境"
     }
   },
   "auth": {
@@ -2165,7 +2171,11 @@
       "filteredCount": "已筛选出 {filtered} 项（全部共 {total} 项）",
       "open": "打开",
       "rawHexPreview": "查看十六进制",
-      "fileType": "类型"
+      "fileType": "类型",
+      "prodConfirmSaveTitle": "确认修改生产运行时存储",
+      "prodConfirmSaveDesc": "目标集群 {cluster} 属于生产环境。变更运行时存储配置可能影响检查点和作业恢复，请确认后再保存。",
+      "prodConfirmClearTitle": "确认清空生产运行时存储",
+      "prodConfirmClearDesc": "目标集群 {cluster} 属于生产环境。清空后将停止使用当前运行时存储配置，请确认影响范围。"
     },
     "stxJavaProxy": {
       "title": "STX Java Proxy",
@@ -2356,7 +2366,9 @@
       "rollingRestartLabel": "扩容完成后滚动重启现有节点（{count} 个：{names}）",
       "rollingRestartDesc": "每次只重启一个节点，恢复并看到全部成员后再继续。",
       "rollingRestartHintLabel": "滚动重启",
-      "rollingRestartWhyHint": "Hazelcast 只在启动时读取成员列表，集群分裂后也只按启动时的列表寻找对方；现有节点重启后才能在分裂后主动找回新节点。"
+      "rollingRestartWhyHint": "Hazelcast 只在启动时读取成员列表，集群分裂后也只按启动时的列表寻找对方；现有节点重启后才能在分裂后主动找回新节点。",
+      "prodConfirmTitle": "确认执行生产集群扩缩容",
+      "prodConfirmDesc": "目标集群 {cluster} 属于生产环境，本次操作将{action} {count} 个节点。请确认容量和作业运行状态。"
     },
     "eventChannel": {
       "title": "SeaTunnel 事件上报",
@@ -2992,7 +3004,9 @@
       "deleteEphemeralTitle": "删除临时实例",
       "confirmDeleteEphemeralAction": "删除实例",
       "batchDeleteEphemeralDesc": "将移除所选 {count} 个临时实例（若作业仍在运行将同时取消对应 K8s Job），不影响父模板和 STX Java Proxy。",
-      "batchDeleteAppTemplatesDesc": "将从 STX 删除所选 {count} 个应用模板及其托管配置和 STX Java Proxy，不影响已有作业记录。"
+      "batchDeleteAppTemplatesDesc": "将从 STX 删除所选 {count} 个应用模板及其托管配置和 STX Java Proxy，不影响已有作业记录。",
+      "prodConfirmOpTitle": "确认执行生产 Kubernetes 操作",
+      "prodConfirmOpDesc": "目标集群 {cluster} 属于生产环境，即将执行「{action}」。请确认副本、镜像和维护窗口。"
     },
     "removeClusterTitle": "移除集群",
     "removeClusterConfirmDesc": "仅从 STX 列表移除集群 {name}，不会停止或删除服务器上的 SeaTunnel 集群和文件。",
@@ -3134,7 +3148,14 @@
       "cluster_logs_search": "跨节点日志检索",
       "cluster_node_logs_read": "读取节点日志",
       "diagnostics_triage_read": "读取集群快诊快照",
-      "diagnostics_k8s_pod_exec": "执行 K8s Pod 诊断命令"
+      "diagnostics_k8s_pod_exec": "执行 K8s Pod 诊断命令",
+      "diagnostics_auto-policy_create": "创建自动巡检策略",
+      "diagnostics_auto-policy_update": "更新自动巡检策略",
+      "diagnostics_auto-policy_delete": "删除自动巡检策略",
+      "diagnostics_inspection_run": "发起集群巡检",
+      "diagnostics_resource_run": "执行诊断采集",
+      "diagnostics_task_create": "创建诊断任务",
+      "diagnostics_task_start": "启动诊断任务"
     },
     "clientTypes": {
       "cli": "CLI",
@@ -3205,11 +3226,21 @@
       "cluster_logs": "集群日志",
       "cluster_node_logs": "节点日志",
       "cluster_triage": "集群快诊快照",
-      "kubernetes_pod": "Kubernetes Pod"
+      "kubernetes_pod": "Kubernetes Pod",
+      "monitoring_cluster_rule_env_override": "集群告警规则环境覆盖",
+      "diagnostic_task": "诊断任务",
+      "inspection_auto_policy": "自动巡检策略"
     },
     "clusterNodeResourceName": "集群编号 {clusterId} 下的节点 {nodeId}",
     "clusterNodeWithName": "{clusterName}（节点 {nodeId}）",
-    "triggerManualFollowup": "手动跟进"
+    "triggerManualFollowup": "手动跟进",
+    "environment": "环境",
+    "allEnvironments": "全部环境",
+    "envFilter": "按环境筛选",
+    "tooltipId": "ID：{id}",
+    "tooltipName": "名称：{name}",
+    "noCommandsInEnv": "当前环境下没有匹配的命令记录",
+    "noAuditLogsInEnv": "当前环境下没有匹配的审计日志"
   },
   "config": {
     "title": "配置管理",
@@ -3355,7 +3386,18 @@
     "switchLogModeConfirmTitle": "切换作业日志输出模式？",
     "switchLogModeConfirmDesc": "将把作业日志输出模式切换为「{mode}」，自动改写集群全部节点的 log4j2.properties 并同步下发，需要重启集群后生效。",
     "switchLogModeConfirmAction": "确认切换",
-    "switchLogModeError": "切换日志输出模式失败"
+    "switchLogModeError": "切换日志输出模式失败",
+    "prodConfirmSaveTitle": "确认修改生产环境配置",
+    "prodConfirmSaveDesc": "即将保存生产集群 {cluster} 的 {file} 配置（当前版本 {version}），请确认变更内容。",
+    "prodConfirmPromoteTitle": "确认提升为生产集群模板",
+    "prodConfirmPromoteDesc": "即将把当前节点配置提升为生产集群 {cluster} 的 {file} 模板，后续同步将使用该版本。",
+    "prodConfirmSyncTitle": "确认同步生产环境配置",
+    "prodConfirmSyncDesc": "即将把模板 {file} 同步到生产集群 {cluster}，请确认目标节点和配置差异。",
+    "prodConfirmRollbackTitle": "确认回滚生产环境配置",
+    "prodConfirmRollbackDesc": "即将把生产集群 {cluster} 的 {file} 配置回滚到版本 {version}，请确认影响范围。",
+    "fallbackNodeName": "节点 {id}",
+    "unsavedSwitchTitle": "存在未保存修改",
+    "unsavedSwitchDesc": "关闭或切换后未保存的配置修改将丢失，确定继续吗？"
   },
   "plugin": {
     "marketplace": "插件市场",
@@ -3709,7 +3751,11 @@
     "cleanAllProfiles": "清空场景",
     "allProfilesSelected": "全选场景",
     "dependencySnapshotBadge": "{count} 项依赖",
-    "viewDependencyDetails": "查看与配置附属依赖"
+    "viewDependencyDetails": "查看与配置附属依赖",
+    "prodConfirmInstallTitle": "确认向生产集群安装插件",
+    "prodConfirmInstallDesc": "目标集群 {cluster} 属于生产环境，即将安装插件 {plugin}。请确认插件版本和依赖已核对。",
+    "prodConfirmUninstallTitle": "确认从生产集群卸载插件",
+    "prodConfirmUninstallDesc": "目标集群 {cluster} 属于生产环境，即将卸载插件 {name}。卸载可能影响依赖该插件的作业，请确认影响范围。"
   },
   "installer": {
     "packageManagement": "安装包管理",
@@ -5521,7 +5567,9 @@
     "filters": {
       "cluster": "按集群筛选",
       "allClusters": "全部集群",
-      "noClusterMatch": "没有匹配的集群"
+      "noClusterMatch": "没有匹配的集群",
+      "environment": "环境",
+      "allEnvironments": "全部环境"
     },
     "boundaries": {
       "title": "当前边界"
@@ -5762,7 +5810,10 @@
         "info": "{count} 提示"
       },
       "emptyDesc": "换个筛选条件试试",
-      "emptyAllDesc": "发起一次巡检后，这里会展示报告记录"
+      "emptyAllDesc": "发起一次巡检后，这里会展示报告记录",
+      "prodStwConfirmTitle": "确认在生产环境执行耗时采集",
+      "prodStwConfirmDesc": "目标集群 {cluster} 属于生产环境。所选项目（{resources}）可能造成短暂停顿（STW）或较高 CPU、磁盘开销，请确认风险后继续。",
+      "prodStwAckLabel": "我已知晓生产环境停顿风险，确认继续执行"
     },
     "resourceSelector": {
       "loading": "正在加载诊断资源…",
@@ -5771,7 +5822,10 @@
       "adminOnly": "仅管理员",
       "unsupportedForCluster": "当前模式不支持",
       "briefPause": "短暂暂停",
-      "highRiskFullGC": "高风险 · 可能触发 Full GC（仅管理员）"
+      "highRiskFullGC": "高风险 · 可能触发 Full GC（仅管理员）",
+      "prodStwWarning": "生产环境提醒：该操作可能造成短暂停顿，建议在低峰期执行。",
+      "adminOnlyTooltip": "仅管理员可执行该采集项",
+      "unsupportedClusterTooltip": "当前集群类型不支持该采集项"
     },
     "resourceParams": {
       "title": "高级配置",
@@ -5875,7 +5929,14 @@
       "triggerGroups": {
         "rule": "规则触发",
         "schedule": "定时触发"
-      }
+      },
+      "scopeLabel": "适用范围",
+      "scopeAll": "全部集群",
+      "scopeEnv": "按环境",
+      "scopeEnvBadge": "{env} 环境",
+      "scopeAllRequired": "请选择适用环境或指定集群。",
+      "adminOnlyProdOrGlobalPolicy": "仅管理员可管理生产或全局自动巡检策略",
+      "scopeSpecificCluster": "指定集群"
     },
     "tasks": {
       "title": "诊断执行",
@@ -6228,7 +6289,10 @@
     "unifyVariantsConfirmDescription": "将把当前选中的变体应用到 {configType} 的全部 {count} 个节点分组，其余变体及其各自的合并结果会被丢弃。",
     "unifyVariantsCancel": "取消",
     "unifyVariantsConfirmAction": "确认统一",
-    "unifyVariantsSuccess": "已将 {configType} 统一为单份配置"
+    "unifyVariantsSuccess": "已将 {configType} 统一为单份配置",
+    "prodConfirmExecuteTitle": "确认启动生产集群升级",
+    "prodConfirmExecuteDesc": "目标集群 {cluster} 属于生产环境，将从 {fromVersion} 升级到 {toVersion}。请确认已完成备份和维护窗口安排。",
+    "prodConfirmExecuteAction": "确认启动升级"
   },
   "jobTable": {
     "searchPlaceholder": "作业名、任务名、表名或引擎作业 ID",
@@ -8631,7 +8695,33 @@
     "deleteConfirmTitle": "删除 {count} 条告警？",
     "deleteConfirmDesc": "只会删除已恢复的告警，未恢复的会跳过。告警的处理记录和通知发送记录会一起删除，本地告警还会删除对应的进程事件，删除后不能恢复。",
     "deleteConfirmCancel": "取消",
-    "deleteConfirmAction": "删除告警"
+    "deleteConfirmAction": "删除告警",
+    "envFilter": "环境",
+    "layerGlobal": "全局默认",
+    "layerEnv": "按环境覆盖",
+    "layerCluster": "单集群覆盖",
+    "envOverrideTitle": "环境覆盖",
+    "envOverrideSubtitle": "{env} 环境的默认规则覆盖",
+    "envOverrideAdd": "添加环境覆盖",
+    "envOverrideEmpty": "暂无环境覆盖，所有环境继承全局默认。",
+    "envOverrideDeletePrompt": "确定删除 {env} 环境的规则覆盖吗？删除后将恢复继承全局默认。",
+    "contextEnvCount": "{count} 个环境覆盖",
+    "sourceEnv": "环境覆盖",
+    "sourceEnvLabel": "环境覆盖 ({env})",
+    "inheritingEnvValue": "当前继承 {env} 环境覆盖",
+    "inheritingGlobalFallback": "当前继承全局默认",
+    "restoreInheritEnv": "恢复继承环境覆盖",
+    "prodAlertSilenceConfirmTitle": "确认静默生产环境告警",
+    "prodAlertSilenceConfirmDesc": "该告警属于生产集群 {cluster}。静默期间将暂停推送通知，请确认影响范围。",
+    "prodAlertCloseConfirmTitle": "确认关闭生产环境告警",
+    "prodAlertCloseConfirmDesc": "该告警属于生产集群 {cluster}。关闭后将结束当前告警记录，请确认已完成处理。",
+    "adminOnlyGlobalRule": "仅管理员可修改全局规则",
+    "adminOnlyProdEnvRule": "仅管理员可修改生产环境规则覆盖",
+    "adminOnlyProdClusterRule": "仅管理员可修改生产集群规则覆盖",
+    "adminOnlyNotifyDefaults": "仅管理员可修改默认通知配置",
+    "adminOnlyNotifyChannels": "仅管理员可管理通知渠道",
+    "alertsEnvEmptyDesc": "当前环境下没有匹配的告警记录。",
+    "deliveriesEnvEmptyDesc": "当前环境下没有匹配的通知投递记录。"
   },
   "theme": {
     "toDark": "切换深色模式",

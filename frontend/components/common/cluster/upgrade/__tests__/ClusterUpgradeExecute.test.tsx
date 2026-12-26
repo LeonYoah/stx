@@ -23,10 +23,11 @@ import {toast} from '@/lib/toast';
 import {ClusterUpgradeExecute} from '../ClusterUpgradeExecute';
 
 const mockPush = vi.hoisted(() => vi.fn());
+const mockReplace = vi.hoisted(() => vi.fn());
 let currentSearch = 'planId=42';
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({push: mockPush}),
+  useRouter: () => ({push: mockPush, replace: mockReplace}),
   useSearchParams: () => new URLSearchParams(currentSearch),
 }));
 
@@ -44,6 +45,8 @@ const getTask = vi.hoisted(() => vi.fn());
 const getTaskSteps = vi.hoisted(() => vi.fn());
 const getTaskLogs = vi.hoisted(() => vi.fn());
 
+const executePlanSafe = vi.hoisted(() => vi.fn());
+
 vi.mock('@/lib/services', () => ({
   default: {
     stUpgrade: {
@@ -52,15 +55,15 @@ vi.mock('@/lib/services', () => ({
       getTaskSteps,
       getTaskLogs,
       executePlan: vi.fn(),
-      executePlanSafe: vi.fn(),
+      executePlanSafe,
     },
   },
 }));
 
-function renderExecute() {
+function renderExecute(props?: {clusterName?: string; clusterEnvironment?: string}) {
   return render(
     <NextIntlClientProvider locale='zh' messages={zh}>
-      <ClusterUpgradeExecute clusterId={1} />
+      <ClusterUpgradeExecute clusterId={1} {...props} />
     </NextIntlClientProvider>,
   );
 }
@@ -237,5 +240,56 @@ describe('ClusterUpgradeExecute plan load states', () => {
     expect(screen.queryByText(zh.stUpgrade.missingPlan)).not.toBeInTheDocument();
 
     vi.useRealTimers();
+  });
+
+  it('requires prod confirmation dialog before executing upgrade on prod', async () => {
+    currentSearch = 'planId=42';
+    const task = makeRunningTask();
+    getPlan.mockResolvedValue(task.plan);
+    executePlanSafe.mockResolvedValue({success: true, data: task});
+    getTask.mockResolvedValue(task);
+    getTaskSteps.mockResolvedValue({steps: [], node_executions: []});
+    getTaskLogs.mockResolvedValue({items: [], total: 0, page: 1, page_size: 100});
+
+    renderExecute({clusterName: 'prod-orders', clusterEnvironment: 'prod'});
+
+    await waitFor(() => {
+      expect(screen.getByTestId('upgrade-execute-start')).toBeInTheDocument();
+    });
+    expect(screen.getByText(zh.workbenchStudio.production)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('upgrade-execute-start'));
+    await waitFor(() => {
+      expect(screen.getByTestId('upgrade-prod-confirm-dialog')).toBeInTheDocument();
+    });
+    expect(executePlanSafe).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('upgrade-prod-confirm-submit'));
+    await waitFor(() => {
+      expect(executePlanSafe).toHaveBeenCalledWith({plan_id: 42});
+    });
+  });
+
+  it('starts upgrade directly on test cluster without prod confirmation dialog', async () => {
+    currentSearch = 'planId=42';
+    const task = makeRunningTask();
+    getPlan.mockResolvedValue(task.plan);
+    executePlanSafe.mockResolvedValue({success: true, data: task});
+    getTask.mockResolvedValue(task);
+    getTaskSteps.mockResolvedValue({steps: [], node_executions: []});
+    getTaskLogs.mockResolvedValue({items: [], total: 0, page: 1, page_size: 100});
+
+    renderExecute({clusterName: 'test-orders', clusterEnvironment: 'test'});
+
+    await waitFor(() => {
+      expect(screen.getByTestId('upgrade-execute-start')).toBeInTheDocument();
+    });
+    expect(screen.getByText(zh.workbenchStudio.testEnv)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('upgrade-execute-start'));
+    await waitFor(() => {
+      expect(executePlanSafe).toHaveBeenCalledWith({plan_id: 42});
+    });
+    expect(screen.queryByTestId('upgrade-prod-confirm-dialog')).not.toBeInTheDocument();
   });
 });

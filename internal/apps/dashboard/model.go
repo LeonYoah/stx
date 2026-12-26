@@ -55,6 +55,7 @@ type OverviewStats struct {
 type ClusterSummary struct {
 	ID             uint   `json:"id"`
 	Name           string `json:"name"`
+	Environment    string `json:"environment,omitempty"`
 	Status         string `json:"status"` // DB status; display as "unhealthy" when running but 0 online
 	DeploymentMode string `json:"deployment_mode"`
 	TotalNodes     int    `json:"total_nodes"`
@@ -69,6 +70,7 @@ type ClusterSummary struct {
 type HostSummary struct {
 	ID          uint   `json:"id"`
 	Name        string `json:"name"`
+	Environment string `json:"environment,omitempty"`
 	IPAddress   string `json:"ip_address"`
 	IsOnline    bool   `json:"is_online"`
 	AgentStatus string `json:"agent_status"`

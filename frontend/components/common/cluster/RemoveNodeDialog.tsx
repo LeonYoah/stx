@@ -35,11 +35,14 @@ import {
   type ScalePlan,
 } from '@/lib/services/cluster';
 import {toast} from '@/lib/toast';
+import {isProduction} from '@/components/common/sync/environment';
 import {ScaleOperationProgress} from './scale/ScaleOperationProgress';
-import {ScalePlanView} from './scale/ScalePlanView';
+import {ScalePlanView, ScaleProdConfirmDialog} from './scale/ScalePlanView';
 
 export interface RemoveNodeDialogProps {
   clusterId: number;
+  clusterName?: string;
+  clusterEnvironment?: string;
   node: NodeInfo | null;
   onOpenChange: (open: boolean) => void;
   onRemoved: () => void;
@@ -47,6 +50,8 @@ export interface RemoveNodeDialogProps {
 
 export function RemoveNodeDialog({
   clusterId,
+  clusterName,
+  clusterEnvironment,
   node,
   onOpenChange,
   onRemoved,
@@ -54,12 +59,15 @@ export function RemoveNodeDialog({
   const t = useTranslations();
   const ts = useTranslations('cluster.scale');
   const open = node !== null;
+  const isProd = isProduction({environment: clusterEnvironment});
+  const displayClusterName = clusterName || `#${clusterId}`;
 
   const [plan, setPlan] = useState<ScalePlan | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [jobsAck, setJobsAck] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [prodConfirmOpen, setProdConfirmOpen] = useState(false);
   const [forceArmed, setForceArmed] = useState(false);
   const [forcing, setForcing] = useState(false);
   const [operationId, setOperationId] = useState<number | null>(null);
@@ -87,6 +95,7 @@ export function RemoveNodeDialog({
     setPlan(null);
     setError('');
     setJobsAck(false);
+    setProdConfirmOpen(false);
     setForceArmed(false);
     setOperationId(null);
     setInitialOperation(null);
@@ -112,7 +121,7 @@ export function RemoveNodeDialog({
     !submitting &&
     (!plan?.requires_jobs_ack || jobsAck);
 
-  const handleSubmit = async () => {
+  const executeSubmit = async () => {
     if (!plan || !node) {
       return;
     }
@@ -149,6 +158,17 @@ export function RemoveNodeDialog({
     }
   };
 
+  const handleSubmit = () => {
+    if (!plan || !node) {
+      return;
+    }
+    if (isProd) {
+      setProdConfirmOpen(true);
+      return;
+    }
+    void executeSubmit();
+  };
+
   const handleForceRemove = async () => {
     if (!node) {
       return;
@@ -178,6 +198,7 @@ export function RemoveNodeDialog({
   const nodeName = node?.host_name || String(node?.id ?? '');
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={ts('removeTitle', {name: nodeName})}
@@ -192,6 +213,8 @@ export function RemoveNodeDialog({
             {operationId !== null ? (
               <ScaleOperationProgress
                 clusterId={clusterId}
+                clusterName={clusterName}
+                clusterEnvironment={clusterEnvironment}
                 operationId={operationId}
                 initial={initialOperation}
                 onFinished={handleFinished}
@@ -206,6 +229,8 @@ export function RemoveNodeDialog({
                 {plan ? (
                   <ScalePlanView
                     plan={plan}
+                    clusterName={clusterName}
+                    clusterEnvironment={clusterEnvironment}
                     jobsAck={jobsAck}
                     onJobsAckChange={setJobsAck}
                   />
@@ -288,5 +313,19 @@ export function RemoveNodeDialog({
         </div>
       </DialogContent>
     </Dialog>
+    <ScaleProdConfirmDialog
+      open={prodConfirmOpen}
+      onOpenChange={setProdConfirmOpen}
+      clusterName={displayClusterName}
+      clusterEnvironment={clusterEnvironment}
+      kind='scale_in'
+      count={1}
+      loading={submitting}
+      onConfirm={async () => {
+        await executeSubmit();
+        setProdConfirmOpen(false);
+      }}
+    />
+    </>
   );
 }

@@ -147,6 +147,8 @@ func (ClusterInspectionFinding) TableName() string {
 // ClusterInspectionReportFilter 定义巡检报告列表过滤条件。
 type ClusterInspectionReportFilter struct {
 	ClusterID     uint                    `json:"cluster_id"`
+	ClusterIDs    []uint                  `json:"-"`
+	Environment   string                  `json:"environment,omitempty"`
 	Status        InspectionReportStatus  `json:"status"`
 	TriggerSource InspectionTriggerSource `json:"trigger_source"`
 	// AutoPolicyID 非零时只列出该自动巡检策略触发的报告。
@@ -189,10 +191,11 @@ type StartClusterInspectionRequest struct {
 // ClusterInspectionReportInfo is the API view model for one inspection report.
 // ClusterInspectionReportInfo 是巡检报告的 API 视图模型。
 type ClusterInspectionReportInfo struct {
-	ID                uint                    `json:"id"`
-	ClusterID         uint                    `json:"cluster_id"`
-	ClusterName       string                  `json:"cluster_name,omitempty"`
-	Status            InspectionReportStatus  `json:"status"`
+	ID                 uint                    `json:"id"`
+	ClusterID          uint                    `json:"cluster_id"`
+	ClusterName        string                  `json:"cluster_name,omitempty"`
+	ClusterEnvironment string                  `json:"cluster_environment,omitempty"`
+	Status             InspectionReportStatus  `json:"status"`
 	TriggerSource     InspectionTriggerSource `json:"trigger_source"`
 	LookbackMinutes   int                     `json:"lookback_minutes"`
 	ErrorThreshold    int                     `json:"error_threshold"`

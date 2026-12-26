@@ -62,6 +62,8 @@ import {cn} from '@/lib/utils';
 import {UpgradeSteps} from './UpgradeSteps';
 import {HelpHint} from '@/components/common/HelpHint';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import type {ClusterInfo} from '@/lib/services/cluster/types';
 import {
   buildMergeEditorRows,
   getIssueCategoryLabel,
@@ -73,6 +75,7 @@ import {
 
 interface ClusterUpgradeConfigProps {
   clusterId: number;
+  clusterEnvironment?: string;
 }
 
 type ConflictSource = 'old' | 'new';
@@ -89,9 +92,13 @@ interface MergeFileSummary {
   titleKey: string;
 }
 
-export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
+export function ClusterUpgradeConfig({
+  clusterId,
+  clusterEnvironment,
+}: ClusterUpgradeConfigProps) {
   const t = useTranslations('stUpgrade');
   const router = useRouter();
+  const [cluster, setCluster] = useState<ClusterInfo | null>(null);
 
   const [request, setRequest] = useState<CreatePlanRequest | null>(null);
   const [mergePlan, setMergePlan] = useState<ConfigMergePlan | null>(null);
@@ -132,6 +139,26 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
     setBlockedIssues(sessionIssues);
     setHydrated(true);
   }, [clusterId]);
+
+  useEffect(() => {
+    if (clusterEnvironment !== undefined || !services.cluster?.getClusterSafe) {
+      return;
+    }
+    let cancelled = false;
+    void services.cluster
+      .getClusterSafe(clusterId)
+      .then((res) => {
+        if (!cancelled && res?.success && res.data) {
+          setCluster(res.data);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [clusterEnvironment, clusterId]);
+
+  const effectiveEnvironment = clusterEnvironment ?? cluster?.environment;
 
   useEffect(() => {
     if (!request || !mergePlan) {
@@ -434,7 +461,14 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
           ]}
           icon={<FileDiff />}
           title={t('configTitle')}
-          subtitle={<span>{t('configDescription')}</span>}
+          subtitle={
+            <span className='inline-flex flex-wrap items-center gap-1.5'>
+              {effectiveEnvironment !== undefined ? (
+                <EnvironmentBadge environment={effectiveEnvironment} />
+              ) : null}
+              <span>{t('configDescription')}</span>
+            </span>
+          }
         />
         <UpgradeSteps current='config' clusterId={clusterId} />
         <div className='rounded-(--radius-panel) border border-(--border) bg-card p-5 space-y-4'>
@@ -471,7 +505,14 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
           ]}
           icon={<FileDiff />}
           title={t('configTitle')}
-          subtitle={<span>{t('configDescription')}</span>}
+          subtitle={
+            <span className='inline-flex flex-wrap items-center gap-1.5'>
+              {effectiveEnvironment !== undefined ? (
+                <EnvironmentBadge environment={effectiveEnvironment} />
+              ) : null}
+              <span>{t('configDescription')}</span>
+            </span>
+          }
         />
         <UpgradeSteps current='config' clusterId={clusterId} />
         <div className='rounded-(--radius-panel) border border-(--border) bg-card px-6 py-10'>
@@ -519,6 +560,7 @@ export function ClusterUpgradeConfig({clusterId}: ClusterUpgradeConfigProps) {
         title={t('configTitle')}
         subtitle={
           <span className='inline-flex flex-wrap items-center gap-1.5 tabular-nums'>
+            <EnvironmentBadge environment={effectiveEnvironment} />
             <span>
               {t('targetVersion')}: {request.target_version}
             </span>

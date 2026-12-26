@@ -30,7 +30,7 @@ export interface ClusterScopeItem {
   title: ReactNode;
   /** 说明行（节点 x/y · 运行 n · 堆 n% · 告警 n）。/ Description line (nodes, jobs, heap, alerts). */
   description: ReactNode;
-  /** 右侧健康徽标（「全部集群」格没有）。/ Right-side health badge (absent on the "all" cell). */
+  badge?: ReactNode;
   meta?: ReactNode;
 }
 
@@ -109,9 +109,14 @@ export function ClusterScopeStrip({
                 <span className='min-w-0 truncate text-xs font-medium'>
                   {item.title}
                 </span>
-                {item.meta}
+                {item.badge || item.meta ? (
+                  <span className='flex shrink-0 items-center gap-1.5'>
+                    {item.badge}
+                    {item.meta}
+                  </span>
+                ) : null}
               </span>
-              <span className='text-xs text-muted-foreground'>
+              <span className='text-xs tabular-nums text-muted-foreground'>
                 {item.description}
               </span>
             </button>

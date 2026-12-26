@@ -52,6 +52,13 @@ func (s *Service) CreateAutoPolicy(ctx context.Context, userID uint, req *Create
 	if len(req.Conditions) == 0 {
 		return nil, fmt.Errorf("%w: at least one condition is required", ErrInvalidAutoPolicyRequest)
 	}
+	policyEnv, err := parseAutoPolicyEnvironment(ctx, req.Environment)
+	if err != nil {
+		return nil, err
+	}
+	if req.ClusterID > 0 && policyEnv != "" {
+		return nil, autoPolicyScopeConflictError(ctx)
+	}
 	if err := validateAutoPolicyConditions(req.Conditions); err != nil {
 		return nil, err
 	}
@@ -77,6 +84,7 @@ func (s *Service) CreateAutoPolicy(ctx context.Context, userID uint, req *Create
 
 	policy := &InspectionAutoPolicy{
 		ClusterID:       req.ClusterID,
+		Environment:     policyEnv,
 		Name:            name,
 		Enabled:         enabled,
 		Conditions:      req.Conditions,
@@ -88,7 +96,11 @@ func (s *Service) CreateAutoPolicy(ctx context.Context, userID uint, req *Create
 	if err := s.repo.CreateAutoPolicy(ctx, policy); err != nil {
 		return nil, err
 	}
-	return policy.ToInfo(), nil
+	info := policy.ToInfo()
+	if info != nil && info.ClusterID > 0 {
+		info.ClusterEnvironment = s.resolveClusterEnvironment(ctx, info.ClusterID)
+	}
+	return info, nil
 }
 
 func (s *Service) UpdateAutoPolicy(ctx context.Context, id uint, req *UpdateInspectionAutoPolicyRequest) (*InspectionAutoPolicyInfo, error) {
@@ -110,6 +122,16 @@ func (s *Service) UpdateAutoPolicy(ctx context.Context, id uint, req *UpdateInsp
 			return nil, fmt.Errorf("%w: name cannot be empty", ErrInvalidAutoPolicyRequest)
 		}
 		policy.Name = name
+	}
+	if req.Environment != nil {
+		nextEnv, parseErr := parseAutoPolicyEnvironment(ctx, *req.Environment)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		if policy.ClusterID > 0 && nextEnv != "" {
+			return nil, autoPolicyScopeConflictError(ctx)
+		}
+		policy.Environment = nextEnv
 	}
 	if req.Enabled != nil {
 		policy.Enabled = *req.Enabled
@@ -146,7 +168,11 @@ func (s *Service) UpdateAutoPolicy(ctx context.Context, id uint, req *UpdateInsp
 	if err := s.repo.UpdateAutoPolicy(ctx, policy); err != nil {
 		return nil, err
 	}
-	return policy.ToInfo(), nil
+	info := policy.ToInfo()
+	if info != nil && info.ClusterID > 0 {
+		info.ClusterEnvironment = s.resolveClusterEnvironment(ctx, info.ClusterID)
+	}
+	return info, nil
 }
 
 func (s *Service) DeleteAutoPolicy(ctx context.Context, id uint) error {
@@ -164,15 +190,32 @@ func (s *Service) GetAutoPolicy(ctx context.Context, id uint) (*InspectionAutoPo
 	if err != nil {
 		return nil, err
 	}
-	return policy.ToInfo(), nil
+	info := policy.ToInfo()
+	if info != nil && info.ClusterID > 0 {
+		info.ClusterEnvironment = s.resolveClusterEnvironment(ctx, info.ClusterID)
+	}
+	return info, nil
 }
 
 func (s *Service) ListAutoPolicies(ctx context.Context, clusterID *uint, page, pageSize int) (*InspectionAutoPolicyListData, error) {
+	return s.ListAutoPoliciesWithEnvironment(ctx, clusterID, "", page, pageSize)
+}
+
+func (s *Service) ListAutoPoliciesWithEnvironment(ctx context.Context, clusterID *uint, envFilter string, page, pageSize int) (*InspectionAutoPolicyListData, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrDiagnosticsRepositoryUnavailable
 	}
 
-	policies, total, err := s.repo.ListAutoPolicies(ctx, clusterID, page, pageSize)
+	var clusterIDs []uint
+	if envFilter != "" {
+		var err error
+		clusterIDs, err = s.resolveClusterIDsForEnvironment(ctx, envFilter)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	policies, total, err := s.repo.ListAutoPoliciesByFilter(ctx, clusterID, clusterIDs, envFilter, page, pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -180,12 +223,16 @@ func (s *Service) ListAutoPolicies(ctx context.Context, clusterID *uint, page, p
 	if err != nil {
 		return nil, err
 	}
+	clusterEnvs := s.resolveClusterEnvironmentsMap(ctx, clusterIDsOfPolicies(policies))
 
 	page, pageSize = normalizePagination(page, pageSize)
 	items := make([]*InspectionAutoPolicyInfo, 0, len(policies))
 	for _, policy := range policies {
 		info := policy.ToInfo()
 		if info != nil {
+			if info.ClusterID > 0 {
+				info.ClusterEnvironment = clusterEnvs[info.ClusterID]
+			}
 			if entry := stats[policy.ID]; entry != nil {
 				info.LastTriggeredAt = entry.LastTriggeredAt
 				info.TriggerCount7d = entry.TriggerCount7d

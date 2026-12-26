@@ -54,13 +54,15 @@ import {
   ScalePlan,
   getScaleInProgressDetail,
 } from '@/lib/services/cluster';
-import {ScalePlanView} from './scale/ScalePlanView';
+import {isProduction} from '@/components/common/sync/environment';
+import {ScalePlanView, ScaleProdConfirmDialog} from './scale/ScalePlanView';
 import {ScaleOperationProgress} from './scale/ScaleOperationProgress';
 
 interface AddNodeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   clusterId: number;
+  clusterName?: string;
   clusterEnvironment?: string;
   deploymentMode: DeploymentMode;
 
@@ -90,6 +92,7 @@ export function AddNodeDialog({
   open,
   onOpenChange,
   clusterId,
+  clusterName,
   clusterEnvironment,
   existingNodes = [],
   deploymentMode,
@@ -98,6 +101,8 @@ export function AddNodeDialog({
   const t = useTranslations();
   const ts = useTranslations('cluster.scale');
   const isHybrid = deploymentMode === DeploymentMode.HYBRID;
+  const isProd = isProduction({environment: clusterEnvironment});
+  const displayClusterName = clusterName || `#${clusterId}`;
 
   const [step, setStep] = useState<WizardStep>('host');
   const hostFilter = useHostFilter();
@@ -120,6 +125,7 @@ export function AddNodeDialog({
   const [rollingRestart, setRollingRestart] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [prodConfirmOpen, setProdConfirmOpen] = useState(false);
   const [operationId, setOperationId] = useState<number | null>(null);
   const [initialOperation, setInitialOperation] =
     useState<ScaleOperationInfo | null>(null);
@@ -141,6 +147,7 @@ export function AddNodeDialog({
     setRestartAck(false);
     setRollingRestart(false);
     setSubmitting(false);
+    setProdConfirmOpen(false);
     setOperationId(null);
     setInitialOperation(null);
   };
@@ -221,7 +228,7 @@ export function AddNodeDialog({
 
   const markDirty = () => setDirty(true);
 
-  const handleSubmit = async () => {
+  const executeSubmit = async () => {
     if (!plan) {
       return;
     }
@@ -260,6 +267,17 @@ export function AddNodeDialog({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = () => {
+    if (!plan) {
+      return;
+    }
+    if (isProd) {
+      setProdConfirmOpen(true);
+      return;
+    }
+    void executeSubmit();
   };
 
   const handleFinished = (operation: ScaleOperationInfo) => {
@@ -574,6 +592,8 @@ export function AddNodeDialog({
         <div>
           <ScalePlanView
             plan={plan}
+            clusterName={clusterName}
+            clusterEnvironment={clusterEnvironment}
             restartAck={restartAck}
             onRestartAckChange={setRestartAck}
             extraSteps={
@@ -589,6 +609,7 @@ export function AddNodeDialog({
     );
 
   return (
+    <>
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className='arc-compact w-[min(94vw,920px)]!'
@@ -603,6 +624,8 @@ export function AddNodeDialog({
             {step === 'execute' && operationId !== null && (
               <ScaleOperationProgress
                 clusterId={clusterId}
+                clusterName={clusterName}
+                clusterEnvironment={clusterEnvironment}
                 operationId={operationId}
                 initial={initialOperation}
                 onFinished={handleFinished}
@@ -685,5 +708,19 @@ export function AddNodeDialog({
         </div>
       </DialogContent>
     </Dialog>
+    <ScaleProdConfirmDialog
+      open={prodConfirmOpen}
+      onOpenChange={setProdConfirmOpen}
+      clusterName={displayClusterName}
+      clusterEnvironment={clusterEnvironment}
+      kind='scale_out'
+      count={1}
+      loading={submitting}
+      onConfirm={async () => {
+        await executeSubmit();
+        setProdConfirmOpen(false);
+      }}
+    />
+    </>
   );
 }

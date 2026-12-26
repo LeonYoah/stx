@@ -278,6 +278,7 @@ type DiagnosticTask struct {
 	ID                 uint                      `json:"id" gorm:"primaryKey;autoIncrement"`
 	ExecutionID        string                    `json:"execution_id,omitempty" gorm:"size:36;index"`
 	ClusterID          uint                      `json:"cluster_id" gorm:"not null;index:idx_diag_tasks_cluster_created,priority:1"`
+	ClusterEnvironment string                    `json:"cluster_environment,omitempty" gorm:"-"`
 	TriggerSource      DiagnosticTaskSourceType  `json:"trigger_source" gorm:"size:40;index;not null"`
 	InspectionReportID uint                      `json:"inspection_report_id,omitempty" gorm:"not null;default:0;index"`
 	SourceRef          DiagnosticTaskSourceRef   `json:"source_ref" gorm:"type:json;not null"`
@@ -379,6 +380,8 @@ func (DiagnosticStepLog) TableName() string {
 
 type DiagnosticTaskListFilter struct {
 	ClusterID     uint                     `json:"cluster_id"`
+	ClusterIDs    []uint                   `json:"-"`
+	Environment   string                   `json:"environment,omitempty"`
 	TriggerSource DiagnosticTaskSourceType `json:"trigger_source"`
 	Status        DiagnosticTaskStatus     `json:"status"`
 	Page          int                      `json:"page"`
@@ -388,10 +391,11 @@ type DiagnosticTaskListFilter struct {
 }
 
 type DiagnosticTaskSummary struct {
-	ID            uint                     `json:"id"`
-	ExecutionID   string                   `json:"execution_id,omitempty"`
-	ClusterID     uint                     `json:"cluster_id"`
-	TriggerSource DiagnosticTaskSourceType `json:"trigger_source"`
+	ID                 uint                     `json:"id"`
+	ExecutionID        string                   `json:"execution_id,omitempty"`
+	ClusterID          uint                     `json:"cluster_id"`
+	ClusterEnvironment string                   `json:"cluster_environment,omitempty"`
+	TriggerSource      DiagnosticTaskSourceType `json:"trigger_source"`
 	Status        DiagnosticTaskStatus     `json:"status"`
 	CurrentStep   DiagnosticStepCode       `json:"current_step"`
 	FailureStep   DiagnosticStepCode       `json:"failure_step"`

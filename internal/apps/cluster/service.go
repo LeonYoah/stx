@@ -529,6 +529,14 @@ func (s *Service) GetClusterVersion(ctx context.Context, clusterID uint) (string
 	return cluster.Version, nil
 }
 
+func (s *Service) GetClusterEnvironment(ctx context.Context, clusterID uint) (string, error) {
+	cluster, err := s.repo.GetByID(ctx, clusterID, false)
+	if err != nil {
+		return "", err
+	}
+	return cluster.Environment, nil
+}
+
 func (s *Service) GetByName(ctx context.Context, name string) (*Cluster, error) {
 	return s.repo.GetByName(ctx, name)
 }

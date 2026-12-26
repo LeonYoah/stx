@@ -21,7 +21,9 @@ import {type CSSProperties, useMemo, useState} from 'react';
 import {useFormatter, useLocale, useTranslations} from 'next-intl';
 import {BarChart as ArcBarChart} from '@/components/arc/bar-chart/bar-chart';
 import {BrushChart} from '@/components/arc/brush-chart/brush-chart';
+import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {environmentFilterToParam} from '@/components/common/cluster/ClusterEnvironment';
 import {BarChart} from '@/components/charts/bar-chart';
 import {LocaleProvider} from '@/components/charts/beui-i18n';
 import {HeatCalendar} from '@/components/charts/heat-calendar';
@@ -93,9 +95,11 @@ export function JobsTab({query}: {query: DashboardQuery}) {
   const [calendarMode, setCalendarMode] = useState<'runs' | 'failed'>('runs');
   const [volumeMetric, setVolumeMetric] = useState<VolumeMetricKey>('write_rows');
   const [volumeSplit, setVolumeSplit] = useState<VolumeSplit>('none');
+  const envParam = environmentFilterToParam(query.environment);
   const resource = usePolledResource<HomeJobDashboard>(
     JSON.stringify([
       'jobs',
+      envParam ?? 'all',
       query.clusterId ?? 'all',
       query.range,
       query.start,
@@ -104,6 +108,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
     () =>
       HomeService.getJobs({
         cluster_id: query.clusterId,
+        environment: envParam,
         ...(query.start && query.end
           ? {start: query.start, end: query.end}
           : {range: query.range}),
@@ -143,6 +148,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
   const volume = usePolledResource<HomeVolume>(
     JSON.stringify([
       'volume',
+      envParam ?? 'all',
       query.clusterId ?? 'all',
       query.range,
       query.start,
@@ -152,6 +158,7 @@ export function JobsTab({query}: {query: DashboardQuery}) {
     () =>
       HomeService.getVolume({
         cluster_id: query.clusterId,
+        environment: envParam,
         granularity: 'auto',
         split: volumeSplit,
         ...(query.start && query.end
@@ -286,11 +293,9 @@ export function JobsTab({query}: {query: DashboardQuery}) {
   }));
 
   const empty = (height: string) => (
-    <p
-      className={`${height} flex items-center justify-center text-xs text-muted-foreground`}
-    >
-      {t('empty')}
-    </p>
+    <div className={`${height} flex items-center justify-center`}>
+      <EmptyState title={t('empty')} description='' />
+    </div>
   );
 
   if (resource.loading && !data) {

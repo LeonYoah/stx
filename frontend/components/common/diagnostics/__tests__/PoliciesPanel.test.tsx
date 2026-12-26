@@ -32,6 +32,7 @@ import type {
 } from '@/lib/services/diagnostics';
 import {PoliciesPanel} from '../policies/PoliciesPanel';
 
+const mockUseAuth = vi.hoisted(() => vi.fn());
 const listAutoPoliciesSafe = vi.hoisted(() => vi.fn());
 const listBuiltinConditionTemplatesSafe = vi.hoisted(() => vi.fn());
 const listResourcesSafe = vi.hoisted(() => vi.fn());
@@ -39,6 +40,9 @@ const getAlertRuleCatalogSafe = vi.hoisted(() => vi.fn());
 const updateAutoPolicySafe = vi.hoisted(() => vi.fn());
 const deleteAutoPolicySafe = vi.hoisted(() => vi.fn());
 const createAutoPolicySafe = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => mockUseAuth(),
+}));
 vi.mock('@/lib/services', () => ({
   default: {
     diagnostics: {
@@ -104,6 +108,7 @@ const policies: InspectionAutoPolicy[] = [
 function renderPanel(
   clusterId?: number,
   props?: {
+    environment?: 'all' | 'prod' | 'test' | 'dev' | 'unset';
     focusPolicyId?: number;
     onSelectPolicy?: (id: number | null) => void;
     onViewRecords?: (id: number) => void;
@@ -112,10 +117,11 @@ function renderPanel(
   return render(
     <NextIntlClientProvider locale='zh' messages={zh}>
       <PoliciesPanel
+        environment={props?.environment}
         clusterId={clusterId}
         clusterOptions={[
-          {cluster_id: 1, cluster_name: 'stx-prod'},
-          {cluster_id: 2, cluster_name: 'stx-dev'},
+          {cluster_id: 1, cluster_name: 'stx-prod', environment: 'prod'},
+          {cluster_id: 2, cluster_name: 'stx-dev', environment: 'dev'},
         ]}
         focusPolicyId={props?.focusPolicyId}
         onSelectPolicy={props?.onSelectPolicy}
@@ -128,6 +134,7 @@ function renderPanel(
 describe('PoliciesPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseAuth.mockReturnValue({user: {is_admin: true}});
     // JSDOM 没有 matchMedia；narrow=false 让详情走常驻栏而不是抽屉。
     // JSDOM lacks matchMedia; narrow=false keeps the detail in the persistent rail.
     Object.defineProperty(window, 'matchMedia', {
@@ -318,5 +325,69 @@ describe('PoliciesPanel', () => {
     renderPanel(undefined, {onViewRecords});
     fireEvent.click(await screen.findByTestId('policy-view-records-1'));
     expect(onViewRecords).toHaveBeenCalledWith(1);
+  });
+
+  it('passes environment filter to listAutoPoliciesSafe and renders environment badges', async () => {
+    listAutoPoliciesSafe.mockResolvedValue({
+      success: true,
+      data: {
+        items: [
+          policy({id: 11, name: 'env-test-policy', cluster_id: 0, environment: 'test'}),
+          policy({id: 12, name: 'cluster-prod-policy', cluster_id: 1}),
+          policy({id: 13, name: 'cluster-dev-policy', cluster_id: 2}),
+        ],
+        total: 3,
+        page: 1,
+        page_size: 100,
+      },
+    });
+    renderPanel(undefined, {environment: 'test'});
+    expect(await screen.findByTestId('policy-row-11')).toBeVisible();
+    await waitFor(() =>
+      expect(listAutoPoliciesSafe).toHaveBeenCalledWith({
+        page_size: 100,
+        environment: 'test',
+      }),
+    );
+    expect(within(screen.getByTestId('policy-row-11')).getByText('测试')).toBeVisible();
+    expect(screen.queryByTestId('policy-row-12')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('policy-row-13')).not.toBeInTheDocument();
+  });
+
+  it('locks global and prod policies for non-admin users while allowing dev policies', async () => {
+    mockUseAuth.mockReturnValue({user: {is_admin: false}});
+    listAutoPoliciesSafe.mockResolvedValue({
+      success: true,
+      data: {
+        items: [
+          policy({id: 1, name: 'global-oom', cluster_id: 0}),
+          policy({id: 2, name: 'prod-env', cluster_id: 0, environment: 'prod'}),
+          policy({id: 3, name: 'prod-cluster', cluster_id: 1}),
+          policy({id: 4, name: 'dev-cluster', cluster_id: 2}),
+        ],
+        total: 4,
+        page: 1,
+        page_size: 100,
+      },
+    });
+    renderPanel();
+    const globalRow = await screen.findByTestId('policy-row-1');
+    const prodEnvRow = screen.getByTestId('policy-row-2');
+    const prodClusterRow = screen.getByTestId('policy-row-3');
+    const devClusterRow = screen.getByTestId('policy-row-4');
+
+    expect(globalRow.querySelector('[role="switch"]')).toBeDisabled();
+    expect(prodEnvRow.querySelector('[role="switch"]')).toBeDisabled();
+    expect(prodClusterRow.querySelector('[role="switch"]')).toBeDisabled();
+    expect(devClusterRow.querySelector('[role="switch"]')).not.toBeDisabled();
+
+    fireEvent.click(devClusterRow.querySelector('[role="switch"]')!);
+    await waitFor(() =>
+      expect(updateAutoPolicySafe).toHaveBeenCalledWith(4, {enabled: false}),
+    );
+
+    fireEvent.click(prodEnvRow);
+    expect(await screen.findByTestId('policy-admin-lock-hint')).toBeVisible();
+    expect(screen.getByTestId('policy-form-save')).toBeDisabled();
   });
 });

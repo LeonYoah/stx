@@ -94,7 +94,9 @@ export function describePolicySentence(
   policy: Pick<
     InspectionAutoPolicy,
     'cluster_id' | 'conditions' | 'auto_create_task'
-  >,
+  > & {
+    environment?: string;
+  },
   deps: PolicyDescribeDeps,
 ): string {
   const {clusterOptions, t} = deps;
@@ -106,11 +108,14 @@ export function describePolicySentence(
         .map((condition) => conditionText(condition, deps))
         .join(` ${t('describe.or')} `)
     : t('describe.noCondition');
+  const trimmedEnv = policy.environment?.trim() ?? '';
   const scope =
-    policy.cluster_id === 0
-      ? t('scopeGlobal')
-      : (clusterOptions.find((c) => c.cluster_id === policy.cluster_id)
-          ?.cluster_name ?? t('scopeCluster', {id: policy.cluster_id}));
+    policy.cluster_id > 0
+      ? (clusterOptions.find((c) => c.cluster_id === policy.cluster_id)
+          ?.cluster_name ?? t('scopeCluster', {id: policy.cluster_id}))
+      : trimmedEnv
+        ? t('scopeEnvBadge', {env: trimmedEnv})
+        : t('scopeGlobal');
   const sentence = t('describe.sentence', {condition: conditions, scope});
   return policy.auto_create_task
     ? `${sentence}${t('describe.bundleSuffix')}`

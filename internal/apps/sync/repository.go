@@ -27,6 +27,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/LeonYoah/stx/internal/apps/auth"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 )
 
@@ -582,8 +583,89 @@ func (r *Repository) listJobsByMetric(ctx context.Context, filter *JobFilter, co
 	return items, counts.Total, nil
 }
 
+func (r *Repository) listClusterIDsByEnvironment(ctx context.Context, env string) ([]uint, error) {
+	var rows []struct {
+		ID          uint
+		Environment *string
+	}
+	query := r.db.WithContext(ctx).Table("clusters").Select("id, environment")
+	if env == "unset" {
+		query = query.Where("environment = '' OR environment IS NULL")
+	}
+	if err := query.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]uint, 0, len(rows))
+	for _, row := range rows {
+		raw := ""
+		if row.Environment != nil {
+			raw = *row.Environment
+		}
+		if env == "unset" {
+			if strings.TrimSpace(raw) == "" {
+				ids = append(ids, row.ID)
+			}
+			continue
+		}
+		parsed, err := environment.Parse(raw)
+		if err == nil && parsed == env {
+			ids = append(ids, row.ID)
+		}
+	}
+	return ids, nil
+}
+
+func (r *Repository) resolveJobClusterFilter(ctx context.Context, filter *JobFilter) error {
+	if filter == nil {
+		return nil
+	}
+	env, err := parseJobEnvironmentFilter(filter.Environment)
+	if err != nil {
+		return err
+	}
+	filter.Environment = env
+	if env == "" || filter.EmptyClusterMatch || len(filter.ClusterIDs) > 0 {
+		return nil
+	}
+	ids, err := r.listClusterIDsByEnvironment(ctx, env)
+	if err != nil {
+		return err
+	}
+	if filter.ClusterID > 0 {
+		matched := false
+		for _, id := range ids {
+			if id == filter.ClusterID {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			filter.ClusterIDs = nil
+			filter.EmptyClusterMatch = true
+			return nil
+		}
+		filter.ClusterIDs = []uint{filter.ClusterID}
+		return nil
+	}
+	if len(ids) == 0 {
+		filter.ClusterIDs = nil
+		filter.EmptyClusterMatch = true
+		return nil
+	}
+	filter.ClusterIDs = ids
+	return nil
+}
+
 func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([]*JobInstance, int64, error) {
 	if filter != nil {
+		clone := *filter
+		filter = &clone
+		if err := r.resolveJobClusterFilter(ctx, filter); err != nil {
+			return nil, 0, err
+		}
+		if filter.EmptyClusterMatch {
+			return []*JobInstance{}, 0, nil
+		}
 		if column := jobMetricSortColumn(filter.Sort); column != "" {
 			return r.listJobsByMetric(ctx, filter, column)
 		}
@@ -614,6 +696,16 @@ func (r *Repository) ListJobInstances(ctx context.Context, filter *JobFilter) ([
 }
 
 func (r *Repository) CountJobInstances(ctx context.Context, filter *JobFilter) (int64, error) {
+	if filter != nil {
+		clone := *filter
+		filter = &clone
+		if err := r.resolveJobClusterFilter(ctx, filter); err != nil {
+			return 0, err
+		}
+		if filter.EmptyClusterMatch {
+			return 0, nil
+		}
+	}
 	query := r.applyJobFilter(ctx, r.db.WithContext(ctx).Model(&JobInstance{}), filter, true)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -622,6 +714,16 @@ func (r *Repository) CountJobInstances(ctx context.Context, filter *JobFilter) (
 	return total, nil
 }
 func (r *Repository) CountJobInstancesByStatus(ctx context.Context, filter *JobFilter) (map[JobStatus]int64, error) {
+	if filter != nil {
+		clone := *filter
+		filter = &clone
+		if err := r.resolveJobClusterFilter(ctx, filter); err != nil {
+			return nil, err
+		}
+		if filter.EmptyClusterMatch {
+			return map[JobStatus]int64{}, nil
+		}
+	}
 	type row struct {
 		Status JobStatus
 		Total  int64
@@ -695,8 +797,14 @@ func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter 
 	if filter.Mode != "" {
 		query = query.Where("job_mode = ?", filter.Mode)
 	}
+	if filter.EmptyClusterMatch {
+		return query.Where("1 = 0")
+	}
 	if filter.ClusterID > 0 {
 		query = query.Where("cluster_id = ?", filter.ClusterID)
+	}
+	if len(filter.ClusterIDs) > 0 {
+		query = query.Where("cluster_id IN ?", filter.ClusterIDs)
 	}
 	if sinkTable := strings.TrimSpace(filter.SinkTable); sinkTable != "" {
 		query = r.applyJobTableFilter(query, JobTableSideSink, sinkTable, filter.ClusterID, filter.TaskID)

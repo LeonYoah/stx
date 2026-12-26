@@ -29,11 +29,34 @@ import {RuleDetailPanel} from '../rules/RuleDetailPanel';
 import {DirtyCloseDialog} from '@/components/common/layout';
 import {layerBody} from '../rules/RulesPanel';
 
+const mockIsAdmin = vi.hoisted(() => ({value: true}));
 const updateClusterRule = vi.fn();
 const getClusterRule = vi.fn();
+const updateClusterRuleEnvironmentOverride = vi.fn();
+const deleteClusterRuleEnvironmentOverride = vi.fn();
 const updateClusterRuleOverride = vi.fn();
 const deleteClusterRuleOverride = vi.fn();
 const deleteClusterRule = vi.fn();
+
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => ({
+    user: {id: 1, username: 'tester', is_admin: mockIsAdmin.value},
+    isAuthenticated: true,
+    isLoading: false,
+  }),
+}));
+
+vi.mock('@/components/common/DisabledReasonTooltip', () => ({
+  DisabledReasonTooltip: ({
+    reason,
+    children,
+  }: {
+    reason?: string | null;
+    children: React.ReactElement;
+  }) => (
+    <span data-disabled-reason={reason ?? undefined}>{children}</span>
+  ),
+}));
 
 vi.mock('@/lib/services', () => ({
   default: {
@@ -43,12 +66,22 @@ vi.mock('@/lib/services', () => ({
       getAlertNotificationDefaults: vi.fn().mockResolvedValue(null),
       updateClusterRule: (...a: unknown[]) => updateClusterRule(...a),
       getClusterRule: (...a: unknown[]) => getClusterRule(...a),
+      updateClusterRuleEnvironmentOverride: (...a: unknown[]) =>
+        updateClusterRuleEnvironmentOverride(...a),
+      deleteClusterRuleEnvironmentOverride: (...a: unknown[]) =>
+        deleteClusterRuleEnvironmentOverride(...a),
       updateClusterRuleOverride: (...a: unknown[]) => updateClusterRuleOverride(...a),
       deleteClusterRuleOverride: (...a: unknown[]) => deleteClusterRuleOverride(...a),
       deleteClusterRule: (...a: unknown[]) => deleteClusterRule(...a),
     },
     cluster: {
-      getClusters: vi.fn().mockResolvedValue({total: 1, clusters: [{id: 6, name: 'prod-st-1'}]}),
+      getClusters: vi.fn().mockResolvedValue({
+        total: 2,
+        clusters: [
+          {id: 6, name: 'prod-st-1', environment: 'prod'},
+          {id: 7, name: 'dev-st-1', environment: 'dev'},
+        ],
+      }),
     },
   },
 }));
@@ -106,7 +139,10 @@ function renderPanel(
   };
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockIsAdmin.value = true;
+});
 
 describe('layerBody (whole-layer PUT)', () => {
   it('keeps raw nulls for inherited fields and applies the patch', () => {
@@ -321,5 +357,202 @@ describe('dirty-close interception', () => {
     fireEvent.click(screen.getByRole('button', {name: '保存'}));
     await waitFor(() => expect(updateClusterRule).toHaveBeenCalled());
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+  });
+});
+
+describe('3-layer env overrides and Scheme A non-admin locks', () => {
+  const safeRule: ClusterRule = {
+    ...baseRule,
+    severity: 'warning',
+    global: {
+      ...baseRule.global,
+      severity: 'warning',
+      notify_mode: 'default',
+    },
+    environment_overrides: [
+      {
+        environment: 'prod',
+        enabled: true,
+        threshold: null,
+        for_seconds: 300,
+        severity: 'critical',
+        notify_mode: null,
+        channel_ids: [],
+        receiver_user_ids: [],
+        effective: {
+          enabled: true,
+          severity: 'critical',
+          threshold: null,
+          for_seconds: 300,
+          external_channel_missing: false,
+        },
+      },
+      {
+        environment: 'dev',
+        enabled: false,
+        threshold: null,
+        for_seconds: null,
+        severity: null,
+        notify_mode: null,
+        channel_ids: [],
+        receiver_user_ids: [],
+        effective: {
+          enabled: false,
+          severity: 'warning',
+          threshold: null,
+          for_seconds: 120,
+          external_channel_missing: false,
+        },
+      },
+    ],
+    override_count: 2,
+    overrides: [
+      {
+        cluster_id: 6,
+        cluster_name: 'prod-st-1',
+        cluster_environment: 'prod',
+        enabled: false,
+        threshold: null,
+        for_seconds: null,
+        severity: null,
+        notify_mode: null,
+        channel_ids: [],
+        receiver_user_ids: [],
+        effective: {
+          enabled: false,
+          severity: 'critical',
+          threshold: null,
+          for_seconds: 300,
+          external_channel_missing: false,
+        },
+      },
+      {
+        cluster_id: 7,
+        cluster_name: 'dev-st-1',
+        cluster_environment: 'dev',
+        enabled: true,
+        threshold: null,
+        for_seconds: 600,
+        severity: null,
+        notify_mode: null,
+        channel_ids: [],
+        receiver_user_ids: [],
+        effective: {
+          enabled: true,
+          severity: 'warning',
+          threshold: null,
+          for_seconds: 600,
+          external_channel_missing: false,
+        },
+      },
+    ],
+  };
+
+  it('saves and deletes environment override layers', async () => {
+    updateClusterRuleEnvironmentOverride.mockResolvedValue(safeRule);
+    deleteClusterRuleEnvironmentOverride.mockResolvedValue({key: 'node_offline'});
+    getClusterRule.mockResolvedValue(safeRule);
+    renderPanel(safeRule);
+
+    expect(await screen.findByTestId('env-override-row-prod')).toBeInTheDocument();
+    expect(screen.getByTestId('env-override-row-dev')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: '添加环境覆盖'}));
+    fireEvent.click(await screen.findByRole('combobox', {name: '环境'}));
+    fireEvent.click(await screen.findByRole('option', {name: '测试'}));
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByTestId('rule-override-save'));
+    await waitFor(() =>
+      expect(updateClusterRuleEnvironmentOverride).toHaveBeenCalledWith(
+        'node_offline',
+        'test',
+        expect.objectContaining({enabled: false}),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: '返回全局配置'}));
+    const devRow = await screen.findByTestId('env-override-row-dev');
+    fireEvent.click(devRow.querySelector('button:last-child')!);
+    const confirm = await screen.findByRole('button', {name: '删除'});
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(deleteClusterRuleEnvironmentOverride).toHaveBeenCalledWith(
+        'node_offline',
+        'dev',
+      ),
+    );
+  });
+
+  it('shows Scheme A admin-only locks on global and prod while keeping dev editable', async () => {
+    mockIsAdmin.value = false;
+    updateClusterRuleEnvironmentOverride.mockResolvedValue(safeRule);
+    updateClusterRuleOverride.mockResolvedValue(safeRule);
+    renderPanel(safeRule);
+
+    const globalSave = await screen.findByTestId('rule-global-save');
+    expect(globalSave).toBeDisabled();
+    expect(globalSave.closest('[data-disabled-reason]')).toHaveAttribute(
+      'data-disabled-reason',
+      zh.monitoring.adminOnlyGlobalRule,
+    );
+
+    const globalReset = screen.getByTestId('rule-global-reset');
+    expect(globalReset).toBeDisabled();
+    expect(globalReset.closest('[data-disabled-reason]')).toHaveAttribute(
+      'data-disabled-reason',
+      zh.monitoring.adminOnlyGlobalRule,
+    );
+
+    const prodEnvDel = screen.getByTestId('env-override-delete-prod');
+    expect(prodEnvDel).toBeDisabled();
+    expect(prodEnvDel.closest('[data-disabled-reason]')).toHaveAttribute(
+      'data-disabled-reason',
+      zh.monitoring.adminOnlyProdEnvRule,
+    );
+
+    const prodClusterDel = screen.getByTestId('override-delete-6');
+    expect(prodClusterDel).toBeDisabled();
+    expect(prodClusterDel.closest('[data-disabled-reason]')).toHaveAttribute(
+      'data-disabled-reason',
+      zh.monitoring.adminOnlyProdClusterRule,
+    );
+
+    const devEnvRow = screen.getByTestId('env-override-row-dev');
+    fireEvent.click(devEnvRow.querySelector('button')!);
+    const devSave = await screen.findByTestId('rule-override-save');
+    expect(devSave).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(devSave);
+    await waitFor(() =>
+      expect(updateClusterRuleEnvironmentOverride).toHaveBeenCalledWith(
+        'node_offline',
+        'dev',
+        expect.objectContaining({enabled: true}),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: '返回全局配置'}));
+    const devClusterRow = await screen.findByTestId('override-row-7');
+    fireEvent.click(devClusterRow.querySelector('button')!);
+    const devClusterSave = await screen.findByTestId('rule-override-save');
+    expect(devClusterSave).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(devClusterSave);
+    await waitFor(() =>
+      expect(updateClusterRuleOverride).toHaveBeenCalledWith(
+        'node_offline',
+        7,
+        expect.objectContaining({enabled: false}),
+      ),
+    );
+  });
+
+  it('shows inherited environment override hint inside cluster subview', async () => {
+    renderPanel(safeRule, vi.fn(), {contextClusterId: 6});
+    const hints = await screen.findAllByText(
+      new RegExp(zh.monitoring.inheritingEnvValue.replace('{env}', '生产')),
+    );
+    expect(hints.length).toBeGreaterThan(0);
   });
 });

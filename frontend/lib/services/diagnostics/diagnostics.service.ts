@@ -676,6 +676,7 @@ export class DiagnosticsService extends BaseService {
   }
   static async listAutoPolicies(params?: {
     cluster_id?: number;
+    environment?: string;
     page?: number;
     page_size?: number;
   }): Promise<InspectionAutoPolicyListData> {
@@ -686,6 +687,7 @@ export class DiagnosticsService extends BaseService {
   }
   static async listAutoPoliciesSafe(params?: {
     cluster_id?: number;
+    environment?: string;
     page?: number;
     page_size?: number;
   }): Promise<{

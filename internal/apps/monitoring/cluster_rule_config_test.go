@@ -18,12 +18,29 @@
 package monitoring
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	"github.com/stretchr/testify/require"
 )
+
+func seedClusterRuleTestClusterID(t *testing.T, repo *Repository, id uint) {
+	t.Helper()
+	item := &clusterapp.Cluster{
+		ID:             id,
+		Name:           fmt.Sprintf("rule-test-cluster-%d", id),
+		Description:    "cluster rule test fixture",
+		DeploymentMode: clusterapp.DeploymentModeHybrid,
+		Version:        "2.3.13",
+		Status:         clusterapp.ClusterStatusRunning,
+		InstallDir:     "/tmp/seatunnel",
+		CreatedBy:      1,
+	}
+	require.NoError(t, repo.db.Create(item).Error)
+}
 
 func TestClusterRuleCatalogKeys(t *testing.T) {
 	require.Len(t, clusterRuleCatalog, 24)
@@ -136,7 +153,8 @@ func TestClusterRuleCatalogTSDBExprsParse(t *testing.T) {
 // TestResolveClusterRule_fieldInheritance asserts per-field layering of catalog default →
 // global config → cluster override.
 func TestResolveClusterRule_fieldInheritance(t *testing.T) {
-	service, _, _, ctx := setupMonitoringAlertPolicyService(t)
+	service, repo, _, ctx := setupMonitoringAlertPolicyService(t)
+	seedClusterRuleTestClusterID(t, repo, 7)
 
 	base, err := service.ResolveClusterRule(ctx, "cpu_usage_high", 0)
 	require.NoError(t, err)
@@ -179,7 +197,8 @@ func TestResolveClusterRule_fieldInheritance(t *testing.T) {
 // TestResolveClusterRule_nilReset asserts fields written back to nil (or the override deleted)
 // fall back to the layer above.
 func TestResolveClusterRule_nilReset(t *testing.T) {
-	service, _, _, ctx := setupMonitoringAlertPolicyService(t)
+	service, repo, _, ctx := setupMonitoringAlertPolicyService(t)
+	seedClusterRuleTestClusterID(t, repo, 9)
 
 	enabled := true
 	_, err := service.SaveClusterRuleOverride(ctx, "cpu_usage_high", 9, &clusterRuleFields{
@@ -270,6 +289,7 @@ func TestResolveClusterRule_notifyModes(t *testing.T) {
 		ChannelIDsJSON: fdIDs,
 	})
 	require.NoError(t, err)
+	seedClusterRuleTestClusterID(t, repo, 3)
 	_, err = service.SaveClusterRuleOverride(ctx, "fd_usage_high", 3, &clusterRuleFields{
 		NotifyMode: clusterRuleNotifyModeNone,
 	})
@@ -288,6 +308,7 @@ func TestResolveClusterRule_notifyModes(t *testing.T) {
 // enabled channel is rejected (the override layer included).
 func TestSaveClusterRuleConfig_criticalRequiresChannel(t *testing.T) {
 	service, repo, _, ctx := setupMonitoringAlertPolicyService(t)
+	seedClusterRuleTestClusterID(t, repo, 5)
 
 	critical := string(AlertSeverityCritical)
 	_, err := service.SaveClusterRuleConfig(ctx, AlertRuleKeyNodeOffline, &clusterRuleFields{
@@ -322,6 +343,7 @@ func TestSaveClusterRuleConfig_criticalRequiresChannel(t *testing.T) {
 // violation rejects the whole write with the cluster id in the error.
 func TestSaveClusterRuleConfig_globalCriticalChecksOverrides(t *testing.T) {
 	service, repo, _, ctx := setupMonitoringAlertPolicyService(t)
+	seedClusterRuleTestClusterID(t, repo, 11)
 
 	channel := &NotificationChannel{Name: "ops", Type: NotificationChannelTypeWebhook, Enabled: true, Endpoint: "http://example.com"}
 	require.NoError(t, repo.CreateNotificationChannel(ctx, channel))
@@ -370,7 +392,8 @@ func TestSaveClusterRuleConfig_globalCriticalChecksOverrides(t *testing.T) {
 // override clusters via cluster_id!~"…" while each override cluster gets its own cluster_id="…"
 // rule.
 func TestBuildManagedRuleGroups_clusterOverride(t *testing.T) {
-	service, _, _, ctx := setupMonitoringAlertPolicyService(t)
+	service, repo, _, ctx := setupMonitoringAlertPolicyService(t)
+	seedClusterRuleTestClusterID(t, repo, 9)
 
 	enabled := true
 	_, err := service.SaveClusterRuleConfig(ctx, "memory_usage_high", &clusterRuleFields{Enabled: &enabled})

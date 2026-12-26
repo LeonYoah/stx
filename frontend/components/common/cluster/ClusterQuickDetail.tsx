@@ -689,6 +689,8 @@ export function ClusterQuickDetail({
       {!onUpgrade && caps.supportsUpgradeImage && k8sUpgradeOpen ? (
         <K8sUpgradeImageDialog
           productionHosts={mergedCluster.production_hosts}
+          clusterName={mergedCluster.name}
+          clusterEnvironment={mergedCluster.environment}
           open={k8sUpgradeOpen}
           onOpenChange={setK8sUpgradeOpen}
           clusterId={mergedCluster.id}

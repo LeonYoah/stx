@@ -21,6 +21,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {AnimatedTrash2Icon as Trash2, AnimatedXIcon as X} from '@/components/icons/animated';
 import {toast} from '@/lib/toast';
+import {useAuth} from '@/hooks/use-auth';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import {
@@ -36,6 +37,7 @@ import type {
   DiagnosticsTaskOptions,
 } from '@/lib/services/diagnostics';
 import type {AlertRuleCatalogItem} from '@/lib/services/monitoring/types';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Badge} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
 import {Checkbox} from '@/components/arc/checkbox/checkbox';
@@ -45,12 +47,27 @@ import {Input} from '@/components/arc/input/input';
 import {NumberField} from '@/components/arc/number-field/number-field';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import {
+  EnvironmentBadge,
+  EnvironmentPicker,
+  environmentLabelKey,
+  normalizeEnvironment,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {NeutralChip} from '@/components/common/layout';
+import {isProduction} from '@/components/common/sync/environment';
+import {
   CronExpressionEditor,
   type CronPresetOption,
 } from '@/components/common/schedule/CronExpressionEditor';
 import {HelpHint} from '@/components/common/HelpHint';
 import {DiagnosticResourceSelector} from '../DiagnosticResourceSelector';
 import {pruneResourceParams} from '../ResourceAdvancedFields';
+import {
+  isPolicyAdminLocked,
+  isPolicyScopeAdminLocked,
+  resolveClusterEnvironment,
+  type PolicyScopeMode,
+} from '../diagnostics-env-utils';
 import {
   applyConditionTextOverride,
   normalizeAutoPolicyTaskOptions,
@@ -76,6 +93,8 @@ const CRON_PRESETS: CronPresetOption[] = [
 
 interface PolicyFormState {
   name: string;
+  scopeMode: PolicyScopeMode;
+  environment: string;
   clusterId: number;
   enabled: boolean;
   cooldownMinutes: number;
@@ -88,11 +107,26 @@ function formFromPolicy(
   policy: InspectionAutoPolicy | null,
   templates: InspectionConditionTemplate[],
   defaultClusterId: number,
+  clusterOptions: DiagnosticsClusterOption[],
+  isAdmin: boolean,
 ): PolicyFormState {
   if (!policy) {
+    const defaultCluster = clusterOptions.find(
+      (item) => item.cluster_id === defaultClusterId,
+    );
+    const canUseDefaultCluster =
+      defaultClusterId > 0 &&
+      (isAdmin || !isProduction({environment: defaultCluster?.environment}));
+    const initialScopeMode: PolicyScopeMode = canUseDefaultCluster
+      ? 'cluster'
+      : isAdmin
+        ? 'all'
+        : 'env';
     return {
       name: '',
-      clusterId: defaultClusterId,
+      scopeMode: initialScopeMode,
+      environment: initialScopeMode === 'env' ? 'dev' : '',
+      clusterId: initialScopeMode === 'cluster' ? defaultClusterId : 0,
       enabled: true,
       cooldownMinutes: 30,
       conditions: [],
@@ -101,9 +135,18 @@ function formFromPolicy(
     };
   }
   const supported = new Set(templates.map((tpl) => tpl.code));
+  const normalizedPolicyEnv = normalizeEnvironment(policy.environment);
+  const scopeMode: PolicyScopeMode =
+    policy.cluster_id > 0
+      ? 'cluster'
+      : normalizedPolicyEnv
+        ? 'env'
+        : 'all';
   return {
     name: policy.name,
-    clusterId: policy.cluster_id,
+    scopeMode,
+    environment: scopeMode === 'env' ? normalizedPolicyEnv : '',
+    clusterId: scopeMode === 'cluster' ? policy.cluster_id : 0,
     enabled: policy.enabled,
     cooldownMinutes: policy.cooldown_minutes,
     conditions: (policy.conditions || []).filter((condition) =>
@@ -141,18 +184,51 @@ export function PolicyFormBody({
   const tFilters = useTranslations('diagnosticsCenter.filters');
   const tMonitoring = useTranslations('monitoring');
   const tCluster = useTranslations('cluster');
+  const tStudio = useTranslations('workbenchStudio');
   const commonT = useTranslations('common');
   const scheduleT = useTranslations('workbenchStudio');
+  const {user} = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
 
   const base = useMemo(
-    () => formFromPolicy(policy, templates, defaultClusterId),
-    [policy, templates, defaultClusterId],
+    () =>
+      formFromPolicy(
+        policy,
+        templates,
+        defaultClusterId,
+        clusterOptions,
+        isAdmin,
+      ),
+    [policy, templates, defaultClusterId, clusterOptions, isAdmin],
   );
   const [form, setForm] = useState<PolicyFormState>(() =>
-    formFromPolicy(policy, templates, defaultClusterId),
+    formFromPolicy(policy, templates, defaultClusterId, clusterOptions, isAdmin),
   );
   const [saving, setSaving] = useState(false);
   const [ruleSearch, setRuleSearch] = useState('');
+
+  const isAdminLocked = useMemo(() => {
+    if (isAdmin) {
+      return false;
+    }
+    if (policy) {
+      return isPolicyAdminLocked(policy, clusterOptions);
+    }
+    return isPolicyScopeAdminLocked(
+      form.scopeMode,
+      form.environment,
+      form.clusterId,
+      clusterOptions,
+    );
+  }, [
+    clusterOptions,
+    form.clusterId,
+    form.environment,
+    form.scopeMode,
+    isAdmin,
+    policy,
+  ]);
+  const formDisabled = saving || isAdminLocked;
 
   const dirty = JSON.stringify(form) !== JSON.stringify(base);
   useEffect(() => {
@@ -296,40 +372,136 @@ export function PolicyFormBody({
     [t],
   );
 
+  const policyDisplayEnv = useMemo(() => {
+    if (!policy) {
+      return form.scopeMode === 'env'
+        ? form.environment
+        : form.scopeMode === 'cluster'
+          ? resolveClusterEnvironment(clusterOptions, form.clusterId)
+          : '';
+    }
+    if (policy.cluster_id > 0) {
+      return resolveClusterEnvironment(
+        clusterOptions,
+        policy.cluster_id,
+        policy.cluster_environment,
+      );
+    }
+    return normalizeEnvironment(policy.environment);
+  }, [clusterOptions, form.clusterId, form.environment, form.scopeMode, policy]);
+
   const scopeLabel = useMemo(() => {
-    const clusterId = policy ? policy.cluster_id : form.clusterId;
-    if (clusterId === 0) {
+    if (policy) {
+      if (policy.cluster_id > 0) {
+        const found = clusterOptions.find(
+          (c) => c.cluster_id === policy.cluster_id,
+        );
+        return found?.cluster_name ?? t('scopeCluster', {id: policy.cluster_id});
+      }
+      const env = normalizeEnvironment(policy.environment);
+      if (env) {
+        return t('scopeEnvBadge', {env: tStudio(environmentLabelKey(env))});
+      }
       return t('scopeGlobal');
     }
-    const found = clusterOptions.find((c) => c.cluster_id === clusterId);
-    return found?.cluster_name ?? t('scopeCluster', {id: clusterId});
-  }, [clusterOptions, form.clusterId, policy, t]);
+    if (form.scopeMode === 'all') {
+      return t('scopeGlobal');
+    }
+    if (form.scopeMode === 'env') {
+      return form.environment
+        ? t('scopeEnvBadge', {
+            env: tStudio(environmentLabelKey(form.environment)),
+          })
+        : t('scopeEnv');
+    }
+    const found = clusterOptions.find((c) => c.cluster_id === form.clusterId);
+    return found?.cluster_name ?? t('scopeCluster', {id: form.clusterId});
+  }, [
+    clusterOptions,
+    form.clusterId,
+    form.environment,
+    form.scopeMode,
+    policy,
+    t,
+    tStudio,
+  ]);
 
   const clusterSelectOptions = useMemo(
-    () => [
-      {value: '0', label: t('globalPolicyOption')},
-      ...clusterOptions.map((cluster) => ({
-        value: String(cluster.cluster_id),
-        label: `${t('clusterOption', {
-          name: cluster.cluster_name,
-          id: cluster.cluster_id,
-        })}${
-          isSoleDefaultCluster(
-            clusterOptions.map((item) => ({id: item.cluster_id})),
-            cluster.cluster_id,
-          )
-            ? ` · ${tCluster('defaultBadge')}`
-            : ''
-        }`,
-      })),
-    ],
-    [clusterOptions, t, tCluster],
+    () =>
+      clusterOptions.map((cluster) => {
+        const envText = cluster.environment?.trim()
+          ? ` · ${tStudio(environmentLabelKey(cluster.environment))}`
+          : '';
+        return {
+          value: String(cluster.cluster_id),
+          label: `${t('clusterOption', {
+            name: cluster.cluster_name,
+            id: cluster.cluster_id,
+          })}${envText}${
+            isSoleDefaultCluster(
+              clusterOptions.map((item) => ({id: item.cluster_id})),
+              cluster.cluster_id,
+            )
+              ? ` · ${tCluster('defaultBadge')}`
+              : ''
+          }`,
+          disabled: !isAdmin && isProduction({environment: cluster.environment}),
+        };
+      }),
+    [clusterOptions, isAdmin, t, tCluster, tStudio],
+  );
+
+  const handleScopeModeChange = useCallback(
+    (nextMode: PolicyScopeMode) => {
+      setForm((prev) => {
+        if (nextMode === 'all') {
+          return {...prev, scopeMode: 'all', environment: '', clusterId: 0};
+        }
+        if (nextMode === 'env') {
+          const nextEnv =
+            normalizeEnvironment(prev.environment) || 'dev';
+          return {
+            ...prev,
+            scopeMode: 'env',
+            environment: !isAdmin && nextEnv === 'prod' ? 'dev' : nextEnv,
+            clusterId: 0,
+          };
+        }
+        const preferred =
+          prev.clusterId > 0
+            ? prev.clusterId
+            : (clusterOptions.find((item) =>
+                isAdmin ? true : !isProduction({environment: item.environment}),
+              )?.cluster_id ?? 0);
+        return {
+          ...prev,
+          scopeMode: 'cluster',
+          environment: '',
+          clusterId: preferred,
+        };
+      });
+    },
+    [clusterOptions, isAdmin],
   );
 
   const handleSave = useCallback(async () => {
+    if (isAdminLocked) {
+      toast.error(t('adminOnlyProdOrGlobalPolicy'));
+      return;
+    }
     if (!form.name.trim()) {
       toast.error(t('nameRequired'));
       return;
+    }
+    if (!policy) {
+      if (form.scopeMode === 'env' && !normalizeEnvironment(form.environment)) {
+        toast.error(t('scopeAllRequired'));
+        return;
+      }
+      if (form.scopeMode === 'cluster' && form.clusterId <= 0) {
+        toast.error(t('scopeAllRequired'));
+        return;
+      }
     }
     setSaving(true);
     try {
@@ -359,8 +531,13 @@ export function PolicyFormBody({
         }
         toast.success(t('updateSuccess'));
       } else {
+        const payloadClusterId =
+          form.scopeMode === 'cluster' ? form.clusterId : 0;
+        const payloadEnvironment =
+          form.scopeMode === 'env' ? normalizeEnvironment(form.environment) : '';
         const result = await services.diagnostics.createAutoPolicySafe({
-          cluster_id: form.clusterId,
+          cluster_id: payloadClusterId,
+          environment: payloadEnvironment || undefined,
           name: form.name,
           enabled: form.enabled,
           conditions: normalizeConditionItemsForSave(form.conditions),
@@ -379,7 +556,7 @@ export function PolicyFormBody({
     } finally {
       setSaving(false);
     }
-  }, [form, onSaved, policy, t]);
+  }, [form, isAdminLocked, onSaved, policy, t]);
 
   const groupedTemplates = useMemo(() => {
     const groups: Record<'rule' | 'schedule', InspectionConditionTemplate[]> = {
@@ -404,31 +581,89 @@ export function PolicyFormBody({
             onChange={(e) => setField('name', e.target.value)}
             placeholder={t('namePlaceholder')}
             autoComplete='off'
+            disabled={formDisabled}
           />
         </div>
 
         <div className={layout.field}>
           {policy ? (
             <>
-              <span className={layout.fieldLabel}>{t('clusterLabel')}</span>
-              <span className='text-sm'>{scopeLabel}</span>
+              <span className={layout.fieldLabel}>{t('scopeLabel')}</span>
+              <div className='flex flex-wrap items-center gap-2'>
+                {policy.cluster_id > 0 ? (
+                  <>
+                    <NeutralChip>{scopeLabel}</NeutralChip>
+                    <EnvironmentBadge environment={policyDisplayEnv} />
+                  </>
+                ) : policyDisplayEnv ? (
+                  <EnvironmentBadge environment={policyDisplayEnv} />
+                ) : (
+                  <NeutralChip>{t('scopeGlobal')}</NeutralChip>
+                )}
+              </div>
             </>
           ) : (
-            <Combobox
-              label={t('clusterLabel')}
-              value={String(form.clusterId)}
-              onValueChange={(value) => {
-                const next = Number.parseInt(value, 10) || 0;
-                setField('clusterId', next);
-                if (next > 0) {
-                  rememberPreferredClusterId(next);
+            <div className='space-y-2.5'>
+              <SegmentedControl
+                label={t('scopeLabel')}
+                value={form.scopeMode}
+                onValueChange={(next) =>
+                  handleScopeModeChange(next as PolicyScopeMode)
                 }
-              }}
-              options={clusterSelectOptions}
-              placeholder={t('clusterPlaceholder')}
-              emptyMessage={tFilters('noClusterMatch')}
-            />
+                options={[
+                  {
+                    value: 'all',
+                    label: t('scopeAll'),
+                    testId: 'policy-scope-all',
+                  },
+                  {
+                    value: 'env',
+                    label: t('scopeEnv'),
+                    testId: 'policy-scope-env',
+                  },
+                  {
+                    value: 'cluster',
+                    label: t('scopeSpecificCluster'),
+                    testId: 'policy-scope-cluster',
+                  },
+                ]}
+              />
+              {form.scopeMode === 'env' ? (
+                <EnvironmentPicker
+                  label={t('scopeEnv')}
+                  value={form.environment}
+                  allowProduction={isAdmin}
+                  onChange={(value) => setField('environment', value)}
+                  data-testid='policy-scope-env-picker'
+                />
+              ) : null}
+              {form.scopeMode === 'cluster' ? (
+                <Combobox
+                  label={t('clusterLabel')}
+                  value={form.clusterId > 0 ? String(form.clusterId) : ''}
+                  onValueChange={(value) => {
+                    const next = Number.parseInt(value, 10) || 0;
+                    setField('clusterId', next);
+                    if (next > 0) {
+                      rememberPreferredClusterId(next);
+                    }
+                  }}
+                  options={clusterSelectOptions}
+                  placeholder={t('clusterPlaceholder')}
+                  emptyMessage={tFilters('noClusterMatch')}
+                  data-testid='policy-scope-cluster-select'
+                />
+              ) : null}
+            </div>
           )}
+          {isAdminLocked ? (
+            <p
+              className='text-xs text-muted-foreground'
+              data-testid='policy-admin-lock-hint'
+            >
+              {t('adminOnlyProdOrGlobalPolicy')}
+            </p>
+          ) : null}
         </div>
 
         <div className='grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4'>
@@ -439,6 +674,7 @@ export function PolicyFormBody({
               onValueChange={(v) => setField('cooldownMinutes', v)}
               min={1}
               max={1440}
+              disabled={formDisabled}
             />
           </div>
           <div className={layout.field}>
@@ -446,6 +682,7 @@ export function PolicyFormBody({
               id='auto-policy-enabled'
               label={t('enabledLabel')}
               checked={form.enabled}
+              disabled={formDisabled}
               onCheckedChange={(v) => setField('enabled', v === true)}
             />
           </div>
@@ -469,9 +706,9 @@ export function PolicyFormBody({
               ([group, categoryTemplates]) => (
                 <div
                   key={group}
-                  className='rounded-lg border bg-card/60 p-3 space-y-2.5 shadow-2xs'
+                  className='rounded-lg bg-muted/30 p-3 space-y-2.5'
                 >
-                  <div className='flex items-center justify-between border-b pb-2'>
+                  <div className='flex items-center justify-between pb-1'>
                     <span className='text-xs font-medium text-foreground'>
                       {triggerGroupLabel(group)}
                     </span>
@@ -797,7 +1034,7 @@ export function PolicyFormBody({
           )}
         </div>
 
-        <div className='rounded-lg border bg-card/60 p-3 space-y-2.5 shadow-2xs'>
+        <div className='rounded-lg bg-muted/30 p-3 space-y-2.5'>
           <div className='flex items-center gap-2'>
             <span className='text-xs font-medium'>{t('autoBundleTitle')}</span>
             <HelpHint
@@ -807,14 +1044,33 @@ export function PolicyFormBody({
             />
           </div>
 
-          <div className='space-y-3 border-t pt-3'>
+          <div className='space-y-3 pt-1'>
             <DiagnosticResourceSelector
               selectedResources={form.taskOptions.selected_resources || []}
               clusterOption={
-                clusterOptions.find(
-                  (item) =>
-                    item.cluster_id === (policy ? policy.cluster_id : form.clusterId),
-                ) ?? null
+                policy
+                  ? policy.cluster_id > 0
+                    ? clusterOptions.find(
+                        (item) => item.cluster_id === policy.cluster_id,
+                      ) ?? null
+                    : policyDisplayEnv
+                      ? {
+                          cluster_id: 0,
+                          cluster_name: scopeLabel,
+                          environment: policyDisplayEnv,
+                        }
+                      : null
+                  : form.scopeMode === 'cluster'
+                    ? clusterOptions.find(
+                        (item) => item.cluster_id === form.clusterId,
+                      ) ?? null
+                    : form.scopeMode === 'env' && form.environment
+                      ? {
+                          cluster_id: 0,
+                          cluster_name: scopeLabel,
+                          environment: form.environment,
+                        }
+                      : null
               }
               onChange={(resources: DiagnosticsResourceCode[]) =>
                 setForm((f) => ({
@@ -841,7 +1097,7 @@ export function PolicyFormBody({
                   },
                 }))
               }
-              disabled={saving}
+              disabled={formDisabled}
             />
 
             {(form.taskOptions.selected_resources || []).includes(
@@ -851,6 +1107,7 @@ export function PolicyFormBody({
                 <NumberField
                   label={t('jvmMinFreeMBLabel')}
                   value={form.taskOptions.jvm_dump_min_free_mb ?? 2048}
+                  disabled={formDisabled}
                   onValueChange={(v) =>
                     setForm((f) => ({
                       ...f,
@@ -871,6 +1128,7 @@ export function PolicyFormBody({
                 id='auto-policy-auto-start-task'
                 label={t('autoStartTaskLabel')}
                 checked={form.autoStartTask}
+                disabled={formDisabled}
                 onCheckedChange={(v) =>
                   setField('autoStartTask', v === true)
                 }
@@ -886,30 +1144,56 @@ export function PolicyFormBody({
       </div>
 
       <div className={layout.detailFoot}>
-        <Button
-          type='button'
-          size='sm'
-          loading={saving}
-          onClick={() => void handleSave()}
-          data-testid='policy-form-save'
-        >
-          {policy ? t('saveEdit') : t('createConfirm')}
-        </Button>
+        {isAdminLocked ? (
+          <DisabledReasonTooltip reason={t('adminOnlyProdOrGlobalPolicy')}>
+            <span className='inline-flex' tabIndex={0}>
+              <Button
+                type='button'
+                size='sm'
+                disabled
+                data-testid='policy-form-save'
+              >
+                {policy ? t('saveEdit') : t('createConfirm')}
+              </Button>
+            </span>
+          </DisabledReasonTooltip>
+        ) : (
+          <Button
+            type='button'
+            size='sm'
+            loading={saving}
+            onClick={() => void handleSave()}
+            data-testid='policy-form-save'
+          >
+            {policy ? t('saveEdit') : t('createConfirm')}
+          </Button>
+        )}
         <Button type='button' size='sm' variant='ghost' onClick={onCancel}>
           {commonT('cancel')}
         </Button>
         {policy && onDelete ? (
           <>
             <span className={layout.detailFootGrow} />
-            <ConfirmMorph
-              label={t('deletePolicy')}
-              icon={<Trash2 className='size-3.5' aria-hidden />}
-              prompt={t('deletePolicyPrompt')}
-              confirmLabel={t('deleteConfirm')}
-              cancelLabel={commonT('cancel')}
-              pendingLabel={t('deleting')}
-              onConfirm={onDelete}
-            />
+            {isAdminLocked ? (
+              <DisabledReasonTooltip reason={t('adminOnlyProdOrGlobalPolicy')}>
+                <span className='inline-flex' tabIndex={0}>
+                  <Button type='button' size='sm' variant='ghost' disabled>
+                    <Trash2 className='size-3.5' aria-hidden />
+                    {t('deletePolicy')}
+                  </Button>
+                </span>
+              </DisabledReasonTooltip>
+            ) : (
+              <ConfirmMorph
+                label={t('deletePolicy')}
+                icon={<Trash2 className='size-3.5' aria-hidden />}
+                prompt={t('deletePolicyPrompt')}
+                confirmLabel={t('deleteConfirm')}
+                cancelLabel={commonT('cancel')}
+                pendingLabel={t('deleting')}
+                onConfirm={onDelete}
+              />
+            )}
           </>
         ) : null}
       </div>

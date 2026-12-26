@@ -38,7 +38,13 @@ import type {
   DiagnosticsErrorEvent,
 } from '@/lib/services/diagnostics';
 import {cn} from '@/lib/utils';
-import {DiagnosticsClusterFilter} from '../DiagnosticsClusterFilter';
+import {
+  EnvironmentBadge,
+  environmentFilterToParam,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
+import {DiagnosticsEnvClusterFilter} from '../DiagnosticsClusterFilter';
+import {resolveClusterEnvironment} from '../diagnostics-env-utils';
 import {ErrorGroupDetail} from './ErrorGroupDetail';
 import {
   formatErrorDateTime,
@@ -60,6 +66,8 @@ const PAGE_SIZE = 20;
 const EVENT_LIMIT = 20;
 
 export interface ErrorsPanelProps {
+  environment?: EnvironmentFilterValue;
+  onEnvironmentChange?: (environment: EnvironmentFilterValue) => void;
   clusterId?: number;
   clusterOptions: DiagnosticsClusterOption[];
   groupId?: number;
@@ -69,6 +77,7 @@ export interface ErrorsPanelProps {
 
 interface ErrorGroupRowProps {
   group: DiagnosticsErrorGroup;
+  clusterEnvironment?: string;
   selected: boolean;
   checked: boolean;
   hasMemory: boolean;
@@ -82,6 +91,7 @@ interface ErrorGroupRowProps {
 
 const ErrorGroupRow = memo(function ErrorGroupRow({
   group,
+  clusterEnvironment,
   selected,
   checked,
   hasMemory,
@@ -115,6 +125,9 @@ const ErrorGroupRow = memo(function ErrorGroupRow({
       <div className={layout.rowName}>
         <div className={layout.rowNameInline}>
           <TruncatedText text={group.title} className={layout.name} detailName />
+          {clusterEnvironment || group.last_cluster_id > 0 ? (
+            <EnvironmentBadge environment={clusterEnvironment} />
+          ) : null}
           {hasMemory ? (
             <SoftChip tone='emerald'>
               <Lightbulb className='size-3.5' aria-hidden />
@@ -140,7 +153,7 @@ const ErrorGroupRow = memo(function ErrorGroupRow({
       <SoftChip tone={occurrenceHeatTone(group.occurrence_count)}>
         {occurrencesLabel}
       </SoftChip>
-      <span className={cn(layout.sub, 'whitespace-nowrap')}>
+      <span className={cn(layout.sub, 'whitespace-nowrap tabular-nums')}>
         {formatErrorDateTime(group.last_seen_at)}
       </span>
     </div>
@@ -148,6 +161,8 @@ const ErrorGroupRow = memo(function ErrorGroupRow({
 });
 
 export function ErrorsPanel({
+  environment = 'all',
+  onEnvironmentChange,
   clusterId,
   clusterOptions,
   groupId,
@@ -158,6 +173,7 @@ export function ErrorsPanel({
   const tsT = useTranslations('troubleshooting');
   const commonT = useTranslations('common');
   const narrow = useDetailNarrow();
+  const environmentParam = environmentFilterToParam(environment);
 
   const [keywordInput, setKeywordInput] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -198,6 +214,7 @@ export function ErrorsPanel({
     try {
       const result = await services.diagnostics.getErrorGroupsSafe({
         cluster_id: clusterId,
+        environment: environmentParam,
         keyword: keyword || undefined,
         page,
         page_size: PAGE_SIZE,
@@ -220,7 +237,7 @@ export function ErrorsPanel({
         setLoading(false);
       }
     }
-  }, [clusterId, keyword, heatFilter, page, t]);
+  }, [clusterId, environmentParam, keyword, heatFilter, page, t]);
 
   const loadGroupDetail = useCallback(
     async (targetGroupId: number) => {
@@ -288,8 +305,9 @@ export function ErrorsPanel({
     pageSomeSelected,
   } = usePagedSelection(pageGroupIds);
   useEffect(() => {
+    setPage(1);
     setCheckedIds(new Set());
-  }, [clusterId, setCheckedIds]);
+  }, [clusterId, environmentParam, setCheckedIds]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteResult, setDeleteResult] = useState<string | null>(null);
@@ -437,7 +455,7 @@ export function ErrorsPanel({
   const seg = (key: ErrorHeatFilter, label: string) => ({value: key, label});
 
   return (
-    <div className={layout.page} style={{overflowY: 'auto'}}>
+    <div className={cn(layout.page, layout.pageViewport)}>
       <div className={layout.toolbar}>
         <SegmentedControl
           label={t('freqLabel')}
@@ -481,10 +499,12 @@ export function ErrorsPanel({
             }}
           />
         </div>
-        <DiagnosticsClusterFilter
-          value={clusterId}
+        <DiagnosticsEnvClusterFilter
+          environment={environment}
+          onEnvironmentChange={onEnvironmentChange}
+          clusterId={clusterId}
           clusterOptions={clusterOptions}
-          onChange={onClusterChange}
+          onClusterChange={onClusterChange}
         />
         <div className={layout.toolbarRight}>
           <RetentionToolbarButton domain='error_diagnostics' />
@@ -568,6 +588,11 @@ export function ErrorsPanel({
                 <ErrorGroupRow
                   key={group.id}
                   group={group}
+                  clusterEnvironment={resolveClusterEnvironment(
+                    clusterOptions,
+                    group.last_cluster_id,
+                    group.cluster_environment,
+                  )}
                   selected={selectedGroupId === group.id}
                   checked={checkedIds.has(group.id)}
                   hasMemory={groupMemoryMap.get(group.id) === true}

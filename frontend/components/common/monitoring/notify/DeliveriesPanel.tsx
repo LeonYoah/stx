@@ -41,6 +41,12 @@ import type {
 } from '@/lib/services/monitoring';
 import {cn} from '@/lib/utils';
 import {DeliveryChip} from '../status-chips';
+import {
+  EnvironmentBadge,
+  EnvironmentFilterSelect,
+  environmentFilterToParam,
+  type EnvironmentFilterValue,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {NeutralChip, TruncatedText} from '@/components/common/layout';
 import {formatAgo, minutesAgo} from '../monitoring-utils';
 import styles from '../monitoring.module.css';
@@ -78,6 +84,7 @@ export function DeliveriesPanel({
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [environment, setEnvironment] = useState<EnvironmentFilterValue>('all');
   const [channelId, setChannelId] = useState('');
   const [status, setStatus] = useState('');
   const [eventType, setEventType] = useState('');
@@ -87,6 +94,10 @@ export function DeliveriesPanel({
       page,
       page_size: PAGE_SIZE,
     };
+    const envParam = environmentFilterToParam(environment);
+    if (envParam) {
+      params.environment = envParam;
+    }
     if (channelId) {
       params.channel_id = Number(channelId);
     }
@@ -105,7 +116,7 @@ export function DeliveriesPanel({
     }
     setItems(list);
     setTotal(count);
-  }, [page, channelId, status, eventType]);
+  }, [page, environment, channelId, status, eventType]);
 
   const refresh = useCallback(() => {
     setLoading(true);
@@ -139,7 +150,9 @@ export function DeliveriesPanel({
     [t],
   );
 
-  const hasFilters = Boolean(channelId || status || eventType);
+  const hasFilters = Boolean(
+    environment !== 'all' || channelId || status || eventType,
+  );
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
@@ -155,6 +168,18 @@ export function DeliveriesPanel({
             {value: 'deliveries', label: t('deliveries')},
           ]}
         />
+        <div className={cn(layout.filterCtrl, styles.envFilterW)}>
+          <EnvironmentFilterSelect
+            value={environment}
+            onValueChange={(v) => {
+              setEnvironment(v);
+              setPage(1);
+            }}
+            ariaLabel={t('envFilter')}
+            dataTestId='deliveries-env-filter'
+            className='w-full min-w-[172px]'
+          />
+        </div>
         <div className={cn(layout.filterCtrl, styles.filterW)}>
           <Select
             label={t('channels')}
@@ -216,7 +241,11 @@ export function DeliveriesPanel({
               <EmptyState
                 title={t('deliveriesEmpty')}
                 description={
-                  hasFilters ? t('emptyFilteredDesc') : t('deliveriesEmptyDesc')
+                  hasFilters
+                    ? environment !== 'all'
+                      ? t('deliveriesEnvEmptyDesc')
+                      : t('emptyFilteredDesc')
+                    : t('deliveriesEmptyDesc')
                 }
                 action={
                   hasFilters ? (
@@ -225,6 +254,7 @@ export function DeliveriesPanel({
                       size='sm'
                       variant='secondary'
                       onClick={() => {
+                        setEnvironment('all');
                         setChannelId('');
                         setStatus('');
                         setEventType('');
@@ -238,13 +268,13 @@ export function DeliveriesPanel({
               />
             }
           >
-            <div className={layout.rowHead} aria-hidden>
+            <div className={layout.rowHead}>
               <span>{t('deliveryColAlert')}</span>
               <span>{t('channels')}</span>
               <span>{t('deliveryEventLabel')}</span>
               <span>{t('deliveryStatusLabel')}</span>
-              <span>{t('deliveryColAttempts')}</span>
-              <span>{t('deliveryColResponse')}</span>
+              <span className={styles.rightNum}>{t('deliveryColAttempts')}</span>
+              <span className={styles.rightNum}>{t('deliveryColResponse')}</span>
               <span>{t('deliveryColTime')}</span>
               <span>{t('deliveryColError')}</span>
             </div>
@@ -256,11 +286,19 @@ export function DeliveriesPanel({
                       text={d.alert_name || d.alert_id}
                       className={layout.name}
                     />
-                    {d.cluster_name ? (
-                      <TruncatedText
-                        text={d.cluster_name}
-                        className={layout.sub}
-                      />
+                    {d.cluster_name || d.environment ? (
+                      <div className={styles.clusterInline}>
+                        <EnvironmentBadge
+                          environment={d.environment}
+                          className='shrink-0'
+                        />
+                        {d.cluster_name ? (
+                          <TruncatedText
+                            text={d.cluster_name}
+                            className={layout.sub}
+                          />
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
                   <TruncatedText
@@ -281,10 +319,10 @@ export function DeliveriesPanel({
                         : d.status
                     }
                   />
-                  <span className={cn(layout.sub, styles.num, styles.nowrap)}>
+                  <span className={cn(layout.sub, styles.rightNum)}>
                     {d.attempt_count}
                   </span>
-                  <span className={cn(layout.sub, styles.num, styles.nowrap)}>
+                  <span className={cn(layout.sub, styles.rightNum)}>
                     {d.response_status_code ?? '—'}
                   </span>
                   <span className={cn(layout.sub, styles.num, styles.nowrap)}>

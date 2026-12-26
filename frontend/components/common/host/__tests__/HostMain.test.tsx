@@ -29,6 +29,8 @@ import {
 import {HostMain} from '../HostMain';
 
 const replace = vi.hoisted(() => vi.fn());
+const mockUseAuth = vi.hoisted(() => vi.fn());
+const getUpgradeStatus = vi.hoisted(() => vi.fn());
 const getHostsSafe = vi.hoisted(() => vi.fn());
 const getHostSafe = vi.hoisted(() => vi.fn());
 const updateHostSafe = vi.hoisted(() => vi.fn());
@@ -43,6 +45,10 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+vi.mock('@/hooks/use-auth', () => ({
+  useAuth: () => mockUseAuth(),
+}));
+
 vi.mock('@/lib/services', () => ({
   default: {
     host: {
@@ -50,6 +56,9 @@ vi.mock('@/lib/services', () => ({
       getHostSafe,
       updateHostSafe,
       deleteHostSafe,
+    },
+    selfUpgrade: {
+      getStatus: getUpgradeStatus,
     },
   },
 }));
@@ -147,6 +156,10 @@ describe('HostMain', () => {
       })),
     });
     replace.mockReset();
+    mockUseAuth.mockReset();
+    mockUseAuth.mockReturnValue({user: {is_admin: true}});
+    getUpgradeStatus.mockReset();
+    getUpgradeStatus.mockResolvedValue({current_version: '2.3.12'});
     getHostsSafe.mockReset();
     getHostSafe.mockReset();
     updateHostSafe.mockReset();
@@ -364,5 +377,20 @@ describe('HostMain', () => {
     expect(within(row).queryByText(zh.host.statuses.pending)).not.toBeInTheDocument();
     expect(within(row).getByText('ns: seatunnel-min')).toBeInTheDocument();
     expect(within(row).queryByText(/CPU/)).not.toBeInTheDocument();
+  });
+
+  it('非管理员不请求 selfUpgrade.getStatus，管理员会请求', async () => {
+    mockUseAuth.mockReturnValue({user: {is_admin: false}});
+    const {rerender} = renderHostMain();
+    await screen.findByTestId('host-row-1');
+    expect(getUpgradeStatus).not.toHaveBeenCalled();
+
+    mockUseAuth.mockReturnValue({user: {is_admin: true}});
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <HostMain />
+      </NextIntlClientProvider>,
+    );
+    await waitFor(() => expect(getUpgradeStatus).toHaveBeenCalledTimes(1));
   });
 });

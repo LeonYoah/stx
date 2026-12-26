@@ -157,6 +157,7 @@ type VolumeSeries struct {
 type HomeVolume struct {
 	Source         string            `json:"source"`
 	Reason         string            `json:"reason,omitempty"`
+	Environment    string            `json:"environment,omitempty"`
 	Range          string            `json:"range"`
 	StartMs        int64             `json:"start_ms"`
 	EndMs          int64             `json:"end_ms"`
@@ -236,13 +237,17 @@ func NewVolumeService(tasks VolumeTaskNames, clusters VolumeClusterSource) *Volu
 // totals block lands in PartialErrors while the rest still returns (same degradation policy as
 // the other home dashboards).
 func (s *VolumeService) GetVolume(ctx context.Context, actor executionapp.Actor, clusterID uint, rangeKey string, custom *promquery.Window, granularity, split string) (*HomeVolume, error) {
+	return s.GetVolumeForEnvironment(ctx, actor, clusterID, rangeKey, custom, granularity, split, "")
+}
+
+func (s *VolumeService) GetVolumeForEnvironment(ctx context.Context, actor executionapp.Actor, clusterID uint, rangeKey string, custom *promquery.Window, granularity, split, envFilter string) (*HomeVolume, error) {
 	now := s.now().UTC()
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidVolumeQuery, err)
 	}
 	out := &HomeVolume{
-		Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(),
+		Environment: envFilter, Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(),
 		Granularity: granularity, Split: split,
 		Buckets: []VolumeBucket{}, Series: []VolumeSeries{},
 	}
@@ -256,15 +261,6 @@ func (s *VolumeService) GetVolume(ctx context.Context, actor executionapp.Actor,
 	out.Source = promquery.SourcePrometheus
 
 	loc := timex.DisplayLocation()
-	// 「今日 / 本月」按真实当前时间计算，不跟随自定义时间窗的 end：
-	// 否则查历史窗口时指标卡会谎报成那天 / 那月的量。求值时刻再按缓存粒度取整
-	// （15s）——毫秒级 now 让每个请求的缓存键都不同，「本月」这种扫 31 天的
-	// 重查询会永远 miss。
-	// "today"/"month" are computed off real now rather than the custom window's end —
-	// otherwise a historical window would misreport them as that day/month. The
-	// evaluation instant is then truncated to the cache granularity (15s): a
-	// millisecond-precision now gives every request a distinct key and the
-	// month-long scan would never hit the cache.
 	alignedNow := alignPresetNow(now, nil)
 	totalsSpans := []volumeSpan{
 		{key: "window", bucket: -1, start: start, end: end},
@@ -277,8 +273,27 @@ func (s *VolumeService) GetVolume(ctx context.Context, actor executionapp.Actor,
 	}
 
 	sel := ""
-	if clusterID > 0 {
-		sel = fmt.Sprintf(`cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
+	if envFilter != "" {
+		clusterEnvByID, _, envErr := loadClusterEnvMap(ctx, s.clusters)
+		if envErr != nil {
+			out.PartialErrors = append(out.PartialErrors, "clusters")
+			return out, nil
+		}
+		if clusterID > 0 {
+			env, ok := clusterEnvByID[clusterID]
+			if !ok || !matchesEnvironment(env, envFilter) {
+				return out, nil
+			}
+			sel = clusterSelectorForIDs([]uint{clusterID})
+		} else {
+			matchedIDs := matchingClusterIDs(clusterEnvByID, envFilter)
+			if len(matchedIDs) == 0 {
+				return out, nil
+			}
+			sel = clusterSelectorForIDs(matchedIDs)
+		}
+	} else if clusterID > 0 {
+		sel = clusterSelectorForIDs([]uint{clusterID})
 	}
 	splitBy := volumeSplits[split]
 
@@ -855,6 +870,11 @@ func (h *VolumeHandler) GetVolume(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: "split must be none|cluster|task"})
 		return
 	}
+	envFilter, err := parseEnvironmentQuery(c.Query("environment"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: invalidEnvironmentMessage(c.Request.Context())})
+		return
+	}
 	window, err := promquery.ParseWindowWithSpan(c.Query("start"), c.Query("end"), time.Now(), volumeMaxCustomSpan)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: err.Error()})
@@ -864,7 +884,7 @@ func (h *VolumeHandler) GetVolume(c *gin.Context) {
 	if user := auth.GetUserFromContext(c); user != nil {
 		actor = executionapp.Actor{UserID: uint64(user.ID), IsAdmin: user.IsAdmin}
 	}
-	data, err := h.service.GetVolume(c.Request.Context(), actor, clusterID, c.Query("range"), window, granularity, split)
+	data, err := h.service.GetVolumeForEnvironment(c.Request.Context(), actor, clusterID, c.Query("range"), window, granularity, split, envFilter)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrInvalidVolumeQuery) {

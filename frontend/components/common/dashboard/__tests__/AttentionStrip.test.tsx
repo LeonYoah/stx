@@ -56,4 +56,35 @@ describe('AttentionStrip', () => {
     expect(strip.textContent).toContain('作业失败');
     expect(strip.textContent).toContain('orders-sync');
   });
+
+  it('sorts prod items first and renders inline environment badges', () => {
+    renderStrip([
+      {
+        kind: 'job_failed',
+        severity: 'warning',
+        title: 'dev-job',
+        cluster_environment: 'dev',
+        job_id: 1,
+        task_id: 2,
+        at: '2026-11-14T12:00:00Z',
+        viewable: true,
+      },
+      {
+        kind: 'job_failed',
+        severity: 'critical',
+        title: 'prod-job',
+        cluster_environment: 'prod',
+        job_id: 2,
+        task_id: 3,
+        at: '2026-11-14T12:01:00Z',
+        viewable: true,
+      },
+    ]);
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(2);
+    expect(links[0]?.textContent).toContain('生产');
+    expect(links[0]?.textContent).toContain('prod-job');
+    expect(links[1]?.textContent).toContain('开发');
+    expect(links[1]?.textContent).toContain('dev-job');
+  });
 });

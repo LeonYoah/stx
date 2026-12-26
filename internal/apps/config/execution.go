@@ -27,6 +27,7 @@ import (
 	"github.com/LeonYoah/stx/internal/apps/auth"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/logger"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/gin-gonic/gin"
 )
 
@@ -40,6 +41,50 @@ const (
 	configClusterInitImpact    = "初始化会从目标节点读取配置，并在 STX 中创建或更新集群模板和节点配置。"
 	configClusterSyncAllImpact = "批量同步会更新所有节点的同类型配置，并逐台写入 SeaTunnel 安装目录。"
 )
+
+type clusterEnvironmentGetter interface {
+	GetClusterEnvironment(ctx context.Context, clusterID uint) (string, error)
+}
+
+func (h *Handler) resolveConfigAuditEnvironment(ctx context.Context, operationID, moduleRef string) string {
+	if h == nil || h.service == nil || h.service.k8sConfigMapSource == nil {
+		return ""
+	}
+	getter, ok := h.service.k8sConfigMapSource.(clusterEnvironmentGetter)
+	if !ok {
+		return ""
+	}
+	id, err := strconv.ParseUint(strings.TrimSpace(moduleRef), 10, 32)
+	if err != nil || id == 0 {
+		return ""
+	}
+	var clusterID uint
+	switch operationID {
+	case "config.cluster.init", "config.cluster.sync-all", "config.cluster.repair":
+		clusterID = uint(id)
+	default:
+		if h.service.repo == nil {
+			return ""
+		}
+		cfg, err := h.service.repo.GetByID(ctx, uint(id))
+		if err != nil || cfg == nil {
+			return ""
+		}
+		clusterID = cfg.ClusterID
+	}
+	if clusterID == 0 {
+		return ""
+	}
+	env, err := getter.GetClusterEnvironment(ctx, clusterID)
+	if err != nil {
+		return ""
+	}
+	normalized, err := environment.Parse(env)
+	if err != nil {
+		return ""
+	}
+	return normalized
+}
 
 func (h *Handler) beginConfigWrite(c *gin.Context, operationID, moduleRef string, risk executionapp.RiskLevel, impact string, payload any) (*executionapp.Execution, bool, error) {
 	metadata := executionapp.MetadataFromGin(c)
@@ -55,7 +100,8 @@ func (h *Handler) beginConfigWrite(c *gin.Context, operationID, moduleRef string
 	if user != nil {
 		actor.IsAdmin = user.IsAdmin
 	}
-	return h.executionService.BeginSynchronous(c.Request.Context(), actor, executionapp.SynchronousInput{OperationID: operationID, Module: configExecutionModule, ModuleRef: moduleRef, RequestID: metadata.RequestID, IdempotencyKey: metadata.IdempotencyKey, RequestHash: requestHash, RiskLevel: risk, Impact: impact, Confirmed: metadata.Confirmed, ConfirmationID: metadata.ConfirmationID, ClientType: metadata.ClientType})
+	auditEnv := h.resolveConfigAuditEnvironment(c.Request.Context(), operationID, moduleRef)
+	return h.executionService.BeginSynchronous(c.Request.Context(), actor, executionapp.SynchronousInput{OperationID: operationID, Module: configExecutionModule, ModuleRef: moduleRef, RequestID: metadata.RequestID, IdempotencyKey: metadata.IdempotencyKey, RequestHash: requestHash, RiskLevel: risk, Impact: impact, Confirmed: metadata.Confirmed, ConfirmationID: metadata.ConfirmationID, ClientType: metadata.ClientType, Environment: auditEnv})
 }
 
 func (h *Handler) finishConfigWrite(c *gin.Context, item *executionapp.Execution, resultRef string, runErr error) {

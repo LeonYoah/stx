@@ -69,6 +69,10 @@ import {
 import {formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {formatBytes, formatDurationSeconds} from './dashboard-format';
+import {
+  EnvironmentBadge,
+  environmentFilterToParam,
+} from '@/components/common/cluster/ClusterEnvironment';
 import {ClusterDetailGroups} from './ClusterDetailGroups';
 import {
   ClusterScopeStrip,
@@ -149,8 +153,10 @@ export function ClusterTab({
   const tHome = useTranslations('dashboard.home');
   const tObs = useTranslations('observability');
   const format = useFormatter();
+  const envParam = environmentFilterToParam(query.environment);
   const resource = usePolledResource<HomeClusterDashboard>(
     JSON.stringify([
+      envParam ?? 'all',
       query.clusterId ?? 'all',
       query.range,
       query.start,
@@ -159,6 +165,7 @@ export function ClusterTab({
     () =>
       HomeService.getClusters({
         cluster_id: query.clusterId,
+        environment: envParam,
         ...(query.start && query.end
           ? {start: query.start, end: query.end}
           : {range: query.range}),
@@ -187,6 +194,13 @@ export function ClusterTab({
     const map = new Map<number, string>();
     for (const card of data?.clusters ?? []) {
       map.set(card.id, card.name);
+    }
+    return map;
+  }, [data]);
+  const clusterEnvs = useMemo(() => {
+    const map = new Map<number, string | undefined>();
+    for (const card of data?.clusters ?? []) {
+      map.set(card.id, card.environment);
     }
     return map;
   }, [data]);
@@ -426,6 +440,12 @@ export function ClusterTab({
           heap: card.max_heap_percent,
           alerts: card.active_alerts,
         }),
+        badge: (
+          <EnvironmentBadge
+            environment={card.environment}
+            className='px-1.5 py-0 text-[10px]'
+          />
+        ),
         meta: (
           <Badge
             variant='outline'
@@ -852,20 +872,26 @@ export function ClusterTab({
                               </Link>
                             </StudioTableCell>
                             <StudioTableCell className='text-muted-foreground'>
-                              <Link
-                                href={buildClusterDetailHref(
-                                  node.cluster_id,
-                                  'nodes',
-                                )}
-                                data-testid={`cluster-node-link-${node.cluster_id}`}
-                                className='inline-flex items-center gap-1 transition-colors hover:text-foreground'
-                              >
-                                <span>{node.cluster_name}</span>
-                                <ArrowUpRight
-                                  className='size-3 shrink-0 opacity-60'
-                                  aria-hidden
+                              <span className='inline-flex items-center gap-1.5'>
+                                <Link
+                                  href={buildClusterDetailHref(
+                                    node.cluster_id,
+                                    'nodes',
+                                  )}
+                                  data-testid={`cluster-node-link-${node.cluster_id}`}
+                                  className='inline-flex items-center gap-1 transition-colors hover:text-foreground'
+                                >
+                                  <span>{node.cluster_name}</span>
+                                  <ArrowUpRight
+                                    className='size-3 shrink-0 opacity-60'
+                                    aria-hidden
+                                  />
+                                </Link>
+                                <EnvironmentBadge
+                                  environment={clusterEnvs.get(node.cluster_id)}
+                                  className='shrink-0 px-1.5 py-0 text-[10px]'
                                 />
-                              </Link>
+                              </span>
                             </StudioTableCell>
                             <StudioTableCell className='text-muted-foreground'>
                               {node.role}
@@ -951,7 +977,7 @@ export function ClusterTab({
                                 ? '-'
                                 : `${format.number(node.fd_percent, {maximumFractionDigits: 1})}%`}
                             </StudioTableCell>
-                            <StudioTableCell className='whitespace-nowrap text-muted-foreground'>
+                            <StudioTableCell className='whitespace-nowrap tabular-nums text-muted-foreground'>
                               {node.uptime_seconds === undefined
                                 ? '-'
                                 : formatDurationSeconds(

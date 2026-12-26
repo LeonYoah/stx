@@ -18,6 +18,8 @@
 'use client';
 
 import {ClusterProductionHosts} from '@/components/common/host/HostEnvironment';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {isProduction} from '@/components/common/sync/environment';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {
@@ -70,6 +72,8 @@ import {formatBytes} from '@/components/common/dashboard/dashboard-format';
 interface K8sNodesPanelProps {
   clusterId: number;
   cluster?: ClusterInfo | null;
+  clusterName?: string;
+  clusterEnvironment?: string;
   readOnly?: boolean;
   refreshTrigger?: number;
   onAfterMutate?: () => void;
@@ -79,12 +83,18 @@ interface K8sNodesPanelProps {
 export function K8sNodesPanel({
   clusterId,
   cluster,
+  clusterName,
+  clusterEnvironment,
   readOnly = false,
   refreshTrigger,
   onAfterMutate,
   onOpenObservabilitySheet,
 }: K8sNodesPanelProps) {
   const t = useTranslations();
+  const effectiveClusterName = clusterName ?? cluster?.name;
+  const effectiveClusterEnvironment = clusterEnvironment ?? cluster?.environment;
+  const isProd = isProduction({environment: effectiveClusterEnvironment});
+  const displayClusterName = effectiveClusterName || `#${clusterId}`;
   const [pods, setPods] = useState<K8sPodInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [operating, setOperating] = useState(false);
@@ -98,6 +108,7 @@ export function K8sNodesPanel({
   const [restartOpen, setRestartOpen] = useState(false);
   const [restartRole, setRestartRole] = useState<'master' | 'worker' | 'hybrid'>('worker');
   const [deletePodConfirm, setDeletePodConfirm] = useState<string | null>(null);
+  const [prodConfirmAction, setProdConfirmAction] = useState<'scale' | 'restart' | null>(null);
   const [resources, setResources] = useState<K8sResourceSnapshot | null>(null);
 
   const isAppInstance = isK8sAppInstanceInfra(cluster?.infra_type);
@@ -237,7 +248,17 @@ export function K8sNodesPanel({
     setScaleOpen(true);
   };
 
-  const submitScale = async () => {
+  const hasScaleChanges = () => {
+    if (isHybrid) {
+      return hasHybridWorkload && Number(scaleMaster) !== expectedHybrid;
+    }
+    return (
+      (hasMasterWorkload && Number(scaleMaster) !== expectedMaster) ||
+      (hasWorkerWorkload && Number(scaleWorker) !== expectedWorker)
+    );
+  };
+
+  const executeScale = async () => {
     setOperating(true);
     try {
       const jobs: Promise<unknown>[] = [];
@@ -269,7 +290,19 @@ export function K8sNodesPanel({
     }
   };
 
-  const doRestart = async () => {
+  const submitScale = () => {
+    if (!hasScaleChanges()) {
+      setScaleOpen(false);
+      return;
+    }
+    if (isProd) {
+      setProdConfirmAction('scale');
+      return;
+    }
+    void executeScale();
+  };
+
+  const executeRestart = async () => {
     setOperating(true);
     try {
       await services.cluster.rolloutRestartK8s(clusterId, restartRole);
@@ -282,6 +315,14 @@ export function K8sNodesPanel({
     } finally {
       setOperating(false);
     }
+  };
+
+  const doRestart = () => {
+    if (isProd) {
+      setProdConfirmAction('restart');
+      return;
+    }
+    void executeRestart();
   };
 
   const doDeletePod = async (podName: string) => {
@@ -689,6 +730,7 @@ export function K8sNodesPanel({
       {scaleOpen ? (
         <Dialog open onOpenChange={() => setScaleOpen(false)}>
           <DialogContent title={t('cluster.k8s.adjustReplicas')} className='arc-compact w-[min(94vw,480px)]!'>
+            {isProd ? <EnvironmentBadge environment={effectiveClusterEnvironment} /> : null}
             <ClusterProductionHosts hosts={cluster?.production_hosts} />
             <div className='space-y-3'>
               {isHybrid && hasHybridWorkload ? (
@@ -704,7 +746,7 @@ export function K8sNodesPanel({
             </div>
             <div className='mt-4 flex justify-end gap-2'>
               <Button size='sm' variant='secondary' onClick={() => setScaleOpen(false)}>{t('common.cancel')}</Button>
-              <Button size='sm' disabled={operating} onClick={() => void submitScale()} data-testid='k8s-scale-submit'>{t('cluster.k8s.adjustReplicas')}</Button>
+              <Button size='sm' disabled={operating} onClick={submitScale} data-testid='k8s-scale-submit'>{t('cluster.k8s.adjustReplicas')}</Button>
             </div>
           </DialogContent>
         </Dialog>
@@ -713,6 +755,7 @@ export function K8sNodesPanel({
       {restartOpen ? (
         <Dialog open onOpenChange={() => setRestartOpen(false)}>
           <DialogContent title={t('cluster.k8s.rolloutRestart')} className='arc-compact w-[min(94vw,440px)]!'>
+            {isProd ? <EnvironmentBadge environment={effectiveClusterEnvironment} /> : null}
             <ClusterProductionHosts hosts={cluster?.production_hosts} />
             <div className='space-y-3'>
               <SegmentedControl
@@ -730,10 +773,50 @@ export function K8sNodesPanel({
             </div>
             <div className='mt-4 flex justify-end gap-2'>
               <Button size='sm' variant='secondary' onClick={() => setRestartOpen(false)}>{t('common.cancel')}</Button>
-              <Button size='sm' disabled={operating} onClick={() => void doRestart()} data-testid='k8s-rollout-submit'>{t('cluster.k8s.rolloutRestart')}</Button>
+              <Button size='sm' disabled={operating} onClick={doRestart} data-testid='k8s-rollout-submit'>{t('cluster.k8s.rolloutRestart')}</Button>
             </div>
           </DialogContent>
         </Dialog>
+      ) : null}
+
+      {prodConfirmAction ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !operating) {
+              setProdConfirmAction(null);
+            }
+          }}
+          title={t('cluster.k8s.prodConfirmOpTitle')}
+          description={t('cluster.k8s.prodConfirmOpDesc', {
+            cluster: displayClusterName,
+            action:
+              prodConfirmAction === 'scale'
+                ? t('cluster.k8s.adjustReplicas')
+                : t('cluster.k8s.rolloutRestart'),
+          })}
+          confirmVariant='danger'
+          confirmLabel={
+            prodConfirmAction === 'scale'
+              ? t('cluster.k8s.adjustReplicas')
+              : t('cluster.k8s.rolloutRestart')
+          }
+          cancelLabel={t('common.cancel')}
+          loading={operating}
+          dialogTestId='k8s-prod-confirm-dialog'
+          confirmTestId='k8s-prod-confirm-submit'
+          onConfirm={async () => {
+            const action = prodConfirmAction;
+            if (action === 'scale') {
+              await executeScale();
+            } else {
+              await executeRestart();
+            }
+            setProdConfirmAction(null);
+          }}
+        >
+          <EnvironmentBadge environment={effectiveClusterEnvironment} />
+        </ConfirmDialog>
       ) : null}
 
       {deletePodConfirm ? (
@@ -742,18 +825,34 @@ export function K8sNodesPanel({
           onOpenChange={(open) => {
             if (!open) {setDeletePodConfirm(null);}
           }}
-          title={t('cluster.k8s.recreatePod')}
+          title={
+            isProd
+              ? t('cluster.k8s.prodConfirmOpTitle')
+              : t('cluster.k8s.recreatePod')
+          }
           description={
             <>
-              {t('cluster.k8s.recreatePodConfirm', {name: deletePodConfirm})}
+              {isProd
+                ? t('cluster.k8s.prodConfirmOpDesc', {
+                    cluster: displayClusterName,
+                    action: `${t('cluster.k8s.recreatePod')} ${deletePodConfirm}`,
+                  })
+                : t('cluster.k8s.recreatePodConfirm', {name: deletePodConfirm})}
               <ClusterProductionHosts hosts={cluster?.production_hosts} />
             </>
           }
           confirmVariant='danger'
           confirmLabel={t('cluster.k8s.recreatePod')}
           cancelLabel={t('common.cancel')}
+          loading={operating}
+          dialogTestId='k8s-delete-pod-confirm-dialog'
+          confirmTestId='k8s-delete-pod-confirm-submit'
           onConfirm={() => void doDeletePod(deletePodConfirm)}
-        />
+        >
+          {isProd ? (
+            <EnvironmentBadge environment={effectiveClusterEnvironment} />
+          ) : null}
+        </ConfirmDialog>
       ) : null}
 
       {logPod ? (

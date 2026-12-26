@@ -19,6 +19,7 @@ package dashboard
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -276,13 +277,19 @@ func (s *OverviewService) buildClusterSummaries(ctx context.Context, clusters []
 	if limit <= 0 {
 		limit = 5
 	}
-	summaries := make([]*ClusterSummary, 0, limit)
+	ordered := make([]*cluster.Cluster, 0, len(clusters))
 	for _, c := range clusters {
+		if isRuntimeDashboardCluster(c) {
+			ordered = append(ordered, c)
+		}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return environmentPriority(ordered[i].Environment) < environmentPriority(ordered[j].Environment)
+	})
+	summaries := make([]*ClusterSummary, 0, limit)
+	for _, c := range ordered {
 		if len(summaries) >= limit {
 			break
-		}
-		if !isRuntimeDashboardCluster(c) {
-			continue
 		}
 		if c.Capabilities().IsKubernetes {
 			snap := s.resolveK8sClusterOverview(ctx, c)
@@ -295,6 +302,7 @@ func (s *OverviewService) buildClusterSummaries(ctx context.Context, clusters []
 			summaries = append(summaries, &ClusterSummary{
 				ID:             c.ID,
 				Name:           c.Name,
+				Environment:    normalizeStoredEnvironment(c.Environment),
 				Status:         status,
 				DeploymentMode: string(c.DeploymentMode),
 				TotalNodes:     snap.totalNodes,
@@ -309,6 +317,7 @@ func (s *OverviewService) buildClusterSummaries(ctx context.Context, clusters []
 		summary := &ClusterSummary{
 			ID:             c.ID,
 			Name:           c.Name,
+			Environment:    normalizeStoredEnvironment(c.Environment),
 			Status:         string(c.Status),
 			DeploymentMode: string(c.DeploymentMode),
 			TotalNodes:     len(c.Nodes),
@@ -396,6 +405,7 @@ func (s *OverviewService) buildHostSummaries(ctx context.Context, hosts []*host.
 		summaries = append(summaries, &HostSummary{
 			ID:          h.ID,
 			Name:        h.Name,
+			Environment: normalizeStoredEnvironment(h.Environment),
 			IPAddress:   h.IPAddress,
 			IsOnline:    h.IsOnlineWithSince(s.heartbeatTimeout, s.processStartedAt),
 			AgentStatus: string(h.AgentStatus),

@@ -66,6 +66,7 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/controlplaneurl"
 	"github.com/LeonYoah/stx/internal/pkg/debugpprof"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/selfmetrics"
@@ -702,6 +703,8 @@ func Serve() {
 				monitoringRouter.GET("/cluster-rules/:key", monitoringHandler.GetClusterRuleView)
 				monitoringRouter.PUT("/cluster-rules/:key", monitoringHandler.PutClusterRule)
 				monitoringRouter.DELETE("/cluster-rules/:key", monitoringHandler.DeleteClusterRule)
+				monitoringRouter.PUT("/cluster-rules/:key/environments/:env", monitoringHandler.PutClusterRuleEnvironmentOverride)
+				monitoringRouter.DELETE("/cluster-rules/:key/environments/:env", monitoringHandler.DeleteClusterRuleEnvironmentOverride)
 				monitoringRouter.PUT("/cluster-rules/:key/clusters/:clusterId", monitoringHandler.PutClusterRuleOverride)
 				monitoringRouter.DELETE("/cluster-rules/:key/clusters/:clusterId", monitoringHandler.DeleteClusterRuleOverride)
 				monitoringRouter.GET("/alert-notification-defaults", monitoringHandler.GetAlertNotificationDefaults)
@@ -829,6 +832,24 @@ func Serve() {
 			}
 
 			auditHandler := audit.NewHandler(auditRepo)
+			auditHandler.SetHostEnvironmentResolver(func(reqCtx context.Context) (map[uint]string, error) {
+				hosts, _, err := hostService.List(reqCtx, &host.HostFilter{})
+				if err != nil {
+					return nil, err
+				}
+				result := make(map[uint]string, len(hosts))
+				for _, item := range hosts {
+					if item == nil {
+						continue
+					}
+					env, err := environment.Parse(item.Environment)
+					if err != nil || env == "" {
+						continue
+					}
+					result[item.ID] = env
+				}
+				return result, nil
+			})
 
 			commandRouter := apiV1Router.Group("/commands")
 			commandRouter.Use(auth.LoginRequired())

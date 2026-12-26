@@ -20,6 +20,8 @@
 import {useTranslations} from 'next-intl';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
+import {EmptyState} from '@/components/arc/empty-state/empty-state';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
 import {Progress} from '@/components/ui/progress';
 import {Pagination} from '@/components/ui/pagination';
 import {
@@ -43,6 +45,7 @@ import {formatDateTimeTz} from '@/lib/timezone';
 interface CommandTableProps {
   commands: CommandLogInfo[];
   loading: boolean;
+  hasEnvFilter?: boolean;
   currentPage: number;
   totalPages: number;
   total: number;
@@ -92,6 +95,7 @@ function formatDuration(
 export function CommandTable({
   commands,
   loading,
+  hasEnvFilter = false,
   currentPage,
   totalPages,
   total,
@@ -109,14 +113,14 @@ export function CommandTable({
           <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className='w-[50px]'>ID</TableHead>
+              <TableHead className='w-[64px] text-right tabular-nums'>ID</TableHead>
               <TableHead>{t('audit.commandId')}</TableHead>
               <TableHead>{t('audit.commandType')}</TableHead>
               <TableHead>{t('audit.agentId')}</TableHead>
               <TableHead>{t('audit.status')}</TableHead>
-              <TableHead>{t('audit.progress')}</TableHead>
-              <TableHead>{t('audit.duration')}</TableHead>
-              <TableHead>{t('audit.createdAt')}</TableHead>
+              <TableHead className='text-right tabular-nums'>{t('audit.progress')}</TableHead>
+              <TableHead className='text-right tabular-nums'>{t('audit.duration')}</TableHead>
+              <TableHead className='whitespace-nowrap'>{t('audit.createdAt')}</TableHead>
               <TableHead className='w-[80px]'>{t('common.view')}</TableHead>
             </TableRow>
           </TableHeader>
@@ -129,47 +133,67 @@ export function CommandTable({
               </TableRow>
             ) : commands.length === 0 ? (
               <TableRow>
-                <TableCell
-                  colSpan={9}
-                  className='text-center py-8 text-muted-foreground'
-                >
-                  {t('audit.noCommands')}
+                <TableCell colSpan={9} className='py-10'>
+                  <EmptyState
+                    title={
+                      hasEnvFilter
+                        ? t('audit.noCommandsInEnv')
+                        : t('audit.noCommands')
+                    }
+                    description=''
+                  />
                 </TableCell>
               </TableRow>
             ) : (
               commands.map((command) => (
-                <TableRow key={command.id}>
-                  <TableCell>{command.id}</TableCell>
+                <TableRow key={command.id} data-testid={`command-row-${command.id}`}>
+                  <TableCell className='text-right tabular-nums'>
+                    {command.id}
+                  </TableCell>
                   <TableCell>
-                    <span className='font-mono text-sm truncate max-w-[150px] block'>
+                    <span className='font-mono text-sm truncate max-w-[160px] block'>
                       {command.command_id}
                     </span>
                   </TableCell>
                   <TableCell>
-                    <Badge variant='outline'>{command.command_type}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    <span className='font-mono text-sm truncate max-w-[120px] block'>
-                      {command.agent_id || '-'}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={getStatusBadgeVariant(command.status)}>
-                      {t(`audit.statuses.${command.status}`)}
+                    <Badge variant='outline' className='whitespace-nowrap'>
+                      {command.command_type}
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <div className='flex items-center gap-2 min-w-[100px]'>
+                    <div className='flex min-w-0 items-center gap-1.5'>
+                      <span className='font-mono text-sm truncate max-w-[120px] block'>
+                        {command.agent_id || '-'}
+                      </span>
+                      {command.host_id != null ||
+                      command.host_environment?.trim() ? (
+                        <EnvironmentBadge
+                          environment={command.host_environment}
+                          className='shrink-0 px-1.5 py-0 text-[10px]'
+                        />
+                      ) : null}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={getStatusBadgeVariant(command.status)}
+                      className='whitespace-nowrap'
+                    >
+                      {t(`audit.statuses.${command.status}`)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className='text-right tabular-nums'>
+                    <div className='flex items-center justify-end gap-2 min-w-[100px]'>
                       <Progress value={command.progress} className='h-2' />
-                      <span className='text-xs text-muted-foreground'>
+                      <span className='text-xs tabular-nums text-muted-foreground'>
                         {command.progress}%
                       </span>
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className='whitespace-nowrap text-right tabular-nums'>
                     {formatDuration(command.started_at, command.finished_at)}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className='whitespace-nowrap tabular-nums'>
                     {formatDateTimeTz(command.created_at)}
                   </TableCell>
                   <TableCell>
@@ -179,6 +203,7 @@ export function CommandTable({
                           <Button
                             variant='ghost'
                             size='icon'
+                            aria-label={t('common.view')}
                             onClick={() => onViewDetail(command)}
                           >
                             <Eye className='h-4 w-4' />

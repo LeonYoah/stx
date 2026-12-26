@@ -30,6 +30,7 @@ const currentFilters = vi.hoisted(() => ({
     source: 'all',
     actionGroup: 'all',
     resourceType: 'all',
+    environment: 'all',
     startDate: '',
     endDate: '',
   },
@@ -62,17 +63,22 @@ vi.mock('@/lib/hooks/use-server-list-query', () => ({
 vi.mock('@/components/arc/select/select', () => ({
   Select: ({
     label,
+    'aria-label': ariaLabel,
+    'data-testid': dataTestId,
     value,
     onValueChange,
     options,
   }: {
     label?: string;
+    'aria-label'?: string;
+    'data-testid'?: string;
     value?: string;
     onValueChange?: (v: string) => void;
     options: {value: string; label: string}[];
   }) => (
     <select
-      aria-label={label}
+      aria-label={label ?? ariaLabel}
+      data-testid={dataTestId}
       value={value}
       onChange={(e) => onValueChange?.(e.target.value)}
     >
@@ -126,6 +132,7 @@ describe('AuditLogMain', () => {
       source: 'all',
       actionGroup: 'all',
       resourceType: 'all',
+      environment: 'all',
       startDate: '',
       endDate: '',
     };
@@ -172,6 +179,7 @@ describe('AuditLogMain', () => {
       source: 'all',
       actionGroup: 'all',
       resourceType: 'sync_scheduler_connection',
+      environment: 'all',
       startDate: '',
       endDate: '',
     };
@@ -188,5 +196,35 @@ describe('AuditLogMain', () => {
       .closest('[aria-live="polite"]');
     expect(live).toBeTruthy();
     expect(live?.textContent).toContain(zh.common.noMatchingData);
+  });
+
+  it('wires the environment filter to getAuditLogsSafe and shows env-specific empty copy', async () => {
+    currentFilters.current = {
+      username: '',
+      source: 'all',
+      actionGroup: 'all',
+      resourceType: 'all',
+      environment: 'prod',
+      startDate: '',
+      endDate: '',
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <AuditLogMain />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(getAuditLogsSafe).toHaveBeenCalledWith(
+        expect.objectContaining({environment: 'prod'}),
+      ),
+    );
+    expect(screen.getByText(/当前环境下没有匹配的审计日志/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('audit-env-filter'), {
+      target: {value: 'dev'},
+    });
+    expect(mockPatchFilters).toHaveBeenCalledWith({environment: 'dev'});
   });
 });

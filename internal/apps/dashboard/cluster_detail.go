@@ -180,6 +180,7 @@ type DetailEvent struct {
 type ClusterDetail struct {
 	Source        string        `json:"source"`
 	Reason        string        `json:"reason,omitempty"`
+	Environment   string        `json:"environment,omitempty"`
 	Range         string        `json:"range"`
 	StartMs       int64         `json:"start_ms"`
 	EndMs         int64         `json:"end_ms"`
@@ -228,6 +229,10 @@ func (s *ClusterDashboardService) resolveSchedMembersReference(ctx context.Conte
 }
 
 func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window, group string) (*ClusterDetail, error) {
+	return s.GetClusterDetailForEnvironment(ctx, clusterID, rangeKey, custom, group, "")
+}
+
+func (s *ClusterDashboardService) GetClusterDetailForEnvironment(ctx context.Context, clusterID uint, rangeKey string, custom *promquery.Window, group, envFilter string) (*ClusterDetail, error) {
 	now := s.now().UTC()
 	rangeName, start, end, err := promquery.ResolveWindow(rangeKey, custom, alignPresetNow(now, custom))
 	if err != nil {
@@ -241,6 +246,52 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 		Range: rangeName, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(),
 		StepSeconds: step, Group: group, Panels: []DetailPanel{}, Events: []DetailEvent{},
 	}
+
+	var matchedIDs []uint
+	clusterNames := map[string]string{}
+	if s.clusters != nil {
+		if items, _, err := s.clusters.List(ctx, &cluster.ClusterFilter{Scope: cluster.ClusterScopeAll, Page: 1, PageSize: 1000}); err == nil {
+			for _, item := range items {
+				if item == nil {
+					continue
+				}
+				clusterNames[strconv.FormatUint(uint64(item.ID), 10)] = item.Name
+				if envFilter != "" && matchesEnvironment(item.Environment, envFilter) {
+					matchedIDs = append(matchedIDs, item.ID)
+				}
+			}
+		}
+	}
+	if clusterID > 0 {
+		target := s.lookupCluster(ctx, clusterID)
+		if target != nil {
+			clusterNames[strconv.FormatUint(uint64(clusterID), 10)] = target.Name
+		}
+		if envFilter != "" {
+			if target == nil || !matchesEnvironment(target.Environment, envFilter) {
+				if reason := promquery.UnavailableReason(); reason != "" {
+					out.Source, out.Reason = promquery.SourceNone, reason
+				} else {
+					out.Source, out.Reason = promquery.SourcePrometheus, "environment_mismatch"
+				}
+				return out, nil
+			}
+		}
+		if target != nil {
+			out.Environment = normalizeStoredEnvironment(target.Environment)
+		}
+	} else if envFilter != "" {
+		out.Environment = envFilter
+		if len(matchedIDs) == 0 {
+			if reason := promquery.UnavailableReason(); reason != "" {
+				out.Source, out.Reason = promquery.SourceNone, reason
+			} else {
+				out.Source = promquery.SourcePrometheus
+			}
+			return out, nil
+		}
+	}
+
 	if reason := promquery.UnavailableReason(); reason != "" {
 		out.Source, out.Reason = promquery.SourceNone, reason
 		return out, nil
@@ -249,7 +300,9 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 
 	sel := `job="seatunnel_engine_http"`
 	if clusterID > 0 {
-		sel += fmt.Sprintf(`,cluster_id=%s`, strconv.Quote(strconv.FormatUint(uint64(clusterID), 10)))
+		sel = appendLabelSelector(sel, clusterSelectorForIDs([]uint{clusterID}))
+	} else if envFilter != "" {
+		sel = appendLabelSelector(sel, clusterSelectorForIDs(matchedIDs))
 	}
 	panels := clusterDetailGroups[group]
 	tasks := []*detailTask{}
@@ -272,24 +325,6 @@ func (s *ClusterDashboardService) GetClusterDetail(ctx context.Context, clusterI
 	}
 	wg.Wait()
 
-	clusterNames := map[string]string{}
-	if s.clusters != nil {
-		if items, _, err := s.clusters.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000}); err == nil {
-			for _, item := range items {
-				if item != nil {
-					clusterNames[strconv.FormatUint(uint64(item.ID), 10)] = item.Name
-				}
-			}
-		}
-		if clusterID > 0 {
-			key := strconv.FormatUint(uint64(clusterID), 10)
-			if _, ok := clusterNames[key]; !ok {
-				if c := s.lookupCluster(ctx, clusterID); c != nil {
-					clusterNames[key] = c.Name
-				}
-			}
-		}
-	}
 	clusterName := func(cid string) string {
 		if name := strings.TrimSpace(clusterNames[cid]); name != "" {
 			return name
@@ -420,12 +455,17 @@ func (h *ClusterDetailHandler) GetClusterDetail(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: "group must be jvm|gc|sched|store|proc"})
 		return
 	}
+	envFilter, err := parseEnvironmentQuery(c.Query("environment"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: invalidEnvironmentMessage(c.Request.Context())})
+		return
+	}
 	window, err := promquery.ParseWindow(c.Query("start"), c.Query("end"), time.Now())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, DashboardDataResponse{ErrorMsg: err.Error()})
 		return
 	}
-	data, err := h.service.GetClusterDetail(c.Request.Context(), clusterID, c.Query("range"), window, group)
+	data, err := h.service.GetClusterDetailForEnvironment(c.Request.Context(), clusterID, c.Query("range"), window, group, envFilter)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrInvalidClusterDashboardQuery) {

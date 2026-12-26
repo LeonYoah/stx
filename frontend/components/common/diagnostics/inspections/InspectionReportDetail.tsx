@@ -28,13 +28,22 @@ import {
 import {toast} from '@/lib/toast';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Button} from '@/components/arc/button/button';
+import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {NumberField} from '@/components/arc/number-field/number-field';
 import {Switch} from '@/components/arc/switch/switch';
+import {EnvironmentBadge} from '@/components/common/cluster/ClusterEnvironment';
+import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
+import {isProduction} from '@/components/common/sync/environment';
 import {Button as UIButton} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
 import {HelpHint} from '@/components/common/HelpHint';
 import {resolveSupportedDiagnosticsResourceSet} from '../DiagnosticResourceSelector';
+import {
+  formatStwRiskResourceLabels,
+  getStwRiskResourceNames,
+  resolveClusterEnvironment,
+} from '../diagnostics-env-utils';
 import {DiagnosticsTaskArtifacts} from '../DiagnosticsTaskArtifacts';
 import {InspectionNodeLiveProbeCard} from '../InspectionNodeLiveProbeCard';
 import {pruneResourceParams} from '../ResourceAdvancedFields';
@@ -96,6 +105,8 @@ export function InspectionReportDetail({
   const [nodeScope, setNodeScope] = useState<DiagnosticsTaskNodeScope>('all');
   const [bundleLookbackMinutes, setBundleLookbackMinutes] = useState(30);
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [prodStwConfirmOpen, setProdStwConfirmOpen] = useState(false);
+  const [prodStwAck, setProdStwAck] = useState(false);
   const [execLogDialogOpen, setExecLogDialogOpen] = useState(false);
   const [creatingBundle, setCreatingBundle] = useState(false);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -166,10 +177,11 @@ export function InspectionReportDetail({
     setConfirmDialogOpen(true);
   }, [bundleTask]);
 
-  const handleCreateBundle = useCallback(async () => {
+  const executeCreateBundle = useCallback(async () => {
     if (!report || creatingBundle) {
       return;
     }
+    setProdStwConfirmOpen(false);
     setConfirmDialogOpen(false);
     setCreatingBundle(true);
     try {
@@ -217,6 +229,40 @@ export function InspectionReportDetail({
   const reportClusterOption = report
     ? clusterOptions.find((c) => c.cluster_id === report.cluster_id)
     : undefined;
+  const reportEnvironment = report
+    ? resolveClusterEnvironment(
+        clusterOptions,
+        report.cluster_id,
+        report.cluster_environment,
+      )
+    : '';
+  const stwRiskResources = getStwRiskResourceNames(
+    bundleOptions.selected_resources,
+    {
+      includeThreadDump: bundleOptions.include_thread_dump,
+      includeJvmDump: bundleOptions.include_jvm_dump,
+      withThreadDump: Boolean(bundleOptions.resource_params?.with_thread_dump),
+    },
+  );
+  const stwRiskResourceText = formatStwRiskResourceLabels(stwRiskResources, {
+    thread_dump: tc('tasks.includeThreadDump'),
+    jvm_dump: tc('tasks.includeJVMDump'),
+  });
+  const needsProdStwConfirm =
+    isProduction({environment: reportEnvironment}) &&
+    stwRiskResources.length > 0;
+
+  const handleCreateBundle = useCallback(() => {
+    if (!report || creatingBundle) {
+      return;
+    }
+    if (needsProdStwConfirm) {
+      setProdStwAck(false);
+      setProdStwConfirmOpen(true);
+      return;
+    }
+    void executeCreateBundle();
+  }, [creatingBundle, executeCreateBundle, needsProdStwConfirm, report]);
   const supportedBundleResources =
     resolveSupportedDiagnosticsResourceSet(reportClusterOption);
   const supportsThreadDump =
@@ -270,11 +316,12 @@ export function InspectionReportDetail({
                 </SoftChip>
               </div>
               <div className='grid gap-1.5 text-xs text-muted-foreground sm:grid-cols-2'>
-                <div>
+                <div className='flex flex-wrap items-center gap-1.5'>
                   <span className='text-foreground font-medium'>
                     {t('clusterLabel')}:{' '}
                   </span>
-                  {clusterLabel}
+                  <span>{clusterLabel}</span>
+                  <EnvironmentBadge environment={reportEnvironment} />
                 </div>
                 <div>
                   <span className='text-foreground font-medium'>
@@ -372,12 +419,19 @@ export function InspectionReportDetail({
                     {t('detailPage.bundleTitle')}
                   </h3>
                   {bundleTask ? (
-                    <SoftChip tone={taskStatusTone(bundleTask.status)}>
-                      {tc('inspections.taskLabel', {id: bundleTask.id})}{' '}
-                      {inspectionTaskStatusKey(bundleTask.status)
-                        ? tc(inspectionTaskStatusKey(bundleTask.status))
-                        : bundleTask.status}
-                    </SoftChip>
+                    <div className='flex flex-wrap items-center gap-1.5'>
+                      <EnvironmentBadge
+                        environment={
+                          bundleTask.cluster_environment || reportEnvironment
+                        }
+                      />
+                      <SoftChip tone={taskStatusTone(bundleTask.status)}>
+                        {tc('inspections.taskLabel', {id: bundleTask.id})}{' '}
+                        {inspectionTaskStatusKey(bundleTask.status)
+                          ? tc(inspectionTaskStatusKey(bundleTask.status))
+                          : bundleTask.status}
+                      </SoftChip>
+                    </div>
                   ) : null}
                 </div>
                 {bundleTask ? (
@@ -462,6 +516,7 @@ export function InspectionReportDetail({
             {report.status === 'completed' ? (
               <InspectionNodeLiveProbeCard
                 clusterId={report.cluster_id}
+                clusterEnvironment={reportEnvironment}
                 findings={findings}
                 autoOpen={hasFindings}
               />
@@ -595,7 +650,7 @@ export function InspectionReportDetail({
             <Button
               type='button'
               size='sm'
-              onClick={() => void handleCreateBundle()}
+              onClick={handleCreateBundle}
               disabled={creatingBundle}
             >
               {t('detailPage.confirmCreate')}
@@ -603,6 +658,37 @@ export function InspectionReportDetail({
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={prodStwConfirmOpen}
+        onOpenChange={(next) => {
+          setProdStwConfirmOpen(next);
+          if (!next) {
+            setProdStwAck(false);
+          }
+        }}
+        title={t('prodStwConfirmTitle')}
+        description={t('prodStwConfirmDesc', {
+          cluster: clusterLabel,
+          resources: stwRiskResourceText,
+        })}
+        cancelLabel={commonT('cancel')}
+        confirmLabel={t('detailPage.confirmCreate')}
+        confirmVariant='danger'
+        loading={creatingBundle}
+        disabled={!prodStwAck}
+        dialogTestId='bundle-prod-stw-confirm-dialog'
+        confirmTestId='bundle-prod-stw-confirm-action'
+        onConfirm={() => void executeCreateBundle()}
+      >
+        <Checkbox
+          id='bundle-prod-stw-ack'
+          label={t('prodStwAckLabel')}
+          checked={prodStwAck}
+          onCheckedChange={(checked) => setProdStwAck(checked === true)}
+          data-testid='bundle-prod-stw-ack-checkbox'
+        />
+      </ConfirmDialog>
 
       <Dialog open={execLogDialogOpen} onOpenChange={setExecLogDialogOpen}>
         <DialogContent

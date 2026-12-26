@@ -113,4 +113,6 @@ var (
 	// ErrClusterRuleCriticalChannelRequired means the effective notification of a critical rule
 	// has no enabled external channel.
 	ErrClusterRuleCriticalChannelRequired = errors.New("monitoring: a critical rule needs at least one enabled notification channel (configure the default notification or custom channels)")
+	ErrClusterRuleInvalidEnvironment      = errors.New("monitoring: cluster rule environment must be dev, test or prod")
+	ErrInvalidMonitoringEnvironment       = errors.New("monitoring: environment must be dev, test, prod or unset")
 )

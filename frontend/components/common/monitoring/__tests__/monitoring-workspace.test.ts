@@ -59,6 +59,7 @@ const base: AlertFilters = {
   scope: 'all',
   status: '',
   severity: '',
+  environment: 'all',
   clusterId: '',
   query: '',
   page: 1,

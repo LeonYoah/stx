@@ -112,6 +112,8 @@ type IngestSeatunnelErrorRequest struct {
 
 type SeatunnelErrorGroupFilter struct {
 	ClusterID      uint       `json:"cluster_id"`
+	ClusterIDs     []uint     `json:"-"`
+	Environment    string     `json:"environment,omitempty"`
 	NodeID         uint       `json:"node_id"`
 	HostID         uint       `json:"host_id"`
 	Role           string     `json:"role"`
@@ -129,6 +131,8 @@ type SeatunnelErrorGroupFilter struct {
 type SeatunnelErrorEventFilter struct {
 	ErrorGroupID   uint       `json:"error_group_id"`
 	ClusterID      uint       `json:"cluster_id"`
+	ClusterIDs     []uint     `json:"-"`
+	Environment    string     `json:"environment,omitempty"`
 	NodeID         uint       `json:"node_id"`
 	HostID         uint       `json:"host_id"`
 	Role           string     `json:"role"`
@@ -152,6 +156,7 @@ type SeatunnelErrorGroupInfo struct {
 	FirstSeenAt        time.Time `json:"first_seen_at"`
 	LastSeenAt         time.Time `json:"last_seen_at"`
 	LastClusterID      uint      `json:"last_cluster_id"`
+	ClusterEnvironment string    `json:"cluster_environment,omitempty"`
 	LastNodeID         uint      `json:"last_node_id"`
 	LastHostID         uint      `json:"last_host_id"`
 	LastHostName       string    `json:"last_host_name"`
@@ -184,26 +189,27 @@ func (g *SeatunnelErrorGroup) ToInfo(display *DiagnosticHostDisplayContext) *Sea
 }
 
 type SeatunnelErrorEventInfo struct {
-	ID             uint      `json:"id"`
-	ErrorGroupID   uint      `json:"error_group_id"`
-	Fingerprint    string    `json:"fingerprint"`
-	ClusterID      uint      `json:"cluster_id"`
-	NodeID         uint      `json:"node_id"`
-	HostID         uint      `json:"host_id"`
-	HostName       string    `json:"host_name"`
-	HostIP         string    `json:"host_ip"`
-	AgentID        string    `json:"agent_id"`
-	Role           string    `json:"role"`
-	InstallDir     string    `json:"install_dir"`
-	SourceFile     string    `json:"source_file"`
-	SourceKind     string    `json:"source_kind"`
-	JobID          string    `json:"job_id"`
-	OccurredAt     time.Time `json:"occurred_at"`
-	Message        string    `json:"message"`
-	ExceptionClass string    `json:"exception_class"`
-	Evidence       string    `json:"evidence"`
-	CursorStart    int64     `json:"cursor_start"`
-	CursorEnd      int64     `json:"cursor_end"`
+	ID                 uint      `json:"id"`
+	ErrorGroupID       uint      `json:"error_group_id"`
+	Fingerprint        string    `json:"fingerprint"`
+	ClusterID          uint      `json:"cluster_id"`
+	ClusterEnvironment string    `json:"cluster_environment,omitempty"`
+	NodeID             uint      `json:"node_id"`
+	HostID             uint      `json:"host_id"`
+	HostName           string    `json:"host_name"`
+	HostIP             string    `json:"host_ip"`
+	AgentID            string    `json:"agent_id"`
+	Role               string    `json:"role"`
+	InstallDir         string    `json:"install_dir"`
+	SourceFile         string    `json:"source_file"`
+	SourceKind         string    `json:"source_kind"`
+	JobID              string    `json:"job_id"`
+	OccurredAt         time.Time `json:"occurred_at"`
+	Message            string    `json:"message"`
+	ExceptionClass     string    `json:"exception_class"`
+	Evidence           string    `json:"evidence"`
+	CursorStart        int64     `json:"cursor_start"`
+	CursorEnd          int64     `json:"cursor_end"`
 }
 
 func (e *SeatunnelErrorEvent) ToInfo(display *DiagnosticHostDisplayContext) *SeatunnelErrorEventInfo {

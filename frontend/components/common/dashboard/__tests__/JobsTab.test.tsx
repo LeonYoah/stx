@@ -215,6 +215,7 @@ const volumePayload = (): HomeVolume => ({
 
 const base: DashboardQuery = {
   tab: 'jobs',
+  environment: 'all',
   clusterId: undefined,
   status: '',
   mode: '',
@@ -247,7 +248,11 @@ describe('JobsTab', () => {
     expect((await screen.findByTestId('brush')).textContent).toBe(
       '写入（行/秒）|2|作业失败',
     );
-    expect(home.getJobs).toHaveBeenCalledWith({cluster_id: 2, range: '1h'});
+    expect(home.getJobs).toHaveBeenCalledWith({
+      cluster_id: 2,
+      environment: undefined,
+      range: '1h',
+    });
     expect(screen.getByTestId('brush')).toHaveAttribute('data-formatted-rate', '2K 行/秒');
     const tablist = screen.getByRole('tablist', {name: '吞吐指标'});
     expect(
@@ -381,6 +386,7 @@ describe('JobsTab', () => {
     expect(screen.queryByTestId('home-throughput')).toBeNull();
     expect(home.getJobs).toHaveBeenCalledWith({
       cluster_id: undefined,
+      environment: undefined,
       start: 1_000,
       end: 2_000,
     });
@@ -395,6 +401,7 @@ describe('JobsTab', () => {
     );
     expect(home.getVolume).toHaveBeenCalledWith({
       cluster_id: undefined,
+      environment: undefined,
       granularity: 'auto',
       split: 'none',
       range: '1h',
@@ -496,5 +503,23 @@ describe('JobsTab', () => {
     expect(within(panel).getByTestId('beui-bar').textContent).toBe(
       '数据量:12:00,13:00|全部',
     );
+  });
+
+  it('propagates environment filter to jobs and volume requests', async () => {
+    home.getJobs.mockResolvedValue(payload('prometheus'));
+    renderTab({environment: 'test'});
+    await screen.findByTestId('home-throughput');
+    expect(home.getJobs).toHaveBeenCalledWith({
+      cluster_id: undefined,
+      environment: 'test',
+      range: '1h',
+    });
+    expect(home.getVolume).toHaveBeenCalledWith({
+      cluster_id: undefined,
+      environment: 'test',
+      granularity: 'auto',
+      split: 'none',
+      range: '1h',
+    });
   });
 });

@@ -2153,7 +2153,7 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 }`,
 		},
 		diagnosticsReadOperation("diagnostics.inspection.list", []string{"diagnostics", "inspection", "list"}, "List inspection reports", "/api/v1/diagnostics/inspections",
-			append([]InputSpec{{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}, {Name: "status", Location: InputQuery, Description: "Inspection status"}, {Name: "trigger_source", Location: InputQuery, Description: "Inspection trigger source"}, {Name: "auto_policy_id", Location: InputQuery, Description: "Auto-inspection policy ID"}, {Name: "severity", Location: InputQuery, Description: "Finding severity"}}, append(timeRange, append(page, lang)...)...),
+			append([]InputSpec{{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}, {Name: "environment", Location: InputQuery, Description: "Filter by cluster environment: dev, test, prod or unset"}, {Name: "status", Location: InputQuery, Description: "Inspection status"}, {Name: "trigger_source", Location: InputQuery, Description: "Inspection trigger source"}, {Name: "auto_policy_id", Location: InputQuery, Description: "Auto-inspection policy ID"}, {Name: "severity", Location: InputQuery, Description: "Finding severity"}}, append(timeRange, append(page, lang)...)...),
 			"stx diagnostics inspection list --cluster_id 6 --page_size 20"),
 		diagnosticsReadOperation("diagnostics.inspection.get", []string{"diagnostics", "inspection", "get"}, "Get inspection report detail", "/api/v1/diagnostics/inspections/:id", append(append([]InputSpec{}, id...), lang), "stx diagnostics inspection get 1"),
 		diagnosticsWriteOperation("diagnostics.inspection.run", []string{"diagnostics", "inspection", "run"}, "Run an inspection immediately", "POST", "/api/v1/diagnostics/inspections", RiskR1,
@@ -2275,7 +2275,7 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 }`,
 		},
 		diagnosticsReadOperation("diagnostics.task.list", []string{"diagnostics", "task", "list"}, "List diagnostic tasks", "/api/v1/diagnostics/tasks",
-			append([]InputSpec{{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}, {Name: "trigger_source", Location: InputQuery, Description: "Diagnostic trigger source"}, {Name: "status", Location: InputQuery, Description: "Diagnostic task status"}}, append(page, lang)...),
+			append([]InputSpec{{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}, {Name: "environment", Location: InputQuery, Description: "Filter by cluster environment: dev, test, prod or unset"}, {Name: "trigger_source", Location: InputQuery, Description: "Diagnostic trigger source"}, {Name: "status", Location: InputQuery, Description: "Diagnostic task status"}}, append(page, lang)...),
 			"stx diagnostics task list --cluster_id 6 --page_size 20"),
 		{
 			ID:           "diagnostics.task.create",
@@ -2322,12 +2322,12 @@ func diagnosticsReadOperationSpecs() []OperationSpec {
 		diagnosticsDownloadOperation("diagnostics.task.bundle.download", []string{"diagnostics", "task", "bundle"}, "Download a diagnostic task bundle", "/api/v1/diagnostics/tasks/:id/bundle", append([]InputSpec{}, id...), "stx diagnostics task bundle 1 --file /tmp/diagnostics-1.zip"),
 		diagnosticsDownloadOperation("diagnostics.task.html.download", []string{"diagnostics", "task", "html"}, "Download a diagnostic task HTML report", "/api/v1/diagnostics/tasks/:id/html", append([]InputSpec{}, id...), "stx diagnostics task html 1 --file /tmp/diagnostics-1.html"),
 		diagnosticsDownloadOperation("diagnostics.task.file.download", []string{"diagnostics", "task", "file"}, "Download one diagnostic task file", "/api/v1/diagnostics/tasks/:id/files/*path", []InputSpec{{Name: "id", Location: InputPath, Required: true, Description: "Diagnostic task ID"}, {Name: "path", Location: InputPath, Required: true, Description: "Relative artifact path"}}, "stx diagnostics task file 1 manifest.json --file /tmp/manifest.json"),
-		diagnosticsReadOperation("diagnostics.error.group.list", []string{"diagnostics", "error", "group", "list"}, "List SeaTunnel error groups", "/api/v1/diagnostics/errors/groups", append(append([]InputSpec{}, errorCommon...), errorOccurrences...), "stx diagnostics error group list --cluster_id 6 --min_occurrences 10 --page_size 20"),
+		diagnosticsReadOperation("diagnostics.error.group.list", []string{"diagnostics", "error", "group", "list"}, "List SeaTunnel error groups", "/api/v1/diagnostics/errors/groups", append(append([]InputSpec{}, errorCommon...), append([]InputSpec{{Name: "environment", Location: InputQuery, Description: "Filter by cluster environment: dev, test, prod or unset"}}, errorOccurrences...)...), "stx diagnostics error group list --cluster_id 6 --min_occurrences 10 --page_size 20"),
 		diagnosticsReadOperation("diagnostics.error.event.list", []string{"diagnostics", "error", "event", "list"}, "List SeaTunnel error events", "/api/v1/diagnostics/errors/events", append([]InputSpec{{Name: "group_id", Location: InputQuery, Description: "Error group ID"}}, errorCommon...), "stx diagnostics error event list --cluster_id 6 --page_size 20"),
 		diagnosticsReadOperation("diagnostics.error.group.get", []string{"diagnostics", "error", "group", "get"}, "Get SeaTunnel error group detail", "/api/v1/diagnostics/errors/groups/:id",
 			append(append([]InputSpec{}, id...), append([]InputSpec{{Name: "event_limit", Location: InputQuery, Description: "Maximum recent events to include"}}, errorCommon...)...), "stx diagnostics error group get 1 --event_limit 20"),
 		diagnosticsReadOperation("diagnostics.auto-policy.template.list", []string{"diagnostics", "auto-policy", "template", "list"}, "List built-in diagnostic policy templates", "/api/v1/diagnostics/auto-policies/templates", []InputSpec{lang}, "stx diagnostics auto-policy template list"),
-		diagnosticsReadOperation("diagnostics.auto-policy.list", []string{"diagnostics", "auto-policy", "list"}, "List diagnostic auto policies", "/api/v1/diagnostics/auto-policies", append([]InputSpec{{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}}, page...), "stx diagnostics auto-policy list --cluster_id 6"),
+		diagnosticsReadOperation("diagnostics.auto-policy.list", []string{"diagnostics", "auto-policy", "list"}, "List diagnostic auto policies", "/api/v1/diagnostics/auto-policies", append([]InputSpec{{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID"}, {Name: "environment", Location: InputQuery, Description: "Filter by environment: dev, test, prod or unset"}}, page...), "stx diagnostics auto-policy list --cluster_id 6"),
 		diagnosticsReadOperation("diagnostics.auto-policy.get", []string{"diagnostics", "auto-policy", "get"}, "Get diagnostic auto policy", "/api/v1/diagnostics/auto-policies/:id", id, "stx diagnostics auto-policy get 1"),
 		diagnosticsWriteOperation("diagnostics.auto-policy.create", []string{"diagnostics", "auto-policy", "create"}, "Create a diagnostic auto policy", "POST", "/api/v1/diagnostics/auto-policies", RiskR1,
 			"创建自动巡检策略后，启用的条件可能自动发起巡检和诊断任务。", false, false,
@@ -2472,6 +2472,7 @@ func monitoringReadOperationSpecs() []OperationSpec {
 		{Name: "source_type", Location: InputQuery, Description: "Alert category: platform_health, metric or job"},
 		{Name: "scope", Location: InputQuery, Description: "Alert scope: cluster or job"},
 		{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID or all"},
+		{Name: "environment", Location: InputQuery, Description: "Filter by cluster environment: dev, test, prod or unset"},
 		{Name: "severity", Location: InputQuery, Description: "Alert severity: warning or critical"},
 		{Name: "status", Location: InputQuery, Description: "Display status: firing, resolved, or closed"},
 		{Name: "lifecycle_status", Location: InputQuery, Description: "Lifecycle status: firing or resolved"},
@@ -2526,7 +2527,10 @@ func monitoringDeliveryFilterInputs(includeResourceIDs bool) []InputSpec {
 		InputSpec{Name: "event_type", Location: InputQuery, Description: "Delivery event: firing, resolved, or test"},
 	)
 	if includeResourceIDs {
-		inputs = append(inputs, InputSpec{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID or all"})
+		inputs = append(inputs,
+			InputSpec{Name: "cluster_id", Location: InputQuery, Description: "Cluster ID or all"},
+			InputSpec{Name: "environment", Location: InputQuery, Description: "Filter by cluster environment: dev, test, prod or unset"},
+		)
 	}
 	return append(inputs, monitoringTimeAndPaginationInputs()...)
 }
@@ -2889,6 +2893,8 @@ var routeExceptions = []RouteException{
 	{Method: "DELETE", Route: "/api/v1/monitoring/alert-policies/:id", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},
 	{Method: "DELETE", Route: "/api/v1/monitoring/notification-channels/:id", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},
 	{Method: "DELETE", Route: "/api/v1/monitoring/cluster-rules/:key", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},
+	{Method: "PUT", Route: "/api/v1/monitoring/cluster-rules/:key/environments/:env", Mode: ModeServerOnly, Reason: "环境级告警规则覆盖暂仅通过 Web 控制台维护"},
+	{Method: "DELETE", Route: "/api/v1/monitoring/cluster-rules/:key/environments/:env", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},
 	{Method: "DELETE", Route: "/api/v1/monitoring/cluster-rules/:key/clusters/:clusterId", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},
 	{Method: "DELETE", Route: "/api/v1/plugins/:name/dependencies/:depId", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},
 	{Method: "DELETE", Route: "/api/v1/plugins/:name/dependencies/disables/:disableId", Mode: ModeServerOnly, Reason: "CLI 明确不提供任何删除操作"},

@@ -146,9 +146,12 @@ type JobFilter struct {
 	Size            int
 	VisibleTaskIDs  []uint
 	Statuses        []JobStatus
-	Mode            string
-	ClusterID       uint
-	Keyword         string
+	Mode              string
+	ClusterID         uint
+	Environment       string
+	ClusterIDs        []uint
+	EmptyClusterMatch bool
+	Keyword           string
 	SinkTable       string
 	SourceTable     string
 	Source          JobSource

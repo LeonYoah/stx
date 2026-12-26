@@ -241,6 +241,10 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 		},
 	}
 
+	if req == nil {
+		req = &WorkspaceBootstrapRequest{}
+	}
+	envFilter := strings.TrimSpace(req.Environment)
 	seenClusterOptions := make(map[uint]struct{})
 	if s.clusterService != nil {
 		clusters, _, err := s.clusterService.List(ctx, &cluster.ClusterFilter{Page: 1, PageSize: 1000})
@@ -249,6 +253,9 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 		}
 		for _, item := range clusters {
 			if item == nil {
+				continue
+			}
+			if !matchesEnvironmentFilter(item.Environment, envFilter) {
 				continue
 			}
 			result.ClusterOptions = append(result.ClusterOptions, buildDiagnosticClusterOption(item))
@@ -268,7 +275,7 @@ func (s *Service) GetWorkspaceBootstrap(ctx context.Context, req *WorkspaceBoots
 				return nil, err
 			}
 			contextInfo.ClusterName = clusterInfo.Name
-			if _, exists := seenClusterOptions[clusterInfo.ID]; !exists {
+			if _, exists := seenClusterOptions[clusterInfo.ID]; !exists && matchesEnvironmentFilter(clusterInfo.Environment, envFilter) {
 				result.ClusterOptions = append(result.ClusterOptions, buildDiagnosticClusterOption(clusterInfo))
 			}
 		}
@@ -286,6 +293,7 @@ func buildDiagnosticClusterOption(item *cluster.Cluster) *ClusterOption {
 	return &ClusterOption{
 		ClusterID:          item.ID,
 		ClusterName:        item.Name,
+		Environment:        normalizeClusterEnvironment(item.Environment),
 		InfraType:          infra.Effective(item.InfraType),
 		SupportedResources: supportedDiagnosticResourcesForCluster(item),
 	}
@@ -492,19 +500,37 @@ func (s *Service) ListSeatunnelErrorGroups(ctx context.Context, filter *Seatunne
 	}
 	if filter == nil {
 		filter = &SeatunnelErrorGroupFilter{}
+	} else {
+		clone := *filter
+		filter = &clone
+	}
+	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
+	if filter.Environment != "" {
+		clusterIDs, err := s.resolveClusterIDsForEnvironment(ctx, filter.Environment)
+		if err != nil {
+			return nil, err
+		}
+		if len(clusterIDs) == 0 || (filter.ClusterID > 0 && !uintSliceContains(clusterIDs, filter.ClusterID)) {
+			return &SeatunnelErrorGroupsData{Items: []*SeatunnelErrorGroupInfo{}, Total: 0, Page: page, PageSize: pageSize}, nil
+		}
+		filter.ClusterIDs = clusterIDs
 	}
 	groups, total, err := s.repo.ListErrorGroups(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	items := make([]*SeatunnelErrorGroupInfo, 0, len(groups))
 	displays := s.resolveDiagnosticHostDisplayBatch(ctx, hostIDsOfGroups(groups))
+	clusterEnvs := s.resolveClusterEnvironmentsMap(ctx, clusterIDsOfGroups(groups))
 	for _, group := range groups {
 		if group == nil {
 			continue
 		}
-		items = append(items, group.ToInfo(displays[group.LastHostID]))
+		info := group.ToInfo(displays[group.LastHostID])
+		if info != nil {
+			info.ClusterEnvironment = clusterEnvs[group.LastClusterID]
+		}
+		items = append(items, info)
 	}
 	return &SeatunnelErrorGroupsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
@@ -515,19 +541,37 @@ func (s *Service) ListSeatunnelErrorEvents(ctx context.Context, filter *Seatunne
 	}
 	if filter == nil {
 		filter = &SeatunnelErrorEventFilter{}
+	} else {
+		clone := *filter
+		filter = &clone
+	}
+	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
+	if filter.Environment != "" {
+		clusterIDs, err := s.resolveClusterIDsForEnvironment(ctx, filter.Environment)
+		if err != nil {
+			return nil, err
+		}
+		if len(clusterIDs) == 0 || (filter.ClusterID > 0 && !uintSliceContains(clusterIDs, filter.ClusterID)) {
+			return &SeatunnelErrorEventsData{Items: []*SeatunnelErrorEventInfo{}, Total: 0, Page: page, PageSize: pageSize}, nil
+		}
+		filter.ClusterIDs = clusterIDs
 	}
 	events, total, err := s.repo.ListErrorEvents(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	page, pageSize := normalizePagination(filter.Page, filter.PageSize)
 	items := make([]*SeatunnelErrorEventInfo, 0, len(events))
 	displays := s.resolveDiagnosticHostDisplayBatch(ctx, hostIDsOfEvents(events))
+	clusterEnvs := s.resolveClusterEnvironmentsMap(ctx, clusterIDsOfEvents(events))
 	for _, event := range events {
 		if event == nil {
 			continue
 		}
-		items = append(items, event.ToInfo(displays[event.HostID]))
+		info := event.ToInfo(displays[event.HostID])
+		if info != nil {
+			info.ClusterEnvironment = clusterEnvs[event.ClusterID]
+		}
+		items = append(items, info)
 	}
 	return &SeatunnelErrorEventsData{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
@@ -539,6 +583,18 @@ func (s *Service) GetSeatunnelErrorGroupDetail(ctx context.Context, filter *Seat
 	if filter == nil || filter.ErrorGroupID == 0 {
 		return nil, ErrInvalidSeatunnelErrorRequest
 	}
+	clone := *filter
+	filter = &clone
+	if filter.Environment != "" {
+		clusterIDs, err := s.resolveClusterIDsForEnvironment(ctx, filter.Environment)
+		if err != nil {
+			return nil, err
+		}
+		if filter.ClusterID > 0 && !uintSliceContains(clusterIDs, filter.ClusterID) {
+			clusterIDs = []uint{}
+		}
+		filter.ClusterIDs = clusterIDs
+	}
 	group, err := s.repo.GetErrorGroupByID(ctx, filter.ErrorGroupID)
 	if err != nil {
 		return nil, err
@@ -548,21 +604,33 @@ func (s *Service) GetSeatunnelErrorGroupDetail(ctx context.Context, filter *Seat
 		return nil, err
 	}
 	hostIDs := make([]uint, 0, len(events)+1)
+	clusterIDs := make([]uint, 0, len(events)+1)
 	if group != nil && group.LastHostID > 0 {
 		hostIDs = append(hostIDs, group.LastHostID)
+	}
+	if group != nil && group.LastClusterID > 0 {
+		clusterIDs = append(clusterIDs, group.LastClusterID)
 	}
 	for _, event := range events {
 		if event != nil && event.HostID > 0 {
 			hostIDs = append(hostIDs, event.HostID)
 		}
+		if event != nil && event.ClusterID > 0 {
+			clusterIDs = append(clusterIDs, event.ClusterID)
+		}
 	}
 	hostDisplays := s.resolveDiagnosticHostDisplayMap(ctx, hostIDs)
+	clusterEnvs := s.resolveClusterEnvironmentsMap(ctx, clusterIDs)
 	items := make([]*SeatunnelErrorEventInfo, 0, len(events))
 	for _, event := range events {
 		if event == nil {
 			continue
 		}
-		items = append(items, event.ToInfo(hostDisplays[event.HostID]))
+		info := event.ToInfo(hostDisplays[event.HostID])
+		if info != nil {
+			info.ClusterEnvironment = clusterEnvs[event.ClusterID]
+		}
+		items = append(items, info)
 	}
 	var groupInfo *SeatunnelErrorGroupInfo
 	if group != nil {
@@ -578,6 +646,9 @@ func (s *Service) GetSeatunnelErrorGroupDetail(ctx context.Context, filter *Seat
 			groupInfo.LastHostName = display.HostName
 			groupInfo.LastHostIP = display.HostIP
 		}
+	}
+	if groupInfo != nil {
+		groupInfo.ClusterEnvironment = clusterEnvs[groupInfo.LastClusterID]
 	}
 	return &SeatunnelErrorGroupDetailData{Group: groupInfo, Events: items}, nil
 }
@@ -615,33 +686,10 @@ func (s *Service) resolveDiagnosticHostDisplayMap(ctx context.Context, hostIDs [
 }
 
 func (s *Service) resolveClusterNamesMap(ctx context.Context, clusterIDs []uint) map[uint]string {
-	out := make(map[uint]string)
-	if s == nil || s.clusterService == nil || len(clusterIDs) == 0 {
-		return out
-	}
-	if batch, ok := s.clusterService.(batchClusterReader); ok {
-		clusters, err := batch.GetByIDs(ctx, clusterIDs)
-		if err == nil {
-			for id, c := range clusters {
-				if c != nil {
-					out[id] = c.Name
-				}
-			}
-			return out
-		}
-	}
-	seen := make(map[uint]struct{}, len(clusterIDs))
-	for _, id := range clusterIDs {
-		if id == 0 {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		if c, err := s.clusterService.Get(ctx, id); err == nil && c != nil {
-			out[id] = c.Name
-		}
+	meta := s.resolveClusterMetaMap(ctx, clusterIDs)
+	out := make(map[uint]string, len(meta))
+	for id, item := range meta {
+		out[id] = item.Name
 	}
 	return out
 }

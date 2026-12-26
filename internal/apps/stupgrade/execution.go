@@ -26,6 +26,7 @@ import (
 	"time"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/pkg/environment"
 )
 
 const upgradeExecutionModule = "stupgrade"
@@ -123,9 +124,11 @@ func (s *Service) StartPlanExecutionWithExecution(ctx context.Context, planID, c
 	if s.executionService == nil {
 		return s.StartPlanExecution(ctx, planID, createdBy)
 	}
-	if _, err := s.repo.GetPlanByIDForOwner(ctx, planID, createdBy, request.IsAdmin); err != nil {
+	plan, err := s.repo.GetPlanByIDForOwner(ctx, planID, createdBy, request.IsAdmin)
+	if err != nil {
 		return nil, err
 	}
+	auditEnv := s.resolveUpgradeAuditEnvironment(ctx, plan.ClusterID)
 	actor := executionapp.Actor{UserID: uint64(createdBy), IsAdmin: request.IsAdmin}
 	if existing, found, err := s.executionService.FindIdempotent(ctx, actor, "stupgrade.plan.execute", request.IdempotencyKey, request.RequestHash); err != nil {
 		return nil, err
@@ -155,6 +158,7 @@ func (s *Service) StartPlanExecutionWithExecution(ctx context.Context, planID, c
 		Status:         executionapp.StatusPending,
 		Cancellable:    true,
 		ClientType:     strings.TrimSpace(request.ClientType),
+		Environment:    auditEnv,
 	})
 	if err != nil {
 		return nil, err
@@ -375,4 +379,19 @@ func validateUpgradeActor(actor executionapp.Actor) error {
 		return executionapp.ErrPermissionDenied
 	}
 	return nil
+}
+
+func (s *Service) resolveUpgradeAuditEnvironment(ctx context.Context, clusterID uint) string {
+	if s == nil || s.clusterProvider == nil || clusterID == 0 {
+		return ""
+	}
+	clusterInfo, err := s.clusterProvider.Get(ctx, clusterID)
+	if err != nil || clusterInfo == nil {
+		return ""
+	}
+	env, err := environment.Parse(clusterInfo.Environment)
+	if err != nil {
+		return ""
+	}
+	return env
 }

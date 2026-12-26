@@ -418,6 +418,7 @@ func managedModels() []interface{} {
 		&monitoringapp.SyncAlertEpisode{},
 		&monitoringapp.ClusterRuleConfig{},
 		&monitoringapp.ClusterRuleOverride{},
+		&monitoringapp.ClusterRuleEnvironmentOverride{},
 		&monitoringapp.AlertNotificationDefaults{},
 		&diagnostics.SeatunnelErrorGroup{},
 		&diagnostics.SeatunnelErrorEvent{},

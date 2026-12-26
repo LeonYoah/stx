@@ -27,6 +27,7 @@ const mockUpdate = vi.hoisted(() => vi.fn());
 const currentQuery = vi.hoisted<{current: DashboardQuery}>(() => ({
   current: {
     tab: 'cluster',
+    environment: 'all',
     clusterId: undefined,
     status: '',
     mode: '',
@@ -119,14 +120,61 @@ vi.mock('@/components/common/layout', () => ({
       <div>{actions}</div>
     </div>
   ),
+  SoftChip: ({
+    children,
+    className,
+  }: {
+    children: React.ReactNode;
+    className?: string;
+  }) => (
+    <span data-testid='soft-chip' className={className}>
+      {children}
+    </span>
+  ),
 }));
 
 vi.mock('@/components/common/layout/ArcDateRangePicker', () => ({
   ArcDateRangePicker: () => <div data-testid='date-range-stub' />,
 }));
 
+const lastComboboxOptions = vi.hoisted<{current: {value: string; label: string}[]}>(() => ({
+  current: [],
+}));
+
 vi.mock('@/components/arc/combobox/combobox', () => ({
-  Combobox: () => <div data-testid='combobox-stub' />,
+  Combobox: ({options}: {options: {value: string; label: string}[]}) => {
+    lastComboboxOptions.current = options;
+    return <div data-testid='combobox-stub' />;
+  },
+}));
+
+vi.mock('@/components/arc/select/select', () => ({
+  Select: ({
+    'aria-label': ariaLabel,
+    'data-testid': dataTestId,
+    value,
+    onValueChange,
+    options,
+  }: {
+    'aria-label'?: string;
+    'data-testid'?: string;
+    value?: string;
+    onValueChange?: (value: string) => void;
+    options: {value: string; label: string}[];
+  }) => (
+    <select
+      aria-label={ariaLabel}
+      data-testid={dataTestId}
+      value={value}
+      onChange={(e) => onValueChange?.(e.target.value)}
+    >
+      {options.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </select>
+  ),
 }));
 
 const lastSegmentedOptions = vi.hoisted<{current: {value: string}[]}>(() => ({
@@ -155,6 +203,8 @@ describe('HomeDashboard Hosts tab visibility', () => {
     currentQuery.current = {
       ...currentQuery.current,
       tab: 'cluster',
+      environment: 'all',
+      clusterId: undefined,
     };
     getClustersSafe.mockResolvedValue({
       success: true,
@@ -281,5 +331,108 @@ describe('HomeDashboard Hosts tab visibility', () => {
     expect(Number(segList.getAttribute('data-option-count'))).toBe(
       clusterCount,
     );
+  });
+
+  it('propagates environment filter, filters cluster options, and clears stale clusterId on env change', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 2,
+        clusters: [
+          {id: 1, name: 'prod-a', environment: 'prod'},
+          {id: 2, name: 'dev-b', environment: 'dev'},
+        ],
+      },
+    });
+    currentQuery.current = {
+      ...currentQuery.current,
+      environment: 'prod',
+      clusterId: 1,
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(getSummary).toHaveBeenCalledWith({
+        cluster_id: 1,
+        environment: 'prod',
+      }),
+    );
+    await waitFor(() =>
+      expect(getVolume).toHaveBeenCalledWith({
+        cluster_id: 1,
+        environment: 'prod',
+        range: '1h',
+      }),
+    );
+    await waitFor(() =>
+      expect(lastComboboxOptions.current.map((opt) => opt.value)).toEqual([
+        'all',
+        '1',
+      ]),
+    );
+
+    fireEvent.change(screen.getByTestId('home-env-filter'), {
+      target: {value: 'dev'},
+    });
+    expect(mockUpdate).toHaveBeenCalledWith({
+      environment: 'dev',
+      clusterId: undefined,
+      page: 1,
+    });
+  });
+
+  it('shows mismatch state when URL environment excludes the selected cluster', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [{id: 1, name: 'prod-a', environment: 'prod'}],
+      },
+    });
+    currentQuery.current = {
+      ...currentQuery.current,
+      environment: 'dev',
+      clusterId: 1,
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const mismatch = await screen.findByTestId('home-env-mismatch');
+    expect(mismatch).toHaveTextContent(zh.dashboard.home.envMismatchTitle);
+    expect(mismatch).toHaveTextContent(zh.dashboard.home.envMismatchDesc);
+  });
+
+  it('shows env empty state when no clusters match the selected environment', async () => {
+    getClustersSafe.mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        clusters: [{id: 1, name: 'prod-a', environment: 'prod'}],
+      },
+    });
+    currentQuery.current = {
+      ...currentQuery.current,
+      environment: 'test',
+      clusterId: undefined,
+    };
+
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <HomeDashboard />
+      </NextIntlClientProvider>,
+    );
+
+    const empty = await screen.findByTestId('home-env-empty');
+    expect(empty).toHaveTextContent(zh.dashboard.home.envEmptyTitle);
+    expect(empty).toHaveTextContent(zh.dashboard.home.envEmptyDesc);
   });
 });

@@ -20,6 +20,8 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {AnimatedTrash2Icon as Trash2} from '@/components/icons/animated';
+import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
+import {useAuth} from '@/hooks/use-auth';
 import {DeliveryChip} from '../status-chips';
 
 import {Button} from '@/components/arc/button/button';
@@ -112,12 +114,14 @@ function formFromChannel(channel: NotificationChannel | null): ChannelFormState 
 
 export function ChannelDrawerBody({
   channel,
+  isAdmin: isAdminProp,
   onSaved,
   onCancel,
   onDelete,
   onDirtyChange,
 }: {
   channel: NotificationChannel | null;
+  isAdmin?: boolean;
   onSaved: () => void;
 
   onDelete?: () => Promise<void>;
@@ -125,6 +129,9 @@ export function ChannelDrawerBody({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const t = useTranslations('monitoring');
+  const {user} = useAuth();
+  const canManage = isAdminProp ?? Boolean(user?.is_admin);
+  const lockReason = canManage ? undefined : t('adminOnlyNotifyChannels');
   const [form, setForm] = useState<ChannelFormState>(() =>
     formFromChannel(channel),
   );
@@ -314,6 +321,7 @@ export function ChannelDrawerBody({
         <div className={layout.field}>
           <Input
             label={t('channelName')}
+            disabled={!canManage}
             value={form.name}
             onChange={(e) =>
               setForm((f) => ({...f, name: e.target.value}))
@@ -325,8 +333,14 @@ export function ChannelDrawerBody({
           <span className={layout.fieldLabel}>{t('channelTypeLabel')}</span>
           <SegmentedControl
             label={t('channelTypeLabel')}
+            disabled={!canManage}
             value={form.type}
-            onValueChange={(v) => changeType(v as NotificationChannelType)}
+            onValueChange={(v) => {
+              if (!canManage) {
+                return;
+              }
+              changeType(v as NotificationChannelType);
+            }}
             options={CHANNEL_TYPES.map((type) => ({
               value: type,
               label: t(`channelType.${type}`),
@@ -343,6 +357,7 @@ export function ChannelDrawerBody({
             <div className={layout.field}>
               <Input
                 label={t('channelEndpoint')}
+                disabled={!canManage}
                 value={form.endpoint}
                 onChange={(e) =>
                   setForm((f) => ({...f, endpoint: e.target.value}))
@@ -364,6 +379,7 @@ export function ChannelDrawerBody({
                 <Input
                   label={t('channelSecret')}
                   type='password'
+                  disabled={!canManage}
                   value={form.secret}
                   onChange={(e) =>
                     setForm((f) => ({
@@ -390,7 +406,8 @@ export function ChannelDrawerBody({
                     {t('clearSecretDone')}{' '}
                     <button
                       type='button'
-                      className='underline underline-offset-2'
+                      disabled={!canManage}
+                      className='underline underline-offset-2 disabled:opacity-50'
                       onClick={() =>
                         setForm((f) => ({
                           ...f,
@@ -407,16 +424,26 @@ export function ChannelDrawerBody({
                 ) : channel &&
                   saved?.hasSecret &&
                   channel.type === form.type ? (
-                  <ConfirmMorph
-                    label={t('clearSecret')}
-                    prompt={t('clearSecretPrompt')}
-                    confirmLabel={t('clearSecretConfirm')}
-                    cancelLabel={t('deleteCancel')}
-                    pendingLabel={t('saving')}
-                    onConfirm={async () =>
-                      setForm((f) => ({...f, clearSecret: true, secret: ''}))
-                    }
-                  />
+                  lockReason ? (
+                    <DisabledReasonTooltip reason={lockReason}>
+                      <span className='inline-flex' tabIndex={0}>
+                        <Button type='button' variant='ghost' size='sm' disabled>
+                          {t('clearSecret')}
+                        </Button>
+                      </span>
+                    </DisabledReasonTooltip>
+                  ) : (
+                    <ConfirmMorph
+                      label={t('clearSecret')}
+                      prompt={t('clearSecretPrompt')}
+                      confirmLabel={t('clearSecretConfirm')}
+                      cancelLabel={t('deleteCancel')}
+                      pendingLabel={t('saving')}
+                      onConfirm={async () =>
+                        setForm((f) => ({...f, clearSecret: true, secret: ''}))
+                      }
+                    />
+                  )
                 ) : null}
               </div>
             ) : null}
@@ -427,14 +454,16 @@ export function ChannelDrawerBody({
               <div className={layout.field}>
                 <Input
                   label={t('emailHost')}
+                  disabled={!canManage}
                   value={form.email.host}
                   onChange={(e) => setEmail({host: e.target.value})}
                   placeholder='smtp.example.com'
                 />
               </div>
-              <div className={layout.field}>
+              <div className={cn(layout.field, 'tabular-nums')}>
                 <NumberField
                   label={t('emailPort')}
+                  disabled={!canManage}
                   value={form.email.port}
                   onValueChange={(v) => setEmail({port: v})}
                   min={1}
@@ -445,6 +474,7 @@ export function ChannelDrawerBody({
             <div className={layout.field}>
               <Select
                 label={t('emailSecurity')}
+                disabled={!canManage}
                 options={EMAIL_SECURITY_OPTIONS.map((s) => ({
                   value: s,
                   label: t(`emailSecurityOption.${s}`),
@@ -459,6 +489,7 @@ export function ChannelDrawerBody({
               <div className={layout.field}>
                 <Input
                   label={t('emailUsername')}
+                  disabled={!canManage}
                   value={form.email.username}
                   onChange={(e) => setEmail({username: e.target.value})}
                   autoComplete='off'
@@ -468,6 +499,7 @@ export function ChannelDrawerBody({
                 <Input
                   label={t('emailPassword')}
                   type='password'
+                  disabled={!canManage}
                   value={form.email.password}
                   onChange={(e) => setEmail({password: e.target.value})}
                   autoComplete='new-password'
@@ -483,6 +515,7 @@ export function ChannelDrawerBody({
               <div className={layout.field}>
                 <Input
                   label={t('emailFrom')}
+                  disabled={!canManage}
                   value={form.email.from}
                   onChange={(e) => setEmail({from: e.target.value})}
                   placeholder='alerts@example.com'
@@ -491,6 +524,7 @@ export function ChannelDrawerBody({
               <div className={layout.field}>
                 <Input
                   label={t('emailFromName')}
+                  disabled={!canManage}
                   value={form.email.fromName}
                   onChange={(e) => setEmail({fromName: e.target.value})}
                 />
@@ -499,6 +533,7 @@ export function ChannelDrawerBody({
             <div className={layout.field}>
               <Input
                 label={t('emailRecipients')}
+                disabled={!canManage}
                 value={form.email.recipients}
                 onChange={(e) => setEmail({recipients: e.target.value})}
                 placeholder='ops@example.com, sre@example.com'
@@ -510,6 +545,7 @@ export function ChannelDrawerBody({
         <div className={layout.field}>
           <Input
             label={t('fieldDescription')}
+            disabled={!canManage}
             value={form.description}
             onChange={(e) =>
               setForm((f) => ({...f, description: e.target.value}))
@@ -520,6 +556,7 @@ export function ChannelDrawerBody({
           <span className={layout.fieldLabel}>{t('fieldEnabled')}</span>
           <Switch
             checked={form.enabled}
+            disabled={!canManage}
             onCheckedChange={(v) => setForm((f) => ({...f, enabled: v}))}
             aria-label={t('fieldEnabled')}
           />
@@ -557,15 +594,31 @@ export function ChannelDrawerBody({
       </div>
 
       <div className={layout.detailFoot}>
-        <Button
-          type='button'
-          size='sm'
-          loading={saving}
-          disabled={!canSave}
-          onClick={() => void save()}
-        >
-          {t('save')}
-        </Button>
+        {lockReason ? (
+          <DisabledReasonTooltip reason={lockReason}>
+            <span className='inline-flex' tabIndex={0}>
+              <Button
+                type='button'
+                size='sm'
+                disabled
+                data-testid='channel-drawer-save'
+              >
+                {t('save')}
+              </Button>
+            </span>
+          </DisabledReasonTooltip>
+        ) : (
+          <Button
+            type='button'
+            size='sm'
+            loading={saving}
+            disabled={!canSave}
+            data-testid='channel-drawer-save'
+            onClick={() => void save()}
+          >
+            {t('save')}
+          </Button>
+        )}
         <Button
           type='button'
           size='sm'
@@ -582,15 +635,32 @@ export function ChannelDrawerBody({
         {channel && onDelete ? (
           <>
             <span className={layout.detailFootGrow} />
-            <ConfirmMorph
-              label={t('deleteChannel')}
-              icon={<Trash2 className='size-3.5' aria-hidden />}
-              prompt={t('deleteChannelPrompt')}
-              confirmLabel={t('deleteConfirm')}
-              cancelLabel={t('deleteCancel')}
-              pendingLabel={t('saving')}
-              onConfirm={onDelete}
-            />
+            {lockReason ? (
+              <DisabledReasonTooltip reason={lockReason}>
+                <span className='inline-flex' tabIndex={0}>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    disabled
+                    data-testid='channel-drawer-delete'
+                  >
+                    <Trash2 className='size-3.5' aria-hidden />
+                    {t('deleteChannel')}
+                  </Button>
+                </span>
+              </DisabledReasonTooltip>
+            ) : (
+              <ConfirmMorph
+                label={t('deleteChannel')}
+                icon={<Trash2 className='size-3.5' aria-hidden />}
+                prompt={t('deleteChannelPrompt')}
+                confirmLabel={t('deleteConfirm')}
+                cancelLabel={t('deleteCancel')}
+                pendingLabel={t('saving')}
+                onConfirm={onDelete}
+              />
+            )}
           </>
         ) : null}
       </div>

@@ -609,7 +609,7 @@ func (h *Handler) DeleteCluster(c *gin.Context) {
 	resultRef := moduleRefUint(clusterID)
 	h.finishDeleteWrite(c, item, resultRef, nil)
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"delete", "cluster", audit.UintID(uint(clusterID)), cluster.Name, audit.AuditDetails{"trigger": "manual"})
+		"delete", "cluster", audit.UintID(uint(clusterID)), cluster.Name, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, cluster.Environment))
 	logger.InfoF(c.Request.Context(), "[Cluster] 删除集群成功: %s", cluster.Name)
 	c.JSON(http.StatusOK, DeleteClusterResponse{})
 }
@@ -644,7 +644,7 @@ func (h *Handler) AddNode(c *gin.Context) {
 	resourceName := h.getClusterNodeResourceName(c, uint(clusterID), node.ID)
 	resID := audit.UintID(uint(clusterID)) + "/" + audit.UintID(node.ID)
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"add_node", "cluster_node", resID, resourceName, audit.AuditDetails{"trigger": "manual"})
+		"add_node", "cluster_node", resID, resourceName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 添加节点成功: cluster_id=%d, host_id=%d, role=%s, hazelcast_port=%d", clusterID, req.HostID, node.Role, node.HazelcastPort)
 	c.JSON(http.StatusOK, AddNodeResponse{Data: buildNodeInfo(node)})
 }
@@ -681,11 +681,11 @@ func (h *Handler) AddNodes(c *gin.Context) {
 
 	clusterName := h.getClusterNameForAudit(c.Request.Context(), uint(clusterID))
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"add_nodes", "cluster", audit.UintID(uint(clusterID)), clusterName, audit.AuditDetails{
+		"add_nodes", "cluster", audit.UintID(uint(clusterID)), clusterName, withClusterEnvironment(audit.AuditDetails{
 			"trigger": "manual",
 			"count":   len(nodeInfos),
 			"roles":   strings.Join(roleLabels, ","),
-		})
+		}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 批量添加节点成功: cluster_id=%d, host_id=%d, roles=%s", clusterID, req.HostID, strings.Join(roleLabels, ","))
 	c.JSON(http.StatusOK, AddNodesResponse{Data: nodeInfos})
 }
@@ -736,7 +736,7 @@ func (h *Handler) RemoveNode(c *gin.Context) {
 	h.finishDeleteWrite(c, item, resultRef, nil)
 	resID := audit.UintID(uint(clusterID)) + "/" + audit.UintID(uint(nodeID))
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"remove_node", "cluster_node", resID, resourceName, audit.AuditDetails{"trigger": "manual"})
+		"remove_node", "cluster_node", resID, resourceName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 移除节点成功: cluster_id=%d, node_id=%d", clusterID, nodeID)
 	c.JSON(http.StatusOK, RemoveNodeResponse{})
 }
@@ -778,7 +778,7 @@ func (h *Handler) UpdateNode(c *gin.Context) {
 	resourceName := h.getClusterNodeResourceName(c, uint(clusterID), node.ID)
 	resID := audit.UintID(uint(clusterID)) + "/" + audit.UintID(node.ID)
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"update_node", "cluster_node", resID, resourceName, audit.AuditDetails{"trigger": "manual"})
+		"update_node", "cluster_node", resID, resourceName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 更新节点成功: cluster_id=%d, node_id=%d", clusterID, nodeID)
 	c.JSON(http.StatusOK, AddNodeResponse{Data: buildNodeInfo(node)})
 }
@@ -846,7 +846,7 @@ func (h *Handler) StartCluster(c *gin.Context) {
 	}
 	clusterName := h.getClusterNameForAudit(c.Request.Context(), uint(clusterID))
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"start", "cluster", audit.UintID(uint(clusterID)), clusterName, audit.AuditDetails{"trigger": "manual"})
+		"start", "cluster", audit.UintID(uint(clusterID)), clusterName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 启动集群: cluster_id=%d, success=%v", clusterID, result.Success)
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: result})
 }
@@ -871,7 +871,7 @@ func (h *Handler) StopCluster(c *gin.Context) {
 	}
 	clusterName := h.getClusterNameForAudit(c.Request.Context(), uint(clusterID))
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"stop", "cluster", audit.UintID(uint(clusterID)), clusterName, audit.AuditDetails{"trigger": "manual"})
+		"stop", "cluster", audit.UintID(uint(clusterID)), clusterName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 停止集群: cluster_id=%d, success=%v", clusterID, result.Success)
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: result})
 }
@@ -941,7 +941,7 @@ func (h *Handler) RestartCluster(c *gin.Context) {
 			return
 		}
 		_ = audit.RecordFromGinNoUser(h.auditRepo, reqCopy, userID, username,
-			"restart", "cluster", audit.UintID(uint(clusterID)), clusterName, audit.AuditDetails{"trigger": "manual"})
+			"restart", "cluster", audit.UintID(uint(clusterID)), clusterName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(bgCtx, uint(clusterID))))
 		logger.InfoF(bgCtx, "[Cluster] 重启集群: cluster_id=%d, success=%v", clusterID, result.Success)
 	}()
 
@@ -1277,6 +1277,27 @@ func (h *Handler) getClusterNameForAudit(ctx context.Context, clusterID uint) st
 	return cluster.Name
 }
 
+func (h *Handler) getClusterEnvironmentForAudit(ctx context.Context, clusterID uint) string {
+	if h == nil || h.auditRepo == nil || h.service == nil || h.service.repo == nil {
+		return ""
+	}
+	cluster, err := h.service.repo.GetByID(ctx, clusterID, false)
+	if err != nil || cluster == nil {
+		return ""
+	}
+	return strings.TrimSpace(cluster.Environment)
+}
+
+func withClusterEnvironment(details audit.AuditDetails, env string) audit.AuditDetails {
+	if details == nil {
+		details = audit.AuditDetails{}
+	}
+	if trimmed := strings.TrimSpace(env); trimmed != "" {
+		details["environment"] = trimmed
+	}
+	return details
+}
+
 func (h *Handler) getStatusCodeForError(err error) int {
 	switch {
 	case errors.Is(err, ErrClusterNotFound):
@@ -1350,7 +1371,7 @@ func (h *Handler) StartNode(c *gin.Context) {
 	}
 	resID := audit.UintID(uint(clusterID)) + "/" + audit.UintID(uint(nodeID))
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"start_node", "cluster_node", resID, resourceName, audit.AuditDetails{"trigger": "manual"})
+		"start_node", "cluster_node", resID, resourceName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 启动节点: cluster_id=%d, node_id=%d, success=%v", clusterID, nodeID, result.Success)
 	c.JSON(http.StatusOK, ClusterOperationResponse{Data: result})
 }
@@ -1382,7 +1403,7 @@ func (h *Handler) StopNode(c *gin.Context) {
 	}
 	resID := audit.UintID(uint(clusterID)) + "/" + audit.UintID(uint(nodeID))
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
-		"stop_node", "cluster_node", resID, resourceName, audit.AuditDetails{"trigger": "manual"})
+		"stop_node", "cluster_node", resID, resourceName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	logger.InfoF(c.Request.Context(), "[Cluster] 停止节点: cluster_id=%d, node_id=%d, success=%v", clusterID, nodeID, result.Success)
 	h.notifyOperationExecuted(c.Request.Context(), h.buildNodeOperationEvent(
 		c.Request.Context(),
@@ -1460,7 +1481,7 @@ func (h *Handler) RestartNode(c *gin.Context) {
 		}
 		resID := audit.UintID(uint(clusterID)) + "/" + audit.UintID(uint(nodeID))
 		_ = audit.RecordFromGinNoUser(h.auditRepo, reqCopy, userID, username,
-			"restart_node", "cluster_node", resID, resourceName, audit.AuditDetails{"trigger": "manual"})
+			"restart_node", "cluster_node", resID, resourceName, withClusterEnvironment(audit.AuditDetails{"trigger": "manual"}, h.getClusterEnvironmentForAudit(bgCtx, uint(clusterID))))
 		logger.InfoF(bgCtx, "[Cluster] 重启节点: cluster_id=%d, node_id=%d, success=%v", clusterID, nodeID, result.Success)
 	}()
 
@@ -1541,7 +1562,7 @@ func (h *Handler) SearchClusterNodeLogs(c *gin.Context) {
 		resultStatus = "failed"
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, clusterAuditUserID(c), clusterAuditUsername(c),
-		"cluster.logs.search", "cluster_logs", audit.UintID(uint(clusterID)), "", audit.AuditDetails{
+		"cluster.logs.search", "cluster_logs", audit.UintID(uint(clusterID)), "", withClusterEnvironment(audit.AuditDetails{
 			"risk_level":    "R0",
 			"result_status": resultStatus,
 			"client_type":   clusterAuditClientType(c),
@@ -1554,7 +1575,7 @@ func (h *Handler) SearchClusterNodeLogs(c *gin.Context) {
 			"regex":         req.Regex,
 			"context":       req.Context,
 			"has_filter":    req.Filter != "",
-		})
+		}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), GetNodeLogsResponse{ErrorMsg: audit.RedactText(err.Error())})
 		return
@@ -1612,7 +1633,7 @@ func (h *Handler) GetNodeLogs(c *gin.Context) {
 	}
 	resID := audit.UintID(uint(clusterID)) + "/" + audit.UintID(uint(nodeID))
 	_ = audit.RecordFromGin(c, h.auditRepo, clusterAuditUserID(c), clusterAuditUsername(c),
-		"cluster.node.logs.read", "cluster_node_logs", resID, "", audit.AuditDetails{
+		"cluster.node.logs.read", "cluster_node_logs", resID, "", withClusterEnvironment(audit.AuditDetails{
 			"risk_level":         "R0",
 			"result_status":      resultStatus,
 			"client_type":        clusterAuditClientType(c),
@@ -1626,7 +1647,7 @@ func (h *Handler) GetNodeLogs(c *gin.Context) {
 			"context":            req.Context,
 			"has_filter":         req.Filter != "",
 			"log_bytes_returned": len(logs),
-		})
+		}, h.getClusterEnvironmentForAudit(c.Request.Context(), uint(clusterID))))
 	if err != nil {
 		statusCode := h.getStatusCodeForError(err)
 		c.JSON(statusCode, GetNodeLogsResponse{ErrorMsg: audit.RedactText(err.Error())})

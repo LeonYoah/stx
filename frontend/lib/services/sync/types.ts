@@ -43,22 +43,75 @@ export type SyncFormat = 'hocon' | 'json';
 
 export type SyncTaskAccessLevel = 'private' | 'public_readonly' | 'public_editable';
 
+export interface TaskBundleExportVariable {
+  key: string;
+  type: string;
+  description?: string;
+  values?: Record<string, string>;
+}
+
+export interface TaskBundleExportResponse {
+  schema_version?: number;
+  exported_at?: string;
+  source_version?: string;
+  variable_values_omitted?: boolean;
+  entries?: unknown[];
+  variables?: TaskBundleExportVariable[];
+  redacted_content_tasks?: string[];
+  [key: string]: unknown;
+}
+
 export interface TaskBundleRequest {
   bundle: Record<string, unknown>;
   cluster_id: number;
   parent_id: number;
   conflict: 'skip' | 'rename' | 'overwrite';
+  import_variable_values?: boolean;
 }
+
+export interface TaskBundleImportSecrets {
+  secret_values?: Record<string, string>;
+  local_secret_values?: Record<string, Record<string, string>>;
+}
+
+export interface TaskBundleSharedVariableReadiness {
+  key: string;
+  type: string;
+  available_envs: string[];
+  bundled_envs: string[];
+  missing_envs: string[];
+}
+
+export interface TaskBundleVariableAction {
+  key: string;
+  env: string;
+  reason?: string;
+}
+
+export interface TaskBundleLocalSecretItem {
+  task_path: string;
+  key: string;
+}
+
 export interface TaskBundleSummary {
   environment?: string;
   target_environment?: string;
   prod_overwrite_warning?: boolean;
+  can_fill_prod_secrets?: boolean;
   local_conflicts?: string[];
   ambiguous?: string[];
   unset_environment?: string[];
   normalized_execution_modes?: string[];
   dropped_k8s_overrides?: string[];
   missing_local_secrets?: string[];
+  missing_local_secret_items?: TaskBundleLocalSecretItem[];
+  redacted_content_tasks?: string[];
+  shared_variable_readiness?: TaskBundleSharedVariableReadiness[];
+  planned_variables?: TaskBundleVariableAction[];
+  created_variables?: TaskBundleVariableAction[];
+  skipped_variables?: TaskBundleVariableAction[];
+  filled_shared_secrets?: string[];
+  filled_local_secrets?: TaskBundleLocalSecretItem[];
   preflight?: string;
   directories: string[];
   new_tasks: string[];

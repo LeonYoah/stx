@@ -23,6 +23,8 @@ import {createWebExecutionHeaders} from '../core/execution-headers';
 import {normalizeSyncJobK8sEvent} from '@/lib/sync-snapshots';
 import type {ApiResponse} from '../core/types';
 import type {
+  TaskBundleExportResponse,
+  TaskBundleImportSecrets,
   TaskBundleRequest,
   TaskBundleSummary,
   CreateSyncGlobalVariableRequest,
@@ -85,6 +87,81 @@ import type {
   DolphinPushResult,
   DolphinTaskStatus,
 } from './types';
+
+function normalizeTaskBundleSummary(
+  data: TaskBundleSummary | null | undefined,
+): TaskBundleSummary {
+  return {
+    environment: data?.environment,
+    target_environment: data?.target_environment,
+    prod_overwrite_warning: Boolean(data?.prod_overwrite_warning),
+    can_fill_prod_secrets: Boolean(data?.can_fill_prod_secrets),
+    local_conflicts: Array.isArray(data?.local_conflicts)
+      ? data.local_conflicts
+      : undefined,
+    ambiguous: Array.isArray(data?.ambiguous) ? data.ambiguous : undefined,
+    unset_environment: Array.isArray(data?.unset_environment)
+      ? data.unset_environment
+      : undefined,
+    normalized_execution_modes: Array.isArray(data?.normalized_execution_modes)
+      ? data.normalized_execution_modes
+      : undefined,
+    dropped_k8s_overrides: Array.isArray(data?.dropped_k8s_overrides)
+      ? data.dropped_k8s_overrides
+      : undefined,
+    missing_local_secrets: Array.isArray(data?.missing_local_secrets)
+      ? data.missing_local_secrets
+      : undefined,
+    missing_local_secret_items: Array.isArray(data?.missing_local_secret_items)
+      ? data.missing_local_secret_items
+      : undefined,
+    redacted_content_tasks: Array.isArray(data?.redacted_content_tasks)
+      ? data.redacted_content_tasks
+      : undefined,
+    shared_variable_readiness: Array.isArray(data?.shared_variable_readiness)
+      ? data.shared_variable_readiness.map((item) => ({
+          key: item.key,
+          type: item.type,
+          available_envs: Array.isArray(item.available_envs)
+            ? item.available_envs
+            : [],
+          bundled_envs: Array.isArray(item.bundled_envs)
+            ? item.bundled_envs
+            : [],
+          missing_envs: Array.isArray(item.missing_envs)
+            ? item.missing_envs
+            : [],
+        }))
+      : undefined,
+    planned_variables: Array.isArray(data?.planned_variables)
+      ? data.planned_variables
+      : undefined,
+    created_variables: Array.isArray(data?.created_variables)
+      ? data.created_variables
+      : undefined,
+    skipped_variables: Array.isArray(data?.skipped_variables)
+      ? data.skipped_variables
+      : undefined,
+    filled_shared_secrets: Array.isArray(data?.filled_shared_secrets)
+      ? data.filled_shared_secrets
+      : undefined,
+    filled_local_secrets: Array.isArray(data?.filled_local_secrets)
+      ? data.filled_local_secrets
+      : undefined,
+    preflight: data?.preflight,
+    directories: Array.isArray(data?.directories) ? data.directories : [],
+    new_tasks: Array.isArray(data?.new_tasks) ? data.new_tasks : [],
+    conflicts: Array.isArray(data?.conflicts) ? data.conflicts : [],
+    missing: Array.isArray(data?.missing) ? data.missing : [],
+    missing_secrets: Array.isArray(data?.missing_secrets)
+      ? data.missing_secrets
+      : [],
+    directory_count: data?.directory_count ?? 0,
+    created: data?.created ?? 0,
+    overwritten: data?.overwritten ?? 0,
+    skipped: data?.skipped ?? 0,
+  };
+}
 
 function normalizeTaskAlertConfig(
   data: SyncTaskAlertConfig | null | undefined,
@@ -185,21 +262,44 @@ export class SyncService extends BaseService {
     return this.delete<{deleted: boolean}>(`/tasks/${taskId}`);
   }
 
-  static exportBundle(ids: number[]) {
-    return this.post<Record<string, unknown>>(
-      '/bundles/export',
-      ids.length ? {ids} : {all: true},
+  static exportBundle(
+    ids: number[],
+    options?: {includeVariableValues?: boolean},
+  ) {
+    const payload: Record<string, unknown> = ids.length ? {ids} : {all: true};
+    if (options?.includeVariableValues) {
+      payload.include_variable_values = true;
+    }
+    return this.post<TaskBundleExportResponse>('/bundles/export', payload);
+  }
+  static async preflightBundle(request: TaskBundleRequest) {
+    const data = await this.post<TaskBundleSummary>(
+      '/bundles/preflight',
+      request,
     );
+    return normalizeTaskBundleSummary(data);
   }
-  static preflightBundle(request: TaskBundleRequest) {
-    return this.post<TaskBundleSummary>('/bundles/preflight', request);
-  }
-  static importBundle(request: TaskBundleRequest, preflight: string) {
-    return this.post<TaskBundleSummary>('/bundles/import', {
+  static async importBundle(
+    request: TaskBundleRequest,
+    preflight: string,
+    secrets?: TaskBundleImportSecrets,
+  ) {
+    const payload: Record<string, unknown> = {
       ...request,
       preflight,
       confirm: true,
-    });
+    };
+    if (secrets?.secret_values && Object.keys(secrets.secret_values).length > 0) {
+      payload.secret_values = secrets.secret_values;
+    }
+    if (
+      secrets?.local_secret_values &&
+      Object.keys(secrets.local_secret_values).length > 0
+    ) {
+      payload.local_secret_values = secrets.local_secret_values;
+    }
+    const data = await this.post<TaskBundleSummary>('/bundles/import', payload);
+    return normalizeTaskBundleSummary(data);
   }
   static async listGlobalVariables(params?: {
     env?: SyncGlobalVariableEnvFilter;

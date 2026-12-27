@@ -99,8 +99,9 @@ func (h *Handler) ExportBundle(c *gin.Context) {
 		return
 	}
 	data, err := h.service.ExportBundle(c.Request.Context(), currentExecutionActor(c), req)
-	taskCount, folderCount := 0, 0
+	taskCount, folderCount, redactedContentTaskCount := 0, 0, 0
 	if data != nil {
+		redactedContentTaskCount = len(data.RedactedContentTasks)
 		for _, entry := range data.Entries {
 			if entry.NodeType == TaskNodeTypeFolder {
 				folderCount++
@@ -110,11 +111,13 @@ func (h *Handler) ExportBundle(c *gin.Context) {
 		}
 	}
 	details := audit.AuditDetails{
-		"operation_id": "sync.bundle.export",
-		"success":      err == nil,
-		"all":          req.All,
-		"task_count":   taskCount,
-		"folder_count": folderCount,
+		"operation_id":                "sync.bundle.export",
+		"success":                     err == nil,
+		"all":                         req.All,
+		"include_variable_values":     req.IncludeVariableValues,
+		"task_count":                  taskCount,
+		"folder_count":                folderCount,
+		"redacted_content_task_count": redactedContentTaskCount,
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "export", "sync_task_bundle", bundleExportResourceID(req), "", details)
 	c.Header("Cache-Control", "no-store")
@@ -130,10 +133,16 @@ func (h *Handler) importBundle(c *gin.Context, execute bool) {
 	}
 	summary, err := h.service.ImportBundle(c.Request.Context(), currentExecutionActor(c), req, execute)
 	if execute {
-		details := audit.AuditDetails{"operation_id": "sync.bundle.import", "success": err == nil}
+		details := audit.AuditDetails{
+			"operation_id": "sync.bundle.import",
+			"success":      err == nil,
+		}
 		if summary != nil {
 			details["created"] = summary.Created
 			details["overwritten"] = summary.Overwritten
+			details["imported_variable_count"] = len(summary.CreatedVariables)
+			details["filled_shared_secret_count"] = len(summary.FilledSharedSecrets)
+			details["filled_local_secret_count"] = len(summary.FilledLocalSecrets)
 		}
 		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "import", "sync_task_bundle", strconv.FormatUint(uint64(req.ClusterID), 10), "", details)
 	}

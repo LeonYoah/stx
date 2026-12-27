@@ -55,12 +55,13 @@ var (
 )
 
 type TaskBundle struct {
-	SchemaVersion int              `json:"schema_version"`
-	ExportedAt    time.Time        `json:"exported_at"`
-	SourceVersion string           `json:"source_version"`
-	ValuesOmitted bool             `json:"variable_values_omitted"`
-	Entries       []BundleEntry    `json:"entries"`
-	Variables     []BundleVariable `json:"variables"`
+	SchemaVersion        int              `json:"schema_version"`
+	ExportedAt           time.Time        `json:"exported_at"`
+	SourceVersion        string           `json:"source_version"`
+	ValuesOmitted        bool             `json:"variable_values_omitted"`
+	Entries              []BundleEntry    `json:"entries"`
+	Variables            []BundleVariable `json:"variables"`
+	RedactedContentTasks []string         `json:"redacted_content_tasks,omitempty"`
 }
 
 type BundleEntry struct {
@@ -78,14 +79,16 @@ type BundleEntry struct {
 }
 
 type BundleVariable struct {
-	Key         string `json:"key"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
+	Key         string            `json:"key"`
+	Type        string            `json:"type"`
+	Description string            `json:"description"`
+	Values      map[string]string `json:"values,omitempty"`
 }
 
 type BundleSelection struct {
-	IDs []uint `json:"ids"`
-	All bool   `json:"all"`
+	IDs                   []uint `json:"ids"`
+	All                   bool   `json:"all"`
+	IncludeVariableValues bool   `json:"include_variable_values,omitempty"`
 }
 
 func staticReferences(e BundleEntry) []string {
@@ -372,6 +375,63 @@ func (c *portableCleaner) clean(value any, inSink, inK8sApp bool) any {
 	default:
 		return value
 	}
+}
+
+var bundleAllowedEnvs = []string{"dev", "test", "prod"}
+
+func isAllowedBundleEnv(env string) bool {
+	return env == "dev" || env == "test" || env == "prod"
+}
+
+func hasRedactedK8sEnv(definition JSONMap) bool {
+	if len(definition) == 0 {
+		return false
+	}
+	var k8sApp map[string]any
+	switch raw := definition["k8s_application"].(type) {
+	case map[string]any:
+		k8sApp = raw
+	case JSONMap:
+		k8sApp = map[string]any(raw)
+	default:
+		return false
+	}
+	if len(k8sApp) == 0 {
+		return false
+	}
+	checkItem := func(entry map[string]any) bool {
+		if entry == nil {
+			return false
+		}
+		val, ok := entry["value"].(string)
+		return ok && strings.Contains(val, maskedSecretValue)
+	}
+	switch items := k8sApp["env"].(type) {
+	case []any:
+		for _, item := range items {
+			switch typed := item.(type) {
+			case map[string]any:
+				if checkItem(typed) {
+					return true
+				}
+			case JSONMap:
+				if checkItem(map[string]any(typed)) {
+					return true
+				}
+			}
+		}
+	case []map[string]any:
+		for _, item := range items {
+			if checkItem(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func taskHasRedactedContent(content string, definition JSONMap) bool {
+	return strings.Contains(content, maskedSecretValue) || hasRedactedK8sEnv(definition)
 }
 
 func bundleVariableMetadata(items []*GlobalVariable) map[string]BundleVariable {
@@ -670,7 +730,15 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			environments[target.ID] = clusterEnvironment(&target)
 		}
 	}
-	b := &TaskBundle{SchemaVersion: 1, SourceVersion: version.Version, ExportedAt: time.Now().UTC(), ValuesOmitted: true, Entries: []BundleEntry{}, Variables: []BundleVariable{}}
+	b := &TaskBundle{
+		SchemaVersion: 1,
+		SourceVersion: version.Version,
+		ExportedAt:    time.Now().UTC(),
+		ValuesOmitted: !sel.IncludeVariableValues,
+		Entries:       []BundleEntry{},
+		Variables:     []BundleVariable{},
+	}
+	var redactedContentTasks []string
 	paths := map[uint]string{}
 	var add func(uint, int) error
 	add = func(id uint, depth int) error {
@@ -709,8 +777,8 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			e.JobName = scrubPlaintextPreservingPlaceholders(audit.RedactText(t.JobName), scrub)
 			e.Content = sanitizeBundleTaskContent(t.ContentFormat, t.Content.String(), scrub)
 			e.Definition = cleaner.clean(map[string]any(t.Definition), false, false).(map[string]any)
-			if cleaner.redacted {
-				b.ValuesOmitted = true
+			if taskHasRedactedContent(e.Content, e.Definition) {
+				redactedContentTasks = append(redactedContentTasks, e.Path)
 			}
 			e.References = staticReferences(e)
 			issues := BundleVariableIssues{LocalConflicts: localConflicts(e.Definition, groups)}
@@ -733,6 +801,10 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 		}
 	}
 	sort.Slice(b.Entries, func(i, j int) bool { return b.Entries[i].Path < b.Entries[j].Path })
+	if len(redactedContentTasks) > 0 {
+		sort.Strings(redactedContentTasks)
+		b.RedactedContentTasks = redactedContentTasks
+	}
 	seen := map[string]bool{}
 	for _, e := range b.Entries {
 		for _, k := range e.References {
@@ -742,6 +814,25 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 					v = BundleVariable{Key: k, Type: GlobalVariableTypeString}
 				}
 				v.Description = scrubEncryptedCiphertext(audit.RedactText(v.Description))
+				if sel.IncludeVariableValues && v.Type == GlobalVariableTypeString {
+					if g := groups[k]; g != nil && !g.ambiguous && len(g.rows) > 0 && g.rows[0].ValueType == GlobalVariableTypeString {
+						exportedValues := make(map[string]string)
+						for _, env := range bundleAllowedEnvs {
+							row := g.values[env]
+							if row == nil || row.ValueType != GlobalVariableTypeString {
+								continue
+							}
+							cleaned := scrubEncryptedCiphertext(audit.RedactText(row.Value))
+							if cleaned == "" {
+								continue
+							}
+							exportedValues[env] = cleaned
+						}
+						if len(exportedValues) > 0 {
+							v.Values = exportedValues
+						}
+					}
+				}
 				b.Variables = append(b.Variables, v)
 				seen[k] = true
 			}
@@ -754,10 +845,10 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 }
 
 func (b *TaskBundle) validate() error {
-	if b == nil || b.SchemaVersion != 1 || b.ExportedAt.IsZero() || b.SourceVersion == "" || !b.ValuesOmitted || len(b.Entries) == 0 || b.Variables == nil {
+	if b == nil || b.SchemaVersion != 1 || b.ExportedAt.IsZero() || b.SourceVersion == "" || len(b.Entries) == 0 || b.Variables == nil {
 		return errInvalidBundle
 	}
-	if len(b.Entries) > bundleMaxItems || len(b.Variables) > bundleMaxItems {
+	if len(b.Entries) > bundleMaxItems || len(b.Variables) > bundleMaxItems || len(b.RedactedContentTasks) > bundleMaxItems {
 		return errBundleLimit
 	}
 	raw, err := json.Marshal(b)
@@ -774,6 +865,17 @@ func (b *TaskBundle) validate() error {
 	for _, v := range b.Variables {
 		if _, err := normalizeGlobalVariableKey(v.Key); err != nil || utf8.RuneCountInString(v.Key) > 120 || strings.TrimSpace(v.Key) != v.Key || keys[v.Key] || v.Type != GlobalVariableTypeString && v.Type != GlobalVariableTypeSecret {
 			return errInvalidBundle
+		}
+		if b.ValuesOmitted && len(v.Values) > 0 {
+			return errInvalidBundle
+		}
+		if v.Type == GlobalVariableTypeSecret && len(v.Values) > 0 {
+			return errInvalidBundle
+		}
+		for env := range v.Values {
+			if !isAllowedBundleEnv(env) {
+				return errInvalidBundle
+			}
 		}
 		keys[v.Key] = true
 	}

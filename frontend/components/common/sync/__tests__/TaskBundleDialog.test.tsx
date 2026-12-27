@@ -204,6 +204,15 @@ describe('TaskBundleDialog', () => {
       target: {files: [{size: 2, name: 'tasks.json', text: async () => '{}'}]},
     });
     await screen.findByText('bundle_missing_secrets');
+    expect(
+      (screen.getByLabelText('bundleCluster') as HTMLSelectElement).value,
+    ).toBe('0');
+    expect(sync.preflightBundle).toHaveBeenCalledWith({
+      bundle: {},
+      cluster_id: 0,
+      parent_id: 0,
+      conflict: 'skip',
+    });
     for (const key of [
       'bundle_ambiguous',
       'bundle_local_conflicts',
@@ -381,20 +390,34 @@ describe('TaskBundleDialog', () => {
   });
 
   it('renders prominent amber prod overwrite warning and danger confirm button on prod overwrite', async () => {
-    sync.preflightBundle.mockResolvedValueOnce({
-      directory_count: 0,
-      created: 0,
-      overwritten: 2,
-      skipped: 0,
-      directories: [],
-      new_tasks: [],
-      conflicts: ['etl/orders', 'etl/users'],
-      missing: [],
-      missing_secrets: [],
-      target_environment: 'prod',
-      prod_overwrite_warning: true,
-      preflight: 'prod-hmac',
-    });
+    sync.preflightBundle
+      .mockResolvedValueOnce({
+        directory_count: 0,
+        created: 0,
+        overwritten: 2,
+        skipped: 0,
+        directories: [],
+        new_tasks: [],
+        conflicts: ['etl/orders', 'etl/users'],
+        missing: [],
+        missing_secrets: [],
+        prod_overwrite_warning: true,
+        preflight: 'prod-unbound-hmac',
+      })
+      .mockResolvedValueOnce({
+        directory_count: 0,
+        created: 0,
+        overwritten: 2,
+        skipped: 0,
+        directories: [],
+        new_tasks: [],
+        conflicts: ['etl/orders', 'etl/users'],
+        missing: [],
+        missing_secrets: [],
+        target_environment: 'prod',
+        prod_overwrite_warning: true,
+        preflight: 'prod-hmac',
+      });
 
     render(
       <TaskBundleDialog
@@ -411,8 +434,21 @@ describe('TaskBundleDialog', () => {
       target: {files: [{size: 2, name: 'tasks.json', text: async () => '{}'}]},
     });
 
-    const warning = await screen.findByTestId('bundle-prod-overwrite-warning');
-    expect(warning).toHaveTextContent('bundleProdOverwriteWarning:2');
+    const unboundWarning = await screen.findByTestId(
+      'bundle-prod-overwrite-warning',
+    );
+    expect(unboundWarning).toHaveTextContent(
+      'bundleProdOverwriteWarningUnbound:2',
+    );
+
+    fireEvent.change(screen.getByLabelText('bundleCluster'), {
+      target: {value: '2'},
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('bundle-prod-overwrite-warning'),
+      ).toHaveTextContent('bundleProdOverwriteWarning:2');
+    });
     const confirmBtn = screen.getByRole('button', {
       name: 'bundleConfirmOverwrite',
     });
@@ -493,5 +529,259 @@ describe('TaskBundleDialog', () => {
     expect(
       screen.queryByText('bundle_missing_local_secrets'),
     ).not.toBeInTheDocument();
+  });
+
+  it('supports export 1B includeVariableValues checkbox and keeps dialog open on Q3 redacted content tasks', async () => {
+    sync.exportBundle.mockResolvedValue({
+      schema_version: 1,
+      variable_values_omitted: false,
+      entries: [],
+      redacted_content_tasks: ['etl/legacy_jdbc'],
+    });
+    const onClose = vi.fn();
+    const createObjectURL = vi.fn(() => 'blob:tasks');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', {createObjectURL, revokeObjectURL});
+
+    render(
+      <TaskBundleDialog
+        clusters={[]}
+        clusterId=''
+        mode='export'
+        tree={sampleTree}
+        onImported={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    const includeCheckbox = screen.getByRole('checkbox', {
+      name: 'bundleIncludeVariableValues',
+    });
+    expect(includeCheckbox).toHaveAttribute('data-state', 'unchecked');
+    fireEvent.click(includeCheckbox);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'etl'}));
+    fireEvent.click(screen.getByRole('button', {name: 'bundleExport'}));
+
+    await waitFor(() =>
+      expect(sync.exportBundle).toHaveBeenCalledWith([100], {
+        includeVariableValues: true,
+      }),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    const summaryBox = await screen.findByTestId(
+      'bundle-export-redacted-summary',
+    );
+    expect(summaryBox).toHaveTextContent('etl/legacy_jdbc');
+
+    fireEvent.click(screen.getByRole('button', {name: 'bundleClose'}));
+    expect(onClose).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
+
+  it('imports with zero clusters unbound by default, toggles 1B variables, and supports 2A in-place secrets with prod admin lock', async () => {
+    const bundlePayload = {
+      schema_version: 1,
+      variable_values_omitted: false,
+      variables: [
+        {
+          key: 'DB_HOST',
+          type: 'string',
+          values: {dev: 'dev.db', test: 'test.db', prod: 'prod.db'},
+        },
+        {key: 'DB_PASS', type: 'secret'},
+      ],
+      entries: [],
+    };
+    sync.preflightBundle
+      .mockResolvedValueOnce({
+        directory_count: 1,
+        created: 1,
+        overwritten: 0,
+        skipped: 0,
+        directories: ['etl'],
+        new_tasks: ['etl/orders'],
+        conflicts: [],
+        missing: [],
+        missing_secrets: [],
+        can_fill_prod_secrets: false,
+        redacted_content_tasks: ['etl/orders'],
+        shared_variable_readiness: [
+          {
+            key: 'DB_HOST',
+            type: 'string',
+            available_envs: ['dev'],
+            bundled_envs: ['dev', 'test', 'prod'],
+            missing_envs: ['test', 'prod'],
+          },
+        ],
+        missing_local_secret_items: [
+          {task_path: 'etl/orders', key: 'LOCAL_API_KEY'},
+        ],
+        preflight: 'tok-unbound',
+      })
+      .mockResolvedValueOnce({
+        directory_count: 1,
+        created: 1,
+        overwritten: 0,
+        skipped: 0,
+        directories: ['etl'],
+        new_tasks: ['etl/orders'],
+        conflicts: [],
+        missing: [],
+        missing_secrets: [],
+        can_fill_prod_secrets: false,
+        planned_variables: [{key: 'DB_HOST', env: 'test'}],
+        skipped_variables: [
+          {key: 'DB_HOST', env: 'prod', reason: 'prod_admin_only'},
+        ],
+        missing_local_secret_items: [
+          {task_path: 'etl/orders', key: 'LOCAL_API_KEY'},
+        ],
+        preflight: 'tok-1b',
+      });
+
+    sync.importBundle.mockResolvedValueOnce({
+      directory_count: 1,
+      created: 1,
+      overwritten: 0,
+      skipped: 0,
+      directories: ['etl'],
+      new_tasks: ['etl/orders'],
+      conflicts: [],
+      missing: [],
+      missing_secrets: [],
+      created_variables: [{key: 'DB_HOST', env: 'test'}],
+      filled_local_secrets: [{task_path: 'etl/orders', key: 'LOCAL_API_KEY'}],
+    });
+
+    const onImported = vi.fn();
+    const {unmount} = render(
+      <TaskBundleDialog
+        clusters={[]}
+        clusterId=''
+        mode='import'
+        tree={[]}
+        onImported={onImported}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('bundleFile'), {
+      target: {
+        files: [
+          {
+            size: 120,
+            name: 'v2.json',
+            text: async () => JSON.stringify(bundlePayload),
+          },
+        ],
+      },
+    });
+
+    expect(
+      await screen.findByTestId('bundle-redacted-content-warning'),
+    ).toHaveTextContent('etl/orders');
+    expect(screen.getByTestId('bundle-shared-readiness')).toHaveTextContent(
+      'DB_HOST',
+    );
+    const varToggle = screen.getByRole('checkbox', {
+      name: 'bundleImportVariableValues',
+    });
+    fireEvent.click(varToggle);
+
+    await screen.findByTestId('bundle-planned-variables');
+    expect(sync.preflightBundle).toHaveBeenLastCalledWith({
+      bundle: bundlePayload,
+      cluster_id: 0,
+      parent_id: 0,
+      conflict: 'skip',
+      import_variable_values: true,
+    });
+
+    const localInput = screen.getByLabelText(
+      /LOCAL_API_KEY/,
+    ) as HTMLInputElement;
+    expect(localInput.type).toBe('password');
+    expect(localInput.autocomplete).toBe('new-password');
+    fireEvent.change(localInput, {target: {value: 'local-secret-val'}});
+    fireEvent.click(screen.getByRole('button', {name: 'bundleShowSecret'}));
+    expect(localInput.type).toBe('text');
+
+    fireEvent.click(screen.getByRole('button', {name: 'bundleConfirm'}));
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+    expect(sync.importBundle).toHaveBeenCalledWith(
+      {
+        bundle: bundlePayload,
+        cluster_id: 0,
+        parent_id: 0,
+        conflict: 'skip',
+        import_variable_values: true,
+      },
+      'tok-1b',
+      {
+        local_secret_values: {'etl/orders': {LOCAL_API_KEY: 'local-secret-val'}},
+      },
+    );
+    expect(
+      await screen.findByTestId('bundle-filled-local-secrets'),
+    ).toBeTruthy();
+
+    unmount();
+
+    sync.preflightBundle
+      .mockResolvedValueOnce({
+        directory_count: 0,
+        created: 1,
+        overwritten: 0,
+        skipped: 0,
+        directories: [],
+        new_tasks: ['etl/orders'],
+        conflicts: [],
+        missing: [],
+        missing_secrets: [],
+        preflight: 'tok-init',
+      })
+      .mockResolvedValueOnce({
+        directory_count: 0,
+        created: 1,
+        overwritten: 0,
+        skipped: 0,
+        directories: [],
+        new_tasks: ['etl/orders'],
+        conflicts: [],
+        missing: [],
+        missing_secrets: ['DB_PASS'],
+        target_environment: 'prod',
+        can_fill_prod_secrets: false,
+        preflight: 'tok-prod-member',
+      });
+
+    render(
+      <TaskBundleDialog
+        clusters={[{id: 2, name: 'ProdCluster', environment: 'prod'}]}
+        clusterId=''
+        mode='import'
+        tree={[]}
+        onImported={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('bundleFile'), {
+      target: {
+        files: [{size: 2, name: 'tasks.json', text: async () => '{}'}],
+      },
+    });
+    await screen.findByText('bundleCounts');
+    fireEvent.change(screen.getByLabelText('bundleCluster'), {
+      target: {value: '2'},
+    });
+
+    expect(
+      await screen.findByTestId('bundle-prod-secret-locked'),
+    ).toBeTruthy();
+    expect(
+      (screen.getByLabelText('DB_PASS') as HTMLInputElement).disabled,
+    ).toBe(true);
   });
 });

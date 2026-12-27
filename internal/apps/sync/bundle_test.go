@@ -26,11 +26,26 @@ import (
 	"testing"
 
 	"github.com/LeonYoah/stx/internal/apps/audit"
+	"github.com/LeonYoah/stx/internal/apps/auth"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/pkg/infra"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func newBundleTestRouter(handler *Handler, userID uint64, isAdmin bool) *gin.Engine {
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(auth.ContextKeyUser, &auth.User{ID: userID, Username: "tester", IsAdmin: isAdmin})
+		audit.BindOperator(c)
+		c.Next()
+	})
+	router.POST("/bundles/export", handler.ExportBundle)
+	router.POST("/bundles/preflight", handler.PreflightBundle)
+	router.POST("/bundles/import", handler.ImportBundle)
+	return router
+}
 
 func TestEnvironmentResolutionAndProductionSubmit(t *testing.T) {
 	ctx := context.Background()
@@ -919,4 +934,494 @@ func TestTaskBundleReconcilesLocalSecrets(t *testing.T) {
 	require.Equal(t, "", reloadedMissingVars["API_TOKEN"])
 	require.Equal(t, "", reloadedMissingVars["DB_PASSWORD"])
 	require.Equal(t, "hello", reloadedMissingVars["PLAIN"])
+}
+
+func TestTaskBundleExport1BVariableValuesAndZeroSecretInvariants(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}, &audit.AuditLog{}))
+	auditRepo := audit.NewRepository(db)
+	handler := NewHandler(s)
+	handler.auditRepo = auditRepo
+
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+	_, err := s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "DB_HOST", Value: "dev.db.local", Env: "dev", ValueType: "string", Description: "db host"}, 1)
+	require.NoError(t, err)
+	_, err = s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "DB_HOST", Value: "test.db.local", Env: "test", ValueType: "string"}, 1)
+	require.NoError(t, err)
+	_, err = s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "DB_HOST", Value: "prod.db.local", Env: "prod", ValueType: "string"}, 1)
+	require.NoError(t, err)
+	_, err = s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "DB_PASS", Value: "TopSecretPass99!", Env: "prod", ValueType: "secret"}, 1)
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&GlobalVariable{Key: "AMBIG", Env: "", Value: "legacy-a", ValueType: GlobalVariableTypeString, CreatedBy: 1}).Error)
+	require.NoError(t, db.Create(&GlobalVariable{Key: "AMBIG", Env: "dev", Value: "dev-a", ValueType: GlobalVariableTypeString, CreatedBy: 1}).Error)
+
+	folder := &Task{Name: "orders", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(folder).Error)
+	hardcodedTask := &Task{
+		ParentID:      &folder.ID,
+		Name:          "legacy_jdbc",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `host = "{{DB_HOST}}", pass = "{{DB_PASS}}", ambig = "{{AMBIG}}", password = "hardcoded-pwd"`,
+	}
+	require.NoError(t, db.Create(hardcodedTask).Error)
+	k8sTask := &Task{
+		ParentID:      &folder.ID,
+		Name:          "k8s_job",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `host = "{{DB_HOST}}"`,
+		Definition: JSONMap{
+			"k8s_application": JSONMap{
+				"env": []any{
+					JSONMap{"name": "API_SECRET", "value": "raw-k8s-secret"},
+					JSONMap{"name": "APP_MODE", "value": "batch"},
+				},
+			},
+		},
+	}
+	require.NoError(t, db.Create(k8sTask).Error)
+	localSecretOnlyTask := &Task{
+		ParentID:      &folder.ID,
+		Name:          "local_only",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `token = "{{LOCAL_TOKEN}}"`,
+		Definition: JSONMap{
+			"custom_variables":      JSONMap{"LOCAL_TOKEN": "private-local-secret"},
+			"custom_variable_types": JSONMap{"LOCAL_TOKEN": "secret"},
+		},
+	}
+	require.NoError(t, db.Create(localSecretOnlyTask).Error)
+
+	defaultBundle, err := s.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{folder.ID}})
+	require.NoError(t, err)
+	require.True(t, defaultBundle.ValuesOmitted)
+	require.Equal(t, []string{"orders/k8s_job", "orders/legacy_jdbc"}, defaultBundle.RedactedContentTasks)
+	for _, v := range defaultBundle.Variables {
+		require.Empty(t, v.Values)
+	}
+
+	withValuesBundle, err := s.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{folder.ID}, IncludeVariableValues: true})
+	require.NoError(t, err)
+	require.False(t, withValuesBundle.ValuesOmitted)
+	require.Equal(t, []string{"orders/k8s_job", "orders/legacy_jdbc"}, withValuesBundle.RedactedContentTasks)
+	varMap := map[string]BundleVariable{}
+	for _, v := range withValuesBundle.Variables {
+		varMap[v.Key] = v
+	}
+	require.Equal(t, map[string]string{
+		"dev":  "dev.db.local",
+		"test": "test.db.local",
+		"prod": "prod.db.local",
+	}, varMap["DB_HOST"].Values)
+	require.Empty(t, varMap["DB_PASS"].Values)
+	require.Empty(t, varMap["AMBIG"].Values)
+
+	raw, err := json.Marshal(withValuesBundle)
+	require.NoError(t, err)
+	for _, forbidden := range []string{"TopSecretPass99!", "private-local-secret", "hardcoded-pwd", "raw-k8s-secret", "enc:v1:"} {
+		require.NotContains(t, string(raw), forbidden)
+	}
+
+	router := newBundleTestRouter(handler, 1, true)
+	w := doJSONRequest(router, http.MethodPost, "/bundles/export", `{"all":true,"include_variable_values":true}`, "export", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	logs, total, err := auditRepo.ListAuditLogs(ctx, &audit.AuditLogFilter{ResourceType: "sync_task_bundle", Action: "export", IncludeAll: true})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Equal(t, true, logs[0].Details["include_variable_values"])
+	require.EqualValues(t, 2, logs[0].Details["redacted_content_task_count"])
+	auditRaw, _ := json.Marshal(logs[0].Details)
+	require.NotContains(t, string(auditRaw), "prod.db.local")
+	require.NotContains(t, string(auditRaw), "TopSecretPass99!")
+
+	badOmitted := *withValuesBundle
+	badOmitted.ValuesOmitted = true
+	require.ErrorIs(t, badOmitted.validate(), errInvalidBundle)
+
+	badSecret := *withValuesBundle
+	badSecret.Variables = append([]BundleVariable(nil), withValuesBundle.Variables...)
+	for i := range badSecret.Variables {
+		if badSecret.Variables[i].Key == "DB_PASS" {
+			badSecret.Variables[i].Values = map[string]string{"prod": "leak"}
+		}
+	}
+	require.ErrorIs(t, badSecret.validate(), errInvalidBundle)
+
+	badEnv := *withValuesBundle
+	badEnv.Variables = append([]BundleVariable(nil), withValuesBundle.Variables...)
+	for i := range badEnv.Variables {
+		if badEnv.Variables[i].Key == "DB_HOST" {
+			badEnv.Variables[i].Values = map[string]string{"staging": "bad"}
+		}
+	}
+	require.ErrorIs(t, badEnv.validate(), errInvalidBundle)
+
+	badCipher := *withValuesBundle
+	badCipher.Variables = append([]BundleVariable(nil), withValuesBundle.Variables...)
+	for i := range badCipher.Variables {
+		if badCipher.Variables[i].Key == "DB_HOST" {
+			badCipher.Variables[i].Values = map[string]string{"dev": "enc:v1:abc123"}
+		}
+	}
+	require.ErrorIs(t, badCipher.validate(), errInvalidBundle)
+}
+
+func TestTaskBundleImportUnboundClusterAndProdOverwritePreservation(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	db := s.repo.db
+	require.NoError(t, db.AutoMigrate(&clusterapp.Cluster{}))
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+	srcFolder := &Task{Name: "etl", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, db.Create(srcFolder).Error)
+	srcTask := &Task{
+		ParentID:      &srcFolder.ID,
+		Name:          "orders",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `host = "{{DB_HOST}}", pass = "{{DB_PASS}}"`,
+		Definition: JSONMap{
+			"k8s_application": JSONMap{"namespace": "data-prod", "image": "seatunnel:2.3.13"},
+		},
+	}
+	require.NoError(t, db.Create(srcTask).Error)
+	_, err := s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "DB_HOST", Value: "dev.host", Env: "dev", ValueType: "string"}, 1)
+	require.NoError(t, err)
+	_, err = s.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "DB_HOST", Value: "prod.host", Env: "prod", ValueType: "string"}, 1)
+	require.NoError(t, err)
+
+	bundle, err := s.ExportBundle(ctx, actor, BundleSelection{IDs: []uint{srcFolder.ID}, IncludeVariableValues: true})
+	require.NoError(t, err)
+
+	dest := newTestSyncService(t)
+	require.NoError(t, dest.repo.db.AutoMigrate(&clusterapp.Cluster{}))
+	_, err = dest.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "DB_HOST", Value: "existing-dev", Env: "dev", ValueType: "string"}, 1)
+	require.NoError(t, err)
+
+	req := BundleImport{Bundle: bundle, ClusterID: 0, Conflict: "skip"}
+	plan, err := dest.ImportBundle(ctx, actor, req, false)
+	require.NoError(t, err)
+	require.Equal(t, "", plan.Environment)
+	require.Equal(t, "", plan.TargetEnvironment)
+	require.Empty(t, plan.UnsetEnvironment)
+	require.Empty(t, plan.DroppedK8sOverrides)
+	require.False(t, plan.ProdOverwriteWarning)
+	require.Len(t, plan.SharedVariableReadiness, 2)
+	require.Equal(t, SharedVariableReadiness{
+		Key:           "DB_HOST",
+		Type:          "string",
+		AvailableEnvs: []string{"dev"},
+		BundledEnvs:   []string{"dev", "prod"},
+		MissingEnvs:   []string{"test", "prod"},
+	}, plan.SharedVariableReadiness[0])
+	require.Equal(t, SharedVariableReadiness{
+		Key:           "DB_PASS",
+		Type:          "string",
+		AvailableEnvs: []string{},
+		BundledEnvs:   []string{},
+		MissingEnvs:   []string{"dev", "test", "prod"},
+	}, plan.SharedVariableReadiness[1])
+
+	req.Preflight = plan.Preflight
+	req.Confirm = true
+	done, err := dest.ImportBundle(ctx, actor, req, true)
+	require.NoError(t, err)
+	require.Equal(t, 1, done.Created)
+
+	var imported Task
+	require.NoError(t, dest.repo.db.Where("node_type = ? AND name = ?", TaskNodeTypeFile, "orders").First(&imported).Error)
+	require.EqualValues(t, 0, imported.ClusterID)
+	require.Equal(t, "", imported.EngineVersion)
+	require.NotEmpty(t, imported.Definition["k8s_application"])
+
+	prodCluster := &clusterapp.Cluster{Name: "prod-k8s", Version: "2.3.13", Environment: "prod"}
+	require.NoError(t, dest.repo.db.Create(prodCluster).Error)
+	require.NoError(t, dest.repo.db.Model(&imported).Updates(map[string]any{
+		"cluster_id":     prodCluster.ID,
+		"engine_version": "2.3.13",
+	}).Error)
+
+	owReq := BundleImport{Bundle: bundle, ClusterID: 0, Conflict: "overwrite"}
+	owPlan, err := dest.ImportBundle(ctx, actor, owReq, false)
+	require.NoError(t, err)
+	require.True(t, owPlan.ProdOverwriteWarning)
+	require.Equal(t, 1, owPlan.Overwritten)
+	owReq.Preflight = owPlan.Preflight
+	owReq.Confirm = true
+	_, err = dest.ImportBundle(ctx, actor, owReq, true)
+	require.NoError(t, err)
+
+	reloaded, err := dest.repo.GetTaskByID(ctx, imported.ID)
+	require.NoError(t, err)
+	require.Equal(t, prodCluster.ID, reloaded.ClusterID)
+	require.Equal(t, "2.3.13", reloaded.EngineVersion)
+	require.NotEmpty(t, reloaded.Definition["k8s_application"])
+}
+
+func TestTaskBundleImport1BNonSecretVariables(t *testing.T) {
+	ctx := context.Background()
+	src := newTestSyncService(t)
+	require.NoError(t, src.repo.db.AutoMigrate(&clusterapp.Cluster{}))
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	member := executionapp.Actor{UserID: 2, IsAdmin: false}
+
+	for _, item := range []CreateGlobalVariableRequest{
+		{Key: "V_NEW", Value: "dev-new", Env: "dev", ValueType: "string"},
+		{Key: "V_NEW", Value: "test-new", Env: "test", ValueType: "string"},
+		{Key: "V_NEW", Value: "prod-new", Env: "prod", ValueType: "string"},
+		{Key: "V_EXIST", Value: "bundle-exist", Env: "test", ValueType: "string"},
+		{Key: "V_CONFLICT", Value: "bundle-str", Env: "test", ValueType: "string"},
+		{Key: "V_AMBIG", Value: "bundle-ambig", Env: "test", ValueType: "string"},
+	} {
+		_, err := src.CreateGlobalVariable(ctx, &item, 1)
+		require.NoError(t, err)
+	}
+	folder := &Task{Name: "vars", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, src.repo.db.Create(folder).Error)
+	task := &Task{
+		ParentID:      &folder.ID,
+		Name:          "job",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `a="{{V_NEW}}" b="{{V_EXIST}}" c="{{V_CONFLICT}}" d="{{V_AMBIG}}"`,
+	}
+	require.NoError(t, src.repo.db.Create(task).Error)
+	bundle, err := src.ExportBundle(ctx, admin, BundleSelection{IDs: []uint{folder.ID}, IncludeVariableValues: true})
+	require.NoError(t, err)
+
+	dest := newTestSyncService(t)
+	require.NoError(t, dest.repo.db.AutoMigrate(&clusterapp.Cluster{}))
+	testCluster := &clusterapp.Cluster{Name: "qa", Version: "2.3.13", Environment: "test"}
+	require.NoError(t, dest.repo.db.Create(testCluster).Error)
+	_, err = dest.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "V_EXIST", Value: "keep-existing", Env: "test", ValueType: "string"}, 1)
+	require.NoError(t, err)
+	_, err = dest.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "V_CONFLICT", Value: "secret-val", Env: "test", ValueType: "secret"}, 1)
+	require.NoError(t, err)
+	require.NoError(t, dest.repo.db.Create(&GlobalVariable{Key: "V_AMBIG", Env: "", Value: "legacy", ValueType: GlobalVariableTypeString, CreatedBy: 1}).Error)
+	require.NoError(t, dest.repo.db.Create(&GlobalVariable{Key: "V_AMBIG", Env: "dev", Value: "dev", ValueType: GlobalVariableTypeString, CreatedBy: 1}).Error)
+
+	req := BundleImport{Bundle: bundle, ClusterID: testCluster.ID, Conflict: "skip", ImportVariableValues: true}
+	plan, err := dest.ImportBundle(ctx, admin, req, false)
+	require.NoError(t, err)
+	require.Equal(t, []BundleVariableAction{{Key: "V_NEW", Env: "test"}}, plan.PlannedVariables)
+	require.NotContains(t, plan.Missing, "V_NEW")
+	require.Equal(t, []BundleVariableAction{
+		{Key: "V_AMBIG", Env: "test", Reason: "ambiguous"},
+		{Key: "V_CONFLICT", Env: "test", Reason: "type_conflict"},
+		{Key: "V_EXIST", Env: "test", Reason: "already_exists"},
+	}, plan.SkippedVariables)
+
+	req.Preflight = plan.Preflight
+	req.Confirm = true
+	done, err := dest.ImportBundle(ctx, admin, req, true)
+	require.NoError(t, err)
+	require.Equal(t, []BundleVariableAction{{Key: "V_NEW", Env: "test"}}, done.CreatedVariables)
+	createdVar, err := dest.repo.GetGlobalVariableByKey(ctx, "V_NEW", "test")
+	require.NoError(t, err)
+	require.Equal(t, "test-new", createdVar.Value)
+	keptVar, err := dest.repo.GetGlobalVariableByKey(ctx, "V_EXIST", "test")
+	require.NoError(t, err)
+	require.Equal(t, "keep-existing", keptVar.Value)
+
+	destMember := newTestSyncService(t)
+	require.NoError(t, destMember.repo.db.AutoMigrate(&clusterapp.Cluster{}))
+	unboundReq := BundleImport{Bundle: bundle, ClusterID: 0, Conflict: "skip", ImportVariableValues: true}
+	memberPlan, err := destMember.ImportBundle(ctx, member, unboundReq, false)
+	require.NoError(t, err)
+	require.False(t, memberPlan.CanFillProdSecrets)
+	require.Contains(t, memberPlan.PlannedVariables, BundleVariableAction{Key: "V_NEW", Env: "dev"})
+	require.Contains(t, memberPlan.PlannedVariables, BundleVariableAction{Key: "V_NEW", Env: "test"})
+	require.Contains(t, memberPlan.SkippedVariables, BundleVariableAction{Key: "V_NEW", Env: "prod", Reason: "prod_admin_only"})
+	unboundReq.Preflight = memberPlan.Preflight
+	unboundReq.Confirm = true
+	memberDone, err := destMember.ImportBundle(ctx, member, unboundReq, true)
+	require.NoError(t, err)
+	require.Equal(t, 1, memberDone.Created)
+	_, err = destMember.repo.GetGlobalVariableByKey(ctx, "V_NEW", "dev")
+	require.NoError(t, err)
+	_, err = destMember.repo.GetGlobalVariableByKey(ctx, "V_NEW", "prod")
+	require.Error(t, err)
+}
+
+func TestTaskBundleImport2AInPlaceSecretsAndQ3Scan(t *testing.T) {
+	ctx := context.Background()
+	src := newTestSyncService(t)
+	require.NoError(t, src.repo.db.AutoMigrate(&clusterapp.Cluster{}))
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	member := executionapp.Actor{UserID: 2, IsAdmin: false}
+
+	_, err := src.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "SHARED_SEC", Value: "orig-shared", Env: "dev", ValueType: "secret"}, 1)
+	require.NoError(t, err)
+	_, err = src.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "SHARED_SEC_OPT", Value: "orig-opt", Env: "dev", ValueType: "secret"}, 1)
+	require.NoError(t, err)
+
+	folder := &Task{Name: "pay", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, src.repo.db.Create(folder).Error)
+	task := &Task{
+		ParentID:      &folder.ID,
+		Name:          "settle",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `shared="{{SHARED_SEC}}" opt="{{SHARED_SEC_OPT}}" local="{{LOCAL_TOKEN}}" password="hardcoded-leak"`,
+		Definition: JSONMap{
+			"custom_variables":      JSONMap{"LOCAL_TOKEN": "orig-local", "LOCAL_OPT_SECRET": "orig-local-2"},
+			"custom_variable_types": JSONMap{"LOCAL_TOKEN": "secret", "LOCAL_OPT_SECRET": "secret"},
+		},
+	}
+	require.NoError(t, src.repo.db.Create(task).Error)
+	bundle, err := src.ExportBundle(ctx, admin, BundleSelection{IDs: []uint{folder.ID}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"pay/settle"}, bundle.RedactedContentTasks)
+
+	dest := newTestSyncService(t)
+	require.NoError(t, dest.repo.db.AutoMigrate(&clusterapp.Cluster{}, &audit.AuditLog{}))
+	auditRepo := audit.NewRepository(dest.repo.db)
+	handler := NewHandler(dest)
+	handler.auditRepo = auditRepo
+	prodCluster := &clusterapp.Cluster{Name: "prod-a", Version: "2.3.13", Environment: "prod"}
+	require.NoError(t, dest.repo.db.Create(prodCluster).Error)
+	dest.SetApplicationClusterProvider(&multiClusterProvider{clusters: map[uint]*clusterapp.Cluster{prodCluster.ID: prodCluster}})
+
+	memberPlan, err := dest.ImportBundle(ctx, member, BundleImport{Bundle: bundle, ClusterID: prodCluster.ID, Conflict: "skip"}, false)
+	require.NoError(t, err)
+	require.False(t, memberPlan.CanFillProdSecrets)
+	require.Equal(t, []string{"pay/settle"}, memberPlan.RedactedContentTasks)
+	require.Equal(t, []BundleLocalSecretItem{
+		{TaskPath: "pay/settle", Key: "LOCAL_OPT_SECRET"},
+		{TaskPath: "pay/settle", Key: "LOCAL_TOKEN"},
+	}, memberPlan.MissingLocalSecretItems)
+
+	_, err = dest.ImportBundle(ctx, member, BundleImport{
+		Bundle:       bundle,
+		ClusterID:    prodCluster.ID,
+		Conflict:     "skip",
+		Preflight:    memberPlan.Preflight,
+		Confirm:      true,
+		SecretValues: map[string]string{"SHARED_SEC": "forbidden-prod-secret"},
+	}, true)
+	require.ErrorIs(t, err, ErrTaskPermissionDenied)
+
+	unboundPlan, err := dest.ImportBundle(ctx, admin, BundleImport{Bundle: bundle, ClusterID: 0, Conflict: "skip"}, false)
+	require.NoError(t, err)
+	_, err = dest.ImportBundle(ctx, admin, BundleImport{
+		Bundle:       bundle,
+		ClusterID:    0,
+		Conflict:     "skip",
+		Preflight:    unboundPlan.Preflight,
+		Confirm:      true,
+		SecretValues: map[string]string{"SHARED_SEC": "unbound-rejected"},
+	}, true)
+	require.ErrorIs(t, err, errInvalidBundle)
+
+	adminReq := BundleImport{Bundle: bundle, ClusterID: prodCluster.ID, Conflict: "skip"}
+	adminPlan, err := dest.ImportBundle(ctx, admin, adminReq, false)
+	require.NoError(t, err)
+	require.True(t, adminPlan.CanFillProdSecrets)
+
+	_, err = dest.ImportBundle(ctx, admin, BundleImport{
+		Bundle:            bundle,
+		ClusterID:         prodCluster.ID,
+		Conflict:          "skip",
+		Preflight:         adminPlan.Preflight,
+		Confirm:           true,
+		SecretValues:      map[string]string{"SHARED_SEC": "ShouldRollback!1"},
+		LocalSecretValues: map[string]map[string]string{"pay/settle": {"LOCAL_TOKEN": maskedSecretValue}},
+	}, true)
+	require.ErrorIs(t, err, errInvalidBundle)
+	_, err = dest.repo.GetGlobalVariableByKey(ctx, "SHARED_SEC", "prod")
+	require.Error(t, err)
+
+	router := newBundleTestRouter(handler, 1, true)
+	execPayload, err := json.Marshal(BundleImport{
+		Bundle:            bundle,
+		ClusterID:         prodCluster.ID,
+		Conflict:          "skip",
+		Preflight:         adminPlan.Preflight,
+		Confirm:           true,
+		SecretValues:      map[string]string{"SHARED_SEC": "ProdSharedSecret!88"},
+		LocalSecretValues: map[string]map[string]string{"pay/settle": {"LOCAL_TOKEN": "ProdLocalSecret!99"}},
+	})
+	require.NoError(t, err)
+	w := doJSONRequest(router, http.MethodPost, "/bundles/import", string(execPayload), "import", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), "ProdSharedSecret!88")
+	require.NotContains(t, w.Body.String(), "ProdLocalSecret!99")
+
+	var resp struct {
+		Data BundleSummary `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Equal(t, []string{"SHARED_SEC"}, resp.Data.FilledSharedSecrets)
+	require.Equal(t, []string{"SHARED_SEC_OPT"}, resp.Data.MissingSecrets)
+	require.Equal(t, []BundleLocalSecretItem{{TaskPath: "pay/settle", Key: "LOCAL_TOKEN"}}, resp.Data.FilledLocalSecrets)
+	require.Equal(t, []BundleLocalSecretItem{{TaskPath: "pay/settle", Key: "LOCAL_OPT_SECRET"}}, resp.Data.MissingLocalSecretItems)
+	require.Equal(t, []string{"LOCAL_OPT_SECRET"}, resp.Data.MissingLocalSecrets)
+
+	storedShared, err := dest.repo.GetGlobalVariableByKey(ctx, "SHARED_SEC", "prod")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(storedShared.Value, "enc:v1:"))
+	require.NotContains(t, storedShared.Value, "ProdSharedSecret!88")
+
+	var imported Task
+	require.NoError(t, dest.repo.db.Where("node_type = ? AND name = ?", TaskNodeTypeFile, "settle").First(&imported).Error)
+	require.Equal(t, "ProdLocalSecret!99", extractDefinitionVariables(imported.Definition, "custom_variables")["LOCAL_TOKEN"])
+	require.Equal(t, "", extractDefinitionVariables(imported.Definition, "custom_variables")["LOCAL_OPT_SECRET"])
+	sanitized := sanitizeTaskForResponse(&imported)
+	require.Equal(t, maskedSecretValue, extractDefinitionVariables(sanitized.Definition, "custom_variables")["LOCAL_TOKEN"])
+
+	resolved, err := dest.resolveTaskContent(ctx, &Task{
+		ClusterID:  prodCluster.ID,
+		Content:    `s={{SHARED_SEC}} l={{LOCAL_TOKEN}}`,
+		Definition: imported.Definition,
+	}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "s=ProdSharedSecret!88 l=ProdLocalSecret!99", resolved)
+
+	logs, total, err := auditRepo.ListAuditLogs(ctx, &audit.AuditLogFilter{ResourceType: "sync_task_bundle", Action: "import", IncludeAll: true})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.EqualValues(t, 1, logs[0].Details["filled_shared_secret_count"])
+	require.EqualValues(t, 1, logs[0].Details["filled_local_secret_count"])
+	auditRaw, _ := json.Marshal(logs[0].Details)
+	require.NotContains(t, string(auditRaw), "ProdSharedSecret!88")
+	require.NotContains(t, string(auditRaw), "ProdLocalSecret!99")
+
+	owPlan, err := dest.ImportBundle(ctx, admin, BundleImport{Bundle: bundle, ClusterID: prodCluster.ID, Conflict: "overwrite"}, false)
+	require.NoError(t, err)
+	require.NotContains(t, owPlan.MissingSecrets, "SHARED_SEC")
+	_, err = dest.ImportBundle(ctx, admin, BundleImport{
+		Bundle:       bundle,
+		ClusterID:    prodCluster.ID,
+		Conflict:     "overwrite",
+		Preflight:    owPlan.Preflight,
+		Confirm:      true,
+		SecretValues: map[string]string{"SHARED_SEC": "try-overwrite-existing"},
+	}, true)
+	require.ErrorIs(t, err, errInvalidBundle)
+	_, err = dest.ImportBundle(ctx, admin, BundleImport{
+		Bundle:            bundle,
+		ClusterID:         prodCluster.ID,
+		Conflict:          "overwrite",
+		Preflight:         owPlan.Preflight,
+		Confirm:           true,
+		LocalSecretValues: map[string]map[string]string{"pay/settle": {"LOCAL_TOKEN": "try-overwrite-preserved"}},
+	}, true)
+	require.ErrorIs(t, err, errInvalidBundle)
 }

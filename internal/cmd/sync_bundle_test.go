@@ -142,6 +142,15 @@ func TestSyncBundleCLIV2FlagsAndUnboundImport(t *testing.T) {
 
 	_, _, secretFlagCode := runSyncCommand(t, store, "sync", "bundle", "import", "-f", file, "--secret", "DB_PASS=abc", "--confirm")
 	require.NotZero(t, secretFlagCode)
+
+	oversizedFile := filepath.Join(t.TempDir(), "oversized-33mib.json")
+	f, err := os.Create(oversizedFile)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate((32<<20)+1))
+	require.NoError(t, f.Close())
+	_, oversizedStderr, oversizedCode := runSyncCommand(t, store, "sync", "bundle", "preflight", "-f", oversizedFile)
+	require.NotZero(t, oversizedCode)
+	require.Contains(t, oversizedStderr, "32 MiB")
 }
 
 func TestSyncVariableEnvironmentCLI(t *testing.T) {

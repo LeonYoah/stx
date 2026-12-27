@@ -315,7 +315,7 @@ describe('TaskBundleDialog', () => {
     vi.unstubAllGlobals();
   });
 
-  it('splits >8 MiB vs invalid JSON errors, surfaces real ApiError.message, hides controls on preflight failure and allows retry', async () => {
+  it('splits >32 MiB vs invalid JSON errors, surfaces real ApiError.message, hides controls on preflight failure and allows retry', async () => {
     const clusters = [{id: 1, name: 'QA', environment: 'test'}];
     render(
       <TaskBundleDialog
@@ -332,7 +332,7 @@ describe('TaskBundleDialog', () => {
 
     fireEvent.change(fileInput, {
       target: {
-        files: [{size: 9 * 1024 * 1024, name: 'huge.json', text: async () => '{}'}],
+        files: [{size: 33 * 1024 * 1024, name: 'huge.json', text: async () => '{}'}],
       },
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(

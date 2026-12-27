@@ -180,6 +180,8 @@ func TestTaskBundlePermissionsRedactionAndConflicts(t *testing.T) {
 	b.Entries[0].Path = "../root"
 	require.ErrorIs(t, b.validate(), errInvalidBundle)
 	b.Entries[0].Path = "root"
+	b.Entries[0].Description = strings.Repeat("a", 10<<20)
+	require.NoError(t, b.validate())
 	b.Entries[0].Description = strings.Repeat("a", bundleMaxBytes)
 	require.ErrorIs(t, b.validate(), errBundleLimit)
 	b.Entries = make([]BundleEntry, 1001)
@@ -558,12 +560,13 @@ func TestTaskBundleFileVsFolderCollisionOversized413AndExportAudit(t *testing.T)
 	require.EqualValues(t, 1, exportLogs[0].Details["task_count"])
 	require.EqualValues(t, 2, exportLogs[0].Details["folder_count"])
 
-	oversized := `{"bundle":{"schema_version":1,"entries":[{"description":"` + strings.Repeat("a", bundleMaxBytes+8192) + `"}]}}`
+	oversized := `{"bundle":{"schema_version":1,"entries":[{"description":"` + strings.Repeat("a", bundleMaxBytes+bundleRequestHeadroomBytes+8192) + `"}]}}`
 	reqOversized := httptest.NewRequest(http.MethodPost, "/bundles/preflight", strings.NewReader(oversized))
 	reqOversized.Header.Set("Content-Type", "application/json")
 	recOversized := httptest.NewRecorder()
 	router.ServeHTTP(recOversized, reqOversized)
 	require.Equal(t, http.StatusRequestEntityTooLarge, recOversized.Code)
+	require.Contains(t, recOversized.Body.String(), "32 MiB")
 
 	fileVsFolderBundle := &TaskBundle{
 		SchemaVersion: 1,

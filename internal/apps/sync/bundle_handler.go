@@ -32,7 +32,7 @@ import (
 )
 
 func readBundle(c *gin.Context, v any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, bundleMaxBytes+4096))
+	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, bundleMaxBytes+bundleRequestHeadroomBytes))
 	d.DisallowUnknownFields()
 	err := d.Decode(v)
 	if err == nil {

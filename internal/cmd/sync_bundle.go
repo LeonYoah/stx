@@ -123,13 +123,13 @@ func newBundleImportCommand(provider authStoreProvider, preview bool) *cobra.Com
 			return err
 		}
 		defer f.Close()
-		const maxSize = 8 << 20
+		const maxSize = 32 << 20
 		raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
 		if err != nil {
 			return err
 		}
 		if len(raw) > maxSize || !json.Valid(raw) {
-			return clioutput.NewError(clioutput.CodeUsage, "expected JSON task bundle up to 8 MiB", clioutput.ExitUsage, false)
+			return clioutput.NewError(clioutput.CodeUsage, "expected JSON task bundle up to 32 MiB", clioutput.ExitUsage, false)
 		}
 		body := map[string]any{"bundle": json.RawMessage(raw), "cluster_id": cluster, "parent_id": parent, "conflict": conflict}
 		if importVariableValues {

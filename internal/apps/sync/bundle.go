@@ -40,14 +40,15 @@ import (
 )
 
 const (
-	bundleMaxBytes          = 8 << 20
-	bundleMaxItems          = 1000
-	minBundleSecretScrubLen = 8
+	bundleMaxBytes             = 32 << 20
+	bundleRequestHeadroomBytes = 1 << 20
+	bundleMaxItems             = 1000
+	minBundleSecretScrubLen    = 8
 )
 
 var (
 	errInvalidBundle      = errors.New("invalid task bundle, path or target")
-	errBundleLimit        = errors.New("task bundle exceeds 8 MiB, 1000 entries or 1000 variables")
+	errBundleLimit        = errors.New("task bundle exceeds 32 MiB, 1000 entries or 1000 variables")
 	errBundleChanged      = errors.New("preflight expired or target changed; run preflight again")
 	errBundleConflict     = errors.New("task bundle entry conflicts with an existing node of a different type")
 	encryptedTokenPattern = regexp.MustCompile(`enc:v1:[A-Za-z0-9+/=_-]+`)

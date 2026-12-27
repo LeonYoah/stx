@@ -59,7 +59,7 @@ import type {
 import {cn} from '@/lib/utils';
 import {isProduction} from './environment';
 
-const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
+const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
 const BUNDLE_ENVS = ['dev', 'test', 'prod'] as const;
 
 type Props = {

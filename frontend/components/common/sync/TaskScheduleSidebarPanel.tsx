@@ -538,7 +538,7 @@ export function TaskScheduleSidebarPanel({
                       await reloadDolphin();
                     }}
                   />
-                  <p className='text-[11px] text-muted-foreground'>
+                  <p className='text-[11px] leading-relaxed text-muted-foreground'>
                     {t('dolphinUnbindFootnote')}
                   </p>
                 </div>

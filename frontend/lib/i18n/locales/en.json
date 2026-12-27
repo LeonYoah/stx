@@ -8002,7 +8002,7 @@
     "dolphinBoundVersionLabel": "Versions",
     "dolphinRecentJobsTitle": "Recent external runs",
     "dolphinUnbindConfirmShort": "Unbind",
-    "dolphinUnbindFootnote": "Built-in schedule stays off after unbinding.",
+    "dolphinUnbindFootnote": "Disconnects STX only; the remote Dolphin workflow is not deleted or taken offline, and the built-in schedule stays off.",
     "dolphinScheduleModeLabel": "Workflow schedule",
     "dolphinScheduleModeNone": "No schedule",
     "dolphinScheduleModeCustom": "Custom schedule",
@@ -8011,7 +8011,15 @@
     "dolphinQuartzPreview": "Will write to Dolphin: {crontab}",
     "dolphinQuartzDomDowWarning": "When both day-of-month and day-of-week are set, DolphinScheduler keeps day-of-month and drops day-of-week.",
     "cronTimezoneSearchPlaceholder": "Search IANA timezone...",
-    "cronTimezoneEmpty": "No matching IANA timezone"
+    "cronTimezoneEmpty": "No matching IANA timezone",
+    "dolphinImpactNewNone": "Creates and brings online a one-node SHELL workflow in Dolphin, and turns off this task's STX built-in schedule.",
+    "dolphinImpactNewScheduledOnline": "Creates and brings online a one-node SHELL workflow and its schedule in Dolphin, and turns off this task's STX built-in schedule.",
+    "dolphinImpactNewScheduledPaused": "Creates and brings online a one-node SHELL workflow in Dolphin with a paused schedule, and turns off this task's STX built-in schedule.",
+    "dolphinImpactReuseOnline": "Appends only 1 SHELL node and selected edges without altering other nodes, global params, or schedules; takes the online workflow offline briefly during write and brings it back online (paused schedules stay paused).",
+    "dolphinImpactReuseOffline": "Appends only 1 SHELL node and selected edges without altering other nodes, global params, or schedules, keeping it offline.",
+    "dolphinImpactReuseUnselected": "Appends only 1 SHELL node and selected edges to the selected workflow without altering other nodes, global params, or schedules.",
+    "dolphinImpactUpdateOnline": "Overwrites only this SHELL node's script and runtime environment while keeping all other nodes, edges, global params, and schedules; takes the online workflow offline briefly during write and brings it back online.",
+    "dolphinImpactUpdateOffline": "Overwrites only this SHELL node's script and runtime environment while keeping all other nodes, edges, global params, and schedules, keeping it offline."
   },
   "troubleshooting": {
     "title": "Playbooks",

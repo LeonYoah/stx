@@ -593,4 +593,94 @@ describe('DolphinPushDialog', () => {
       await screen.findByText(zh.workbenchStudio.dolphinBoundHint),
     ).toBeTruthy();
   });
+
+  it('shows accurate operation impact notes across new (none/online/paused), reuse (unselected/online/offline), and bound update modes', async () => {
+    listSchedulerConnections.mockResolvedValue({
+      items: [{id: 1, name: 'ds-319', base_url: 'http://ds', token_set: true}],
+    });
+    listDolphinProjects.mockResolvedValue([{code: 10, name: 'Demo'}]);
+    listDolphinWorkflows.mockResolvedValue([
+      {code: 201, name: 'wf_online', release_state: 'ONLINE'},
+    ]);
+    getDolphinWorkflow.mockResolvedValue({
+      code: 201,
+      name: 'wf_online',
+      version: 2,
+      release_state: 'ONLINE',
+      tasks: [{code: 301, name: 'step1', raw_script: 'echo 1'}],
+      relations: [],
+      schedules: [],
+    });
+
+    const first = renderDialog(
+      {published_version: 1, builtin_schedule: null},
+      {taskName: 'orders_sync'},
+    );
+
+    expect(
+      await screen.findByTestId('dolphin-operation-impact'),
+    ).toHaveTextContent(zh.workbenchStudio.dolphinImpactNewNone);
+
+    fireEvent.click(screen.getByTestId('dolphin-sched-mode-custom'));
+    expect(screen.getByTestId('dolphin-operation-impact')).toHaveTextContent(
+      zh.workbenchStudio.dolphinImpactNewScheduledOnline,
+    );
+
+    fireEvent.click(screen.getByRole('checkbox', {name: '创建后立即上线定时'}));
+    expect(screen.getByTestId('dolphin-operation-impact')).toHaveTextContent(
+      zh.workbenchStudio.dolphinImpactNewScheduledPaused,
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: '复用已有工作流'}));
+    expect(screen.getByTestId('dolphin-operation-impact')).toHaveTextContent(
+      zh.workbenchStudio.dolphinImpactReuseUnselected,
+    );
+    first.unmount();
+
+    const boundOnline = renderDialog({
+      published_version: 2,
+      pushed_version: 1,
+      binding: {
+        id: 4,
+        connection_id: 1,
+        project_code: 10,
+        workflow_code: 201,
+        task_code: 301,
+        workflow_name: 'wf_online',
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('dolphin-operation-impact')).toHaveTextContent(
+        zh.workbenchStudio.dolphinImpactUpdateOnline,
+      );
+    });
+    boundOnline.unmount();
+
+    getDolphinWorkflow.mockResolvedValue({
+      code: 201,
+      name: 'wf_offline',
+      version: 2,
+      release_state: 'OFFLINE',
+      tasks: [{code: 301, name: 'step1', raw_script: 'echo 1'}],
+      relations: [],
+      schedules: [],
+    });
+    renderDialog({
+      published_version: 2,
+      pushed_version: 1,
+      binding: {
+        id: 4,
+        connection_id: 1,
+        project_code: 10,
+        workflow_code: 201,
+        task_code: 301,
+        workflow_name: 'wf_offline',
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('dolphin-operation-impact')).toHaveTextContent(
+        zh.workbenchStudio.dolphinImpactUpdateOffline,
+      );
+    });
+  });
 });

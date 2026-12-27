@@ -168,8 +168,9 @@ describe('TaskScheduleSidebarPanel', () => {
     expect(screen.getByText(/请先发布新版本再更新节点/)).toBeTruthy();
     const ws = zh.workbenchStudio as unknown as Record<string, string>;
     expect(screen.getByTestId('dolphin-unbind-section')).toHaveTextContent(
-      ws.dolphinUnbindFootnote,
+      '仅断开 STX 关联，不会删除或下线 Dolphin 远端工作流；内置定时也不会自动开启。',
     );
+    expect(ws.dolphinUnbindPrompt).toBe('确认解绑？');
     expect(screen.queryByRole('button', {name: /打开令牌管理/})).toBeNull();
     expect(
       document.querySelector('a[href="/admin/users?tab=tokens"]'),

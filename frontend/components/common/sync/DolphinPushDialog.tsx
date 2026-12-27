@@ -25,6 +25,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Info,
   Loader2,
   Pencil,
   PlugZap,
@@ -1025,6 +1026,44 @@ export function DolphinPushDialog({
     !tenantsLoading &&
     !tenantsError &&
     tenants.length === 0;
+
+  const workflowIsOnline =
+    (workflow?.release_state ?? '').toUpperCase() === 'ONLINE';
+  const operationImpactText = useMemo(() => {
+    if (!connectionsLoaded || connectionsError) {
+      return '';
+    }
+    if (bound) {
+      return workflowIsOnline
+        ? t('dolphinImpactUpdateOnline')
+        : t('dolphinImpactUpdateOffline');
+    }
+    if (mode === 'new') {
+      if (effectiveScheduleMode === 'none') {
+        return t('dolphinImpactNewNone');
+      }
+      return scheduleOnline
+        ? t('dolphinImpactNewScheduledOnline')
+        : t('dolphinImpactNewScheduledPaused');
+    }
+    if (!workflowCode || !workflow) {
+      return t('dolphinImpactReuseUnselected');
+    }
+    return workflowIsOnline
+      ? t('dolphinImpactReuseOnline')
+      : t('dolphinImpactReuseOffline');
+  }, [
+    bound,
+    connectionsError,
+    connectionsLoaded,
+    effectiveScheduleMode,
+    mode,
+    scheduleOnline,
+    t,
+    workflow,
+    workflowCode,
+    workflowIsOnline,
+  ]);
 
   const dialogTitle =
     effectiveView === 'create-conn' ? (
@@ -2029,6 +2068,16 @@ export function DolphinPushDialog({
                   workflow={workflow}
                   builtinSchedule={status?.builtin_schedule}
                 />
+              ) : null}
+
+              {operationImpactText ? (
+                <div
+                  data-testid='dolphin-operation-impact'
+                  className='flex items-start gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground'
+                >
+                  <Info className='mt-0.5 size-3.5 shrink-0 text-muted-foreground/80' />
+                  <span className='leading-relaxed'>{operationImpactText}</span>
+                </div>
               ) : null}
 
               {envMismatch ? (

@@ -8002,7 +8002,7 @@
     "dolphinBoundVersionLabel": "版本状态",
     "dolphinRecentJobsTitle": "最近外部运行",
     "dolphinUnbindConfirmShort": "解绑",
-    "dolphinUnbindFootnote": "解绑后内置定时不会自动打开",
+    "dolphinUnbindFootnote": "仅断开 STX 关联，不会删除或下线 Dolphin 远端工作流；内置定时也不会自动开启。",
     "dolphinScheduleModeLabel": "工作流定时",
     "dolphinScheduleModeNone": "不配置定时",
     "dolphinScheduleModeCustom": "自定义定时",
@@ -8011,7 +8011,15 @@
     "dolphinQuartzPreview": "将写入 Dolphin：{crontab}",
     "dolphinQuartzDomDowWarning": "同时限制日期与星期时，DolphinScheduler 将保留日期并忽略星期规则。",
     "cronTimezoneSearchPlaceholder": "搜索标准 IANA 时区…",
-    "cronTimezoneEmpty": "未找到匹配的 IANA 时区"
+    "cronTimezoneEmpty": "未找到匹配的 IANA 时区",
+    "dolphinImpactNewNone": "将在 Dolphin 新建单节点 SHELL 工作流并上线，同时关闭本任务 STX 内置定时。",
+    "dolphinImpactNewScheduledOnline": "将在 Dolphin 新建单节点 SHELL 工作流并上线，同时创建并上线定时，关闭本任务 STX 内置定时。",
+    "dolphinImpactNewScheduledPaused": "将在 Dolphin 新建单节点 SHELL 工作流并上线，定时以暂停态创建，关闭本任务 STX 内置定时。",
+    "dolphinImpactReuseOnline": "仅追加 1 个 SHELL 节点和所选连线，不改动其余节点、全局参数和定时；因工作流在线，写入时会短暂下线再恢复上线（原暂停定时不会启动）。",
+    "dolphinImpactReuseOffline": "仅追加 1 个 SHELL 节点和所选连线，不改动其余节点、全局参数和定时，并保持原下线状态。",
+    "dolphinImpactReuseUnselected": "仅向所选工作流追加 1 个 SHELL 节点和所选连线，不改动其余节点、全局参数和定时。",
+    "dolphinImpactUpdateOnline": "仅覆盖当前 SHELL 节点的脚本和运行环境，保留原工作流其余节点、连线、全局参数和定时；因工作流在线，写入时会短暂下线再恢复上线。",
+    "dolphinImpactUpdateOffline": "仅覆盖当前 SHELL 节点的脚本和运行环境，保留原工作流其余节点、连线、全局参数和定时，并保持原下线状态。"
   },
   "troubleshooting": {
     "title": "经验库",

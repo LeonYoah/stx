@@ -15,16 +15,20 @@
  * limitations under the License.
  */
 
-// 推到已有工作流前必须告知：上下线行为、工作流定时（含暂停）、STX cron 不沿用、无定时不会自动运行。
-// Before pushing into an existing workflow the user must learn: the offline/online cycle, the workflow schedules
-// (including paused ones), that the STX cron is not carried over, and that no schedule means no automatic runs.
-
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {describe, expect, it} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import type {DolphinWorkflowDetail} from '@/lib/services/sync/types';
 import {DolphinScheduleNotice} from '../DolphinScheduleNotice';
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
 
 function workflow(
   overrides: Partial<DolphinWorkflowDetail> = {},
@@ -50,7 +54,7 @@ function renderNotice(ui: React.ReactElement) {
 }
 
 describe('DolphinScheduleNotice', () => {
-  it('在线工作流：说明先下线再上线，列出启用与暂停的定时，提示 cron 不沿用', () => {
+  it('renders compact online status pill with HelpPopover, inline schedules, and builtin cron notice', async () => {
     renderNotice(
       <DolphinScheduleNotice
         workflow={workflow({
@@ -77,9 +81,7 @@ describe('DolphinScheduleNotice', () => {
       />,
     );
 
-    expect(
-      screen.getByText(/推送时会先下线、写入后再上线/),
-    ).toBeInTheDocument();
+    expect(screen.getByText('工作流在线')).toBeInTheDocument();
     expect(screen.getByText('0 0 2 * * ? *')).toBeInTheDocument();
     expect(screen.getByText('启用')).toBeInTheDocument();
     expect(screen.getByText('已暂停')).toBeInTheDocument();
@@ -89,32 +91,45 @@ describe('DolphinScheduleNotice', () => {
     expect(
       screen.queryByText(/推送后任务不会自动运行/),
     ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('dolphin-workflow-state-help'));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/推送时会先下线、写入后再上线/),
+      ).toBeInTheDocument();
+    });
   });
 
-  it('下线工作流：说明保持下线', () => {
+  it('renders offline pill and explains offline behavior in HelpPopover', async () => {
     renderNotice(
       <DolphinScheduleNotice workflow={workflow({release_state: 'OFFLINE'})} />,
     );
-    expect(
-      screen.getByText(/推送后保持下线，不会自动上线/),
-    ).toBeInTheDocument();
+    expect(screen.getByText('工作流下线')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('dolphin-workflow-state-help'));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/推送后保持下线，不会自动上线/),
+      ).toBeInTheDocument();
+    });
   });
 
-  it('工作流没有定时：警告推送后不会自动运行', () => {
+  it('shows a single concise inline warning when no schedule is configured', () => {
     renderNotice(
       <DolphinScheduleNotice workflow={workflow({schedules: []})} />,
     );
-    expect(screen.getByText('该工作流没有配置定时')).toBeInTheDocument();
     expect(screen.getByText(/推送后任务不会自动运行/)).toBeInTheDocument();
+    expect(screen.queryByText('该工作流没有配置定时')).not.toBeInTheDocument();
   });
 
-  it('定时读取失败：展示原因而不是「没有定时」', () => {
+  it('renders schedule error instead of empty warning', () => {
     renderNotice(
       <DolphinScheduleNotice
         workflow={workflow({schedules: [], schedule_error: 'timeout'})}
       />,
     );
     expect(screen.getByText(/无法读取工作流定时：timeout/)).toBeInTheDocument();
-    expect(screen.queryByText('该工作流没有配置定时')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/推送后任务不会自动运行/),
+    ).not.toBeInTheDocument();
   });
 });

@@ -1082,9 +1082,11 @@ func Serve() {
 				{
 					syncSchedulerRouter.GET("", syncHandler.ListSchedulerConnections)
 					syncSchedulerRouter.POST("", syncHandler.CreateSchedulerConnection)
+					syncSchedulerRouter.POST("/test", syncHandler.TestSchedulerConnection)
 					syncSchedulerRouter.PUT("/:id", syncHandler.UpdateSchedulerConnection)
 					syncSchedulerRouter.DELETE("/:id", syncHandler.DeleteSchedulerConnection)
 					syncSchedulerRouter.GET("/:id/projects", syncHandler.ListDolphinProjects)
+					syncSchedulerRouter.GET("/:id/tenants", syncHandler.ListDolphinTenants)
 					syncSchedulerRouter.GET("/:id/projects/:projectCode/workflows", syncHandler.ListDolphinWorkflows)
 					syncSchedulerRouter.GET("/:id/projects/:projectCode/workflows/:workflowCode", syncHandler.GetDolphinWorkflow)
 				}
@@ -1135,6 +1137,7 @@ func Serve() {
 					syncJobRouter.GET("/sparklines", syncHandler.GetJobSparklines)
 					syncJobRouter.POST("/batch-delete", syncHandler.DeleteJobs)
 					syncJobRouter.GET("/:id", syncHandler.GetJob)
+					syncJobRouter.GET("/:id/wait", syncHandler.WaitJob)
 					syncJobRouter.GET("/:id/preview", syncHandler.GetPreviewSnapshot)
 					syncJobRouter.GET("/:id/checkpoint", syncHandler.GetJobCheckpointSnapshot)
 					syncJobRouter.GET("/:id/logs", syncHandler.GetJobLogs)

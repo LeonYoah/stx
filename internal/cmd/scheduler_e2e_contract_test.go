@@ -63,6 +63,8 @@ func TestSchedulerE2EWaitSuccessPlainTextAndFinalMetrics(t *testing.T) {
 					"external_ref": "ds:11:22",
 				},
 			})
+		case request.URL.Path == "/api/v1/sync/jobs/101/wait":
+			http.NotFound(writer, request)
 		case request.URL.Path == "/api/v1/sync/jobs/101":
 			n := polls.Add(1)
 			status := "running"
@@ -150,6 +152,8 @@ func TestSchedulerE2EWaitFailurePlainTextAndFinalMetrics(t *testing.T) {
 					"attach_generation": 1, "sync_state": "ok",
 				},
 			})
+		case request.URL.Path == "/api/v1/sync/jobs/202/wait":
+			http.NotFound(writer, request)
 		case request.URL.Path == "/api/v1/sync/jobs/202":
 			n := polls.Add(1)
 			status := "running"
@@ -222,6 +226,8 @@ func TestSchedulerE2EEventsJSONKeepsNDJSON(t *testing.T) {
 					"attach_generation": 1, "sync_state": "ok",
 				},
 			})
+		case request.URL.Path == "/api/v1/sync/jobs/303/wait":
+			http.NotFound(writer, request)
 		case request.URL.Path == "/api/v1/sync/jobs/303":
 			n := polls.Add(1)
 			status := "running"

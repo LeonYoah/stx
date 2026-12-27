@@ -32,7 +32,22 @@ import (
 )
 
 type Repository struct {
-	db *gorm.DB
+	db           *gorm.DB
+	onJobMutated func(jobID uint)
+}
+
+func (r *Repository) SetOnJobMutated(fn func(jobID uint)) {
+	if r == nil {
+		return
+	}
+	r.onJobMutated = fn
+}
+
+func (r *Repository) notifyJobMutated(jobID uint) {
+	if r == nil || jobID == 0 || r.onJobMutated == nil {
+		return
+	}
+	r.onJobMutated(jobID)
 }
 
 func (r *Repository) DeleteTaskVersionsByTaskIDs(ctx context.Context, taskIDs []uint) error {
@@ -123,9 +138,25 @@ func NewRepository(db *gorm.DB) *Repository {
 }
 
 func (r *Repository) Transaction(ctx context.Context, fn func(tx *Repository) error) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&Repository{db: tx})
+	var mutatedJobIDs []uint
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txRepo := &Repository{
+			db: tx,
+			onJobMutated: func(jobID uint) {
+				if jobID > 0 {
+					mutatedJobIDs = append(mutatedJobIDs, jobID)
+				}
+			},
+		}
+		return fn(txRepo)
 	})
+	if err != nil {
+		return err
+	}
+	for _, jobID := range mutatedJobIDs {
+		r.notifyJobMutated(jobID)
+	}
+	return nil
 }
 
 func (r *Repository) CreateTask(ctx context.Context, task *Task) error {
@@ -424,7 +455,13 @@ func (r *Repository) DeleteTaskVersion(ctx context.Context, taskID uint, version
 }
 
 func (r *Repository) CreateJobInstance(ctx context.Context, instance *JobInstance) error {
-	return r.db.WithContext(ctx).Create(instance).Error
+	if err := r.db.WithContext(ctx).Create(instance).Error; err != nil {
+		return err
+	}
+	if instance != nil {
+		r.notifyJobMutated(instance.ID)
+	}
+	return nil
 }
 
 func (r *Repository) GetJobInstanceByID(ctx context.Context, id uint) (*JobInstance, error) {
@@ -1126,6 +1163,32 @@ func (r *Repository) ListNonTerminalJobInstances(ctx context.Context, limit int)
 	return instances, nil
 }
 
+func (r *Repository) ListNonTerminalJobInstancesAfterID(ctx context.Context, afterID uint, limit int) ([]*JobInstance, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	active := []JobStatus{
+		JobStatusPending,
+		JobStatusRunning,
+		JobStatusCancelRequested,
+		JobStatusCancelling,
+		JobStatusDoingSavepoint,
+		JobStatusFailing,
+	}
+	var instances []*JobInstance
+	err := r.db.WithContext(ctx).
+		Where("id > ?", afterID).
+		Where("status IN ?", active).
+		Where("engine_job_id <> ''").
+		Order("id ASC").
+		Limit(limit).
+		Find(&instances).Error
+	if err != nil {
+		return nil, err
+	}
+	return instances, nil
+}
+
 func (r *Repository) ListRecentTerminalJobInstances(ctx context.Context, limit int, since time.Time) ([]*JobInstance, error) {
 	if limit <= 0 {
 		limit = 100
@@ -1239,7 +1302,11 @@ func (r *Repository) UpdateJobSyncMetadata(ctx context.Context, id uint, updates
 	if err := r.db.WithContext(ctx).Model(&JobInstance{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		return err
 	}
-	return r.syncJobTablesFromUpdates(ctx, id, loaded, updates)
+	if err := r.syncJobTablesFromUpdates(ctx, id, loaded, updates); err != nil {
+		return err
+	}
+	r.notifyJobMutated(id)
+	return nil
 }
 
 func (r *Repository) FindJobInstancesBySubmitSpecSubstring(ctx context.Context, needle string, limit int) ([]*JobInstance, error) {
@@ -1286,7 +1353,11 @@ func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []Jo
 		}
 		return ErrJobStatusChanged
 	}
-	return r.syncJobTablesFromUpdates(ctx, id, loaded, updates)
+	if err := r.syncJobTablesFromUpdates(ctx, id, loaded, updates); err != nil {
+		return err
+	}
+	r.notifyJobMutated(id)
+	return nil
 }
 
 func (r *Repository) GetPreviewJobInstanceByPlatformOrEngineJobID(ctx context.Context, platformJobID string, engineJobID string) (*JobInstance, error) {
@@ -1319,8 +1390,11 @@ func (r *Repository) UpdateJobInstance(ctx context.Context, instance *JobInstanc
 		return ErrJobInstanceNotFound
 	}
 	if instance.ResultPreview != nil {
-		return SyncJobTablesWithDB(r.db.WithContext(ctx), instance.ID, ExtractJobTables(instance))
+		if err := SyncJobTablesWithDB(r.db.WithContext(ctx), instance.ID, ExtractJobTables(instance)); err != nil {
+			return err
+		}
 	}
+	r.notifyJobMutated(instance.ID)
 	return nil
 }
 

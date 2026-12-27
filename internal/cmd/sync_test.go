@@ -276,6 +276,8 @@ func TestSyncTaskSubmitSendsWaitAndPollsJob(t *testing.T) {
 					"sync_state":        "ok",
 				},
 			})
+		case request.URL.Path == "/api/v1/sync/jobs/99/wait":
+			http.NotFound(writer, request)
 		case request.URL.Path == "/api/v1/sync/jobs/99":
 			jobPolls++
 			status := "running"
@@ -356,6 +358,8 @@ func TestSyncTaskSubmitWaitFailsWhenObservationStale(t *testing.T) {
 			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"mode": "batch"}})
 		case request.URL.Path == "/api/v1/sync/tasks/42/submit":
 			_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 99, "status": "running"}})
+		case request.URL.Path == "/api/v1/sync/jobs/99/wait":
+			http.NotFound(writer, request)
 		case request.URL.Path == "/api/v1/sync/jobs/99":
 			lag := int64(5 * 60 * 1000)
 			_ = json.NewEncoder(writer).Encode(map[string]any{

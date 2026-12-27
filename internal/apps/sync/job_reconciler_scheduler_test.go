@@ -235,28 +235,41 @@ func TestReconcileSlowClusterDoesNotBlockOtherClusters(t *testing.T) {
 func TestReconcileClusterStopsAtFirstTransportError(t *testing.T) {
 	t.Run("job-info timeout skips the remaining jobs", func(t *testing.T) {
 		service, engine := newSchedulerTestService(t)
-		engine.running["http://cluster-a"] = []*EngineJobListItem{
-			{JobID: "a1", JobStatus: "RUNNING"}, {JobID: "a2", JobStatus: "RUNNING"}, {JobID: "a3", JobStatus: "RUNNING"},
+		const total = 12
+		running := make([]*EngineJobListItem, 0, total)
+		jobs := make([]*JobInstance, 0, total)
+		for i := 0; i < total; i++ {
+			id := fmt.Sprintf("a%d", i+1)
+			running = append(running, &EngineJobListItem{JobID: id, JobStatus: "RUNNING"})
+			job := createClusterJob(t, service, 1, id)
+			service.markJobWatched(job.ID)
+			jobs = append(jobs, job)
 		}
+		engine.running["http://cluster-a"] = running
 		engine.infoErr["http://cluster-a"] = engineTimeoutErr("/job-info/a1")
-		jobs := []*JobInstance{
-			createClusterJob(t, service, 1, "a1"), createClusterJob(t, service, 1, "a2"), createClusterJob(t, service, 1, "a3"),
-		}
 
 		err := service.reconcileClusterJobs(context.Background(), 1, jobs)
 		if !isEngineTransportError(err) {
 			t.Fatalf("expected the transport error back, got %v", err)
 		}
-		if got := engine.callsFor("http://cluster-a", "info:"); got != 1 {
-			t.Fatalf("job-info must stop after the first timeout, got %d calls", got)
+		infoCalls := engine.callsFor("http://cluster-a", "info:")
+		if infoCalls < 1 || infoCalls > reconcileDetailWorkerLimit {
+			t.Fatalf("job-info must abort remaining jobs after transport error (1..%d), got %d calls", reconcileDetailWorkerLimit, infoCalls)
 		}
-		if first := loadJob(t, service, jobs[0].ID); first.SyncFailCount != 0 || first.LastSyncedAt == nil {
-			t.Fatalf("the timed-out running job keeps the list status: fail=%d synced=%v", first.SyncFailCount, first.LastSyncedAt)
-		}
-		for _, job := range jobs[1:] {
-			if got := loadJob(t, service, job.ID); got.SyncFailCount != 1 || got.SyncState != JobSyncStateDegraded {
-				t.Fatalf("job %s not reached must record one sync failure: fail=%d state=%s", job.EngineJobID, got.SyncFailCount, got.SyncState)
+		degraded := 0
+		synced := 0
+		for _, job := range jobs {
+			got := loadJob(t, service, job.ID)
+			if got.SyncFailCount == 1 && got.SyncState == JobSyncStateDegraded {
+				degraded++
+			} else if got.SyncFailCount == 0 && got.LastSyncedAt != nil {
+				synced++
+			} else {
+				t.Fatalf("unexpected job state for %s: fail=%d state=%s synced=%v", job.EngineJobID, got.SyncFailCount, got.SyncState, got.LastSyncedAt)
 			}
+		}
+		if synced == 0 || degraded < total-reconcileDetailWorkerLimit {
+			t.Fatalf("expected timed-out jobs synced (%d) and skipped jobs degraded (%d/%d)", synced, degraded, total)
 		}
 	})
 
@@ -285,6 +298,7 @@ func TestReconcileClusterStopsAtFirstTransportError(t *testing.T) {
 		engine.finishedErr["http://cluster-a"] = errors.New("sync: list engine jobs failed: status=404 body=")
 		engine.running["http://cluster-a"] = []*EngineJobListItem{{JobID: "a1", JobStatus: "RUNNING"}}
 		job := createClusterJob(t, service, 1, "a1")
+		service.markJobWatched(job.ID)
 
 		if err := service.reconcileClusterJobs(context.Background(), 1, []*JobInstance{job}); err != nil {
 			t.Fatalf("non-2xx lists must not stop the pass: %v", err)

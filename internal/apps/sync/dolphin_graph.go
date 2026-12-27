@@ -353,9 +353,7 @@ func patchShellTaskRaw(raw json.RawMessage, name, script, workerGroup string, en
 		params["rawScript"] = script
 		obj["taskParams"] = params
 		version = jsonNumberInt(obj["version"])
-		if version > 0 {
-			version++
-		} else {
+		if version <= 0 {
 			version = 1
 		}
 		obj["version"] = version
@@ -364,36 +362,6 @@ func patchShellTaskRaw(raw json.RawMessage, name, script, workerGroup string, en
 		return nil, 0, err
 	}
 	return encoded, version, nil
-}
-
-// bumpRelationTaskVersion 同步边两端 version，避免只升任务 version 导致 Dolphin 丢掉连线。
-// bumpRelationTaskVersion keeps edge endpoint versions in sync so Dolphin does not drop relations.
-func bumpRelationTaskVersion(relations []json.RawMessage, code int64, version int) []json.RawMessage {
-	if version <= 0 || code == 0 {
-		return relations
-	}
-	out := make([]json.RawMessage, 0, len(relations))
-	for _, raw := range relations {
-		peek := peekRelation(raw)
-		if peek.PreTaskCode != code && peek.PostTaskCode != code {
-			out = append(out, raw)
-			continue
-		}
-		patched, err := patchJSONObject(raw, func(obj map[string]any) {
-			if peek.PreTaskCode == code {
-				obj["preTaskVersion"] = version
-			}
-			if peek.PostTaskCode == code {
-				obj["postTaskVersion"] = version
-			}
-		})
-		if err != nil {
-			out = append(out, raw)
-			continue
-		}
-		out = append(out, patched)
-	}
-	return out
 }
 
 func stripStartRelation(relations []json.RawMessage, postCode int64) []json.RawMessage {

@@ -213,14 +213,25 @@ export function JobsTab({query}: {query: DashboardQuery}) {
     };
   }, [volumeData, volumeMetric, volumeSplit, t]);
 
+  const throughputDomain = useMemo<[number, number] | undefined>(() => {
+    if (
+      !data ||
+      !Number.isFinite(data.start_ms) ||
+      !Number.isFinite(data.end_ms) ||
+      data.end_ms <= data.start_ms
+    ) {
+      return undefined;
+    }
+    return [data.start_ms, data.end_ms];
+  }, [data]);
   const throughput = useMemo(() => {
     const points =
       data?.throughput.find((item) => item.key === metric)?.points ?? [];
     return {
       data: toBrushChartData(points),
-      minSpan: brushMinSpan(points, data?.step_seconds ?? 0),
+      minSpan: brushMinSpan(points, data?.step_seconds ?? 0, throughputDomain),
     };
-  }, [data, metric]);
+  }, [data, metric, throughputDomain]);
   const throughputTabs = useMemo(
     () =>
       THROUGHPUT_KEYS.map((key) => ({
@@ -407,15 +418,14 @@ export function JobsTab({query}: {query: DashboardQuery}) {
               >
                 <BrushChart
                   data={throughput.data}
+                  domain={throughputDomain}
+                  stepMs={data?.step_seconds ? data.step_seconds * 1000 : undefined}
                   label={t(`throughput.${metric}`)}
                   height={240}
                   overviewHeight={48}
                   minSpan={throughput.minSpan}
                   annotations={annotations}
                   formatDate={(date) => formatDateTimeMinuteTz(date.getTime())}
-                  formatTime={(date) =>
-                    formatDateTimeMinuteTz(date.getTime()).slice(-5)
-                  }
                   formatValue={(value) => formatThroughputRate(metric, value)}
                   emptyLabel={t('empty')}
                 />

@@ -57,6 +57,7 @@ import type {
   NotifiableUserListData,
   PlatformHealthData,
   PlatformSnapshotData,
+  PlatformSnapshotParams,
   RemoteAlertFilterParams,
   RemoteAlertListData,
   SilenceAlertRequest,
@@ -387,12 +388,13 @@ export class MonitoringService extends BaseService {
     );
   }
 
-  /**
-   * Get platform self-monitoring snapshot (server + agents + trends).
-   * 获取平台自监控快照（server 指标 + Agent 列表 + 趋势）。
-   */
-  static async getPlatformSnapshot(): Promise<PlatformSnapshotData> {
-    const data = await this.get<PlatformSnapshotData>('/platform');
+  static async getPlatformSnapshot(
+    params?: PlatformSnapshotParams,
+  ): Promise<PlatformSnapshotData> {
+    const data = await this.get<PlatformSnapshotData>(
+      '/platform',
+      params as Record<string, unknown> | undefined,
+    );
     return normalizePlatformSnapshotData(data);
   }
 
@@ -986,13 +988,15 @@ export class MonitoringService extends BaseService {
     }
   }
 
-  static async getPlatformSnapshotSafe(): Promise<{
+  static async getPlatformSnapshotSafe(
+    params?: PlatformSnapshotParams,
+  ): Promise<{
     success: boolean;
     data?: PlatformSnapshotData;
     error?: string;
   }> {
     try {
-      const data = await this.getPlatformSnapshot();
+      const data = await this.getPlatformSnapshot(params);
       return {success: true, data};
     } catch (error) {
       return {

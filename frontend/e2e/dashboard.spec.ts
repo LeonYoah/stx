@@ -76,7 +76,7 @@ test('platform refresh keeps the last agent reachable after switching tabs', asy
   page,
 }) => {
   let agentName = 'agent-initial';
-  await page.route('**/api/v1/monitoring/platform', async (route) => {
+  await page.route(/\/api\/v1\/monitoring\/platform(?:\?|$)/, async (route) => {
     await route.fulfill({
       json: {
         error_msg: '',

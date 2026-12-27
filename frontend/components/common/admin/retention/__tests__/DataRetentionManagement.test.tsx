@@ -334,4 +334,38 @@ describe('DataRetentionManagement', () => {
     });
     expect(updateSettingsSafe).not.toHaveBeenCalled();
   });
+
+  it('uses full width on skeleton and content without max-w-4xl and avoids truncating long last-run status', async () => {
+    let resolveSettings!: (value: {success: true; data: RetentionSettings}) => void;
+    getSettingsSafe.mockReturnValue(
+      new Promise((resolve) => {
+        resolveSettings = resolve;
+      }),
+    );
+
+    renderPage();
+    const skeleton = screen.getByTestId('data-retention-skeleton');
+    expect(skeleton.className).toContain('w-full');
+    expect(skeleton.className).not.toContain('max-w-4xl');
+    expect(skeleton.className).not.toContain('mx-auto');
+
+    const withRun = makeDefaultRetentionSettings();
+    withRun.domains[0] = {
+      ...withRun.domains[0],
+      last_run_at: '2026-12-26T15:09:00Z',
+      last_deleted: 12345,
+    };
+    resolveSettings({success: true, data: withRun});
+
+    const content = await screen.findByTestId('data-retention-content');
+    expect(content.className).toContain('w-full');
+    expect(content.className).not.toContain('max-w-4xl');
+    expect(content.className).not.toContain('mx-auto');
+
+    const auditRow = screen.getByTestId('retention-row-audit');
+    expect(auditRow.className).not.toContain('13.5rem');
+    const lastRunEl = screen.getByTestId('retention-last-run-audit');
+    expect(lastRunEl.className).not.toContain('truncate');
+    expect(lastRunEl.textContent).toContain('删除 12345 条');
+  });
 });

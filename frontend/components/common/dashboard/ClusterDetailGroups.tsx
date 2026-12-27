@@ -45,6 +45,7 @@ import {cn} from '@/lib/utils';
 import {
   latestValue,
   toLineChartData,
+  type LineChartWindow,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {
   colorForLabels,
@@ -56,7 +57,12 @@ import {
   type HomeClusterDetail,
   type HomeDetailPanel,
 } from '@/lib/services/dashboard';
-import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {
+  createAxisTickFormatter,
+  formatAxisTick,
+  formatDateTimeMinuteTz,
+  isSameDayInZone,
+} from '@/lib/timezone';
 import {environmentFilterToParam} from '@/components/common/cluster/ClusterEnvironment';
 import {DashboardPanel} from './DashboardPanel';
 import {formatPartialErrorKeys} from './dashboard-copy';
@@ -75,7 +81,6 @@ type DetailGroup = (typeof DETAIL_GROUPS)[number];
 const ALL_INSTANCES = '__all__';
 
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
-const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
 const unitSuffix = (unit: string, perSecondLabel: string) =>
   unit === 'bytes'
@@ -243,6 +248,21 @@ export function ClusterDetailGroups({
     return map;
   }, [data]);
 
+  const chartWindow = useMemo<LineChartWindow | undefined>(() => {
+    if (!data || !Number.isFinite(data.start_ms) || !Number.isFinite(data.end_ms) || data.end_ms <= data.start_ms) {
+      return undefined;
+    }
+    return {
+      startMs: data.start_ms,
+      endMs: data.end_ms,
+      stepSeconds: data.step_seconds,
+    };
+  }, [data]);
+  const formatAxis = useMemo(
+    () => createAxisTickFormatter(chartWindow),
+    [chartWindow],
+  );
+
   const charts = useMemo(() => {
     const map = new Map<string, ReturnType<typeof toLineChartData>>();
     for (const item of data?.panels ?? []) {
@@ -279,7 +299,13 @@ export function ClusterDetailGroups({
           dashed: dashed.has(entry.label) || undefined,
         };
       });
-      const chart = toLineChartData(named, formatLabel, formatAxis);
+      const chart = toLineChartData(
+        named,
+        formatLabel,
+        formatAxis,
+        undefined,
+        chartWindow,
+      );
       const refValue = item.reference ?? REF_LINES[item.key];
       const refLabel =
         item.reference !== undefined
@@ -300,7 +326,7 @@ export function ClusterDetailGroups({
       map.set(item.key, chart);
     }
     return map;
-  }, [data, effectiveInstance, nodeColors, t]);
+  }, [chartWindow, data, effectiveInstance, formatAxis, nodeColors, t]);
 
   const panelTitle = (item: HomeDetailPanel) =>
     t.has(`panels.${item.key}`) ? t(`panels.${item.key}`) : item.key;
@@ -563,9 +589,7 @@ export function ClusterDetailGroups({
             ))}
             <TruncatedText
               text={t('eventsSummary.latest', {
-                time: formatDateTimeMinuteTz(eventSummary.latest.ts_ms).slice(
-                  -5,
-                ),
+                time: formatAxis(eventSummary.latest.ts_ms),
                 label: eventSummary.latest.label,
               })}
               mono
@@ -756,7 +780,9 @@ export function ClusterDetailGroups({
                                   label:
                                     bucket.startTs === bucket.endTs
                                       ? formatDateTimeMinuteTz(bucket.startTs)
-                                      : `${formatDateTimeMinuteTz(bucket.startTs)}–${formatDateTimeMinuteTz(bucket.endTs).slice(-5)}`,
+                                      : isSameDayInZone(bucket.startTs, bucket.endTs)
+                                        ? `${formatDateTimeMinuteTz(bucket.startTs)}–${formatAxisTick(bucket.endTs, 0, {sameDay: true})}`
+                                        : `${formatDateTimeMinuteTz(bucket.startTs)}–${formatDateTimeMinuteTz(bucket.endTs)}`,
                                   status: bucket.peak > 0 ? 'alert' : 'ok',
                                   description: `${title}: ${formatCompactNumber(bucket.peak)}${suffix}`,
                                 }))}

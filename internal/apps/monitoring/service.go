@@ -87,10 +87,9 @@ type Service struct {
 
 	selfMetrics atomic.Pointer[selfmetrics.Metrics]
 
-	platformSnapshotCacheMu    sync.Mutex
-	platformSnapshotCache      *PlatformSnapshot
-	platformSnapshotCacheUntil time.Time
-	platformSnapshotGroup      singleflight.Group
+	platformSnapshotCacheMu sync.Mutex
+	platformSnapshotCaches  map[string]platformSnapshotCacheEntry
+	platformSnapshotGroup   singleflight.Group
 }
 
 func (s *Service) SetSelfMetrics(m *selfmetrics.Metrics) {

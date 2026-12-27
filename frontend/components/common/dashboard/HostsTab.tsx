@@ -34,6 +34,7 @@ import {Progress} from '@/components/ui/progress';
 import {
   latestValue,
   toLineChartData,
+  type LineChartWindow,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {
   colorForLabels,
@@ -53,7 +54,7 @@ import {
   buildHostDetailHref,
   type DashboardFocusMetric,
 } from '@/lib/observability-links';
-import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {createAxisTickFormatter, formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {DashboardPanel} from './DashboardPanel';
 import {formatPartialErrorKeys} from './dashboard-copy';
@@ -70,7 +71,6 @@ const HOSTS_POLL_MS = 30_000;
 type K8sHostStatusKey = 'connected' | 'pending' | 'offline' | 'error';
 
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
-const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
 const unitSuffix = (unit: string, perSecondLabel: string) =>
   unit === 'percent'
@@ -283,7 +283,9 @@ export function HostsTab({
           <HostCard
             key={item.id}
             host={item}
+            startMs={data.start_ms}
             endMs={data.end_ms}
+            stepSeconds={data.step_seconds}
             panelTitle={panelTitle}
             metricsOff={metricsOff}
             focusAnchor={idx === 0}
@@ -306,14 +308,18 @@ interface FsRow {
 
 function HostCard({
   host,
+  startMs,
   endMs,
+  stepSeconds,
   panelTitle,
   metricsOff,
   focusAnchor,
   activeFocus,
 }: {
   host: HomeHostEntry;
+  startMs?: number;
   endMs: number;
+  stepSeconds?: number;
   panelTitle: (item: HomeDetailPanel) => string;
   metricsOff?: boolean;
   focusAnchor?: boolean;
@@ -337,6 +343,22 @@ function HostCard({
     return map;
   }, [host.panels]);
 
+  const chartWindow = useMemo<LineChartWindow | undefined>(() => {
+    if (
+      startMs === undefined ||
+      !Number.isFinite(startMs) ||
+      !Number.isFinite(endMs) ||
+      endMs <= startMs
+    ) {
+      return undefined;
+    }
+    return {startMs, endMs, stepSeconds};
+  }, [endMs, startMs, stepSeconds]);
+  const formatAxis = useMemo(
+    () => createAxisTickFormatter(chartWindow),
+    [chartWindow],
+  );
+
   const charts = useMemo(() => {
     const map = new Map<string, ReturnType<typeof toLineChartData>>();
     for (const item of host.panels) {
@@ -350,7 +372,13 @@ function HostCard({
         points: entry.points,
         color: colors.get(entry.label),
       }));
-      const chart = toLineChartData(named, formatLabel, formatAxis);
+      const chart = toLineChartData(
+        named,
+        formatLabel,
+        formatAxis,
+        undefined,
+        chartWindow,
+      );
       const reference =
         item.key === 'load' && host.cpu_cores > 0
           ? {label: t('refCores'), value: host.cpu_cores}
@@ -373,7 +401,7 @@ function HostCard({
       map.set(item.key, chart);
     }
     return map;
-  }, [host.panels, host.cpu_cores, t]);
+  }, [chartWindow, formatAxis, host.panels, host.cpu_cores, t]);
 
   const fsRows = useMemo<FsRow[]>(() => {
     const used = panelsByKey.get('fs_used')?.series ?? [];

@@ -222,7 +222,8 @@ function bundleHasVariableValues(bundle?: Record<string, unknown>): boolean {
       ([env, val]) =>
         (env === 'dev' || env === 'test' || env === 'prod') &&
         typeof val === 'string' &&
-        val.length > 0,
+        val.length > 0 &&
+        !val.includes('******'),
     );
   });
 }

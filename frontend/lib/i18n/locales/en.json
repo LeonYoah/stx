@@ -6613,6 +6613,7 @@
     "bundleVarSkip_prod_admin_only": "Admin required for prod",
     "bundleVarSkip_ambiguous": "Legacy conflict",
     "bundleVarSkip_type_conflict": "Type conflict",
+    "bundleVarSkip_redacted": "Redacted placeholder, skipped",
     "bundleSharedReadinessTitle": "Shared variable readiness across environments",
     "bundleSharedReadinessHint": "Leaving the cluster unbound shows readiness without blocking import. Select a target cluster to fill shared secrets in place, or configure them later in Shared Variables.",
     "bundleReadinessType_string": "Plain",

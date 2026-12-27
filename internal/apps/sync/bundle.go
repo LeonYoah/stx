@@ -823,7 +823,7 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 								continue
 							}
 							cleaned := scrubEncryptedCiphertext(audit.RedactText(row.Value))
-							if cleaned == "" {
+							if cleaned == "" || strings.Contains(cleaned, maskedSecretValue) {
 								continue
 							}
 							exportedValues[env] = cleaned

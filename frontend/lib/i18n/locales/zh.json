@@ -6613,6 +6613,7 @@
     "bundleVarSkip_prod_admin_only": "生产环境需管理员权限",
     "bundleVarSkip_ambiguous": "存在旧配置冲突",
     "bundleVarSkip_type_conflict": "变量类型冲突",
+    "bundleVarSkip_redacted": "含脱敏占位，跳过",
     "bundleSharedReadinessTitle": "共享变量三环境就绪态",
     "bundleSharedReadinessHint": "暂不绑定集群时仅展示三环境就绪状态，不阻断导入；如需原地补填共享密钥，可先选择目标集群或导入后前往共享变量配置。",
     "bundleReadinessType_string": "普通",

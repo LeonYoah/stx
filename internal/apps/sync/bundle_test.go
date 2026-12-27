@@ -1256,6 +1256,37 @@ func TestTaskBundleImport1BNonSecretVariables(t *testing.T) {
 	require.NoError(t, err)
 	_, err = destMember.repo.GetGlobalVariableByKey(ctx, "V_NEW", "prod")
 	require.Error(t, err)
+
+	_, err = src.CreateGlobalVariable(ctx, &CreateGlobalVariableRequest{Key: "V_DSN", Value: "jdbc:mysql://u:secret123@host/db", Env: "test", ValueType: "string"}, 1)
+	require.NoError(t, err)
+	dsnTask := &Task{
+		ParentID:      &folder.ID,
+		Name:          "dsn_job",
+		NodeType:      TaskNodeTypeFile,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       `dsn="{{V_DSN}}"`,
+	}
+	require.NoError(t, src.repo.db.Create(dsnTask).Error)
+	dsnBundle, err := src.ExportBundle(ctx, admin, BundleSelection{IDs: []uint{dsnTask.ID}, IncludeVariableValues: true})
+	require.NoError(t, err)
+	require.Len(t, dsnBundle.Variables, 1)
+	require.Empty(t, dsnBundle.Variables[0].Values)
+
+	dsnBundle.Variables[0].Values = map[string]string{"test": "jdbc:mysql://u:******@host/db"}
+	redactedReq := BundleImport{Bundle: dsnBundle, ClusterID: testCluster.ID, Conflict: "rename", ImportVariableValues: true}
+	redactedPlan, err := dest.ImportBundle(ctx, admin, redactedReq, false)
+	require.NoError(t, err)
+	require.Empty(t, redactedPlan.PlannedVariables)
+	require.Equal(t, []BundleVariableAction{{Key: "V_DSN", Env: "test", Reason: "redacted"}}, redactedPlan.SkippedVariables)
+	require.Contains(t, redactedPlan.Missing, "V_DSN")
+	redactedReq.Preflight = redactedPlan.Preflight
+	redactedReq.Confirm = true
+	_, err = dest.ImportBundle(ctx, admin, redactedReq, true)
+	require.NoError(t, err)
+	_, err = dest.repo.GetGlobalVariableByKey(ctx, "V_DSN", "test")
+	require.Error(t, err)
 }
 
 func TestTaskBundleImport2AInPlaceSecretsAndQ3Scan(t *testing.T) {

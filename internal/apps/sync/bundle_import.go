@@ -376,6 +376,10 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 				if !ok || val == "" {
 					continue
 				}
+				if strings.Contains(val, maskedSecretValue) {
+					summary.SkippedVariables = append(summary.SkippedVariables, BundleVariableAction{Key: v.Key, Env: env, Reason: "redacted"})
+					continue
+				}
 				g := available[v.Key]
 				if g != nil && g.ambiguous {
 					summary.SkippedVariables = append(summary.SkippedVariables, BundleVariableAction{Key: v.Key, Env: env, Reason: "ambiguous"})
@@ -679,7 +683,7 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 				if hasAvailable {
 					availableEnvs = append(availableEnvs, env)
 				}
-				if bv.Type == GlobalVariableTypeString && bv.Values[env] != "" {
+				if bv.Type == GlobalVariableTypeString && bv.Values[env] != "" && !strings.Contains(bv.Values[env], maskedSecretValue) {
 					bundledEnvs = append(bundledEnvs, env)
 				}
 				if !hasAvailable && !plannedVarSet[varEnvKey{key: ref, env: env}] {

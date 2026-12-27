@@ -846,12 +846,20 @@ export interface PlatformAgentSnapshot {
   online: boolean;
 }
 
-/** 快照携带的固定趋势序列（[毫秒时间戳, 值]）/ Fixed trend series in the snapshot ([epoch ms, value]). */
 export interface PlatformTrends {
+  start_ms?: number;
+  end_ms?: number;
+  step_seconds?: number;
   rss_bytes?: [number, number][];
   heap_inuse_bytes?: [number, number][];
   http_rps?: [number, number][];
   http_5xx_ratio?: [number, number][];
+}
+
+export interface PlatformSnapshotParams {
+  range?: string;
+  start?: number;
+  end?: number;
 }
 
 /** GET /api/v1/monitoring/platform 返回的平台快照 / Platform snapshot returned by GET /api/v1/monitoring/platform. */

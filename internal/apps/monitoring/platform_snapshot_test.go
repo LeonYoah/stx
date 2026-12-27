@@ -19,14 +19,18 @@ package monitoring
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/prometheus/prometheus/model/labels"
 
 	"github.com/LeonYoah/stx/internal/apps/host"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
+	"github.com/LeonYoah/stx/internal/pkg/promquery"
 )
 
 type stubPlatformHostLister struct {
@@ -252,7 +256,10 @@ func TestGetPlatformSnapshot_CacheAndSingleflight(t *testing.T) {
 	}
 
 	service.platformSnapshotCacheMu.Lock()
-	service.platformSnapshotCacheUntil = time.Now().Add(-time.Second)
+	for k, entry := range service.platformSnapshotCaches {
+		entry.until = time.Now().Add(-time.Second)
+		service.platformSnapshotCaches[k] = entry
+	}
 	service.platformSnapshotCacheMu.Unlock()
 
 	third, err := service.GetPlatformSnapshot(ctx)
@@ -261,5 +268,114 @@ func TestGetPlatformSnapshot_CacheAndSingleflight(t *testing.T) {
 	}
 	if third == first {
 		t.Fatal("expected recomputed snapshot after TTL expiry")
+	}
+}
+
+func TestGetPlatformSnapshot_WindowParamsAndCacheIsolation(t *testing.T) {
+	original := config.Config.Observability.Enabled
+	t.Cleanup(func() { config.Config.Observability.Enabled = original })
+	config.Config.Observability.Enabled = true
+
+	ctx := context.Background()
+	if err := embedts.Start(ctx, embedts.Options{Dir: t.TempDir()}); err != nil {
+		t.Fatalf("start embedded tsdb: %v", err)
+	}
+	t.Cleanup(func() { _ = embedts.Close() })
+
+	service := NewService(nil, nil, nil)
+	service.SetPlatformHostLister(&stubPlatformHostLister{timeout: 30 * time.Second})
+
+	defaultSnap, err := service.GetPlatformSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("default GetPlatformSnapshot: %v", err)
+	}
+	if defaultSnap.Trends == nil {
+		t.Fatal("expected default trends")
+	}
+	if defaultSnap.Trends.StepSeconds != 60 {
+		t.Fatalf("default step_seconds = %d, want 60", defaultSnap.Trends.StepSeconds)
+	}
+	defaultSpan := defaultSnap.Trends.EndMs - defaultSnap.Trends.StartMs
+	if defaultSpan != int64(time.Hour/time.Millisecond) {
+		t.Fatalf("default span = %d, want %d", defaultSpan, time.Hour/time.Millisecond)
+	}
+
+	presetCases := []struct {
+		rangeKey string
+		wantSpan time.Duration
+		wantStep int
+	}{
+		{"24h", 24 * time.Hour, 300},
+		{"7d", 7 * 24 * time.Hour, 1800},
+		{"30d", 30 * 24 * time.Hour, 14400},
+	}
+	for _, tc := range presetCases {
+		snap, err := service.GetPlatformSnapshotWithWindow(ctx, tc.rangeKey, nil)
+		if err != nil {
+			t.Fatalf("range %s: %v", tc.rangeKey, err)
+		}
+		if snap == defaultSnap {
+			t.Fatalf("range %s polluted by default cache", tc.rangeKey)
+		}
+		if snap.Trends == nil {
+			t.Fatalf("range %s missing trends", tc.rangeKey)
+		}
+		if snap.Trends.StepSeconds != tc.wantStep {
+			t.Fatalf("range %s step_seconds = %d, want %d", tc.rangeKey, snap.Trends.StepSeconds, tc.wantStep)
+		}
+		if gotSpan := snap.Trends.EndMs - snap.Trends.StartMs; gotSpan != int64(tc.wantSpan/time.Millisecond) {
+			t.Fatalf("range %s span = %d, want %d", tc.rangeKey, gotSpan, tc.wantSpan/time.Millisecond)
+		}
+	}
+
+	customStart := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	customEnd := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
+	customSnap, err := service.GetPlatformSnapshotWithWindow(ctx, "1h", &promquery.Window{
+		Start: customStart,
+		End:   customEnd,
+	})
+	if err != nil {
+		t.Fatalf("custom window: %v", err)
+	}
+	if customSnap.Trends == nil {
+		t.Fatal("custom window missing trends")
+	}
+	if customSnap.Trends.StartMs != customStart.UnixMilli() || customSnap.Trends.EndMs != customEnd.UnixMilli() {
+		t.Fatalf("custom window bounds = [%d, %d], want [%d, %d]", customSnap.Trends.StartMs, customSnap.Trends.EndMs, customStart.UnixMilli(), customEnd.UnixMilli())
+	}
+	wantCustomStep := promquery.AutoStep(customEnd.Sub(customStart))
+	if customSnap.Trends.StepSeconds != wantCustomStep {
+		t.Fatalf("custom step_seconds = %d, want %d", customSnap.Trends.StepSeconds, wantCustomStep)
+	}
+
+	reDefault, err := service.GetPlatformSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("re-fetch default: %v", err)
+	}
+	if reDefault != defaultSnap {
+		t.Fatal("expected default 1h cache entry preserved independently")
+	}
+}
+
+func TestHandlerGetPlatformSnapshot_InvalidWindowReturns400(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service := NewService(nil, nil, nil)
+	handler := NewHandler(service)
+	router := gin.New()
+	router.GET("/api/v1/monitoring/platform", handler.GetPlatformSnapshot)
+
+	badQueries := []string{
+		"/api/v1/monitoring/platform?range=invalid",
+		"/api/v1/monitoring/platform?end=1700000000000",
+		"/api/v1/monitoring/platform?start=not-a-time",
+		"/api/v1/monitoring/platform?start=1700000005000&end=1700000000000",
+	}
+	for _, url := range badQueries {
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("GET %s status = %d, want 400; body=%s", url, rec.Code, rec.Body.String())
+		}
 	}
 }

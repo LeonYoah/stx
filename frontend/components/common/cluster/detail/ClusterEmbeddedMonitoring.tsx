@@ -40,11 +40,13 @@ import {
   colorByTable,
   latestValue,
   toLineChartData,
+  type LineChartWindow,
   type NamedSeries,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import {ObservabilityEmptyCard} from '@/components/common/observability/ObservabilityEmptyCard';
 import type {ObservabilitySheetTarget} from '@/components/common/observability/ObjectObservabilitySheet';
 import {
+  allocateMemorySeriesColors,
   buildMemoryBytesChart,
   formatByteTick,
   formatCoresTick,
@@ -77,7 +79,7 @@ import type {
   K8sResourceSnapshot,
 } from '@/lib/services/monitoring/types';
 import type {SyncJobInstance} from '@/lib/services/sync';
-import {formatDateTimeMinuteTz} from '@/lib/timezone';
+import {createAxisTickFormatter, formatDateTimeMinuteTz} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 
 const POLL_MS = 30_000;
@@ -86,7 +88,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const BUCKET_COUNT = 8;
 
 const formatLabel = (ts: number) => formatDateTimeMinuteTz(ts);
-const formatAxis = (ts: number) => formatDateTimeMinuteTz(ts).slice(-5);
 
 interface K8sSamplePod {
   key: string;
@@ -159,6 +160,8 @@ function buildLineWithWarning(
   items: HomeDashboardSeries[],
   colors: Map<string, string>,
   fallbackColor: string,
+  formatAxis: (ts: number) => string,
+  window?: LineChartWindow,
   warningLabel?: string,
 ) {
   const named: NamedSeries[] = items.map((item) => ({
@@ -167,7 +170,7 @@ function buildLineWithWarning(
     points: item.points,
     color: colors.get(item.label) ?? fallbackColor,
   }));
-  const chart = toLineChartData(named, formatLabel, formatAxis);
+  const chart = toLineChartData(named, formatLabel, formatAxis, undefined, window);
   if (warningLabel && chart.data.length > 0) {
     chart.series.push({
       key: '__warning',
@@ -332,24 +335,57 @@ export function ClusterEmbeddedMonitoring({
     [seriesByKey],
   );
 
+  const metricsWindow = useMemo<LineChartWindow | undefined>(() => {
+    if (
+      !clusterMetrics ||
+      !Number.isFinite(clusterMetrics.start_ms) ||
+      !Number.isFinite(clusterMetrics.end_ms) ||
+      clusterMetrics.end_ms <= clusterMetrics.start_ms
+    ) {
+      return undefined;
+    }
+    return {
+      startMs: clusterMetrics.start_ms,
+      endMs: clusterMetrics.end_ms,
+      stepSeconds: clusterMetrics.step_seconds,
+    };
+  }, [clusterMetrics]);
+  const metricsFormatAxis = useMemo(
+    () => createAxisTickFormatter(metricsWindow),
+    [metricsWindow],
+  );
+
   const heapChart = useMemo(() => {
     const heapSeries = seriesByKey.get('heap') ?? [];
     if (caps.isK8sSession && containerMemSeries.length > 0) {
+      const containerKeys = containerMemSeries.map(
+        (item, idx) => `container:${item.label}#${item.cluster_id ?? idx}`,
+      );
+      const heapKeys = heapSeries.map(
+        (item, idx) => `heap:${item.label}#${item.cluster_id ?? idx}`,
+      );
+      const colors = allocateMemorySeriesColors([...containerKeys, ...heapKeys]);
       const combined: NamedSeries[] = [
-        ...containerMemSeries.map((item) => ({
+        ...containerMemSeries.map((item, idx) => ({
           key: `container:${item.label}`,
           name: `${item.label} · ${tObs('charts.containerMemSeries')}`,
           points: item.points,
-          color: TREND_COLORS.memory,
+          color: colors.get(containerKeys[idx]),
         })),
-        ...heapSeries.map((item) => ({
+        ...heapSeries.map((item, idx) => ({
           key: `heap:${item.label}`,
           name: `${item.label} · ${tObs('charts.jvmHeapSeries')}`,
           points: item.points,
-          color: nodeColors.get(item.label) ?? TREND_COLORS.cpu,
+          color: colors.get(heapKeys[idx]),
         })),
       ];
-      const chart = toLineChartData(combined, formatLabel, formatAxis);
+      const chart = toLineChartData(
+        combined,
+        formatLabel,
+        metricsFormatAxis,
+        undefined,
+        metricsWindow,
+      );
       if (chart.data.length > 0) {
         chart.series.push({
           key: '__warning',
@@ -368,9 +404,19 @@ export function ClusterEmbeddedMonitoring({
       heapSeries,
       nodeColors,
       TREND_COLORS.memory,
+      metricsFormatAxis,
+      metricsWindow,
       tObs('charts.warningLine'),
     );
-  }, [caps.isK8sSession, containerMemSeries, seriesByKey, nodeColors, tObs]);
+  }, [
+    caps.isK8sSession,
+    containerMemSeries,
+    metricsFormatAxis,
+    metricsWindow,
+    seriesByKey,
+    nodeColors,
+    tObs,
+  ]);
 
   const heapBytesChart = useMemo(
     () =>
@@ -390,10 +436,11 @@ export function ClusterEmbeddedMonitoring({
           heapMax: tObs('charts.jvmHeapMaxSeries'),
         },
         formatLabel,
-        formatAxis,
+        formatAxis: metricsFormatAxis,
         nodeColors,
+        window: metricsWindow,
       }),
-    [caps.isK8sSession, seriesByKey, nodeColors, tObs],
+    [caps.isK8sSession, metricsFormatAxis, metricsWindow, seriesByKey, nodeColors, tObs],
   );
 
   const cpuChart = useMemo(
@@ -402,8 +449,10 @@ export function ClusterEmbeddedMonitoring({
         seriesByKey.get('cpu') ?? [],
         nodeColors,
         TREND_COLORS.cpu,
+        metricsFormatAxis,
+        metricsWindow,
       ),
-    [seriesByKey, nodeColors],
+    [metricsFormatAxis, metricsWindow, seriesByKey, nodeColors],
   );
 
   const gcChart = useMemo(
@@ -412,8 +461,10 @@ export function ClusterEmbeddedMonitoring({
         seriesByKey.get('gc') ?? [],
         nodeColors,
         TREND_COLORS.read,
+        metricsFormatAxis,
+        metricsWindow,
       ),
-    [seriesByKey, nodeColors],
+    [metricsFormatAxis, metricsWindow, seriesByKey, nodeColors],
   );
 
   const peakStats = useMemo(() => {
@@ -522,10 +573,11 @@ export function ClusterEmbeddedMonitoring({
     const bucketMs = DAY_MS / BUCKET_COUNT;
     const succeededBuckets = Array.from({length: BUCKET_COUNT}, () => 0);
     const failedBuckets = Array.from({length: BUCKET_COUNT}, () => 0);
+    const formatPeriod = createAxisTickFormatter({startMs: cutoff, endMs: now});
     const periods: string[] = [];
 
     for (let i = 0; i < BUCKET_COUNT; i += 1) {
-      periods.push(formatAxis(cutoff + (i + 1) * bucketMs));
+      periods.push(formatPeriod(cutoff + (i + 1) * bucketMs));
     }
 
     let totalSuccess = 0;
@@ -578,6 +630,10 @@ export function ClusterEmbeddedMonitoring({
     if (samples.length === 0) {
       return {mem: {data: [], series: []}, cpu: {data: [], series: []}};
     }
+    const formatEphemeralAxis = createAxisTickFormatter({
+      startMs: samples[0].ts,
+      endMs: samples[samples.length - 1].ts,
+    });
     const podKeys = Array.from(
       new Set(samples.flatMap((s) => s.pods.map((p) => p.key))),
     );
@@ -592,7 +648,7 @@ export function ClusterEmbeddedMonitoring({
           },
         ],
         formatLabel,
-        formatAxis,
+        formatEphemeralAxis,
       );
       const cpu = toLineChartData(
         [
@@ -604,7 +660,7 @@ export function ClusterEmbeddedMonitoring({
           },
         ],
         formatLabel,
-        formatAxis,
+        formatEphemeralAxis,
       );
       return {mem, cpu};
     }
@@ -633,8 +689,8 @@ export function ClusterEmbeddedMonitoring({
         .filter((pt): pt is [number, number] => pt !== null),
     }));
     return {
-      mem: toLineChartData(memSeries, formatLabel, formatAxis),
-      cpu: toLineChartData(cpuSeries, formatLabel, formatAxis),
+      mem: toLineChartData(memSeries, formatLabel, formatEphemeralAxis),
+      cpu: toLineChartData(cpuSeries, formatLabel, formatEphemeralAxis),
     };
   }, [sourceJob, tObs]);
 

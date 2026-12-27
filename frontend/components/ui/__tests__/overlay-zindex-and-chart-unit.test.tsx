@@ -25,6 +25,7 @@ import {
   type LineChartSeries,
 } from '@/components/arc/line-chart/line-chart';
 import {
+  allocateMemorySeriesColors,
   buildMemoryBytesChart,
   formatByteTick,
   formatCoresTick,
@@ -196,5 +197,74 @@ describe('overlay z-index hierarchy and LineChart unit deduplication', () => {
     ]);
     expect(chart.series.find((s) => s.key === 'container_limit')?.dashed).toBe(true);
     expect(chart.series.find((s) => s.key === 'heap_max')?.dashed).toBe(true);
+  });
+
+  it('assigns distinct colors to every solid memory series across multi-node containers and JVM heaps', () => {
+    const allocated = allocateMemorySeriesColors([
+      'container:pod-0#1',
+      'container:pod-1#1',
+      'heap:pod-0#1',
+      'heap:pod-1#1',
+    ]);
+    expect(new Set(allocated.values()).size).toBe(4);
+
+    const makeSeries = (key: string, label: string, val: number) => ({
+      key,
+      label,
+      points: [[1700000000000, val]] as [number, number][],
+    });
+    const twoNode = buildMemoryBytesChart({
+      containerUsed: [
+        makeSeries('container_mem_bytes', 'pod-0', 500),
+        makeSeries('container_mem_bytes', 'pod-1', 600),
+      ],
+      containerLimit: [],
+      heapUsed: [
+        makeSeries('heap_used_bytes', 'pod-0', 250),
+        makeSeries('heap_used_bytes', 'pod-1', 300),
+      ],
+      heapMax: [],
+      labels: {
+        containerUsed: '容器内存',
+        containerLimit: '容器限额',
+        heapUsed: 'JVM 堆已用',
+        heapMax: 'JVM 堆上限',
+      },
+      formatLabel: (ts) => String(ts),
+      formatAxis: (ts) => String(ts),
+    });
+    const solidColorsTwo = twoNode.series
+      .filter((s) => !s.dashed)
+      .map((s) => s.color);
+    expect(solidColorsTwo).toHaveLength(4);
+    expect(new Set(solidColorsTwo).size).toBe(4);
+
+    const threeNode = buildMemoryBytesChart({
+      containerUsed: [
+        makeSeries('container_mem_bytes', 'pod-0', 500),
+        makeSeries('container_mem_bytes', 'pod-1', 600),
+        makeSeries('container_mem_bytes', 'pod-2', 700),
+      ],
+      containerLimit: [],
+      heapUsed: [
+        makeSeries('heap_used_bytes', 'pod-0', 250),
+        makeSeries('heap_used_bytes', 'pod-1', 300),
+        makeSeries('heap_used_bytes', 'pod-2', 350),
+      ],
+      heapMax: [],
+      labels: {
+        containerUsed: '容器内存',
+        containerLimit: '容器限额',
+        heapUsed: 'JVM 堆已用',
+        heapMax: 'JVM 堆上限',
+      },
+      formatLabel: (ts) => String(ts),
+      formatAxis: (ts) => String(ts),
+    });
+    const solidColorsThree = threeNode.series
+      .filter((s) => !s.dashed)
+      .map((s) => s.color);
+    expect(solidColorsThree).toHaveLength(6);
+    expect(new Set(solidColorsThree).size).toBe(6);
   });
 });

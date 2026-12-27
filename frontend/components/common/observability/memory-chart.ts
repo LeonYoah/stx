@@ -20,13 +20,41 @@ import {
   formatBytes,
 } from '@/components/common/dashboard/dashboard-format';
 import {
-  TREND_COLORS,
   toLineChartData,
+  type LineChartWindow,
   type NamedSeries,
 } from '@/components/common/sync/job-detail/metrics-trend-data';
 import type {HomeDashboardSeries} from '@/lib/services/dashboard';
 
 export type MemoryDisplayMode = 'percent' | 'bytes';
+
+export const MEMORY_SOLID_PALETTE = [
+  'var(--series-4)',
+  'var(--series-1)',
+  'var(--series-2)',
+  'var(--series-3)',
+  'var(--info)',
+  'var(--success)',
+  'color-mix(in oklab, var(--series-1) 55%, var(--series-2))',
+  'color-mix(in oklab, var(--series-4) 55%, var(--series-1))',
+  'color-mix(in oklab, var(--series-2) 55%, var(--danger))',
+  'color-mix(in oklab, var(--series-3) 55%, var(--series-2))',
+  'color-mix(in oklab, var(--series-1) 60%, var(--foreground))',
+  'color-mix(in oklab, var(--series-4) 60%, var(--foreground))',
+] as const;
+
+export function allocateMemorySeriesColors(keys: string[]): Map<string, string> {
+  const colors = new Map<string, string>();
+  let index = 0;
+  for (const key of keys) {
+    if (colors.has(key)) {
+      continue;
+    }
+    colors.set(key, MEMORY_SOLID_PALETTE[index % MEMORY_SOLID_PALETTE.length]);
+    index += 1;
+  }
+  return colors;
+}
 
 export const formatPercentTick = (value: number): string =>
   `${Math.round(value)}%`;
@@ -77,6 +105,14 @@ export function latestSeriesValue(
   return undefined;
 }
 
+function seriesInstanceKey(
+  prefix: string,
+  item: HomeDashboardSeries,
+  index: number,
+): string {
+  return `${prefix}:${item.label}#${item.cluster_id ?? index}`;
+}
+
 export function buildMemoryBytesChart({
   containerUsed,
   containerLimit,
@@ -85,8 +121,8 @@ export function buildMemoryBytesChart({
   labels,
   formatLabel,
   formatAxis,
-  nodeColors,
   singleTarget = false,
+  window,
 }: {
   containerUsed: HomeDashboardSeries[];
   containerLimit: HomeDashboardSeries[];
@@ -102,6 +138,7 @@ export function buildMemoryBytesChart({
   formatAxis: (ts: number) => string;
   nodeColors?: Map<string, string>;
   singleTarget?: boolean;
+  window?: LineChartWindow;
 }) {
   const hasContainer = containerUsed.length > 0;
   const distinctInstances = new Set(
@@ -109,6 +146,11 @@ export function buildMemoryBytesChart({
   );
   const instanceCount = distinctInstances.size;
   const compactSeries = singleTarget || instanceCount <= 1;
+  const solidKeys = [
+    ...containerUsed.map((item, idx) => seriesInstanceKey('container_used', item, idx)),
+    ...heapUsed.map((item, idx) => seriesInstanceKey('heap_used', item, idx)),
+  ];
+  const solidColors = allocateMemorySeriesColors(solidKeys);
   const named: NamedSeries[] = [];
 
   if (compactSeries) {
@@ -118,7 +160,7 @@ export function buildMemoryBytesChart({
           key: idx === 0 ? 'container_used' : `container_used:${idx}`,
           name: labels.containerUsed,
           points: item.points,
-          color: TREND_COLORS.memory,
+          color: solidColors.get(seriesInstanceKey('container_used', item, idx)),
         })),
         ...containerLimit.map((item, idx) => ({
           key: idx === 0 ? 'container_limit' : `container_limit:${idx}`,
@@ -131,7 +173,7 @@ export function buildMemoryBytesChart({
           key: idx === 0 ? 'heap_used' : `heap_used:${idx}`,
           name: labels.heapUsed,
           points: item.points,
-          color: TREND_COLORS.cpu,
+          color: solidColors.get(seriesInstanceKey('heap_used', item, idx)),
         })),
         ...heapMax.map((item, idx) => ({
           key: idx === 0 ? 'heap_max' : `heap_max:${idx}`,
@@ -147,7 +189,7 @@ export function buildMemoryBytesChart({
           key: idx === 0 ? 'heap_used' : `heap_used:${idx}`,
           name: labels.heapUsed,
           points: item.points,
-          color: TREND_COLORS.memory,
+          color: solidColors.get(seriesInstanceKey('heap_used', item, idx)),
         })),
         ...heapMax.map((item, idx) => ({
           key: idx === 0 ? 'heap_max' : `heap_max:${idx}`,
@@ -158,17 +200,17 @@ export function buildMemoryBytesChart({
         })),
       );
     }
-    return toLineChartData(named, formatLabel, formatAxis);
+    return toLineChartData(named, formatLabel, formatAxis, undefined, window);
   }
 
   if (instanceCount <= 2) {
     if (hasContainer) {
       named.push(
-        ...containerUsed.map((item) => ({
+        ...containerUsed.map((item, idx) => ({
           key: `container_used:${item.label}`,
           name: `${item.label} · ${labels.containerUsed}`,
           points: item.points,
-          color: nodeColors?.get(item.label) ?? TREND_COLORS.memory,
+          color: solidColors.get(seriesInstanceKey('container_used', item, idx)),
         })),
         ...containerLimit.map((item) => ({
           key: `container_limit:${item.label}`,
@@ -177,11 +219,11 @@ export function buildMemoryBytesChart({
           color: 'var(--warning)',
           dashed: true,
         })),
-        ...heapUsed.map((item) => ({
+        ...heapUsed.map((item, idx) => ({
           key: `heap_used:${item.label}`,
           name: `${item.label} · ${labels.heapUsed}`,
           points: item.points,
-          color: nodeColors?.get(item.label) ?? TREND_COLORS.cpu,
+          color: solidColors.get(seriesInstanceKey('heap_used', item, idx)),
         })),
         ...heapMax.map((item) => ({
           key: `heap_max:${item.label}`,
@@ -193,11 +235,11 @@ export function buildMemoryBytesChart({
       );
     } else {
       named.push(
-        ...heapUsed.map((item) => ({
+        ...heapUsed.map((item, idx) => ({
           key: `heap_used:${item.label}`,
           name: `${item.label} · ${labels.heapUsed}`,
           points: item.points,
-          color: nodeColors?.get(item.label) ?? TREND_COLORS.memory,
+          color: solidColors.get(seriesInstanceKey('heap_used', item, idx)),
         })),
         ...heapMax.map((item) => ({
           key: `heap_max:${item.label}`,
@@ -208,36 +250,36 @@ export function buildMemoryBytesChart({
         })),
       );
     }
-    return toLineChartData(named, formatLabel, formatAxis);
+    return toLineChartData(named, formatLabel, formatAxis, undefined, window);
   }
 
   if (hasContainer) {
     named.push(
-      ...containerUsed.map((item) => ({
+      ...containerUsed.map((item, idx) => ({
         key: `container_used:${item.label}`,
         name: `${item.label} · ${labels.containerUsed}`,
         points: item.points,
-        color: nodeColors?.get(item.label) ?? TREND_COLORS.memory,
+        color: solidColors.get(seriesInstanceKey('container_used', item, idx)),
       })),
-      ...heapUsed.map((item) => ({
+      ...heapUsed.map((item, idx) => ({
         key: `heap_used:${item.label}`,
         name: `${item.label} · ${labels.heapUsed}`,
         points: item.points,
-        color: nodeColors?.get(item.label) ?? TREND_COLORS.cpu,
+        color: solidColors.get(seriesInstanceKey('heap_used', item, idx)),
       })),
     );
   } else {
     named.push(
-      ...heapUsed.map((item) => ({
+      ...heapUsed.map((item, idx) => ({
         key: `heap_used:${item.label}`,
         name: `${item.label} · ${labels.heapUsed}`,
         points: item.points,
-        color: nodeColors?.get(item.label) ?? TREND_COLORS.memory,
+        color: solidColors.get(seriesInstanceKey('heap_used', item, idx)),
       })),
     );
   }
 
-  const chart = toLineChartData(named, formatLabel, formatAxis);
+  const chart = toLineChartData(named, formatLabel, formatAxis, undefined, window);
   if (chart.data.length === 0) {
     return chart;
   }

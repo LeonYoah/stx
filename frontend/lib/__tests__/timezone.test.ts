@@ -15,11 +15,17 @@
  * limitations under the License.
  */
 
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+  clearTimezoneFormatterCachesForTest,
+  createAxisTickFormatter,
+  formatAxisTick,
+  formatDateTimeMinuteTz,
   formatDateTimeTz,
   formatDateTz,
   formatTimeTz,
+  isSameDayInZone,
+  isSameYearInZone,
   isValidTimezone,
   listTimezones,
   parseTime,
@@ -29,6 +35,7 @@ import {
   setSystemTimezone,
   setUserTimezonePreference,
   wallTimeToRFC3339,
+  zonedMidnightMs,
   zonedWallTimeToDate,
 } from '../timezone';
 
@@ -80,7 +87,6 @@ describe('wall-time inputs', () => {
   });
 
   it('handles DST transitions', () => {
-    // 2026-03-08 New York 跳过 02:00-03:00 / spring forward
     expect(zonedWallTimeToDate('2026-03-08T01:30', 'America/New_York')?.toISOString()).toBe('2026-03-08T06:30:00.000Z');
     expect(zonedWallTimeToDate('2026-03-08T03:30', 'America/New_York')?.toISOString()).toBe('2026-03-08T07:30:00.000Z');
     expect(zonedWallTimeToDate('2026-11-01T12:00', 'America/New_York')?.toISOString()).toBe('2026-11-01T17:00:00.000Z');
@@ -101,5 +107,94 @@ describe('wall-time inputs', () => {
     setSystemTimezone('Asia/Tokyo');
     expect(resolveCronTimezone('')).toBe('Asia/Tokyo');
     expect(resolveCronTimezone('Bad/Zone')).toBe('Asia/Tokyo');
+  });
+});
+
+describe('formatAxisTick', () => {
+  afterEach(() => setUserTimezonePreference(''));
+
+  const HOUR = 3_600_000;
+  const DAY = 86_400_000;
+
+  it('formats same-day short windows as HH:mm in the user timezone', () => {
+    setUserTimezonePreference('Asia/Shanghai');
+    const ts = Date.parse('2026-10-14T05:30:00Z');
+    expect(formatAxisTick(ts, HOUR, {sameDay: true})).toBe('13:30');
+    const fmt = createAxisTickFormatter({
+      startMs: Date.parse('2026-10-14T04:00:00Z'),
+      endMs: Date.parse('2026-10-14T06:00:00Z'),
+    });
+    expect(fmt(ts)).toBe('13:30');
+  });
+
+  it('includes MM/DD HH:mm for cross-day windows under 30 days including 24h crossing midnight', () => {
+    setUserTimezonePreference('Asia/Shanghai');
+    const startMs = Date.parse('2026-10-14T14:00:00Z');
+    const endMs = Date.parse('2026-10-15T14:00:00Z');
+    expect(isSameDayInZone(startMs, endMs, 'Asia/Shanghai')).toBe(false);
+    const fmt24h = createAxisTickFormatter({startMs, endMs});
+    expect(fmt24h(Date.parse('2026-10-14T16:00:00Z'))).toBe('10/15 00:00');
+    expect(fmt24h(Date.parse('2026-10-14T15:30:00Z'))).toBe('10/14 23:30');
+
+    const crossMidnightShort = createAxisTickFormatter({
+      startMs: Date.parse('2026-10-14T15:30:00Z'),
+      endMs: Date.parse('2026-10-14T16:30:00Z'),
+    });
+    expect(crossMidnightShort(Date.parse('2026-10-14T16:15:00Z'))).toBe('10/15 00:15');
+
+    expect(
+      formatAxisTick(Date.parse('2026-10-14T05:30:00Z'), 7 * DAY, {
+        timeZone: 'America/New_York',
+      }),
+    ).toBe('10/14 01:30');
+  });
+
+  it('formats >=30d same-year spans as MM/DD and cross-year spans as YYYY/MM/DD', () => {
+    setUserTimezonePreference('Asia/Shanghai');
+    const ts = Date.parse('2026-10-14T16:30:00Z');
+    expect(formatAxisTick(ts, 30 * DAY)).toBe('10/15');
+    expect(formatAxisTick(ts, 365 * DAY)).toBe('2026/10/15');
+
+    const crossYear = createAxisTickFormatter({
+      startMs: Date.parse('2025-12-30T00:00:00Z'),
+      endMs: Date.parse('2026-01-03T00:00:00Z'),
+    });
+    expect(isSameYearInZone(Date.parse('2025-12-30T00:00:00Z'), Date.parse('2026-01-03T00:00:00Z'), 'Asia/Shanghai')).toBe(false);
+    expect(crossYear(Date.parse('2025-12-31T16:30:00Z'))).toBe('2026/01/01');
+  });
+
+  it('aligns zonedMidnightMs to local midnight in non-UTC timezones', () => {
+    expect(zonedMidnightMs(2026, 10, 15, 'Asia/Shanghai')).toBe(Date.parse('2026-10-14T16:00:00Z'));
+    expect(zonedMidnightMs(2026, 10, 15, 'UTC')).toBe(Date.parse('2026-10-15T00:00:00Z'));
+  });
+
+  it('caches isValidTimezone and Intl.DateTimeFormat instances across repeated calls', () => {
+    clearTimezoneFormatterCachesForTest();
+    setUserTimezonePreference('Asia/Shanghai');
+    const OriginalDTF = Intl.DateTimeFormat;
+    let constructs = 0;
+    const SpyDTF = function (
+      this: unknown,
+      locales?: string | string[],
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      constructs += 1;
+      return new OriginalDTF(locales, options);
+    } as unknown as typeof Intl.DateTimeFormat;
+    vi.stubGlobal('Intl', {...Intl, DateTimeFormat: SpyDTF});
+    try {
+      const startMs = Date.parse('2026-10-08T00:00:00Z');
+      const endMs = Date.parse('2026-10-15T00:00:00Z');
+      const axisFormatter = createAxisTickFormatter({startMs, endMs});
+      for (let i = 0; i < 240; i += 1) {
+        const ts = startMs + i * 3_600_000;
+        formatDateTimeMinuteTz(ts);
+        axisFormatter(ts);
+      }
+      expect(constructs).toBeLessThanOrEqual(4);
+    } finally {
+      vi.unstubAllGlobals();
+      clearTimezoneFormatterCachesForTest();
+    }
   });
 });

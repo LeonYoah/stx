@@ -28,6 +28,7 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/pkg/httpx"
+	"github.com/LeonYoah/stx/internal/pkg/promquery"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -200,8 +201,17 @@ func (h *Handler) GetPlatformHealth(c *gin.Context) {
 }
 
 func (h *Handler) GetPlatformSnapshot(c *gin.Context) {
-	data, err := h.service.GetPlatformSnapshot(c.Request.Context())
+	window, err := promquery.ParseWindow(c.Query("start"), c.Query("end"), time.Now())
 	if err != nil {
+		c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+		return
+	}
+	data, err := h.service.GetPlatformSnapshotWithWindow(c.Request.Context(), c.Query("range"), window)
+	if err != nil {
+		if errors.Is(err, ErrInvalidPlatformWindow) {
+			c.JSON(http.StatusBadRequest, Response{ErrorMsg: err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, Response{ErrorMsg: "Failed to get platform snapshot: " + err.Error()})
 		return
 	}

@@ -127,6 +127,21 @@ const baseRestrictedSyntaxRules = [
     message:
       '禁止业务代码手写 kubernetes_*/yarn_* 部署形态字面量比较：请统一走 @/lib/infra 判定函数。',
   },
+  {
+    selector:
+      "CallExpression[callee.type='MemberExpression'][callee.property.name='slice'][callee.object.type='CallExpression'][callee.object.callee.name=/^formatDateTime(?:Minute)?Tz$/][arguments.0.type='UnaryExpression'][arguments.0.operator='-'][arguments.0.argument.value=5]",
+    message:
+      '禁止对 formatDateTimeMinuteTz / formatDateTimeTz 硬截取 .slice(-5) 生成坐标轴刻度：请统一使用 @/lib/timezone 的 createAxisTickFormatter / formatAxisTick（跨天自适应且复用 Formatter 缓存）。',
+  },
+];
+
+const intlDateTimeRestrictedSyntaxRules = [
+  {
+    selector:
+      "NewExpression[callee.type='MemberExpression'][callee.object.name='Intl'][callee.property.name='DateTimeFormat']",
+    message:
+      '禁止在组件/业务代码中直接调用 new Intl.DateTimeFormat(...) 绕开全局时区与 Formatter 缓存：请统一使用 @/lib/timezone（formatDateTimeMinuteTz / formatDateTimeTz / formatDateTz / formatTimeTz / createAxisTickFormatter / formatAxisTick）。',
+  },
 ];
 
 const k8sPodStatusRestrictedSyntaxRules = [
@@ -433,12 +448,17 @@ const lucideRestrictedImportNames = [
   'MoonIcon',
 ];
 
-const allAppRestrictedSyntaxRules = [
+const allAppRestrictedSyntaxRulesWithoutIntl = [
   ...baseRestrictedSyntaxRules,
   ...k8sPodStatusRestrictedSyntaxRules,
   ...tableCellRestrictedSyntaxRules,
   ...listRowBadgeRestrictedSyntaxRules,
   ...hintCopyRestrictedSyntaxRules,
+];
+
+const allAppRestrictedSyntaxRules = [
+  ...allAppRestrictedSyntaxRulesWithoutIntl,
+  ...intlDateTimeRestrictedSyntaxRules,
 ];
 
 const eslintConfig = [
@@ -629,6 +649,29 @@ const eslintConfig = [
     files: ['lib/infra.ts'],
     rules: {
       'no-restricted-syntax': 'off',
+    },
+  },
+  {
+    files: [
+      'lib/timezone.ts',
+      'components/arc/timeline/timeline.tsx',
+      'components/arc/date-range-picker/date-range-picker.tsx',
+      'components/charts/heat-calendar/utils.ts',
+      'components/common/sync/task-schedule-cron.ts',
+    ],
+    rules: {
+      'no-restricted-syntax': ['error', ...allAppRestrictedSyntaxRulesWithoutIntl],
+    },
+  },
+  {
+    files: ['components/common/sync/TaskScheduleSidebarPanel.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...allAppRestrictedSyntaxRulesWithoutIntl,
+        ...truncatedTitleRestrictedSyntaxRules,
+        ...cursorNotAllowedRestrictedSyntaxRules,
+      ],
     },
   },
   {

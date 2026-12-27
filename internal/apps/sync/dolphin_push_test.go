@@ -1057,3 +1057,196 @@ func TestPushDolphinDryRunMessagesLocalized(t *testing.T) {
 		t.Fatalf("update en message = %q", updateEN.Message)
 	}
 }
+
+func TestPushDolphinNewWorkflowCustomSchedule(t *testing.T) {
+	newTrackingServer := func(t *testing.T) (*httptest.Server, *[]string, *string) {
+		t.Helper()
+		var calls []string
+		var lastScheduleJSON string
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			calls = append(calls, request.Method+" "+request.URL.Path)
+			switch {
+			case strings.HasSuffix(request.URL.Path, "/tenants/list"):
+				writeDolphinOK(writer, []map[string]any{{"id": 1, "tenantCode": "default"}})
+			case strings.Contains(request.URL.Path, "gen-task-codes"):
+				writeDolphinOK(writer, []int64{88001})
+			case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/process-definition"):
+				writeDolphinOK(writer, map[string]any{"code": 91001, "version": 1})
+			case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/schedules"):
+				body, _ := io.ReadAll(request.Body)
+				form, _ := url.ParseQuery(string(body))
+				lastScheduleJSON = form.Get("schedule")
+				writeDolphinOK(writer, map[string]any{"id": 77})
+			case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/schedules"):
+				writeDolphinOK(writer, map[string]any{"totalList": []map[string]any{{"id": 77, "releaseState": "OFFLINE"}}})
+			case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/schedules/77/online"):
+				writeDolphinOK(writer, true)
+			default:
+				writeDolphinOK(writer, true)
+			}
+		}))
+		t.Cleanup(server.Close)
+		return server, &calls, &lastScheduleJSON
+	}
+
+	hasCall := func(calls []string, needle string) bool {
+		for _, c := range calls {
+			if strings.Contains(c, needle) {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("custom schedule online by default", func(t *testing.T) {
+		server, calls, schedJSON := newTrackingServer(t)
+		service, task, connID := newBoundPushService(t, server)
+		res, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode:             "new",
+			ConnectionID:     connID,
+			ProjectCode:      7,
+			WorkflowName:     "wf-sched-on",
+			ScheduleCron:     "0 9 * * MON-FRI",
+			ScheduleTimezone: "Asia/Shanghai",
+		})
+		if err != nil {
+			t.Fatalf("push custom schedule online: %v", err)
+		}
+		if res.Warning != "" {
+			t.Fatalf("unexpected warning: %q", res.Warning)
+		}
+		if !strings.Contains(*schedJSON, `"crontab":"0 0 9 ? * MON-FRI"`) || !strings.Contains(*schedJSON, `"timezoneId":"Asia/Shanghai"`) {
+			t.Fatalf("unexpected schedule payload: %s", *schedJSON)
+		}
+		if !hasCall(*calls, "POST /projects/7/schedules/77/online") {
+			t.Fatalf("expected schedule to be brought online, calls=%v", *calls)
+		}
+	})
+
+	t.Run("custom schedule paused when schedule_online is false", func(t *testing.T) {
+		server, calls, schedJSON := newTrackingServer(t)
+		service, task, connID := newBoundPushService(t, server)
+		online := false
+		_, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode:             "new",
+			ConnectionID:     connID,
+			ProjectCode:      7,
+			WorkflowName:     "wf-sched-off",
+			ScheduleCron:     "0 9 * * MON-FRI",
+			ScheduleTimezone: "UTC",
+			ScheduleOnline:   &online,
+		})
+		if err != nil {
+			t.Fatalf("push custom schedule paused: %v", err)
+		}
+		if !strings.Contains(*schedJSON, `"timezoneId":"UTC"`) {
+			t.Fatalf("unexpected schedule payload: %s", *schedJSON)
+		}
+		if hasCall(*calls, "/online") {
+			t.Fatalf("did not expect OnlineSchedules when schedule_online=false, calls=%v", *calls)
+		}
+	})
+
+	t.Run("no schedule skips OnlineSchedules", func(t *testing.T) {
+		server, calls, _ := newTrackingServer(t)
+		service, task, connID := newBoundPushService(t, server)
+		_, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode:         "new",
+			ConnectionID: connID,
+			ProjectCode:  7,
+			WorkflowName: "wf-no-sched",
+		})
+		if err != nil {
+			t.Fatalf("push without schedule: %v", err)
+		}
+		if hasCall(*calls, "/schedules") {
+			t.Fatalf("expected no schedule calls when no schedule requested, calls=%v", *calls)
+		}
+	})
+
+	t.Run("invalid cron and timezone return 400 ErrDolphinPushInvalid", func(t *testing.T) {
+		server, _, _ := newTrackingServer(t)
+		service, task, connID := newBoundPushService(t, server)
+		actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+		_, err := service.PushDolphin(context.Background(), actor, task.ID, &DolphinPushRequest{
+			Mode:         "new",
+			ConnectionID: connID,
+			ProjectCode:  7,
+			WorkflowName: "wf-bad-cron",
+			ScheduleCron: "invalid cron",
+			DryRun:       true,
+		})
+		if !errors.Is(err, ErrDolphinPushInvalid) {
+			t.Fatalf("expected ErrDolphinPushInvalid for bad cron, got %v", err)
+		}
+
+		_, err = service.PushDolphin(context.Background(), actor, task.ID, &DolphinPushRequest{
+			Mode:             "new",
+			ConnectionID:     connID,
+			ProjectCode:      7,
+			WorkflowName:     "wf-bad-tz",
+			ScheduleCron:     "0 9 * * *",
+			ScheduleTimezone: "Mars/Olympus",
+			DryRun:           true,
+		})
+		if !errors.Is(err, ErrDolphinPushInvalid) {
+			t.Fatalf("expected ErrDolphinPushInvalid for bad timezone, got %v", err)
+		}
+	})
+
+	t.Run("dry run validates custom schedule and emits dom/dow warning and localized message", func(t *testing.T) {
+		server, calls, _ := newTrackingServer(t)
+		service, task, connID := newBoundPushService(t, server)
+		zhCtx := locale.WithLocale(context.Background(), locale.ZH)
+		res, err := service.PushDolphin(zhCtx, executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode:             "new",
+			ConnectionID:     connID,
+			ProjectCode:      7,
+			WorkflowName:     "wf-dry-dom-dow",
+			ScheduleCron:     "0 9 1 * 3",
+			ScheduleTimezone: "Asia/Shanghai",
+			DryRun:           true,
+		})
+		if err != nil {
+			t.Fatalf("dry-run custom schedule: %v", err)
+		}
+		if !strings.Contains(res.Message, "0 0 9 1 * ?") || !strings.Contains(res.Message, "Asia/Shanghai") {
+			t.Fatalf("unexpected dry-run message: %q", res.Message)
+		}
+		if !strings.Contains(res.Warning, "日期与星期") {
+			t.Fatalf("expected dom/dow warning, got %q", res.Warning)
+		}
+		if hasCall(*calls, "POST /projects/7/process-definition") {
+			t.Fatalf("dry-run must not write workflow, calls=%v", *calls)
+		}
+	})
+
+	t.Run("backward compatible use_builtin_schedule and reuse warning", func(t *testing.T) {
+		server, calls, schedJSON := newTrackingServer(t)
+		service, task, connID := newBoundPushService(t, server)
+		task.Definition = JSONMap{"schedule": map[string]any{"enabled": true, "cron_expr": "0 8 * * *", "timezone": "Asia/Tokyo"}}
+		if err := service.repo.UpdateTask(context.Background(), task); err != nil {
+			t.Fatalf("update task def: %v", err)
+		}
+		if _, _, err := service.PublishTask(context.Background(), task.ID, "with schedule", 1); err != nil {
+			t.Fatalf("publish task: %v", err)
+		}
+		_, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+			Mode:               "new",
+			ConnectionID:       connID,
+			ProjectCode:        7,
+			WorkflowName:       "wf-builtin",
+			UseBuiltinSchedule: true,
+		})
+		if err != nil {
+			t.Fatalf("push use_builtin_schedule: %v", err)
+		}
+		if !strings.Contains(*schedJSON, `"crontab":"0 0 8 ? * *"`) || !strings.Contains(*schedJSON, `"timezoneId":"Asia/Tokyo"`) {
+			t.Fatalf("unexpected builtin schedule payload: %s", *schedJSON)
+		}
+		if !hasCall(*calls, "POST /projects/7/schedules/77/online") {
+			t.Fatalf("expected builtin schedule online, calls=%v", *calls)
+		}
+	})
+}

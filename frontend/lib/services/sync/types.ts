@@ -1050,6 +1050,9 @@ export interface DolphinPushRequest {
   upstreams?: number[];
   downstreams?: number[];
   use_builtin_schedule?: boolean;
+  schedule_cron?: string;
+  schedule_timezone?: string;
+  schedule_online?: boolean;
   timeout?: string;
   variables?: Record<string, string>;
   worker_group?: string;

@@ -302,3 +302,62 @@ export function cronToText(expr: string, t: CronTranslator) {
     return t('invalidCronExpression');
   }
 }
+
+function mapQuartzDowToken(token: string): string {
+  const trimmed = token.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return trimmed;
+  }
+  const n = Number(trimmed);
+  if (n === 0 || n === 7) {
+    return '1';
+  }
+  if (n >= 1 && n <= 6) {
+    return String(n + 1);
+  }
+  return trimmed;
+}
+
+function mapQuartzWeekdayField(expr: string): string {
+  return expr
+    .split(',')
+    .map((rawPart) => {
+      const slashIndex = rawPart.indexOf('/');
+      const suffix = slashIndex >= 0 ? rawPart.slice(slashIndex) : '';
+      const base = slashIndex >= 0 ? rawPart.slice(0, slashIndex) : rawPart;
+      const dashIndex = base.indexOf('-');
+      if (dashIndex >= 0) {
+        return `${mapQuartzDowToken(base.slice(0, dashIndex))}-${mapQuartzDowToken(base.slice(dashIndex + 1))}${suffix}`;
+      }
+      return `${mapQuartzDowToken(base)}${suffix}`;
+    })
+    .join(',');
+}
+
+export function toDolphinQuartzCron(
+  expr: string,
+): {crontab: string; domDowConflict: boolean} | null {
+  const trimmed = expr.trim();
+  const fields = splitCron(trimmed);
+  if (fields.length !== 5) {
+    return null;
+  }
+  try {
+    parseCron(trimmed);
+  } catch {
+    return null;
+  }
+  const [minute, hour, rawDom, month, rawDow] = fields;
+  const domDowConflict = rawDom !== '*' && rawDow !== '*';
+  let dom = rawDom;
+  let dow = mapQuartzWeekdayField(rawDow);
+  if (rawDom !== '*') {
+    dow = '?';
+  } else {
+    dom = '?';
+  }
+  return {
+    crontab: `0 ${minute} ${hour} ${dom} ${month} ${dow}`,
+    domDowConflict,
+  };
+}

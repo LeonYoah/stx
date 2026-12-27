@@ -166,6 +166,10 @@ describe('TaskScheduleSidebarPanel', () => {
     expect(screen.queryByText(/ds:999:86/)).toBeNull();
     expect(screen.getAllByText(/Dolphin 调度/).length).toBe(2);
     expect(screen.getByText(/请先发布新版本再更新节点/)).toBeTruthy();
+    const ws = zh.workbenchStudio as unknown as Record<string, string>;
+    expect(screen.getByTestId('dolphin-unbind-section')).toHaveTextContent(
+      ws.dolphinUnbindFootnote,
+    );
     expect(screen.queryByRole('button', {name: /打开令牌管理/})).toBeNull();
     expect(
       document.querySelector('a[href="/admin/users?tab=tokens"]'),
@@ -205,7 +209,7 @@ describe('TaskScheduleSidebarPanel', () => {
     });
   });
 
-  it('shows compact CronExpressionEditor with always-visible preview, 3-to-5 run toggle, and collapsed 5-field segments when enabled', async () => {
+  it('shows compact CronExpressionEditor with always-visible 5-field segments, timezone combobox, and all 5 preview runs when enabled', async () => {
     getDolphinTaskStatus.mockResolvedValue({
       binding: null,
       published_version: 1,
@@ -229,10 +233,11 @@ describe('TaskScheduleSidebarPanel', () => {
     const ws = zh.workbenchStudio as unknown as Record<string, string>;
     expect(screen.queryByText(ws.scheduleUnsavedHint)).toBeNull();
     expect(screen.getByTestId('cron-compact-preview')).toBeTruthy();
-    expect(screen.queryByTestId('cron-segments-panel')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('cron-segments-toggle'));
-    expect(screen.getByTestId('cron-segments-panel')).toBeTruthy();
+    expect(screen.getByTestId('cron-five-fields')).toBeTruthy();
+    expect(screen.getByTestId('cron-timezone-select')).toBeTruthy();
+    expect(screen.getByTestId('cron-next-runs').children.length).toBe(5);
+    expect(screen.queryByTestId('cron-runs-toggle')).toBeNull();
+    expect(screen.queryByTestId('cron-segments-toggle')).toBeNull();
 
     fireEvent.click(screen.getByTestId('schedule-tab-dolphin'));
     expect(screen.getByTestId('dolphin-unbound-card')).toBeTruthy();

@@ -386,9 +386,8 @@ export function TaskScheduleSidebarPanel({
                   invalidCronExpression: t('invalidCronExpression'),
                   morePresets: t('cronMorePresets'),
                   lessPresets: t('cronLessPresets'),
-                  showAllRuns: t('cronShowAllRuns', {count: 5}),
-                  showFewerRuns: t('cronShowFewerRuns'),
-                  segmentsAndTimezone: t('cronSegmentsAndTimezone'),
+                  timezoneSearchPlaceholder: t('cronTimezoneSearchPlaceholder'),
+                  timezoneEmpty: t('cronTimezoneEmpty'),
                 }}
                 presets={presets}
                 renderPresetLabel={(key) => t(key)}
@@ -519,14 +518,17 @@ export function TaskScheduleSidebarPanel({
               ) : null}
 
               {canEdit ? (
-                <div className='border-t border-border/50 pt-2.5'>
+                <div
+                  className='space-y-1.5 border-t border-border/50 pt-2.5'
+                  data-testid='dolphin-unbind-section'
+                >
                   <ConfirmMorph
                     tone='danger'
                     confirmMode='press'
                     icon={<Unplug className='size-3.5' />}
                     label={t('dolphinUnbind')}
                     prompt={t('dolphinUnbindPrompt')}
-                    confirmLabel={t('dolphinUnbind')}
+                    confirmLabel={t('dolphinUnbindConfirmShort')}
                     cancelLabel={t('cancel')}
                     pendingLabel={t('dolphinUnbindPending')}
                     doneLabel={t('dolphinUnbound')}
@@ -536,6 +538,9 @@ export function TaskScheduleSidebarPanel({
                       await reloadDolphin();
                     }}
                   />
+                  <p className='text-[11px] text-muted-foreground'>
+                    {t('dolphinUnbindFootnote')}
+                  </p>
                 </div>
               ) : null}
             </>

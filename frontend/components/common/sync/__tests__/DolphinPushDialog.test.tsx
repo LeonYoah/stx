@@ -260,7 +260,7 @@ describe('DolphinPushDialog', () => {
     expect(await screen.findByTestId('dolphin-confirm-push')).toBeTruthy();
   });
 
-  it('prefills workflow name from taskName, renders tenant select for multiple tenants, and disables builtin schedule checkbox when task has no cron', async () => {
+  it('prefills workflow name from taskName, renders tenant select for multiple tenants, and hides builtin schedule option when task has no cron', async () => {
     listSchedulerConnections.mockResolvedValue({
       items: [{id: 1, name: 'ds-319', base_url: 'http://ds', token_set: true}],
     });
@@ -280,11 +280,83 @@ describe('DolphinPushDialog', () => {
     )) as HTMLInputElement;
     expect(wfInput.value).toBe('orders_sync');
     expect(await screen.findByTestId('dolphin-tenant-select')).toBeTruthy();
-
-    const checkbox = screen.getByRole('checkbox', {name: /沿用 STX 内置定时/});
-    expect(checkbox).toBeDisabled();
+    expect(screen.getByTestId('dolphin-sched-mode-none')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByTestId('dolphin-sched-mode-custom')).toBeTruthy();
+    expect(screen.queryByTestId('dolphin-sched-mode-builtin')).toBeNull();
     expect(document.querySelector('details')).toBeNull();
     expect(screen.getByTestId('dolphin-toggle-new-connection')).toBeTruthy();
+  });
+
+  it('supports custom schedule with live Quartz preview and sends schedule_cron, schedule_timezone, and schedule_online on push', async () => {
+    listSchedulerConnections.mockResolvedValue({
+      items: [{id: 1, name: 'ds-319', base_url: 'http://ds', token_set: true}],
+    });
+    listDolphinProjects.mockResolvedValue([{code: 10, name: 'Demo'}]);
+    pushDolphin.mockResolvedValue({
+      dry_run: true,
+      mode: 'new',
+      cycle: false,
+      message: '预演通过：将新建单节点 SHELL 工作流，并创建且上线定时',
+    });
+
+    renderDialog(
+      {published_version: 1, builtin_schedule: null},
+      {taskName: 'orders_sync'},
+    );
+
+    fireEvent.click(await screen.findByTestId('dolphin-sched-mode-custom'));
+    expect(screen.getByTestId('dolphin-custom-schedule-panel')).toBeTruthy();
+    expect(screen.getByTestId('dolphin-quartz-preview')).toHaveTextContent(
+      '将写入 Dolphin：0 0 9 ? * MON-FRI',
+    );
+    expect(
+      screen.getByRole('checkbox', {name: '创建后立即上线定时'}),
+    ).toBeChecked();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('dolphin-dry-run'));
+    });
+
+    await waitFor(() => {
+      expect(pushDolphin).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({
+          mode: 'new',
+          use_builtin_schedule: false,
+          schedule_cron: '0 9 * * MON-FRI',
+          schedule_online: true,
+          dry_run: true,
+        }),
+      );
+    });
+  });
+
+  it('defaults to reusing built-in schedule when task has a built-in cron', async () => {
+    listSchedulerConnections.mockResolvedValue({
+      items: [{id: 1, name: 'ds-319', base_url: 'http://ds', token_set: true}],
+    });
+    listDolphinProjects.mockResolvedValue([{code: 10, name: 'Demo'}]);
+
+    renderDialog(
+      {
+        published_version: 1,
+        builtin_schedule: {
+          cron_expr: '0 8 * * *',
+          timezone: 'Asia/Shanghai',
+          enabled: true,
+        },
+      },
+      {taskName: 'orders_sync'},
+    );
+
+    const builtinBtn = await screen.findByTestId('dolphin-sched-mode-builtin');
+    expect(builtinBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('dolphin-quartz-preview')).toHaveTextContent(
+      '将写入 Dolphin：0 0 8 ? * *',
+    );
   });
 
   it('warns inline when Dolphin has no tenants and supports retry on project load failure', async () => {

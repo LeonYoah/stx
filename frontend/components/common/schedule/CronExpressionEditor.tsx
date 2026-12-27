@@ -21,6 +21,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type ClipboardEvent,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
@@ -28,7 +29,10 @@ import {
 import {ChevronDown, ChevronRight} from 'lucide-react';
 
 import ChipGroup from '@/components/arc/chip-group/chip-group';
-import {Input} from '@/components/arc/input/input';
+import {
+  Combobox,
+  type ComboboxOption,
+} from '@/components/arc/combobox/combobox';
 import {Input as CompactInput} from '@/components/ui/input';
 import {TruncatedText} from '@/components/common/layout';
 
@@ -37,9 +41,14 @@ import {
   expressionFromParts,
   getNextRuns,
   parseExpressionToParts,
+  splitCron,
   type CronTranslator,
 } from '@/components/common/sync/task-schedule-cron';
-import {formatDateTimeTz, resolveCronTimezone} from '@/lib/timezone';
+import {
+  formatDateTimeTz,
+  listTimezones,
+  resolveCronTimezone,
+} from '@/lib/timezone';
 
 export interface CronPresetOption {
   key: string;
@@ -63,13 +72,51 @@ export interface CronExpressionEditorLabels {
   cronPresets?: string;
   morePresets?: string;
   lessPresets?: string;
-  showAllRuns?: string;
-  showFewerRuns?: string;
-  segmentsAndTimezone?: string;
+  timezoneSearchPlaceholder?: string;
+  timezoneEmpty?: string;
 }
 
 const COMPACT_PRIMARY_PRESET_COUNT = 4;
-const COMPACT_DEFAULT_RUN_COUNT = 3;
+
+const PINNED_IANA_TIMEZONES = [
+  'Asia/Shanghai',
+  'UTC',
+  'Asia/Hong_Kong',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Asia/Seoul',
+  'America/New_York',
+  'America/Los_Angeles',
+  'Europe/London',
+  'Europe/Berlin',
+  'Australia/Sydney',
+];
+
+function buildTimezoneOptions(current?: string): ComboboxOption[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const tz of PINNED_IANA_TIMEZONES) {
+    if (!seen.has(tz)) {
+      seen.add(tz);
+      ordered.push(tz);
+    }
+  }
+  for (const tz of listTimezones()) {
+    if (!seen.has(tz)) {
+      seen.add(tz);
+      ordered.push(tz);
+    }
+  }
+  const trimmedCurrent = current?.trim();
+  if (trimmedCurrent && !seen.has(trimmedCurrent)) {
+    ordered.unshift(trimmedCurrent);
+  }
+  return ordered.map((tz) => ({
+    value: tz,
+    label: tz,
+    keywords: [tz.replace(/\//g, ' '), tz.replace(/_/g, ' ')],
+  }));
+}
 
 function formatDate(date: Date, timeZone?: string) {
   return formatDateTimeTz(date, {timeZone: resolveCronTimezone(timeZone)});
@@ -79,36 +126,59 @@ function BuilderFields({
   parts,
   setParts,
   labels,
+  onSmartPaste,
 }: {
   parts: Record<string, string>;
   setParts: Dispatch<SetStateAction<Record<string, string>>>;
   labels: CronExpressionEditorLabels;
+  onSmartPaste: (fields: string[]) => void;
 }) {
+  const handlePaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    const fields = splitCron(pasted);
+    if (fields.length === 5) {
+      event.preventDefault();
+      onSmartPaste(fields);
+    }
+  };
+
   return (
-    <div className='grid grid-cols-5 gap-1.5'>
-      {(['minute', 'hour', 'dayOfMonth', 'month', 'dayOfWeek'] as const).map(
-        (key) => {
-          const fullLabel = labels[
-            `cron${key.charAt(0).toUpperCase()}${key.slice(1)}` as keyof CronExpressionEditorLabels
-          ] as string;
-          return (
-            <div key={key} className='min-w-0 space-y-1 text-center'>
-              <TruncatedText
-                text={fullLabel}
-                className='whitespace-nowrap text-[10px] font-medium text-muted-foreground'
-              />
-              <CompactInput
-                aria-label={fullLabel}
-                value={parts[key]}
-                onChange={(e) =>
-                  setParts((prev) => ({...prev, [key]: e.target.value}))
-                }
-                className='h-9 rounded-[var(--radius-control)] px-1 text-center font-mono text-xs'
-              />
-            </div>
-          );
-        },
-      )}
+    <div className='space-y-1.5'>
+      <div className='flex items-center justify-between gap-2'>
+        <span className='text-xs font-medium text-foreground'>
+          {labels.cronExpression}
+        </span>
+        <span className='text-[11px] text-muted-foreground'>
+          {labels.cronFiveField}
+        </span>
+      </div>
+      <div className='grid grid-cols-5 gap-1.5' data-testid='cron-five-fields'>
+        {(['minute', 'hour', 'dayOfMonth', 'month', 'dayOfWeek'] as const).map(
+          (key) => {
+            const fullLabel = labels[
+              `cron${key.charAt(0).toUpperCase()}${key.slice(1)}` as keyof CronExpressionEditorLabels
+            ] as string;
+            return (
+              <div key={key} className='min-w-0 space-y-1 text-center'>
+                <TruncatedText
+                  text={fullLabel}
+                  className='whitespace-nowrap text-[10px] font-medium text-muted-foreground'
+                />
+                <CompactInput
+                  aria-label={fullLabel}
+                  data-testid={`cron-field-${key}`}
+                  value={parts[key]}
+                  onPaste={handlePaste}
+                  onChange={(e) =>
+                    setParts((prev) => ({...prev, [key]: e.target.value}))
+                  }
+                  className='h-9 rounded-[var(--radius-control)] px-1 text-center font-mono text-xs'
+                />
+              </div>
+            );
+          },
+        )}
+      </div>
     </div>
   );
 }
@@ -152,8 +222,6 @@ export function CronExpressionEditor({
     }
   });
   const [showAllPresets, setShowAllPresets] = useState(false);
-  const [showAllRuns, setShowAllRuns] = useState(false);
-  const [showSegments, setShowSegments] = useState(false);
 
   useEffect(() => {
     try {
@@ -163,13 +231,22 @@ export function CronExpressionEditor({
     }
   }, [expression]);
 
+  const timezoneOptions = useMemo(
+    () => buildTimezoneOptions(timezone),
+    [timezone],
+  );
+
   const derivedExpression = useMemo(() => expressionFromParts(parts), [parts]);
+  const effectiveExpression = expression?.trim()
+    ? expression.trim()
+    : derivedExpression;
+
   const nextRunsState = useMemo(() => {
     try {
       return {
         ok: true,
         nextRuns: getNextRuns(
-          expression || derivedExpression,
+          effectiveExpression,
           5,
           new Date(),
           resolveCronTimezone(timezone),
@@ -182,13 +259,14 @@ export function CronExpressionEditor({
           error instanceof Error ? error.message : labels.invalidCronExpression,
       } as const;
     }
-  }, [derivedExpression, expression, labels.invalidCronExpression, timezone]);
+  }, [effectiveExpression, labels.invalidCronExpression, timezone]);
+
   const previewText = nextRunsState.ok
-    ? cronToText(expression || derivedExpression, translator)
+    ? cronToText(effectiveExpression, translator)
     : '';
 
   const selectedPreset = presets.find(
-    (preset) => (expression || derivedExpression) === preset.expr,
+    (preset) => effectiveExpression === preset.expr,
   );
 
   const visiblePresets =
@@ -197,16 +275,6 @@ export function CronExpressionEditor({
       : presets;
   const hasMorePresets =
     compact && presets.length > COMPACT_PRIMARY_PRESET_COUNT;
-
-  const visibleRuns = nextRunsState.ok
-    ? compact && !showAllRuns
-      ? nextRunsState.nextRuns.slice(0, COMPACT_DEFAULT_RUN_COUNT)
-      : nextRunsState.nextRuns
-    : [];
-  const hasMoreRuns =
-    compact &&
-    nextRunsState.ok &&
-    nextRunsState.nextRuns.length > COMPACT_DEFAULT_RUN_COUNT;
 
   const applyParts = (
     next:
@@ -218,234 +286,114 @@ export function CronExpressionEditor({
     onExpressionChange(expressionFromParts(resolved));
   };
 
-  if (compact) {
-    return (
-      <div className='space-y-3' data-testid='cron-editor-compact'>
-        <Input
-          label={labels.cronExpression}
-          value={expression}
-          onChange={(e) => {
-            const nextExpr = e.target.value;
-            try {
-              setParts(parseExpressionToParts(nextExpr));
-            } catch {
-              onExpressionChange(nextExpr);
-              return;
-            }
-            onExpressionChange(nextExpr);
-          }}
-          className='font-mono'
-          placeholder={labels.cronExpressionPlaceholder}
-        />
-        {helper ? (
-          <div className='text-xs text-muted-foreground'>{helper}</div>
-        ) : null}
-
-        {presets.length > 0 ? (
-          <div className='space-y-1.5'>
-            <ChipGroup
-              multiple={false}
-              label={labels.cronPresets ?? labels.cronExpression}
-              value={selectedPreset ? [selectedPreset.key] : []}
-              onValueChange={(next) => {
-                const preset = presets.find((item) => item.key === next[0]);
-                if (!preset) {
-                  return;
-                }
-                setParts(parseExpressionToParts(preset.expr));
-                onExpressionChange(preset.expr);
-              }}
-              options={visiblePresets.map((preset) => ({
-                value: preset.key,
-                label: renderPresetLabel(preset.key),
-              }))}
-            />
-            {hasMorePresets ? (
-              <button
-                type='button'
-                data-testid='cron-more-presets-toggle'
-                onClick={() => setShowAllPresets((prev) => !prev)}
-                className='inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground'
-              >
-                {showAllPresets ? (
-                  <ChevronDown className='size-3' />
-                ) : (
-                  <ChevronRight className='size-3' />
-                )}
-                <span>
-                  {showAllPresets
-                    ? (labels.lessPresets ?? labels.morePresets)
-                    : labels.morePresets}
-                </span>
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className='space-y-1.5' data-testid='cron-compact-preview'>
-          <div className='flex items-center justify-between gap-2'>
-            <span className='text-xs font-medium text-foreground'>
-              {labels.schedulePreview}
-            </span>
-            {footer}
-          </div>
-          {nextRunsState.ok ? (
-            <div className='space-y-1.5 text-xs'>
-              <div className='leading-relaxed text-muted-foreground'>
-                {previewText}
-              </div>
-              <div className='min-w-0 space-y-0.5'>
-                {visibleRuns.map((run, index) => (
-                  <div
-                    key={`${run.toISOString()}-${index}`}
-                    className='overflow-x-auto whitespace-nowrap font-mono text-[11px] tabular-nums text-foreground/90'
-                  >
-                    {formatDate(run, timezone)}
-                  </div>
-                ))}
-              </div>
-              {hasMoreRuns ? (
-                <button
-                  type='button'
-                  data-testid='cron-runs-toggle'
-                  onClick={() => setShowAllRuns((prev) => !prev)}
-                  className='inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground'
-                >
-                  {showAllRuns
-                    ? labels.showFewerRuns
-                    : labels.showAllRuns}
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <div className='text-xs text-destructive'>
-              {nextRunsState.error}
-            </div>
-          )}
-        </div>
-
-        <div className='border-t border-border/50 pt-2'>
-          <button
-            type='button'
-            data-testid='cron-segments-toggle'
-            aria-expanded={showSegments}
-            onClick={() => setShowSegments((prev) => !prev)}
-            className='flex w-full items-center justify-between gap-2 py-0.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground'
-          >
-            <span className='inline-flex items-center gap-1'>
-              {showSegments ? (
-                <ChevronDown className='size-3.5 shrink-0' />
-              ) : (
-                <ChevronRight className='size-3.5 shrink-0' />
-              )}
-              <span>{labels.segmentsAndTimezone ?? labels.cronFiveField}</span>
-            </span>
-            {timezone ? (
-              <span className='truncate font-mono text-[11px] font-normal text-muted-foreground'>
-                {timezone}
-              </span>
-            ) : null}
-          </button>
-          {showSegments ? (
-            <div
-              className='mt-2.5 space-y-3'
-              data-testid='cron-segments-panel'
-            >
-              <BuilderFields
-                parts={parts}
-                setParts={applyParts}
-                labels={labels}
-              />
-              {onTimezoneChange ? (
-                <Input
-                  label={labels.timezone}
-                  value={timezone || ''}
-                  onChange={(e) => onTimezoneChange(e.target.value)}
-                  placeholder={labels.cronTimezonePlaceholder}
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
+  const applySmartPaste = (fields: string[]) => {
+    const nextParts = {
+      minute: fields[0],
+      hour: fields[1],
+      dayOfMonth: fields[2],
+      month: fields[3],
+      dayOfWeek: fields[4],
+    };
+    setParts(nextParts);
+    onExpressionChange(fields.join(' '));
+  };
 
   return (
-    <div className='space-y-3'>
+    <div
+      className='space-y-3'
+      data-testid={compact ? 'cron-editor-compact' : 'cron-editor'}
+    >
       {onTimezoneChange ? (
-        <Input
+        <Combobox
           label={labels.timezone}
-          value={timezone || ''}
-          onChange={(e) => onTimezoneChange(e.target.value)}
-          placeholder={labels.cronTimezonePlaceholder}
+          data-testid='cron-timezone-select'
+          options={timezoneOptions}
+          value={timezone || 'Asia/Shanghai'}
+          onValueChange={(next) => {
+            if (next) {
+              onTimezoneChange(next);
+            }
+          }}
+          placeholder={
+            labels.timezoneSearchPlaceholder ?? labels.cronTimezonePlaceholder
+          }
+          emptyMessage={labels.timezoneEmpty}
         />
       ) : null}
 
-      <Input
-        label={labels.cronExpression}
-        description={labels.cronFiveField}
-        value={expression}
-        onChange={(e) => {
-          const nextExpr = e.target.value;
-          try {
-            setParts(parseExpressionToParts(nextExpr));
-          } catch {
-            onExpressionChange(nextExpr);
-            return;
-          }
-          onExpressionChange(nextExpr);
-        }}
-        className='font-mono'
-        placeholder={labels.cronExpressionPlaceholder}
+      <BuilderFields
+        parts={parts}
+        setParts={applyParts}
+        labels={labels}
+        onSmartPaste={applySmartPaste}
       />
+
       {helper ? (
         <div className='text-xs text-muted-foreground'>{helper}</div>
       ) : null}
 
-      <BuilderFields parts={parts} setParts={applyParts} labels={labels} />
-
       {presets.length > 0 ? (
-        <ChipGroup
-          multiple={false}
-          label={labels.cronPresets ?? labels.cronExpression}
-          value={selectedPreset ? [selectedPreset.key] : []}
-          onValueChange={(next) => {
-            const preset = presets.find((item) => item.key === next[0]);
-            if (!preset) {
-              return;
-            }
-            setParts(parseExpressionToParts(preset.expr));
-            onExpressionChange(preset.expr);
-          }}
-          options={presets.map((preset) => ({
-            value: preset.key,
-            label: renderPresetLabel(preset.key),
-          }))}
-        />
+        <div className='space-y-1.5'>
+          <ChipGroup
+            multiple={false}
+            label={labels.cronPresets ?? labels.cronExpression}
+            value={selectedPreset ? [selectedPreset.key] : []}
+            onValueChange={(next) => {
+              const preset = presets.find((item) => item.key === next[0]);
+              if (!preset) {
+                return;
+              }
+              setParts(parseExpressionToParts(preset.expr));
+              onExpressionChange(preset.expr);
+            }}
+            options={visiblePresets.map((preset) => ({
+              value: preset.key,
+              label: renderPresetLabel(preset.key),
+            }))}
+          />
+          {hasMorePresets ? (
+            <button
+              type='button'
+              data-testid='cron-more-presets-toggle'
+              onClick={() => setShowAllPresets((prev) => !prev)}
+              className='inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground'
+            >
+              {showAllPresets ? (
+                <ChevronDown className='size-3' />
+              ) : (
+                <ChevronRight className='size-3' />
+              )}
+              <span>
+                {showAllPresets
+                  ? (labels.lessPresets ?? labels.morePresets)
+                  : labels.morePresets}
+              </span>
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
-      <div className='space-y-2'>
-        <div className='flex items-center justify-between gap-2'>
-          <span className='text-xs font-medium text-foreground'>
-            {labels.schedulePreview}
-          </span>
+      <div className='space-y-1.5' data-testid='cron-compact-preview'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <div className='flex min-w-0 items-center gap-2'>
+            <span className='text-xs font-medium text-foreground'>
+              {labels.schedulePreview}
+            </span>
+            <code
+              data-testid='cron-combined-expression'
+              className='whitespace-nowrap rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-foreground/90'
+            >
+              {effectiveExpression}
+            </code>
+          </div>
           {footer}
         </div>
         {nextRunsState.ok ? (
-          <div className='space-y-2 text-xs'>
-            <div>
-              <div className='font-mono text-xs text-foreground'>
-                {expression || derivedExpression}
-              </div>
-              <div className='mt-1 leading-relaxed text-muted-foreground'>
-                {previewText}
-              </div>
+          <div className='space-y-1.5 text-xs'>
+            <div className='leading-relaxed text-muted-foreground'>
+              {previewText}
             </div>
-            <div className='min-w-0 space-y-1'>
-              <div className='text-[11px] font-medium text-muted-foreground'>
-                {labels.nextRuns}
-              </div>
+            <div className='min-w-0 space-y-0.5' data-testid='cron-next-runs'>
               {nextRunsState.nextRuns.map((run, index) => (
                 <div
                   key={`${run.toISOString()}-${index}`}

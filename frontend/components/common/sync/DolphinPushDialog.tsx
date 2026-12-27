@@ -67,10 +67,29 @@ import type {
 import {dolphinPushBlockedReason} from '@/components/common/sync/sync-studio-utils';
 import {DolphinScheduleNotice} from '@/components/common/sync/DolphinScheduleNotice';
 import {isProduction} from '@/components/common/sync/environment';
+import {
+  CronExpressionEditor,
+  type CronPresetOption,
+} from '@/components/common/schedule/CronExpressionEditor';
+import {toDolphinQuartzCron} from '@/components/common/sync/task-schedule-cron';
+import {resolveCronTimezone} from '@/lib/timezone';
 
 type ConnectionEnvFilter = 'all' | 'dev' | 'test' | 'prod';
 type PendingAction = 'dry_run' | 'push' | null;
 type DialogView = 'push' | 'create-conn' | 'edit-conn';
+type NewScheduleMode = 'none' | 'custom' | 'builtin';
+
+const NEW_WORKFLOW_CRON_PRESETS: CronPresetOption[] = [
+  {key: 'cronPresetEveryFifteenMinutes', expr: '*/15 * * * *'},
+  {key: 'cronPresetEveryHour', expr: '0 * * * *'},
+  {key: 'cronPresetEveryDayMidnight', expr: '0 0 * * *'},
+  {key: 'cronPresetWeekdaysNine', expr: '0 9 * * MON-FRI'},
+  {key: 'cronPresetEveryThirtyMinutes', expr: '*/30 * * * *'},
+  {key: 'cronPresetWeekdaysEightThirty', expr: '30 8 * * MON-FRI'},
+  {key: 'cronPresetWeeklySundayMidnight', expr: '0 0 * * SUN'},
+  {key: 'cronPresetMonthlyFirstNine', expr: '0 9 1 * *'},
+  {key: 'cronPresetQuarterlyFirst', expr: '0 0 1 */3 *'},
+];
 
 interface ConnectionFieldErrors {
   name?: string;
@@ -161,7 +180,13 @@ export function DolphinPushDialog({
   const [workflowAttempt, setWorkflowAttempt] = useState(0);
   const [upstreams, setUpstreams] = useState<number[]>([]);
   const [downstreams, setDownstreams] = useState<number[]>([]);
-  const [useBuiltinSchedule, setUseBuiltinSchedule] = useState(false);
+  const [newScheduleMode, setNewScheduleMode] = useState<NewScheduleMode>(
+    hasBuiltinCron ? 'builtin' : 'none',
+  );
+  const [customScheduleCron, setCustomScheduleCron] =
+    useState('0 9 * * MON-FRI');
+  const [customScheduleTz, setCustomScheduleTz] = useState('Asia/Shanghai');
+  const [scheduleOnline, setScheduleOnline] = useState(true);
   const [scriptExpanded, setScriptExpanded] = useState(false);
 
   const [creating, setCreating] = useState(false);
@@ -295,7 +320,14 @@ export function DolphinPushDialog({
     setCycle(false);
     setEnvFilter('all');
     setWorkflowName(taskName?.trim() || '');
-    setUseBuiltinSchedule(false);
+    setNewScheduleMode(hasBuiltinCron ? 'builtin' : 'none');
+    setCustomScheduleCron('0 9 * * MON-FRI');
+    setCustomScheduleTz(
+      status?.builtin_schedule?.timezone ||
+        resolveCronTimezone() ||
+        'Asia/Shanghai',
+    );
+    setScheduleOnline(true);
     setWorkflowCode('');
     setWorkflow(null);
     setWorkflowError('');
@@ -326,6 +358,8 @@ export function DolphinPushDialog({
     taskId,
     taskName,
     binding?.project_code,
+    hasBuiltinCron,
+    status?.builtin_schedule?.timezone,
     status?.script?.environment,
   ]);
 
@@ -731,6 +765,25 @@ export function DolphinPushDialog({
     }
   };
 
+  const effectiveScheduleMode: NewScheduleMode =
+    !hasBuiltinCron && newScheduleMode === 'builtin' ? 'none' : newScheduleMode;
+  const customQuartz = useMemo(
+    () => toDolphinQuartzCron(customScheduleCron),
+    [customScheduleCron],
+  );
+  const builtinQuartz = useMemo(
+    () =>
+      hasBuiltinCron
+        ? toDolphinQuartzCron(status?.builtin_schedule?.cron_expr ?? '')
+        : null,
+    [hasBuiltinCron, status?.builtin_schedule?.cron_expr],
+  );
+  const invalidCustomSchedule =
+    !bound &&
+    mode === 'new' &&
+    effectiveScheduleMode === 'custom' &&
+    customQuartz === null;
+
   const submit = async (dryRun: boolean) => {
     if (!effectiveConnectionId) {
       setPushError(t('dolphinConnectionRequired'));
@@ -741,6 +794,22 @@ export function DolphinPushDialog({
     setPushError('');
     try {
       const trimmedRuntimeEnv = runtimeEnv.trim();
+      const newSchedulePayload =
+        !bound && mode === 'new'
+          ? effectiveScheduleMode === 'custom'
+            ? {
+                use_builtin_schedule: false,
+                schedule_cron: customScheduleCron.trim(),
+                schedule_timezone: customScheduleTz,
+                schedule_online: scheduleOnline,
+              }
+            : effectiveScheduleMode === 'builtin'
+              ? {
+                  use_builtin_schedule: true,
+                  schedule_online: scheduleOnline,
+                }
+              : {use_builtin_schedule: false}
+          : {use_builtin_schedule: false};
       const result = await SyncService.pushDolphin(taskId, {
         mode: bound ? 'update' : mode,
         connection_id: effectiveConnectionId,
@@ -752,7 +821,7 @@ export function DolphinPushDialog({
         workflow_code: Number(workflowCode || 0),
         upstreams,
         downstreams,
-        use_builtin_schedule: hasBuiltinCron ? useBuiltinSchedule : false,
+        ...newSchedulePayload,
         ...(trimmedRuntimeEnv ? {environment: trimmedRuntimeEnv} : {}),
         dry_run: dryRun,
         expected_version: workflow?.version || undefined,
@@ -922,11 +991,13 @@ export function DolphinPushDialog({
 
   const blockedReason = cycle
     ? t('dolphinCycleBlocked')
-    : pushBlocked === 'unpublished'
-      ? t('dolphinNeedPublish')
-      : pushBlocked === 'no_new_version'
-        ? t('dolphinNeedNewVersion', {pushed: status?.pushed_version || 0})
-        : null;
+    : invalidCustomSchedule
+      ? t('invalidCronExpression')
+      : pushBlocked === 'unpublished'
+        ? t('dolphinNeedPublish')
+        : pushBlocked === 'no_new_version'
+          ? t('dolphinNeedNewVersion', {pushed: status?.pushed_version || 0})
+          : null;
 
   const isDialogLocked =
     busy || creating || savingEdit || deletingConn || testingConn;
@@ -1554,9 +1625,7 @@ export function DolphinPushDialog({
                               confirmMode='press'
                               icon={<Trash2 className='size-3.5' />}
                               label={t('deleteConnection')}
-                              prompt={t('deleteConnectionConfirm', {
-                                name: selectedConnection.name,
-                              })}
+                              prompt={t('deleteConnectionConfirm')}
                               confirmLabel={t('delete')}
                               cancelLabel={t('cancel')}
                               pendingLabel={t('dolphinDeleting')}
@@ -1671,42 +1740,173 @@ export function DolphinPushDialog({
                         </div>
                       ) : null}
 
-                      <div className='flex flex-wrap items-center gap-2 text-xs'>
-                        <DisabledReasonTooltip
-                          reason={
-                            hasBuiltinCron
-                              ? null
-                              : t('dolphinNoBuiltinCronTooltip')
-                          }
-                        >
-                          <span
-                            className='inline-flex items-center'
-                            tabIndex={hasBuiltinCron ? undefined : 0}
+                      <div
+                        className='space-y-3 rounded-[var(--radius-panel)] bg-muted/25 p-3'
+                        data-testid='dolphin-new-schedule-section'
+                      >
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <span className='text-xs font-medium text-foreground'>
+                            {t('dolphinScheduleModeLabel')}
+                          </span>
+                          <SegmentedControl
+                            label={t('dolphinScheduleModeLabel')}
+                            value={effectiveScheduleMode}
+                            onValueChange={(next) => {
+                              setNewScheduleMode(next as NewScheduleMode);
+                              setDryRunResult(null);
+                              setPushError('');
+                            }}
+                            options={[
+                              {
+                                value: 'none',
+                                label: t('dolphinScheduleModeNone'),
+                                testId: 'dolphin-sched-mode-none',
+                              },
+                              {
+                                value: 'custom',
+                                label: t('dolphinScheduleModeCustom'),
+                                testId: 'dolphin-sched-mode-custom',
+                              },
+                              ...(hasBuiltinCron
+                                ? [
+                                    {
+                                      value: 'builtin',
+                                      label: t('dolphinScheduleModeBuiltin'),
+                                      testId: 'dolphin-sched-mode-builtin',
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
+                        </div>
+
+                        {effectiveScheduleMode === 'custom' ? (
+                          <div
+                            className='space-y-3'
+                            data-testid='dolphin-custom-schedule-panel'
                           >
-                            <Checkbox
-                              checked={
-                                hasBuiltinCron ? useBuiltinSchedule : false
-                              }
-                              disabled={!hasBuiltinCron}
-                              label={t('dolphinUseBuiltinSchedule')}
-                              onCheckedChange={(checked) => {
-                                if (!hasBuiltinCron) {
-                                  return;
-                                }
-                                setUseBuiltinSchedule(checked === true);
+                            <CronExpressionEditor
+                              compact
+                              expression={customScheduleCron}
+                              onExpressionChange={(nextExpr) => {
+                                setCustomScheduleCron(nextExpr);
+                                setDryRunResult(null);
                               }}
+                              timezone={customScheduleTz}
+                              onTimezoneChange={(nextTz) => {
+                                setCustomScheduleTz(nextTz);
+                                setDryRunResult(null);
+                              }}
+                              translator={(key, values) =>
+                                t(key, values as never)
+                              }
+                              labels={{
+                                cronExpression: t('cronExpression'),
+                                cronPresets: t('cronPresets'),
+                                timezone: t('timezone'),
+                                cronFiveField: t('cronFiveField'),
+                                cronTimezonePlaceholder: t(
+                                  'cronTimezonePlaceholder',
+                                ),
+                                cronExpressionPlaceholder: t(
+                                  'cronExpressionPlaceholder',
+                                ),
+                                cronMinute: t('cronMinute'),
+                                cronHour: t('cronHour'),
+                                cronDayOfMonth: t('cronDayOfMonth'),
+                                cronMonth: t('cronMonth'),
+                                cronDayOfWeek: t('cronDayOfWeek'),
+                                schedulePreview: t('schedulePreview'),
+                                nextRuns: t('nextRuns'),
+                                invalidCronExpression: t(
+                                  'invalidCronExpression',
+                                ),
+                                morePresets: t('cronMorePresets'),
+                                lessPresets: t('cronLessPresets'),
+                                timezoneSearchPlaceholder: t(
+                                  'cronTimezoneSearchPlaceholder',
+                                ),
+                                timezoneEmpty: t('cronTimezoneEmpty'),
+                              }}
+                              presets={NEW_WORKFLOW_CRON_PRESETS}
+                              renderPresetLabel={(key) => t(key)}
                             />
-                          </span>
-                        </DisabledReasonTooltip>
-                        {status?.builtin_schedule?.cron_expr ? (
-                          <code className='whitespace-nowrap rounded-md bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground'>
-                            {status.builtin_schedule.cron_expr}
-                          </code>
-                        ) : (
-                          <span className='text-[11px] text-muted-foreground'>
-                            {t('dolphinNoBuiltinCron')}
-                          </span>
-                        )}
+                            {customQuartz ? (
+                              <div
+                                className='space-y-1.5 border-t border-border/50 pt-2.5 text-xs'
+                                data-testid='dolphin-quartz-preview'
+                              >
+                                <div className='font-mono text-[11px] tabular-nums text-foreground/90'>
+                                  {t('dolphinQuartzPreview', {
+                                    crontab: customQuartz.crontab,
+                                  })}
+                                </div>
+                                {customQuartz.domDowConflict ? (
+                                  <div className='flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-300'>
+                                    <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
+                                    <span>
+                                      {t('dolphinQuartzDomDowWarning')}
+                                    </span>
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
+                            <div className='pt-0.5'>
+                              <Checkbox
+                                checked={scheduleOnline}
+                                data-testid='dolphin-schedule-online-checkbox'
+                                label={t('dolphinScheduleOnlineNow')}
+                                onCheckedChange={(checked) =>
+                                  setScheduleOnline(checked === true)
+                                }
+                              />
+                            </div>
+                          </div>
+                        ) : effectiveScheduleMode === 'builtin' &&
+                          status?.builtin_schedule ? (
+                          <div
+                            className='space-y-2 text-xs'
+                            data-testid='dolphin-builtin-schedule-panel'
+                          >
+                            <div className='flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-foreground'>
+                              <code className='rounded bg-background/80 px-1.5 py-0.5'>
+                                {status.builtin_schedule.cron_expr}
+                              </code>
+                              <span className='text-muted-foreground'>
+                                {status.builtin_schedule.timezone ||
+                                  'Asia/Shanghai'}
+                              </span>
+                            </div>
+                            {builtinQuartz ? (
+                              <div
+                                className='space-y-1'
+                                data-testid='dolphin-quartz-preview'
+                              >
+                                <div className='font-mono text-[11px] tabular-nums text-muted-foreground'>
+                                  {t('dolphinQuartzPreview', {
+                                    crontab: builtinQuartz.crontab,
+                                  })}
+                                </div>
+                                {builtinQuartz.domDowConflict ? (
+                                  <div className='flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-300'>
+                                    <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
+                                    <span>
+                                      {t('dolphinQuartzDomDowWarning')}
+                                    </span>
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
+                            <Checkbox
+                              checked={scheduleOnline}
+                              data-testid='dolphin-schedule-online-checkbox'
+                              label={t('dolphinScheduleOnlineNow')}
+                              onCheckedChange={(checked) =>
+                                setScheduleOnline(checked === true)
+                              }
+                            />
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   ) : (

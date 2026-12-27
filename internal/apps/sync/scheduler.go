@@ -134,7 +134,10 @@ type DolphinPushRequest struct {
 	WorkflowCode       int64   `json:"workflow_code"`
 	Upstreams          []int64 `json:"upstreams"`
 	Downstreams        []int64 `json:"downstreams"`
-	UseBuiltinSchedule bool    `json:"use_builtin_schedule"`
+	UseBuiltinSchedule bool              `json:"use_builtin_schedule"`
+	ScheduleCron       string            `json:"schedule_cron"`
+	ScheduleTimezone   string            `json:"schedule_timezone"`
+	ScheduleOnline     *bool             `json:"schedule_online,omitempty"`
 	// Timeout 已忽略：生成脚本不再写入 --timeout，保留字段只为兼容旧请求体。
 	// Timeout is ignored: generated scripts omit --timeout; kept only for old request bodies.
 	Timeout         string            `json:"timeout"`

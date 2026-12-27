@@ -92,6 +92,67 @@ func TestSyncBundleCLIProdOverwriteSummary(t *testing.T) {
 	require.Contains(t, stdout, `"overwritten":1`)
 }
 
+func TestSyncBundleCLIV2FlagsAndUnboundImport(t *testing.T) {
+	var exportBody, preflightBody, importBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if r.Method == http.MethodPost {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		switch r.URL.Path {
+		case "/api/v1/capabilities":
+			writeSyncCapabilities(t, w, "sync.bundle.import", "R1")
+		case bundleRoute + "export":
+			exportBody = body
+			_, _ = w.Write([]byte(`{"data":{"schema_version":1,"variable_values_omitted":false,"redacted_content_tasks":["orders/legacy"]}}`))
+		case bundleRoute + "preflight":
+			preflightBody = body
+			_, _ = w.Write([]byte(`{"data":{"preflight":"tok-v2","can_fill_prod_secrets":true,"shared_variable_readiness":[{"key":"DB_HOST","type":"string","available_envs":[],"bundled_envs":["dev","test","prod"],"missing_envs":[]}],"planned_variables":[{"key":"DB_HOST","env":"dev"}],"missing_local_secret_items":[{"task_path":"orders/legacy","key":"API_TOKEN"}],"redacted_content_tasks":["orders/legacy"]}}`))
+		case bundleRoute + "import":
+			importBody = body
+			_, _ = w.Write([]byte(`{"data":{"created":1,"created_variables":[{"key":"DB_HOST","env":"dev"}]}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "token")
+	file := filepath.Join(t.TempDir(), "bundle-v2.json")
+
+	stdout, stderr, code := runSyncCommand(t, store, "sync", "bundle", "export", "--all", "--include-variable-values", "-o", file, "--json")
+	require.Zero(t, code, stderr)
+	require.Equal(t, true, exportBody["include_variable_values"])
+	require.Contains(t, stdout, `"variable_values_omitted":false`)
+	require.Contains(t, stdout, `"orders/legacy"`)
+
+	stdout, stderr, code = runSyncCommand(t, store, "sync", "bundle", "preflight", "-f", file, "--import-variable-values", "--json")
+	require.Zero(t, code, stderr)
+	require.Equal(t, float64(0), preflightBody["cluster_id"])
+	require.Equal(t, true, preflightBody["import_variable_values"])
+	require.Contains(t, stdout, `"shared_variable_readiness"`)
+	require.Contains(t, stdout, `"missing_local_secret_items"`)
+	require.Contains(t, stdout, `"can_fill_prod_secrets":true`)
+	require.Contains(t, stdout, `"redacted_content_tasks"`)
+
+	stdout, stderr, code = runSyncCommand(t, store, "sync", "bundle", "import", "-f", file, "--import-variable-values", "--confirm", "--json")
+	require.Zero(t, code, stderr)
+	require.Equal(t, float64(0), importBody["cluster_id"])
+	require.Equal(t, true, importBody["import_variable_values"])
+	require.Contains(t, stdout, `"created_variables"`)
+
+	_, _, secretFlagCode := runSyncCommand(t, store, "sync", "bundle", "import", "-f", file, "--secret", "DB_PASS=abc", "--confirm")
+	require.NotZero(t, secretFlagCode)
+
+	oversizedFile := filepath.Join(t.TempDir(), "oversized-33mib.json")
+	f, err := os.Create(oversizedFile)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate((32<<20)+1))
+	require.NoError(t, f.Close())
+	_, oversizedStderr, oversizedCode := runSyncCommand(t, store, "sync", "bundle", "preflight", "-f", oversizedFile)
+	require.NotZero(t, oversizedCode)
+	require.Contains(t, oversizedStderr, "32 MiB")
+}
+
 func TestSyncVariableEnvironmentCLI(t *testing.T) {
 	for _, tc := range []struct {
 		op, method, path, env string

@@ -17,25 +17,28 @@
 
 'use client';
 
-import {
-  EnvironmentBadge,
-  environmentLabelKey,
-} from '@/components/common/cluster/ClusterEnvironment';
+import {environmentLabelKey} from '@/components/common/cluster/ClusterEnvironment';
 import {
   useEffect,
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type ReactNode,
 } from 'react';
 import {useTranslations} from 'next-intl';
 import {
   ChevronRight,
+  Eye,
+  EyeOff,
   FileCode2,
+  FileJson2,
   Folder,
   Loader2,
+  Lock,
   Search,
   TriangleAlert,
+  Upload,
   X,
 } from 'lucide-react';
 import {Button} from '@/components/arc/button/button';
@@ -43,23 +46,26 @@ import {Checkbox} from '@/components/arc/checkbox/checkbox';
 import {Dialog, DialogContent} from '@/components/arc/dialog/dialog';
 import {Select} from '@/components/arc/select/select';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {TruncatedText} from '@/components/common/layout';
 import services from '@/lib/services';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {
   SyncTaskTreeNode,
+  TaskBundleImportSecrets,
   TaskBundleRequest,
   TaskBundleSummary,
 } from '@/lib/services/sync/types';
 import {cn} from '@/lib/utils';
 import {isProduction} from './environment';
 
-const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
+const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
+const BUNDLE_ENVS = ['dev', 'test', 'prod'] as const;
 
 type Props = {
   mode: 'import' | 'export';
   clusters: Pick<ClusterInfo, 'id' | 'name' | 'environment'>[];
   tree: SyncTaskTreeNode[];
-  clusterId: string;
+  clusterId?: string;
   initialId?: number;
   onClose: () => void;
   onImported: () => void;
@@ -195,12 +201,51 @@ function extractErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function bundleHasVariableValues(bundle?: Record<string, unknown>): boolean {
+  if (!bundle || !Array.isArray(bundle.variables)) {
+    return false;
+  }
+  return bundle.variables.some((item) => {
+    if (!item || typeof item !== 'object') {
+      return false;
+    }
+    const candidate = item as {type?: unknown; values?: unknown};
+    if (
+      candidate.type !== 'string' ||
+      !candidate.values ||
+      typeof candidate.values !== 'object'
+    ) {
+      return false;
+    }
+    return Object.entries(candidate.values as Record<string, unknown>).some(
+      ([env, val]) =>
+        (env === 'dev' || env === 'test' || env === 'prod') &&
+        typeof val === 'string' &&
+        val.length > 0 &&
+        !val.includes('******'),
+    );
+  });
+}
+
+function localSecretFieldKey(taskPath: string, key: string): string {
+  return `${taskPath}\0${key}`;
+}
+
 export function TaskBundleDialog({
   mode,
   tree,
   clusters,
   initialId,
-  clusterId,
   onClose,
   onImported,
 }: Props) {
@@ -223,19 +268,30 @@ export function TaskBundleDialog({
     () => new Set<number>(collectAllFolderIds(tree)),
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [includeVariableValues, setIncludeVariableValues] = useState(false);
+  const [exportRedactedTasks, setExportRedactedTasks] = useState<string[]>();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const readSeqRef = useRef(0);
   const [selectedFileName, setSelectedFileName] = useState('');
+  const [selectedFileSize, setSelectedFileSize] = useState(0);
+  const [dragActive, setDragActive] = useState(false);
   const [bundle, setBundle] = useState<Record<string, unknown>>();
-  const [target, setTarget] = useState(
-    clusters.find((c) => String(c.id) === clusterId)
-      ? clusterId
-      : String(clusters[0]?.id ?? ''),
-  );
+  const [target, setTarget] = useState('0');
   const [folder, setFolder] = useState('0');
   const [conflict, setConflict] =
     useState<TaskBundleRequest['conflict']>('skip');
+  const [importVariableValues, setImportVariableValues] = useState(false);
+  const [optsOpen, setOptsOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [redactOpen, setRedactOpen] = useState(false);
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+  const [localSecretValues, setLocalSecretValues] = useState<
+    Record<string, string>
+  >({});
+  const [revealedKeys, setRevealedKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [plan, setPlan] = useState<{
     request: TaskBundleRequest;
     summary: TaskBundleSummary;
@@ -246,8 +302,22 @@ export function TaskBundleDialog({
   const [busy, setBusy] = useState(false);
 
   const selectedCluster = useMemo(
-    () => clusters.find((c) => String(c.id) === target),
+    () =>
+      target === '0'
+        ? undefined
+        : clusters.find((c) => String(c.id) === target),
     [clusters, target],
+  );
+  const selectedFolder = useMemo(
+    () =>
+      folder === '0'
+        ? undefined
+        : folderOptions.find((f) => String(f.id) === folder),
+    [folderOptions, folder],
+  );
+  const hasBundledVariableValues = useMemo(
+    () => bundleHasVariableValues(bundle),
+    [bundle],
   );
 
   const filteredTree = useMemo(
@@ -275,21 +345,38 @@ export function TaskBundleDialog({
   const allTreeSelected =
     allLeafIds.length > 0 && allLeafIds.every((id) => selectedLeafIds.has(id));
 
-  const request = useMemo<TaskBundleRequest | undefined>(
-    () =>
-      bundle && target
-        ? {
-            bundle,
-            cluster_id: Number(target),
-            parent_id: Number(folder),
-            conflict,
-          }
-        : undefined,
-    [bundle, target, folder, conflict],
-  );
+  const request = useMemo<TaskBundleRequest | undefined>(() => {
+    if (!bundle) {
+      return undefined;
+    }
+    const base: TaskBundleRequest = {
+      bundle,
+      cluster_id: Number(target || '0'),
+      parent_id: Number(folder),
+      conflict,
+    };
+    if (importVariableValues && hasBundledVariableValues) {
+      base.import_variable_values = true;
+    }
+    return base;
+  }, [
+    bundle,
+    target,
+    folder,
+    conflict,
+    importVariableValues,
+    hasBundledVariableValues,
+  ]);
+
   const summary =
     result ?? (plan?.request === request ? plan?.summary : undefined);
 
+  const isTargetProd = Boolean(
+    summary?.target_environment === 'prod' || isProduction(selectedCluster),
+  );
+  const sharedSecretsLocked = Boolean(
+    target !== '0' && isTargetProd && !summary?.can_fill_prod_secrets,
+  );
   const showProdOverwriteWarning = Boolean(
     importing &&
       !result &&
@@ -297,6 +384,117 @@ export function TaskBundleDialog({
       (summary.prod_overwrite_warning ||
         (isProduction(selectedCluster) && summary.overwritten > 0)),
   );
+
+  const missingSharedSecrets = useMemo(
+    () => (target !== '0' ? (summary?.missing_secrets ?? []) : []),
+    [summary, target],
+  );
+  const missingLocalSecretItems = useMemo(
+    () => summary?.missing_local_secret_items ?? [],
+    [summary],
+  );
+  const showSecretFillSection = Boolean(
+    importing &&
+      !result &&
+      summary &&
+      (missingSharedSecrets.length > 0 || missingLocalSecretItems.length > 0),
+  );
+
+  const summaryLineParts = useMemo(() => {
+    if (!summary) {
+      return [];
+    }
+    const parts: string[] = [];
+    if (result) {
+      if (result.created > 0) {
+        parts.push(t('bundleDoneCreate', {count: result.created}));
+      }
+      if (result.overwritten > 0) {
+        parts.push(t('bundleDoneOverwrite', {count: result.overwritten}));
+      }
+      if (result.skipped > 0) {
+        parts.push(t('bundleDoneSkip', {count: result.skipped}));
+      }
+      if (result.created_variables?.length) {
+        parts.push(
+          t('bundleDoneVars', {count: result.created_variables.length}),
+        );
+      }
+    } else {
+      if (summary.created > 0) {
+        parts.push(t('bundleSummaryCreate', {count: summary.created}));
+      }
+      if (summary.overwritten > 0) {
+        parts.push(t('bundleSummaryOverwrite', {count: summary.overwritten}));
+      }
+      if (summary.skipped > 0) {
+        parts.push(t('bundleSummarySkip', {count: summary.skipped}));
+      }
+      if (summary.planned_variables?.length) {
+        parts.push(
+          t('bundleSummaryPlanVars', {count: summary.planned_variables.length}),
+        );
+      }
+    }
+    if (parts.length === 0) {
+      parts.push(t('bundleSummaryNothing'));
+    }
+    return parts;
+  }, [summary, result, t]);
+
+  const hasSummaryAttention = Boolean(
+    summary &&
+      (showProdOverwriteWarning ||
+        (summary.redacted_content_tasks?.length ?? 0) > 0 ||
+        summary.missing.length > 0 ||
+        (summary.ambiguous?.length ?? 0) > 0 ||
+        (summary.local_conflicts?.length ?? 0) > 0 ||
+        (summary.unset_environment?.length ?? 0) > 0),
+  );
+
+  const detailMeta = useMemo(() => {
+    if (!summary) {
+      return {tasks: 0, vars: 0, skipped: 0, hasContent: false};
+    }
+    const totalPlannedTasks =
+      summary.created + summary.overwritten + summary.skipped;
+    const taskCount =
+      totalPlannedTasks > 0
+        ? totalPlannedTasks
+        : Math.max(summary.new_tasks.length, summary.conflicts.length);
+    const varKeys = new Set<string>();
+    for (const item of summary.shared_variable_readiness ?? []) {
+      varKeys.add(item.key);
+    }
+    for (const item of summary.planned_variables ?? []) {
+      varKeys.add(item.key);
+    }
+    for (const item of summary.created_variables ?? []) {
+      varKeys.add(item.key);
+    }
+    for (const item of summary.skipped_variables ?? []) {
+      varKeys.add(item.key);
+    }
+    for (const k of summary.missing) {
+      varKeys.add(k);
+    }
+    for (const k of summary.missing_secrets) {
+      varKeys.add(k);
+    }
+    const skippedCount = summary.skipped_variables?.length ?? 0;
+    const hasContent =
+      summary.directories.length > 0 ||
+      summary.new_tasks.length > 0 ||
+      summary.conflicts.length > 0 ||
+      skippedCount > 0 ||
+      (summary.shared_variable_readiness?.length ?? 0) > 0;
+    return {
+      tasks: taskCount,
+      vars: varKeys.size,
+      skipped: skippedCount,
+      hasContent,
+    };
+  }, [summary]);
 
   useEffect(() => {
     if (!request) {
@@ -324,6 +522,18 @@ export function TaskBundleDialog({
       current = false;
     };
   }, [request, t]);
+
+  const toggleReveal = (id: string) => {
+    setRevealedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
 
   const toggleNodeSelection = (
     node: SyncTaskTreeNode,
@@ -369,13 +579,26 @@ export function TaskBundleDialog({
     });
   };
 
+  const handleTargetChange = (nextTarget: string) => {
+    setTarget(nextTarget);
+    setSecretValues({});
+  };
+
   const readFile = async (file?: File) => {
     const seq = ++readSeqRef.current;
     setBundle(undefined);
     setPlan(undefined);
     setPreflightFailed(false);
+    setImportVariableValues(false);
+    setOptsOpen(false);
+    setDetailOpen(false);
+    setRedactOpen(false);
+    setSecretValues({});
+    setLocalSecretValues({});
+    setRevealedKeys(new Set());
     setError('');
     setSelectedFileName(file?.name ?? '');
+    setSelectedFileSize(file?.size ?? 0);
     if (!file) {
       return;
     }
@@ -400,7 +623,9 @@ export function TaskBundleDialog({
         setError(t('bundleInvalidJson'));
         return;
       }
-      setBundle(data as Record<string, unknown>);
+      const parsed = data as Record<string, unknown>;
+      setImportVariableValues(bundleHasVariableValues(parsed));
+      setBundle(parsed);
     } catch (err: unknown) {
       if (seq === readSeqRef.current) {
         setError(extractErrorMessage(err, t('bundleInvalidJson')));
@@ -415,6 +640,54 @@ export function TaskBundleDialog({
     }
   };
 
+  const handleDrop = (e: DragEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    if (busy) {
+      return;
+    }
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void readFile(file);
+    }
+  };
+
+  const buildSecretsPayload = (): TaskBundleImportSecrets | undefined => {
+    const sharedOut: Record<string, string> = {};
+    if (target !== '0' && !sharedSecretsLocked) {
+      for (const key of missingSharedSecrets) {
+        const val = secretValues[key];
+        if (val) {
+          sharedOut[key] = val;
+        }
+      }
+    }
+    const localOut: Record<string, Record<string, string>> = {};
+    for (const item of missingLocalSecretItems) {
+      const val =
+        localSecretValues[localSecretFieldKey(item.task_path, item.key)];
+      if (val) {
+        if (!localOut[item.task_path]) {
+          localOut[item.task_path] = {};
+        }
+        localOut[item.task_path][item.key] = val;
+      }
+    }
+    const hasShared = Object.keys(sharedOut).length > 0;
+    const hasLocal = Object.keys(localOut).length > 0;
+    if (!hasShared && !hasLocal) {
+      return undefined;
+    }
+    const out: TaskBundleImportSecrets = {};
+    if (hasShared) {
+      out.secret_values = sharedOut;
+    }
+    if (hasLocal) {
+      out.local_secret_values = localOut;
+    }
+    return out;
+  };
+
   const submit = async () => {
     setBusy(true);
     setError('');
@@ -423,17 +696,28 @@ export function TaskBundleDialog({
         if (!request || !summary?.preflight) {
           return;
         }
-        const done = await services.sync.importBundle(
-          request,
-          summary.preflight,
-        );
+        const secretsPayload = buildSecretsPayload();
+        const done = secretsPayload
+          ? await services.sync.importBundle(
+              request,
+              summary.preflight,
+              secretsPayload,
+            )
+          : await services.sync.importBundle(request, summary.preflight);
+        setSecretValues({});
+        setLocalSecretValues({});
+        setRevealedKeys(new Set());
         setResult(done);
         onImported();
       } else {
         const exportIds = allTreeSelected
           ? []
           : resolveExportIds(tree, selectedLeafIds);
-        const data = await services.sync.exportBundle(exportIds);
+        const data = includeVariableValues
+          ? await services.sync.exportBundle(exportIds, {
+              includeVariableValues: true,
+            })
+          : await services.sync.exportBundle(exportIds);
         const url = URL.createObjectURL(
           new Blob([JSON.stringify(data)], {type: 'application/json'}),
         );
@@ -442,7 +726,14 @@ export function TaskBundleDialog({
         a.download = 'stx-tasks.json';
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        onClose();
+        const redacted = Array.isArray(data?.redacted_content_tasks)
+          ? data.redacted_content_tasks
+          : [];
+        if (redacted.length > 0) {
+          setExportRedactedTasks(redacted);
+        } else {
+          onClose();
+        }
       }
     } catch (err: unknown) {
       setError(
@@ -532,6 +823,34 @@ export function TaskBundleDialog({
       );
     });
 
+  const dialogTitle = result
+    ? t('bundleDone')
+    : exportRedactedTasks
+      ? t('bundleExportDone')
+      : t(importing ? 'bundleImport' : 'bundleExport');
+
+  const dialogDescription = exportRedactedTasks
+    ? t('bundleExportDownloadedWithRedactions')
+    : undefined;
+
+  const clusterShortLabel = selectedCluster
+    ? `${selectedCluster.name} · ${t(environmentLabelKey(selectedCluster.environment))}`
+    : t('bundleClusterUnbound');
+  const folderShortLabel = selectedFolder
+    ? selectedFolder.label
+    : t('bundleRoot');
+
+  const importCtaLabel = summary?.overwritten
+    ? t('bundleConfirmOverwriteCount', {count: summary.overwritten})
+    : summary?.created
+      ? t('bundleConfirmCount', {count: summary.created})
+      : t('bundleConfirm');
+
+  const exportCtaLabel =
+    selectedCount > 0
+      ? t('bundleExportCount', {count: selectedCount})
+      : t('bundleExport');
+
   return (
     <Dialog
       open
@@ -544,171 +863,679 @@ export function TaskBundleDialog({
       <DialogContent
         className='arc-compact max-h-[85dvh]! w-[min(calc(100vw-2rem),560px)]!'
         bodyClassName='flex min-h-0 flex-1 flex-col p-0! overflow-hidden'
-        title={t(
-          result ? 'bundleDone' : importing ? 'bundleImport' : 'bundleExport',
-        )}
-        description={t(importing ? 'bundleHint' : 'bundleExportHint')}
+        title={dialogTitle}
+        description={dialogDescription}
       >
         {!importing ? (
-          <>
-            <div className='shrink-0 space-y-2.5 border-b border-border/60 px-5 py-3'>
-              <div className='relative flex items-center'>
-                <Search
-                  className='pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground'
-                  aria-hidden='true'
-                />
-                <input
-                  type='search'
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t('bundleSearchPlaceholder')}
-                  aria-label={t('bundleSearchPlaceholder')}
-                  className='h-8 w-full rounded-[var(--radius-control)] border border-border/80 bg-background pl-8 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-                />
-                {searchQuery ? (
-                  <button
-                    type='button'
-                    aria-label={t('clearSearch')}
-                    className='absolute right-2 flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground'
-                    onClick={() => setSearchQuery('')}
-                  >
-                    <X className='size-3.5' />
-                  </button>
+          exportRedactedTasks ? (
+            <>
+              <div
+                data-testid='bundle-export-redacted-summary'
+                className='min-h-0 max-h-[60dvh] flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-5 py-4 text-sm'
+              >
+                <div
+                  role='alert'
+                  className='space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300'
+                >
+                  <div className='flex items-start gap-2'>
+                    <TriangleAlert className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400' />
+                    <div className='min-w-0 flex-1 space-y-1'>
+                      <p className='font-medium'>
+                        {t('bundleRedactedContentTitle')}
+                      </p>
+                      <p className='text-amber-700/90 dark:text-amber-300/90'>
+                        {t('bundleExportRedactedHint')}
+                      </p>
+                    </div>
+                  </div>
+                  <ul className='space-y-1 pl-6 text-[11.5px]'>
+                    {exportRedactedTasks.map((taskPath) => (
+                      <li key={taskPath} className='min-w-0'>
+                        <TruncatedText
+                          text={taskPath}
+                          mono
+                          mode='path'
+                          className='w-full'
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <div className='flex shrink-0 justify-end gap-2 border-t-[0.5px] border-border/80 bg-muted/20 px-5 py-3'>
+                <Button variant='primary' onClick={onClose}>
+                  {t('bundleClose')}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className='shrink-0 space-y-2.5 border-b-[0.5px] border-border/80 px-5 py-3'>
+                <div className='relative flex items-center'>
+                  <Search
+                    className='pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground'
+                    aria-hidden='true'
+                  />
+                  <input
+                    type='search'
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={t('bundleSearchPlaceholder')}
+                    aria-label={t('bundleSearchPlaceholder')}
+                    className='h-8 w-full rounded-[var(--radius-control)] border border-border/80 bg-background pl-8 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                  />
+                  {searchQuery ? (
+                    <button
+                      type='button'
+                      aria-label={t('clearSearch')}
+                      className='absolute right-2 flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground'
+                      onClick={() => setSearchQuery('')}
+                    >
+                      <X className='size-3.5' />
+                    </button>
+                  ) : null}
+                </div>
+                <div className='flex items-center justify-between gap-2'>
+                  <Checkbox
+                    checked={selectAllState}
+                    disabled={visibleLeafIds.length === 0}
+                    onCheckedChange={(v) => toggleSelectAll(v === true)}
+                    label={t('bundleSelectAll')}
+                    containerClassName='w-auto'
+                  />
+                </div>
+              </div>
+              <div
+                data-testid='bundle-export-scroll'
+                className='min-h-0 max-h-[46dvh] flex-1 overflow-y-auto overflow-x-hidden px-3 py-2'
+              >
+                {filteredTree.length === 0 ? (
+                  <div className='flex min-h-[120px] items-center justify-center px-3 py-6 text-xs text-muted-foreground'>
+                    {t('bundleNoMatchingItems')}
+                  </div>
+                ) : (
+                  <div className='min-w-0 space-y-0.5'>
+                    {renderExportTree(filteredTree)}
+                  </div>
+                )}
+                {error ? (
+                  <p role='alert' className='mt-2 px-2 text-xs text-destructive'>
+                    {error}
+                  </p>
                 ) : null}
               </div>
-              <div className='flex items-center justify-between gap-2'>
+              <div className='flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t-[0.5px] border-border/80 bg-muted/15 px-5 py-2.5'>
                 <Checkbox
-                  checked={selectAllState}
-                  disabled={visibleLeafIds.length === 0}
-                  onCheckedChange={(v) => toggleSelectAll(v === true)}
-                  label={t('bundleSelectAll')}
+                  checked={includeVariableValues}
+                  disabled={busy}
+                  onCheckedChange={(v) => setIncludeVariableValues(v === true)}
+                  label={t('bundleIncludeVariableValuesSlim')}
                   containerClassName='w-auto'
                 />
-              </div>
-            </div>
-            <div
-              data-testid='bundle-export-scroll'
-              className='min-h-0 max-h-[50dvh] flex-1 overflow-y-auto overflow-x-hidden px-3 py-2'
-            >
-              {filteredTree.length === 0 ? (
-                <div className='flex min-h-[120px] items-center justify-center px-3 py-6 text-xs text-muted-foreground'>
-                  {t('bundleNoMatchingItems')}
-                </div>
-              ) : (
-                <div className='min-w-0 space-y-0.5'>
-                  {renderExportTree(filteredTree)}
-                </div>
-              )}
-              {error ? (
-                <p role='alert' className='mt-2 px-2 text-xs text-destructive'>
-                  {error}
-                </p>
-              ) : null}
-            </div>
-            <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-5 py-3'>
-              <div className='flex items-center gap-2 text-xs text-muted-foreground tabular-nums'>
-                <span data-testid='bundle-selected-count'>
-                  {t('bundleSelectedCount', {count: selectedCount})}
+                <span className='text-xs text-muted-foreground'>
+                  {t('bundleSecretsNeverExported')}
                 </span>
-                {selectedCount > 0 ? (
-                  <button
-                    type='button'
-                    className='rounded px-1.5 py-0.5 text-xs text-primary transition-colors hover:bg-muted'
-                    onClick={() => setSelectedLeafIds(new Set())}
+              </div>
+              <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border/80 bg-muted/20 px-5 py-3'>
+                <div className='flex items-center gap-2 text-xs text-muted-foreground tabular-nums'>
+                  <span data-testid='bundle-selected-count'>
+                    {t('bundleSelectedCount', {count: selectedCount})}
+                  </span>
+                  {selectedCount > 0 ? (
+                    <button
+                      type='button'
+                      className='rounded px-1.5 py-0.5 text-xs text-primary transition-colors hover:bg-muted'
+                      onClick={() => setSelectedLeafIds(new Set())}
+                    >
+                      {t('bundleClearSelection')}
+                    </button>
+                  ) : null}
+                </div>
+                <div className='flex items-center gap-2'>
+                  <Button variant='secondary' disabled={busy} onClick={onClose}>
+                    {t('cancel')}
+                  </Button>
+                  <Button
+                    variant='primary'
+                    disabled={busy || selectedCount === 0}
+                    loading={busy}
+                    onClick={() => void submit()}
                   >
-                    {t('bundleClearSelection')}
-                  </button>
-                ) : null}
+                    {exportCtaLabel}
+                  </Button>
+                </div>
               </div>
-              <div className='flex items-center gap-2'>
-                <Button variant='secondary' disabled={busy} onClick={onClose}>
-                  {t('cancel')}
-                </Button>
-                <Button
-                  variant='primary'
-                  disabled={busy || selectedCount === 0}
-                  loading={busy}
-                  onClick={() => void submit()}
-                >
-                  {t('bundleExport')}
-                </Button>
-              </div>
-            </div>
-          </>
+            </>
+          )
         ) : (
           <>
             <div
               data-testid='bundle-import-scroll'
-              className='min-h-0 max-h-[60dvh] flex-1 overflow-y-auto overflow-x-hidden px-5 py-4'
+              className='min-h-0 max-h-[66dvh] flex-1 overflow-y-auto overflow-x-hidden px-5 py-4'
             >
-              <div className='space-y-4 text-sm'>
+              <div className='space-y-3 text-sm'>
                 {!result ? (
                   <>
-                    <label className='block space-y-2'>
-                      <span className='block text-xs font-medium text-foreground'>
-                        {t('bundleFile')}
-                      </span>
-                      <input
-                        ref={fileInputRef}
-                        className='block w-full truncate rounded-[var(--radius-control)] border border-border/80 bg-background p-2 text-xs file:mr-2 file:font-medium'
-                        type='file'
-                        accept='.json,application/json'
+                    <input
+                      ref={fileInputRef}
+                      aria-label={t('bundleFile')}
+                      className='sr-only'
+                      type='file'
+                      accept='.json,application/json'
+                      disabled={busy}
+                      onChange={(e) => {
+                        const file = e.currentTarget.files?.[0];
+                        e.currentTarget.value = '';
+                        void readFile(file);
+                      }}
+                    />
+                    {!bundle || preflightFailed ? (
+                      <button
+                        type='button'
+                        data-testid='bundle-file-dropzone'
                         disabled={busy}
-                        onChange={(e) => {
-                          const file = e.currentTarget.files?.[0];
-                          e.currentTarget.value = '';
-                          void readFile(file);
+                        onClick={() => fileInputRef.current?.click()}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (!busy) {
+                            setDragActive(true);
+                          }
                         }}
-                      />
-                    </label>
-                    {selectedFileName && bundle && !preflightFailed ? (
-                      <p className='truncate text-xs text-muted-foreground'>
-                        {selectedFileName}
-                      </p>
-                    ) : null}
-                    {bundle && !preflightFailed ? (
-                      <>
-                        <div className='flex items-end gap-2'>
-                          <div className='min-w-0 flex-1'>
-                            <Select
-                              label={t('bundleCluster')}
-                              value={target}
-                              onValueChange={setTarget}
-                              disabled={busy}
-                              placeholder={t('selectClusterFirst')}
-                              options={clusters.map((c) => ({
-                                value: String(c.id),
-                                label:
-                                  c.name +
-                                  ` · ${t(environmentLabelKey(c.environment))}`,
-                              }))}
+                        onDragLeave={() => setDragActive(false)}
+                        onDrop={handleDrop}
+                        className={cn(
+                          'flex w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/80 bg-muted/15 px-4 py-7 text-center transition-colors hover:border-foreground/30 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
+                          dragActive && 'border-primary bg-primary/5',
+                        )}
+                      >
+                        <Upload
+                          className='size-5 text-muted-foreground'
+                          aria-hidden='true'
+                        />
+                        <span className='text-xs font-medium text-foreground'>
+                          {t('bundleFileDropTitle')}
+                        </span>
+                        <span className='text-[11.5px] text-muted-foreground tabular-nums'>
+                          {t('bundleFileDropHint')}
+                        </span>
+                      </button>
+                    ) : (
+                      <div
+                        data-testid='bundle-file-chip'
+                        className='flex items-center justify-between gap-2.5 rounded-lg border border-border/80 bg-background px-3 py-2'
+                      >
+                        <div className='flex min-w-0 flex-1 items-center gap-2'>
+                          <span className='flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground'>
+                            <FileJson2
+                              className='size-3.5'
+                              aria-hidden='true'
                             />
-                          </div>
-                          {target ? (
-                            <div className='shrink-0 pb-1.5'>
-                              <EnvironmentBadge
-                                environment={selectedCluster?.environment}
-                              />
-                            </div>
+                          </span>
+                          <TruncatedText
+                            text={selectedFileName || 'stx-tasks.json'}
+                            mono
+                            className='min-w-0 text-xs font-medium text-foreground'
+                          />
+                          {selectedFileSize > 0 ? (
+                            <span className='shrink-0 text-[11px] text-muted-foreground tabular-nums'>
+                              {formatFileSize(selectedFileSize)}
+                            </span>
                           ) : null}
                         </div>
-                        <Select
-                          label={t('bundleFolder')}
-                          value={folder}
-                          onValueChange={setFolder}
+                        <button
+                          type='button'
                           disabled={busy}
-                          options={[
-                            {value: '0', label: t('bundleRoot')},
-                            ...folderOptions.map((i) => ({
-                              value: String(i.id),
-                              label: i.label,
-                            })),
-                          ]}
-                        />
+                          onClick={() => fileInputRef.current?.click()}
+                          className='shrink-0 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50'
+                        >
+                          {t('bundleFileChange')}
+                        </button>
+                      </div>
+                    )}
+                    {request && !summary && !error ? (
+                      <div
+                        role='status'
+                        className='flex min-h-[24px] items-center gap-2 text-xs text-muted-foreground'
+                      >
+                        <Loader2 className='size-3.5 animate-spin' />
+                        <span>{t('loading')}</span>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+
+                {summary ? (
+                  <div
+                    aria-live='polite'
+                    className='space-y-3 font-sans tabular-nums [overflow-wrap:anywhere]'
+                  >
+                    <div
+                      data-testid='bundle-summary-line'
+                      className='flex items-center gap-2 py-0.5 text-sm text-foreground'
+                    >
+                      <span
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          hasSummaryAttention
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500',
+                        )}
+                        aria-hidden='true'
+                      />
+                      <span className='min-w-0 flex-1 font-medium'>
+                        {summaryLineParts.join(' · ')}
+                      </span>
+                    </div>
+
+                    {showProdOverwriteWarning ? (
+                      <div
+                        role='alert'
+                        data-testid='bundle-prod-overwrite-warning'
+                        className='flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive'
+                      >
+                        <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+                        <span>
+                          {selectedCluster
+                            ? t('bundleProdOverwriteWarning', {
+                                cluster: selectedCluster.name,
+                                count: summary.overwritten,
+                              })
+                            : t('bundleProdOverwriteWarningUnbound', {
+                                count: summary.overwritten,
+                              })}
+                        </span>
+                      </div>
+                    ) : null}
+
+                    {summary.redacted_content_tasks?.length ? (
+                      <div
+                        role='alert'
+                        data-testid='bundle-redacted-content-warning'
+                        className='space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'
+                      >
+                        <div className='flex items-center justify-between gap-2'>
+                          <div className='flex min-w-0 items-center gap-1.5 font-medium'>
+                            <TriangleAlert className='size-3.5 shrink-0 text-amber-600 dark:text-amber-400' />
+                            <span className='min-w-0'>
+                              {t('bundleRedactedCompactTitle', {
+                                count: summary.redacted_content_tasks.length,
+                              })}
+                            </span>
+                          </div>
+                          <button
+                            type='button'
+                            data-testid='bundle-redacted-toggle'
+                            onClick={() => setRedactOpen((prev) => !prev)}
+                            className='shrink-0 rounded px-1.5 py-0.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300'
+                          >
+                            {t(redactOpen ? 'bundleCollapse' : 'bundleView')}
+                          </button>
+                        </div>
+                        {redactOpen ? (
+                          <div className='space-y-1.5 pl-5'>
+                            <ul className='space-y-0.5 text-[11.5px]'>
+                              {summary.redacted_content_tasks.map(
+                                (taskPath) => (
+                                  <li key={taskPath} className='min-w-0'>
+                                    <TruncatedText
+                                      text={taskPath}
+                                      mono
+                                      mode='path'
+                                      className='w-full'
+                                    />
+                                  </li>
+                                ),
+                              )}
+                            </ul>
+                            <p className='text-[11.5px] text-amber-700/90 dark:text-amber-300/90'>
+                              {t('bundleRedactedContentHint')}
+                            </p>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {!result && summary.conflicts.length > 0 ? (
+                      <div
+                        data-testid='bundle-conflict-bar'
+                        className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/45 px-3 py-2 text-xs'
+                      >
+                        <span className='font-medium text-foreground'>
+                          {t('bundleConflictFound', {
+                            count: summary.conflicts.length,
+                          })}
+                        </span>
                         <fieldset
                           disabled={busy}
                           className='min-w-0 border-0 p-0'
                         >
+                          <SegmentedControl
+                            value={conflict}
+                            onValueChange={(v) =>
+                              setConflict(v as TaskBundleRequest['conflict'])
+                            }
+                            options={(
+                              ['skip', 'rename', 'overwrite'] as const
+                            ).map((value) => ({
+                              value,
+                              label: t(`bundle_${value}`),
+                            }))}
+                          />
+                        </fieldset>
+                      </div>
+                    ) : null}
+
+                    {result && summary.filled_shared_secrets?.length ? (
+                      <p
+                        data-testid='bundle-filled-shared-secrets'
+                        className='text-xs text-emerald-700 dark:text-emerald-300'
+                      >
+                        {t('bundleFilledSharedSecrets', {
+                          names: summary.filled_shared_secrets.join(', '),
+                        })}
+                      </p>
+                    ) : null}
+                    {result && summary.filled_local_secrets?.length ? (
+                      <p
+                        data-testid='bundle-filled-local-secrets'
+                        className='text-xs text-emerald-700 dark:text-emerald-300'
+                      >
+                        {t('bundleFilledLocalSecrets', {
+                          count: summary.filled_local_secrets.length,
+                        })}
+                      </p>
+                    ) : null}
+
+                    {(
+                      [
+                        'local_conflicts',
+                        'ambiguous',
+                        'unset_environment',
+                      ] as const
+                    ).map((key) =>
+                      summary[key]?.map((name) => (
+                        <p
+                          className='text-xs text-amber-600 dark:text-amber-400'
+                          key={key + name}
+                        >
+                          {t(`bundle_${key}`, {name})}
+                        </p>
+                      )),
+                    )}
+                    {summary.normalized_execution_modes?.length ? (
+                      <p className='text-xs text-amber-600 dark:text-amber-400'>
+                        {t('bundle_normalized_execution_modes', {
+                          count: summary.normalized_execution_modes.length,
+                        })}
+                      </p>
+                    ) : null}
+                    {summary.dropped_k8s_overrides?.length ? (
+                      <p className='text-xs text-amber-600 dark:text-amber-400'>
+                        {t('bundle_dropped_k8s_overrides', {
+                          count: summary.dropped_k8s_overrides.length,
+                        })}
+                      </p>
+                    ) : null}
+                    {summary.missing.length > 0 ? (
+                      <p className='text-xs text-amber-600 dark:text-amber-400'>
+                        {t('bundle_missing', {
+                          names: summary.missing.join(', '),
+                        })}
+                      </p>
+                    ) : null}
+                    {result && summary.missing_secrets.length > 0 ? (
+                      <p className='text-xs text-amber-600 dark:text-amber-400'>
+                        {t('bundle_missing_secrets', {
+                          names: summary.missing_secrets.join(', '),
+                        })}
+                      </p>
+                    ) : null}
+                    {summary.missing_local_secrets?.length &&
+                    (result || missingLocalSecretItems.length === 0) ? (
+                      <p className='text-xs text-amber-600 dark:text-amber-400'>
+                        {t('bundle_missing_local_secrets', {
+                          names: summary.missing_local_secrets.join(', '),
+                        })}
+                      </p>
+                    ) : null}
+
+                    {showSecretFillSection ? (
+                      <div
+                        data-testid='bundle-secret-fill-section'
+                        className='space-y-2.5 border-t-[0.5px] border-border/80 pt-3'
+                      >
+                        <div className='flex items-center justify-between gap-2 text-xs'>
+                          <span className='font-medium text-foreground'>
+                            {t('bundleFillSecretsTitle')}
+                          </span>
+                          <span className='text-[11px] text-muted-foreground'>
+                            {t('bundleFillSecretsShortHint')}
+                          </span>
+                        </div>
+                        {missingSharedSecrets.length > 0 ? (
+                          sharedSecretsLocked ? (
+                            <div
+                              data-testid='bundle-prod-secret-locked'
+                              className='flex items-center gap-1.5 text-xs text-muted-foreground'
+                            >
+                              <Lock className='size-3.5 shrink-0' />
+                              <span>
+                                {t('bundleProdSecretAdminOnlyCompact', {
+                                  count: missingSharedSecrets.length,
+                                })}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className='space-y-2'>
+                              {missingSharedSecrets.map((key) => {
+                                const fieldId = `shared:${key}`;
+                                const revealed = revealedKeys.has(fieldId);
+                                const envLabel = summary.target_environment
+                                  ? t(
+                                      environmentLabelKey(
+                                        summary.target_environment,
+                                      ),
+                                    )
+                                  : '';
+                                return (
+                                  <div key={key} className='space-y-1'>
+                                    <label
+                                      htmlFor={`bundle-secret-${key}`}
+                                      className='flex min-w-0 items-center justify-between gap-2 text-xs'
+                                    >
+                                      <TruncatedText
+                                        text={key}
+                                        mono
+                                        className='min-w-0 text-[11.5px] text-foreground'
+                                      />
+                                      <span className='shrink-0 text-[11px] text-muted-foreground'>
+                                        {t('bundleSharedSecretTag', {
+                                          env: envLabel,
+                                        })}
+                                      </span>
+                                    </label>
+                                    <div className='relative flex items-center'>
+                                      <input
+                                        id={`bundle-secret-${key}`}
+                                        type={revealed ? 'text' : 'password'}
+                                        autoComplete='new-password'
+                                        disabled={busy}
+                                        value={secretValues[key] ?? ''}
+                                        placeholder={t(
+                                          'bundleSecretOptionalPlaceholder',
+                                        )}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setSecretValues((prev) => ({
+                                            ...prev,
+                                            [key]: val,
+                                          }));
+                                        }}
+                                        className='h-8 w-full rounded-[var(--radius-control)] border border-border/80 bg-background pl-2.5 pr-8 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted/60 disabled:opacity-65'
+                                      />
+                                      <button
+                                        type='button'
+                                        disabled={busy}
+                                        aria-label={t(
+                                          revealed
+                                            ? 'bundleHideSecret'
+                                            : 'bundleShowSecret',
+                                        )}
+                                        onClick={() => toggleReveal(fieldId)}
+                                        className='absolute right-1.5 flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50'
+                                      >
+                                        {revealed ? (
+                                          <EyeOff className='size-3.5' />
+                                        ) : (
+                                          <Eye className='size-3.5' />
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )
+                        ) : null}
+                        {missingLocalSecretItems.length > 0 ? (
+                          <div className='space-y-2'>
+                            {missingLocalSecretItems.map((item) => {
+                              const fKey = localSecretFieldKey(
+                                item.task_path,
+                                item.key,
+                              );
+                              const fieldId = `local:${fKey}`;
+                              const revealed = revealedKeys.has(fieldId);
+                              const inputId = `bundle-local-secret-${item.task_path}-${item.key}`;
+                              return (
+                                <div key={fKey} className='space-y-1'>
+                                  <label
+                                    htmlFor={inputId}
+                                    className='flex min-w-0 items-center justify-between gap-2 text-xs'
+                                  >
+                                    <TruncatedText
+                                      text={item.key}
+                                      mono
+                                      className='min-w-0 text-[11.5px] text-foreground'
+                                    />
+                                    <TruncatedText
+                                      text={item.task_path}
+                                      mono
+                                      mode='path'
+                                      className='max-w-[55%] shrink-0 text-[11px] text-muted-foreground'
+                                    />
+                                  </label>
+                                  <div className='relative flex items-center'>
+                                    <input
+                                      id={inputId}
+                                      type={revealed ? 'text' : 'password'}
+                                      autoComplete='new-password'
+                                      disabled={busy}
+                                      value={localSecretValues[fKey] ?? ''}
+                                      placeholder={t(
+                                        'bundleSecretOptionalPlaceholder',
+                                      )}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setLocalSecretValues((prev) => ({
+                                          ...prev,
+                                          [fKey]: val,
+                                        }));
+                                      }}
+                                      className='h-8 w-full rounded-[var(--radius-control)] border border-border/80 bg-background pl-2.5 pr-8 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted/60 disabled:opacity-65'
+                                    />
+                                    <button
+                                      type='button'
+                                      disabled={busy}
+                                      aria-label={t(
+                                        revealed
+                                          ? 'bundleHideSecret'
+                                          : 'bundleShowSecret',
+                                      )}
+                                      onClick={() => toggleReveal(fieldId)}
+                                      className='absolute right-1.5 flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50'
+                                    >
+                                      {revealed ? (
+                                        <EyeOff className='size-3.5' />
+                                      ) : (
+                                        <Eye className='size-3.5' />
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {!result && bundle && !preflightFailed ? (
+                  <div className='border-t-[0.5px] border-border/80 pt-2.5'>
+                    <button
+                      type='button'
+                      data-testid='bundle-options-toggle'
+                      aria-expanded={optsOpen}
+                      onClick={() => setOptsOpen((prev) => !prev)}
+                      className='flex w-full items-center justify-between gap-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground'
+                    >
+                      <span className='min-w-0 truncate'>
+                        {t('bundleOptionsSummary', {
+                          cluster: clusterShortLabel,
+                          folder: folderShortLabel,
+                        })}
+                      </span>
+                      <span className='shrink-0 font-medium'>
+                        {t(optsOpen ? 'bundleCollapse' : 'bundleModify')}
+                      </span>
+                    </button>
+                    {optsOpen ? (
+                      <div
+                        data-testid='bundle-options-panel'
+                        className='mt-2.5 space-y-3 rounded-lg bg-muted/25 p-3'
+                      >
+                        <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
+                          <Select
+                            label={t('bundleCluster')}
+                            value={target}
+                            onValueChange={handleTargetChange}
+                            disabled={busy}
+                            options={[
+                              {
+                                value: '0',
+                                label: t('bundleClusterUnbound'),
+                              },
+                              ...clusters.map((c) => ({
+                                value: String(c.id),
+                                label:
+                                  c.name +
+                                  ` · ${t(environmentLabelKey(c.environment))}`,
+                              })),
+                            ]}
+                          />
+                          <Select
+                            label={t('bundleFolder')}
+                            value={folder}
+                            onValueChange={setFolder}
+                            disabled={busy}
+                            options={[
+                              {value: '0', label: t('bundleRoot')},
+                              ...folderOptions.map((i) => ({
+                                value: String(i.id),
+                                label: i.label,
+                              })),
+                            ]}
+                          />
+                        </div>
+                        <fieldset
+                          disabled={busy}
+                          className='min-w-0 border-0 p-0'
+                        >
+                          <legend className='mb-1.5 text-xs font-medium text-foreground'>
+                            {t('bundleConflict')}
+                          </legend>
                           <SegmentedControl
                             label={t('bundleConflict')}
                             value={conflict}
@@ -723,111 +1550,180 @@ export function TaskBundleDialog({
                             }))}
                           />
                         </fieldset>
-                        {request && !summary && !error ? (
-                          <div
-                            role='status'
-                            className='flex min-h-[24px] items-center gap-2 text-xs text-muted-foreground'
-                          >
-                            <Loader2 className='size-3.5 animate-spin' />
-                            <span>{t('loading')}</span>
-                          </div>
+                        {hasBundledVariableValues ? (
+                          <Checkbox
+                            checked={importVariableValues}
+                            disabled={busy}
+                            onCheckedChange={(v) =>
+                              setImportVariableValues(v === true)
+                            }
+                            label={t('bundleImportVariableValuesCompact')}
+                            containerClassName='w-auto'
+                          />
                         ) : null}
-                      </>
-                    ) : null}
-                  </>
-                ) : null}
-                {summary ? (
-                  <div
-                    aria-live='polite'
-                    className='space-y-2 border-t border-border/60 pt-3 font-sans tabular-nums [overflow-wrap:anywhere]'
-                  >
-                    {showProdOverwriteWarning ? (
-                      <div
-                        role='alert'
-                        data-testid='bundle-prod-overwrite-warning'
-                        className='flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300'
-                      >
-                        <TriangleAlert className='mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400' />
-                        <span>
-                          {t('bundleProdOverwriteWarning', {
-                            cluster: selectedCluster?.name || target,
-                            count: summary.overwritten,
-                          })}
-                        </span>
                       </div>
                     ) : null}
-                    <p>
-                      {t('bundleCounts', {
-                        folders: summary.directory_count,
-                        created: summary.created,
-                        overwritten: summary.overwritten,
-                        skipped: summary.skipped,
-                      })}
-                    </p>
-                    {!result
-                      ? (['directories', 'new_tasks', 'conflicts'] as const).map(
-                          (key) =>
-                            summary[key].length > 0 && (
-                              <details key={key}>
-                                <summary className='cursor-pointer'>
-                                  {t(`bundle_${key}`)} ({summary[key].length})
-                                </summary>
-                                {summary[key].map((p) => (
-                                  <div key={p}>{p}</div>
-                                ))}
-                              </details>
-                            ),
-                        )
-                      : null}
-                    {(
-                      [
-                        'local_conflicts',
-                        'ambiguous',
-                        'unset_environment',
-                      ] as const
-                    ).map((key) =>
-                      summary[key]?.map((name) => (
-                        <p
-                          className='text-amber-600 dark:text-amber-400'
-                          key={key + name}
-                        >
-                          {t(`bundle_${key}`, {name})}
-                        </p>
-                      )),
-                    )}
-                    {summary.normalized_execution_modes?.length ? (
-                      <p className='text-amber-600 dark:text-amber-400'>
-                        {t('bundle_normalized_execution_modes', {
-                          count: summary.normalized_execution_modes.length,
-                        })}
-                      </p>
-                    ) : null}
-                    {summary.dropped_k8s_overrides?.length ? (
-                      <p className='text-amber-600 dark:text-amber-400'>
-                        {t('bundle_dropped_k8s_overrides', {
-                          count: summary.dropped_k8s_overrides.length,
-                        })}
-                      </p>
-                    ) : null}
-                    {summary.missing_local_secrets?.length ? (
-                      <p className='text-amber-600 dark:text-amber-400'>
-                        {t('bundle_missing_local_secrets', {
-                          names: summary.missing_local_secrets.join(', '),
-                        })}
-                      </p>
-                    ) : null}
-                    {(['missing', 'missing_secrets'] as const).map(
-                      (key) =>
-                        summary[key].length > 0 && (
-                          <p key={key} className='text-destructive'>
-                            {t(`bundle_${key}`, {
-                              names: summary[key].join(', '),
-                            })}
-                          </p>
-                        ),
-                    )}
                   </div>
                 ) : null}
+
+                {summary && detailMeta.hasContent ? (
+                  <div className='border-t-[0.5px] border-border/80 pt-2.5 font-sans tabular-nums [overflow-wrap:anywhere]'>
+                    <button
+                      type='button'
+                      data-testid='bundle-details-toggle'
+                      aria-expanded={detailOpen}
+                      onClick={() => setDetailOpen((prev) => !prev)}
+                      className='flex w-full items-center justify-between gap-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground'
+                    >
+                      <span className='min-w-0 truncate tabular-nums'>
+                        {detailMeta.skipped > 0
+                          ? t('bundleDetailsSummaryWithSkipped', {
+                              tasks: detailMeta.tasks,
+                              vars: detailMeta.vars,
+                              skipped: detailMeta.skipped,
+                            })
+                          : t('bundleDetailsSummary', {
+                              tasks: detailMeta.tasks,
+                              vars: detailMeta.vars,
+                            })}
+                      </span>
+                      <span className='shrink-0 font-medium'>
+                        {t(detailOpen ? 'bundleCollapse' : 'bundleExpand')}
+                      </span>
+                    </button>
+                    {detailOpen ? (
+                      <div
+                        data-testid='bundle-details-panel'
+                        className='mt-2.5 space-y-3 rounded-lg bg-muted/25 p-3 text-xs'
+                      >
+                        {(
+                          ['directories', 'new_tasks', 'conflicts'] as const
+                        ).map(
+                          (key) =>
+                            summary[key].length > 0 && (
+                              <div key={key} className='space-y-1'>
+                                <p className='text-[11px] font-medium text-muted-foreground'>
+                                  {t(`bundle_${key}`)} ({summary[key].length})
+                                </p>
+                                <div className='space-y-0.5 text-[11.5px]'>
+                                  {summary[key].map((p) => (
+                                    <div key={p} className='min-w-0'>
+                                      <TruncatedText
+                                        text={p}
+                                        mono
+                                        mode='path'
+                                        className='w-full text-foreground/90'
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ),
+                        )}
+
+                        {summary.skipped_variables?.length ? (
+                          <div
+                            data-testid='bundle-skipped-variables'
+                            className='space-y-1 border-t-[0.5px] border-border/70 pt-2.5'
+                          >
+                            <p className='text-[11px] font-medium text-muted-foreground'>
+                              {t('bundleSkippedVariables', {
+                                count: summary.skipped_variables.length,
+                              })}
+                            </p>
+                            <div className='space-y-1'>
+                              {summary.skipped_variables.map((item) => (
+                                <div
+                                  key={`${item.key}:${item.env}:${item.reason ?? ''}`}
+                                  className='flex flex-wrap items-center justify-between gap-2 text-[11.5px]'
+                                >
+                                  <span className='font-mono text-foreground'>
+                                    {item.key}
+                                    <span className='ml-1.5 font-sans text-muted-foreground'>
+                                      {t(environmentLabelKey(item.env))}
+                                    </span>
+                                  </span>
+                                  <span className='text-muted-foreground'>
+                                    {item.reason
+                                      ? t(`bundleVarSkip_${item.reason}`)
+                                      : ''}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {summary.shared_variable_readiness?.length ? (
+                          <div
+                            data-testid='bundle-shared-readiness'
+                            className='space-y-1.5 border-t-[0.5px] border-border/70 pt-2.5'
+                          >
+                            <div className='divide-y-[0.5px] divide-border/60'>
+                              {summary.shared_variable_readiness.map((item) => (
+                                <div
+                                  key={item.key}
+                                  className='flex flex-wrap items-center justify-between gap-2 py-1.5'
+                                >
+                                  <div className='flex min-w-0 items-center gap-1.5'>
+                                    <TruncatedText
+                                      text={item.key}
+                                      mono
+                                      className='text-[11.5px] text-foreground'
+                                    />
+                                    <span className='shrink-0 text-[10.5px] text-muted-foreground'>
+                                      {t(
+                                        item.type === 'secret'
+                                          ? 'bundleReadinessType_secret'
+                                          : 'bundleReadinessType_string',
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className='flex shrink-0 items-center gap-2.5 text-[11px] text-muted-foreground'>
+                                    {BUNDLE_ENVS.map((env) => {
+                                      const isAvailable =
+                                        item.available_envs.includes(env);
+                                      const isMissing =
+                                        item.missing_envs.includes(env);
+                                      const isBundled =
+                                        item.bundled_envs.includes(env);
+                                      const dotClass = isAvailable
+                                        ? 'bg-emerald-500'
+                                        : !isMissing && isBundled
+                                          ? 'bg-blue-500'
+                                          : 'border-[1.5px] border-amber-500 bg-transparent';
+                                      return (
+                                        <span
+                                          key={env}
+                                          className='inline-flex items-center gap-1 whitespace-nowrap'
+                                        >
+                                          <span
+                                            className={cn(
+                                              'size-1.5 rounded-full',
+                                              dotClass,
+                                            )}
+                                            aria-hidden='true'
+                                          />
+                                          <span>
+                                            {t(environmentLabelKey(env))}
+                                          </span>
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                            <p className='text-[10.5px] text-muted-foreground'>
+                              {t('bundleReadinessLegend')}
+                            </p>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {error ? (
                   <p role='alert' className='text-xs text-destructive'>
                     {error}
@@ -835,24 +1731,29 @@ export function TaskBundleDialog({
                 ) : null}
               </div>
             </div>
-            <div className='flex shrink-0 flex-wrap justify-end gap-2 border-t border-border/60 bg-muted/20 px-5 py-3'>
-              <Button variant='secondary' disabled={busy} onClick={onClose}>
-                {result ? t('bundleClose') : t('cancel')}
-              </Button>
+            <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border/80 bg-muted/20 px-5 py-3'>
               {!result ? (
-                <Button
-                  variant={showProdOverwriteWarning ? 'danger' : 'primary'}
-                  disabled={busy || !summary?.preflight}
-                  loading={busy}
-                  onClick={() => void submit()}
-                >
-                  {t(
-                    summary?.overwritten
-                      ? 'bundleConfirmOverwrite'
-                      : 'bundleConfirm',
-                  )}
+                <span className='text-xs text-muted-foreground'>
+                  {t('bundleFooterDraftHint')}
+                </span>
+              ) : (
+                <span />
+              )}
+              <div className='flex items-center gap-2'>
+                <Button variant='secondary' disabled={busy} onClick={onClose}>
+                  {result ? t('bundleClose') : t('cancel')}
                 </Button>
-              ) : null}
+                {!result ? (
+                  <Button
+                    variant={showProdOverwriteWarning ? 'danger' : 'primary'}
+                    disabled={busy || !summary?.preflight}
+                    loading={busy}
+                    onClick={() => void submit()}
+                  >
+                    {importCtaLabel}
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </>
         )}

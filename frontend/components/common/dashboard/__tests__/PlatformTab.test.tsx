@@ -167,6 +167,22 @@ describe('PlatformTab', () => {
     expect(screen.getAllByText('-').length).toBeGreaterThan(0);
   });
 
+  it('renders agent table when trends and window metadata are absent', async () => {
+    mock.getPlatformSnapshotSafe.mockResolvedValue({
+      success: true,
+      data: {
+        available: true,
+        server: {version: '1.7.0'},
+        agents: [{host_id: 1, host_name: 'agent-initial', online: true}],
+      } as PlatformSnapshotData,
+    });
+
+    renderTab({range: '1h'});
+    const table = await screen.findByTestId('home-agent-table');
+    expect(mock.getPlatformSnapshotSafe).toHaveBeenCalledWith({range: '1h'});
+    expect(table.textContent).toContain('agent-initial');
+  });
+
   it('passes preset range and renders full window with leading gaps and cross-day ticks', async () => {
     const DAY = 86_400_000;
     const end = Date.parse('2026-10-15T12:00:00Z');

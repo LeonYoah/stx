@@ -34,7 +34,10 @@ import {
   StudioTableRow,
   StudioTableScroll,
 } from '@/components/common/sync/StudioDataTable';
-import {toLineChartData} from '@/components/common/sync/job-detail/metrics-trend-data';
+import {
+  toLineChartData,
+  type LineChartWindow,
+} from '@/components/common/sync/job-detail/metrics-trend-data';
 import services from '@/lib/services';
 import type {
   PlatformAgentSnapshot,
@@ -50,6 +53,7 @@ import {
 } from './dashboard-format';
 import {DashboardPanel} from './DashboardPanel';
 import {TrendEmptyState} from './TrendEmptyState';
+import type {DashboardQuery} from './use-dashboard-query';
 import {usePolledResource} from './use-polled-resource';
 
 const PLATFORM_POLL_MS = 30_000;
@@ -72,21 +76,30 @@ const SERIES_COLORS = {
   http5xx: 'var(--danger)',
 } as const;
 
-export function PlatformTab() {
+export function PlatformTab({query}: {query?: DashboardQuery} = {}) {
   const t = useTranslations('dashboard.home.platformTab');
   const format = useFormatter();
   const durationUnits = {d: t('units.d'), h: t('units.h'), m: t('units.m')};
 
+  const rangeKey = query?.range;
+  const customStart = query?.start;
+  const customEnd = query?.end;
   const resource = usePolledResource<PlatformSnapshotData>(
-    'platform-snapshot',
+    JSON.stringify(['platform-snapshot', rangeKey ?? '1h', customStart, customEnd]),
     async () => {
-      const result = await services.monitoring.getPlatformSnapshotSafe();
+      const params =
+        customStart && customEnd
+          ? {start: customStart, end: customEnd}
+          : rangeKey
+            ? {range: rangeKey}
+            : undefined;
+      const result = await services.monitoring.getPlatformSnapshotSafe(params);
       if (!result.success || !result.data) {
         throw new Error(result.error || t('loadError'));
       }
       return result.data;
     },
-    PLATFORM_POLL_MS,
+    customStart ? 0 : PLATFORM_POLL_MS,
   );
   const snapshot = resource.data;
   const server = snapshot?.server;
@@ -94,25 +107,41 @@ export function PlatformTab() {
   const available = Boolean(snapshot?.available);
 
   const charts = useMemo(() => {
-    const allTrendPoints = [
-      ...(snapshot?.trends?.rss_bytes ?? []),
-      ...(snapshot?.trends?.heap_inuse_bytes ?? []),
-      ...(snapshot?.trends?.http_rps ?? []),
-      ...(snapshot?.trends?.http_5xx_ratio ?? []),
-    ];
-    let minTs = Infinity;
-    let maxTs = -Infinity;
-    for (const point of allTrendPoints) {
-      if (Number.isFinite(point[0])) {
-        minTs = Math.min(minTs, point[0]);
-        maxTs = Math.max(maxTs, point[0]);
+    const trends = snapshot?.trends;
+    const responseWindow: LineChartWindow | undefined =
+      trends &&
+      typeof trends.start_ms === 'number' &&
+      typeof trends.end_ms === 'number' &&
+      Number.isFinite(trends.start_ms) &&
+      Number.isFinite(trends.end_ms) &&
+      trends.end_ms > trends.start_ms
+        ? {
+            startMs: trends.start_ms,
+            endMs: trends.end_ms,
+            stepSeconds: trends.step_seconds,
+          }
+        : undefined;
+    let axisWindow = responseWindow;
+    if (!axisWindow) {
+      const allTrendPoints = [
+        ...(trends?.rss_bytes ?? []),
+        ...(trends?.heap_inuse_bytes ?? []),
+        ...(trends?.http_rps ?? []),
+        ...(trends?.http_5xx_ratio ?? []),
+      ];
+      let minTs = Infinity;
+      let maxTs = -Infinity;
+      for (const point of allTrendPoints) {
+        if (Number.isFinite(point[0])) {
+          minTs = Math.min(minTs, point[0]);
+          maxTs = Math.max(maxTs, point[0]);
+        }
+      }
+      if (Number.isFinite(minTs) && Number.isFinite(maxTs) && maxTs > minTs) {
+        axisWindow = {startMs: minTs, endMs: maxTs};
       }
     }
-    const trendWindow =
-      Number.isFinite(minTs) && Number.isFinite(maxTs) && maxTs > minTs
-        ? {startMs: minTs, endMs: maxTs}
-        : undefined;
-    const formatAxis = createAxisTickFormatter(trendWindow);
+    const formatAxis = createAxisTickFormatter(axisWindow);
     const build = (
       entries: {key: string; name: string; color: string; points?: [number, number][]}[],
     ) =>
@@ -125,6 +154,8 @@ export function PlatformTab() {
         })),
         formatLabel,
         formatAxis,
+        undefined,
+        responseWindow,
       );
     return {
       memory: build([

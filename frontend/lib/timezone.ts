@@ -22,8 +22,39 @@ export const FOLLOW_BROWSER_TIMEZONE = '';
 const DAY_MS = 86_400_000;
 const MONTH_SPAN_MS = 30 * DAY_MS;
 const YEAR_SPAN_MS = 365 * DAY_MS;
+const MAX_TIMEZONE_CACHE_SIZE = 256;
+const MAX_FORMATTER_CACHE_SIZE = 256;
 
 let userTimezone: string | null = null;
+
+const validTimezoneCache = new Map<string, boolean>();
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function setBounded<K, V>(cache: Map<K, V>, key: K, value: V, limit: number): void {
+  if (cache.size >= limit && !cache.has(key)) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) {
+      cache.delete(oldest);
+    }
+  }
+  cache.set(key, value);
+}
+
+function getCachedFormatter(
+  locale: string,
+  timeZone: string,
+  optionsKey: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const cacheKey = `${locale}|${timeZone}|${optionsKey}`;
+  const existing = formatterCache.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+  const formatter = new Intl.DateTimeFormat(locale, {...options, timeZone});
+  setBounded(formatterCache, cacheKey, formatter, MAX_FORMATTER_CACHE_SIZE);
+  return formatter;
+}
 
 const FALLBACK_TIMEZONES = [
   'UTC',
@@ -45,12 +76,19 @@ export function isValidTimezone(value: string | null | undefined): value is stri
   if (!value) {
     return false;
   }
+  const cached = validTimezoneCache.get(value);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let valid = false;
   try {
     new Intl.DateTimeFormat('en-US', {timeZone: value});
-    return true;
+    valid = true;
   } catch {
-    return false;
+    valid = false;
   }
+  setBounded(validTimezoneCache, value, valid, MAX_TIMEZONE_CACHE_SIZE);
+  return valid;
 }
 
 export function getBrowserTimezone(): string {
@@ -151,37 +189,78 @@ function resolveZone(timeZone?: string): string {
   return isValidTimezone(timeZone) ? timeZone : resolveDisplayTimezone();
 }
 
-function format(value: TimeInput, parts: Intl.DateTimeFormatOptions, options: FormatTimeOptions = {}): string {
+function format(
+  value: TimeInput,
+  optionsKey: string,
+  parts: Intl.DateTimeFormatOptions,
+  options: FormatTimeOptions = {},
+): string {
   const date = parseTime(value);
   if (!date) {
     return options.fallback ?? '-';
   }
   const timeZone = resolveZone(options.timeZone);
+  const locale = options.locale ?? 'zh-CN';
   try {
-    return new Intl.DateTimeFormat(options.locale ?? 'zh-CN', {hour12: false, ...parts, timeZone}).format(date);
+    return getCachedFormatter(locale, timeZone, optionsKey, {hour12: false, ...parts}).format(date);
   } catch {
     return date.toISOString();
   }
 }
 
+const DATETIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+};
+
+const DATETIME_MINUTE_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+};
+
+const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+};
+
+const TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+};
+
+const WALL_FIELDS_OPTIONS: Intl.DateTimeFormatOptions = {
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+};
+
 export function formatDateTimeTz(value: TimeInput, options?: FormatTimeOptions): string {
-  return format(
-    value,
-    {year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'},
-    options,
-  );
+  return format(value, 'ymdhms', DATETIME_OPTIONS, options);
 }
 
 export function formatDateTimeMinuteTz(value: TimeInput, options?: FormatTimeOptions): string {
-  return format(value, {year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'}, options);
+  return format(value, 'ymdhm', DATETIME_MINUTE_OPTIONS, options);
 }
 
 export function formatDateTz(value: TimeInput, options?: FormatTimeOptions): string {
-  return format(value, {year: 'numeric', month: '2-digit', day: '2-digit'}, options);
+  return format(value, 'ymd', DATE_OPTIONS, options);
 }
 
 export function formatTimeTz(value: TimeInput, options?: FormatTimeOptions): string {
-  return format(value, {hour: '2-digit', minute: '2-digit', second: '2-digit'}, options);
+  return format(value, 'hms', TIME_OPTIONS, options);
 }
 
 let systemTimezone = '';
@@ -213,25 +292,29 @@ export interface ZonedDateParts {
 }
 
 function wallFieldsInZone(date: Date, timeZone: string): ZonedDateParts {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(date);
-  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
-  return {
-    year: get('year'),
-    month: get('month'),
-    day: get('day'),
-    hour: get('hour') % 24,
-    minute: get('minute'),
-    second: get('second'),
-  };
+  const parts = getCachedFormatter('en-US', timeZone, 'wall-h23', WALL_FIELDS_OPTIONS).formatToParts(date);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const part of parts) {
+    if (part.type === 'year') {
+      year = Number(part.value);
+    } else if (part.type === 'month') {
+      month = Number(part.value);
+    } else if (part.type === 'day') {
+      day = Number(part.value);
+    } else if (part.type === 'hour') {
+      hour = Number(part.value) % 24;
+    } else if (part.type === 'minute') {
+      minute = Number(part.value);
+    } else if (part.type === 'second') {
+      second = Number(part.value);
+    }
+  }
+  return {year, month, day, hour, minute, second};
 }
 
 export function getZonedDateParts(value: TimeInput, timeZone?: string): ZonedDateParts | null {
@@ -264,36 +347,49 @@ export function isSameYearInZone(startMs: number, endMs: number, timeZone?: stri
   return wallFieldsInZone(start, zone).year === wallFieldsInZone(end, zone).year;
 }
 
-export function formatAxisTick(
+function formatAxisTickResolved(
   ts: number,
-  spanMs: number,
-  options: FormatAxisTickOptions = {},
+  safeSpan: number,
+  zone: string,
+  sameDay: boolean,
+  crossYear: boolean,
+  fallback: string,
 ): string {
   const date = parseTime(ts);
   if (!date) {
-    return options.fallback ?? '-';
+    return fallback;
   }
-  const zone = resolveZone(options.timeZone);
   const f = wallFieldsInZone(date, zone);
-  const safeSpan = Number.isFinite(spanMs) ? Math.max(0, spanMs) : 0;
-  const crossYear = options.crossYear ?? safeSpan >= YEAR_SPAN_MS;
   if (crossYear) {
     return `${f.year}/${pad2(f.month)}/${pad2(f.day)}`;
   }
   if (safeSpan >= MONTH_SPAN_MS) {
     return `${pad2(f.month)}/${pad2(f.day)}`;
   }
-  const sameDay = options.sameDay ?? safeSpan < DAY_MS;
   if (sameDay && safeSpan < DAY_MS) {
     return `${pad2(f.hour)}:${pad2(f.minute)}`;
   }
   return `${pad2(f.month)}/${pad2(f.day)} ${pad2(f.hour)}:${pad2(f.minute)}`;
 }
 
+export function formatAxisTick(
+  ts: number,
+  spanMs: number,
+  options: FormatAxisTickOptions = {},
+): string {
+  const zone = resolveZone(options.timeZone);
+  const safeSpan = Number.isFinite(spanMs) ? Math.max(0, spanMs) : 0;
+  const crossYear = options.crossYear ?? safeSpan >= YEAR_SPAN_MS;
+  const sameDay = options.sameDay ?? safeSpan < DAY_MS;
+  return formatAxisTickResolved(ts, safeSpan, zone, sameDay, crossYear, options.fallback ?? '-');
+}
+
 export function createAxisTickFormatter(
   window?: {startMs?: number; endMs?: number} | null,
   options: FormatTimeOptions = {},
 ): (ts: number) => string {
+  const zone = resolveZone(options.timeZone);
+  const fallback = options.fallback ?? '-';
   const hasWindow =
     window !== null &&
     window !== undefined &&
@@ -303,17 +399,24 @@ export function createAxisTickFormatter(
     Number.isFinite(window.endMs) &&
     window.endMs > window.startMs;
   if (!hasWindow) {
-    return (ts: number) => formatAxisTick(ts, 0, {...options, sameDay: true});
+    return (ts: number) => formatAxisTickResolved(ts, 0, zone, true, false, fallback);
   }
   const startMs = window.startMs as number;
   const endMs = window.endMs as number;
   const spanMs = endMs - startMs;
-  return (ts: number) =>
-    formatAxisTick(ts, spanMs, {
-      ...options,
-      sameDay: isSameDayInZone(startMs, endMs, options.timeZone),
-      crossYear: !isSameYearInZone(startMs, endMs, options.timeZone),
-    });
+  const startParts = wallFieldsInZone(new Date(startMs), zone);
+  const endParts = wallFieldsInZone(new Date(endMs), zone);
+  const sameDay =
+    startParts.year === endParts.year &&
+    startParts.month === endParts.month &&
+    startParts.day === endParts.day;
+  const crossYear = startParts.year !== endParts.year || spanMs >= YEAR_SPAN_MS;
+  return (ts: number) => formatAxisTickResolved(ts, spanMs, zone, sameDay, crossYear, fallback);
+}
+
+export function clearTimezoneFormatterCachesForTest(): void {
+  validTimezoneCache.clear();
+  formatterCache.clear();
 }
 
 export function timezoneOffsetMs(date: Date, timeZone: string): number {

@@ -188,7 +188,11 @@
   - 整页 `html` 状态锁（如拖拽光标 `html[data-studio-resizing]`）必须写在非 CSS Module 文件中，否则 Next 生产构建报错。
   - 引入 Arc CSS Module 的单测依赖 `vitest.config.ts` 中 `css.postcss.plugins: []`。
   - beUI 图表进入视口才播放生长动画；多序列图表显式按语义色板（`TREND_COLORS` / `colorForLabels` / `SERIES_PALETTE`）着色，不依赖 Arc 默认灰阶。
-  - **时序折线统一走数据工具**：Arc `LineChart` 的时序数据**禁止**手写 `LineChartDatum` / `LineChartSeries`；一律用 `job-detail/metrics-trend-data.ts` 的 `toLineChartData`（单序列也要传语义色，如 `TREND_COLORS.cpu` / `TREND_COLORS.memory`），它负责 `axisLabel` 稀疏时间刻度与抽稀，漏传会导致线条灰阶、底部无时间轴。作业详情内的趋势卡片复用 `MetricsTrendView` 导出的 `TrendSection`（标题 + 单位）；字节、内存类刻度只输出数字并把单位放在 `TrendSection` 的 `unit`，避免 `762.9 MB` 这类长刻度撑出横向滚动。同一面板在「快照 / 趋势」子视图按职责拆分（快照放峰值与实时明细，趋势放折线），不得整块重复挂载。K8s App 作业资源趋势按 `k8s_resource_summary.samples[].pods[].key`（`master`、`worker-N`）每个 Pod 一条线、`colorByTable` 配色、不画总量线；历史样本没有 `pods` 时回退为作业汇总单线。
+  - **时序折线统一走数据工具与时间窗/刻度/配色契约**：
+    - Arc `LineChart` 的时序数据**禁止**手写 `LineChartDatum` / `LineChartSeries`；一律用 `job-detail/metrics-trend-data.ts` 的 `toLineChartData`（单序列也要传语义色，如 `TREND_COLORS.cpu` / `TREND_COLORS.memory`），并**必须透传后端返回的真实时间窗 `window?: {startMs, endMs, stepSeconds}`**（无采样时段保留 `undefined` 自然断线，严禁 `?? 0` 假填，避免时间轴被压缩或拉出假 0 线）。
+    - **横轴刻度统一走 `lib/timezone`**：全站所有图表 X 轴刻度统一使用 `createAxisTickFormatter` / `formatAxisTick`（按跨度自适应 `HH:mm` / `MM/DD HH:mm` / `MM/DD` / `YYYY/MM/DD` 并复用模块级 `Intl.DateTimeFormat` 缓存）；**禁止**对 `formatDateTimeMinuteTz` / `formatDateTimeTz` 硬截取 `.slice(-5)`，也**禁止**在图表与业务组件内直接调用 `new Intl.DateTimeFormat(...)`（已由 `frontend/eslint.config.mjs` 的 `no-restricted-syntax` 静态拦截）。
+    - **多实例多指标内存图统一走语义色板**：同一张内存图并列多节点/容器内存与 JVM 堆等实线序列时，必须使用 `@/components/common/observability/memory-chart` 的 `allocateMemorySeriesColors` 按「实例 × 指标类型」分配互不撞色的语义色板，禁止把多条实线硬编码到同一色值或与同节点堆内存共用同一颜色。
+    - 作业详情内的趋势卡片复用 `MetricsTrendView` 导出的 `TrendSection`（标题 + 单位）；字节、内存类刻度只输出数字并把单位放在 `TrendSection` 的 `unit`，避免 `762.9 MB` 这类长刻度撑出横向滚动。同一面板在「快照 / 趋势」子视图按职责拆分（快照放峰值与实时明细，趋势放折线），不得整块重复挂载。K8s App 作业资源趋势按 `k8s_resource_summary.samples[].pods[].key`（`master`、`worker-N`）每个 Pod 一条线、`colorByTable` 配色、不画总量线；历史样本没有 `pods` 时回退为作业汇总单线。
   - `/monitoring` 旧子路由与旧参数重定向并收敛至 `/monitoring?tab=alerts|rules|notify`。
 
 ---

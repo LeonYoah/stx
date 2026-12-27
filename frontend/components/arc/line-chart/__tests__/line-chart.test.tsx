@@ -17,8 +17,22 @@
 
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
+
+const motionAnimateSpy = vi.hoisted(() => vi.fn());
+vi.mock('motion/react', async () => {
+  const actual = await vi.importActual<typeof import('motion/react')>('motion/react');
+  return {
+    ...actual,
+    animate: (...args: Parameters<typeof actual.animate>) => {
+      motionAnimateSpy(...args);
+      return actual.animate(...args);
+    },
+  };
+});
+
 import {
   LineChart,
+  MAX_SR_TABLE_ROWS,
   segmentsFor,
   type LineChartDatum,
   type LineChartSeries,
@@ -238,5 +252,87 @@ describe('LineChart gaps, tooltips, and single-point markers', () => {
     expect(slider.getAttribute('aria-valuetext')).toContain('Node B 80%');
     expect(dotA?.getAttribute('data-missing')).toBe('true');
     expect(dotB?.getAttribute('data-missing')).toBeNull();
+  });
+
+  it('downsamples srOnly accessible table rows to MAX_SR_TABLE_ROWS while preserving first and last points', () => {
+    const series = makeSeries(2);
+    const denseData: LineChartDatum[] = Array.from({length: 240}, (_, idx) => ({
+      key: `k-${idx}`,
+      label: `T${idx}`,
+      axisLabel: idx === 0 || idx === 239 ? `T${idx}` : undefined,
+      values: {s1: idx, s2: idx * 2},
+    }));
+
+    const {container} = render(
+      <LineChart label='Dense' series={series} data={denseData} />,
+    );
+    const rows = container.querySelectorAll('table tbody tr');
+    expect(rows.length).toBeLessThanOrEqual(MAX_SR_TABLE_ROWS);
+    expect(rows[0]?.querySelector('th')?.textContent).toBe('T0');
+    expect(rows[rows.length - 1]?.querySelector('th')?.textContent).toBe('T239');
+  });
+
+  it('skips JS frame-by-frame morph interpolation when visible series > 4 or points > 120', () => {
+    const originalClientWidth = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'clientWidth',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 400,
+    });
+    try {
+      const fiveSeries = makeSeries(5);
+      const dataA: LineChartDatum[] = Array.from({length: 10}, (_, i) => ({
+        key: `a-${i}`,
+        label: `A${i}`,
+        values: Object.fromEntries(fiveSeries.map((s, idx) => [s.key, i + idx])),
+      }));
+      const dataB: LineChartDatum[] = Array.from({length: 10}, (_, i) => ({
+        key: `b-${i}`,
+        label: `B${i}`,
+        values: Object.fromEntries(fiveSeries.map((s, idx) => [s.key, i * 2 + idx])),
+      }));
+
+      const {rerender} = render(
+        <LineChart label='Many Series' series={fiveSeries} data={dataA} />,
+      );
+      motionAnimateSpy.mockClear();
+      rerender(<LineChart label='Many Series' series={fiveSeries} data={dataB} />);
+      const morphCallsMany = motionAnimateSpy.mock.calls.filter(
+        (call) => call[0] === 0 && call[1] === 1,
+      );
+      expect(morphCallsMany).toHaveLength(0);
+
+      const twoSeries = makeSeries(2);
+      const denseA: LineChartDatum[] = Array.from({length: 240}, (_, i) => ({
+        key: `da-${i}`,
+        label: `DA${i}`,
+        values: {s1: i, s2: i + 1},
+      }));
+      const denseB: LineChartDatum[] = Array.from({length: 240}, (_, i) => ({
+        key: `db-${i}`,
+        label: `DB${i}`,
+        values: {s1: i * 2, s2: i + 5},
+      }));
+
+      const viewDense = render(
+        <LineChart label='Dense Series' series={twoSeries} data={denseA} />,
+      );
+      motionAnimateSpy.mockClear();
+      viewDense.rerender(
+        <LineChart label='Dense Series' series={twoSeries} data={denseB} />,
+      );
+      const morphCallsDense = motionAnimateSpy.mock.calls.filter(
+        (call) => call[0] === 0 && call[1] === 1,
+      );
+      expect(morphCallsDense).toHaveLength(0);
+    } finally {
+      if (originalClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+      } else {
+        delete (HTMLElement.prototype as {clientWidth?: number}).clientWidth;
+      }
+    }
   });
 });

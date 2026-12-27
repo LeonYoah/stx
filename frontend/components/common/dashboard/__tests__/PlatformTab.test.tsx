@@ -15,12 +15,13 @@
  * limitations under the License.
  */
 
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import type {PlatformSnapshotData} from '@/lib/services/monitoring';
 import {PlatformTab} from '../PlatformTab';
+import type {DashboardQuery} from '../use-dashboard-query';
 
 const mock = vi.hoisted(() => ({
   getPlatformSnapshotSafe: vi.fn(),
@@ -33,12 +34,46 @@ vi.mock('@/lib/services', () => ({
   },
 }));
 vi.mock('@/components/arc/line-chart/line-chart', () => ({
-  LineChart: ({label, series}: {label: string; series: {key: string}[]}) => (
-    <div data-testid='line-chart'>
+  LineChart: ({
+    label,
+    series,
+    data,
+  }: {
+    label: string;
+    series: {key: string}[];
+    data: {key: string; axisLabel?: string; values: Record<string, number | undefined>}[];
+  }) => (
+    <div
+      data-testid='line-chart'
+      data-points={String(data.length)}
+      data-first-axis={data[0]?.axisLabel ?? ''}
+      data-first-missing={
+        data.length > 0 && series.every((s) => data[0]?.values[s.key] === undefined)
+          ? 'true'
+          : 'false'
+      }
+    >
       {label}:{series.map((item) => item.key).join(',')}
     </div>
   ),
 }));
+
+const baseQuery: DashboardQuery = {
+  tab: 'platform',
+  environment: 'all',
+  clusterId: undefined,
+  status: '',
+  mode: '',
+  source: '',
+  q: '',
+  sort: '',
+  order: '',
+  page: 1,
+  range: '1h',
+  listRange: 'all',
+  start: undefined,
+  end: undefined,
+};
 
 function snapshot(overrides: Partial<PlatformSnapshotData> = {}): PlatformSnapshotData {
   return {
@@ -101,10 +136,10 @@ function snapshot(overrides: Partial<PlatformSnapshotData> = {}): PlatformSnapsh
   };
 }
 
-const renderTab = () =>
+const renderTab = (query?: Partial<DashboardQuery>) =>
   render(
     <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
-      <PlatformTab />
+      <PlatformTab query={query ? {...baseQuery, ...query} : undefined} />
     </NextIntlClientProvider>,
   );
 
@@ -120,21 +155,74 @@ describe('PlatformTab', () => {
 
     expect(await screen.findByText('STX Server')).toBeTruthy();
     expect(screen.getByText('v1.2.3')).toBeTruthy();
-    // 三张图：内存双序列 + QPS + 5xx。/ Three charts: memory (2 series), QPS, 5xx.
     const charts = await screen.findAllByTestId('line-chart');
     expect(charts).toHaveLength(3);
     expect(charts[0].textContent).toBe('内存:rss,heap');
-    // 控制面与内嵌存储的小格。/ Control-plane and storage stat cells.
     expect(screen.getByText('HTTP P95')).toBeTruthy();
     expect(screen.getByText('DB 连接池')).toBeTruthy();
     expect(screen.getByText('压缩失败')).toBeTruthy();
-    // Agent 表：在线有数据，旧版全 -；版本不一致给徽标。
-    // Agent rows: the reporting agent shows metrics, the legacy one shows -;
-    // a version mismatch gets a badge.
     expect(screen.getByText('prod-01')).toBeTruthy();
     expect(screen.getByText('legacy-02')).toBeTruthy();
     expect(screen.getByText('版本不一致')).toBeTruthy();
     expect(screen.getAllByText('-').length).toBeGreaterThan(0);
+  });
+
+  it('passes preset range and renders full window with leading gaps and cross-day ticks', async () => {
+    const DAY = 86_400_000;
+    const end = Date.parse('2026-10-15T12:00:00Z');
+    const start = end - 7 * DAY;
+    mock.getPlatformSnapshotSafe.mockResolvedValue({
+      success: true,
+      data: snapshot({
+        trends: {
+          start_ms: start,
+          end_ms: end,
+          step_seconds: 1800,
+          rss_bytes: [
+            [end - 3_600_000, 200],
+            [end, 220],
+          ],
+          heap_inuse_bytes: [[end, 100]],
+          http_rps: [],
+          http_5xx_ratio: [],
+        },
+      }),
+    });
+
+    renderTab({range: '7d'});
+    const charts = await screen.findAllByTestId('line-chart');
+    expect(mock.getPlatformSnapshotSafe).toHaveBeenCalledWith({range: '7d'});
+    expect(Number(charts[0].getAttribute('data-points'))).toBeGreaterThan(100);
+    expect(charts[0].getAttribute('data-first-missing')).toBe('true');
+    expect(charts[0].getAttribute('data-first-axis')).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
+  });
+
+  it('passes custom start/end window and disables polling', async () => {
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    try {
+      const start = Date.parse('2026-10-01T00:00:00Z');
+      const end = Date.parse('2026-10-05T00:00:00Z');
+      mock.getPlatformSnapshotSafe.mockResolvedValue({
+        success: true,
+        data: snapshot({
+          trends: {
+            start_ms: start,
+            end_ms: end,
+            step_seconds: 1800,
+            rss_bytes: [[end, 220]],
+          },
+        }),
+      });
+
+      renderTab({start, end});
+      await waitFor(() => {
+        expect(mock.getPlatformSnapshotSafe).toHaveBeenCalledWith({start, end});
+      });
+      const pollCalls = setIntervalSpy.mock.calls.filter((call) => call[1] === 30_000);
+      expect(pollCalls).toHaveLength(0);
+    } finally {
+      setIntervalSpy.mockRestore();
+    }
   });
 
   it('degrades to the shared empty state plus the external probe note', async () => {

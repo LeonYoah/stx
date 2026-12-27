@@ -113,19 +113,20 @@ export function latestValue(points: TrendPoint[]): number {
   return 0;
 }
 
-export function pickAxisLabel(index: number, total: number, label: string): string | undefined {
+export function shouldPickAxisLabel(index: number, total: number): boolean {
   if (total <= 6) {
-    return label;
+    return true;
   }
   const last = total - 1;
   const step = Math.max(1, Math.round(last / 5));
   if (index === 0 || index === last) {
-    return label;
+    return true;
   }
-  if (index % step === 0 && last - index >= step / 2) {
-    return label;
-  }
-  return undefined;
+  return index % step === 0 && last - index >= step / 2;
+}
+
+export function pickAxisLabel(index: number, total: number, label: string): string | undefined {
+  return shouldPickAxisLabel(index, total) ? label : undefined;
 }
 
 function inferSampleStepMs(series: NamedSeries[]): number {
@@ -226,7 +227,7 @@ export function toLineChartData(
       return {
         key: String(ts),
         label: formatLabel(ts),
-        axisLabel: pickAxisLabel(index, slotTimestamps.length, formatAxis(ts)),
+        axisLabel: shouldPickAxisLabel(index, slotTimestamps.length) ? formatAxis(ts) : undefined,
         values,
       };
     });
@@ -255,7 +256,7 @@ export function toLineChartData(
     return {
       key: String(ts),
       label,
-      axisLabel: pickAxisLabel(index, timestamps.length, formatAxis(ts)),
+      axisLabel: shouldPickAxisLabel(index, timestamps.length) ? formatAxis(ts) : undefined,
       values,
     };
   });
@@ -312,7 +313,7 @@ export function toBarChartData(
     return {
       key: String(ts),
       label,
-      axisLabel: pickAxisLabel(index, sampled.length, formatAxis(ts)),
+      axisLabel: shouldPickAxisLabel(index, sampled.length) ? formatAxis(ts) : undefined,
       value,
     };
   });

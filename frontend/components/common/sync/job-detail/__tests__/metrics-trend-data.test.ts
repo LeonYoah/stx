@@ -15,7 +15,13 @@
  * limitations under the License.
  */
 
-import {describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {
+  clearTimezoneFormatterCachesForTest,
+  createAxisTickFormatter,
+  formatDateTimeMinuteTz,
+  setUserTimezonePreference,
+} from '@/lib/timezone';
 import {
   brushMinSpan,
   downsamplePoints,
@@ -27,6 +33,7 @@ import {
   MAX_TREND_WINDOW_MS,
   pickAxisLabel,
   scalePoints,
+  shouldPickAxisLabel,
   toBarChartData,
   toBrushAnnotations,
   toLineChartData,
@@ -215,5 +222,69 @@ describe('metrics-trend-data', () => {
     expect(long.end - long.start).toBe(MAX_TREND_WINDOW_MS);
     expect(jobLifetimeWindow({}, false, now)).toBeNull();
     expect(jobLifetimeWindow(null, false, now)).toBeNull();
+  });
+});
+
+describe('toLineChartData performance regression', () => {
+  afterEach(() => {
+    setUserTimezonePreference('');
+    clearTimezoneFormatterCachesForTest();
+  });
+
+  it('builds 8 charts x 240 points rapidly while lazily invoking formatAxis and reusing Intl.DateTimeFormat', () => {
+    clearTimezoneFormatterCachesForTest();
+    setUserTimezonePreference('Asia/Shanghai');
+    const OriginalDTF = Intl.DateTimeFormat;
+    let dtfConstructs = 0;
+    const SpyDTF = function (
+      this: unknown,
+      locales?: string | string[],
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      dtfConstructs += 1;
+      return new OriginalDTF(locales, options);
+    } as unknown as typeof Intl.DateTimeFormat;
+    vi.stubGlobal('Intl', {...Intl, DateTimeFormat: SpyDTF});
+
+    try {
+      const startMs = Date.parse('2026-10-08T00:00:00Z');
+      const endMs = Date.parse('2026-10-15T00:00:00Z');
+      const stepSeconds = Math.floor((endMs - startMs) / 239 / 1000);
+      const points: [number, number][] = Array.from({length: 240}, (_, i) => [
+        startMs + Math.round(((endMs - startMs) * i) / 239),
+        i % 100,
+      ]);
+
+      let formatAxisCalls = 0;
+      const baseAxis = createAxisTickFormatter({startMs, endMs});
+      const trackedAxis = (ts: number) => {
+        formatAxisCalls += 1;
+        return baseAxis(ts);
+      };
+
+      const startedAt = performance.now();
+      for (let chartIdx = 0; chartIdx < 8; chartIdx += 1) {
+        const result = toLineChartData(
+          [
+            {key: `a-${chartIdx}`, name: 'A', points},
+            {key: `b-${chartIdx}`, name: 'B', points},
+          ],
+          (ts) => formatDateTimeMinuteTz(ts),
+          trackedAxis,
+          240,
+          {startMs, endMs, stepSeconds},
+        );
+        expect(result.data).toHaveLength(240);
+      }
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(shouldPickAxisLabel(0, 240)).toBe(true);
+      expect(shouldPickAxisLabel(1, 240)).toBe(false);
+      expect(formatAxisCalls).toBeLessThanOrEqual(8 * 8);
+      expect(dtfConstructs).toBeLessThanOrEqual(4);
+      expect(elapsedMs).toBeLessThan(300);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -15,10 +15,12 @@
  * limitations under the License.
  */
 
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+  clearTimezoneFormatterCachesForTest,
   createAxisTickFormatter,
   formatAxisTick,
+  formatDateTimeMinuteTz,
   formatDateTimeTz,
   formatDateTz,
   formatTimeTz,
@@ -164,5 +166,35 @@ describe('formatAxisTick', () => {
   it('aligns zonedMidnightMs to local midnight in non-UTC timezones', () => {
     expect(zonedMidnightMs(2026, 10, 15, 'Asia/Shanghai')).toBe(Date.parse('2026-10-14T16:00:00Z'));
     expect(zonedMidnightMs(2026, 10, 15, 'UTC')).toBe(Date.parse('2026-10-15T00:00:00Z'));
+  });
+
+  it('caches isValidTimezone and Intl.DateTimeFormat instances across repeated calls', () => {
+    clearTimezoneFormatterCachesForTest();
+    setUserTimezonePreference('Asia/Shanghai');
+    const OriginalDTF = Intl.DateTimeFormat;
+    let constructs = 0;
+    const SpyDTF = function (
+      this: unknown,
+      locales?: string | string[],
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      constructs += 1;
+      return new OriginalDTF(locales, options);
+    } as unknown as typeof Intl.DateTimeFormat;
+    vi.stubGlobal('Intl', {...Intl, DateTimeFormat: SpyDTF});
+    try {
+      const startMs = Date.parse('2026-10-08T00:00:00Z');
+      const endMs = Date.parse('2026-10-15T00:00:00Z');
+      const axisFormatter = createAxisTickFormatter({startMs, endMs});
+      for (let i = 0; i < 240; i += 1) {
+        const ts = startMs + i * 3_600_000;
+        formatDateTimeMinuteTz(ts);
+        axisFormatter(ts);
+      }
+      expect(constructs).toBeLessThanOrEqual(4);
+    } finally {
+      vi.unstubAllGlobals();
+      clearTimezoneFormatterCachesForTest();
+    }
   });
 });

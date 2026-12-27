@@ -92,6 +92,9 @@ const draw = { duration: duration.considered * 1.75, ease: [...ease.inOut] } as 
 const fadeFast = { duration: duration.instant, ease: [...ease.standard] } as const;
 
 const TOP = 12; const GAP = 14;
+export const MAX_SR_TABLE_ROWS = 24;
+export const MAX_MORPH_SERIES = 4;
+export const MAX_MORPH_POINTS = 120;
 const PALETTE = ["var(--accent)", "color-mix(in oklab, var(--foreground) 46%, var(--surface))", "color-mix(in oklab, var(--foreground) 26%, var(--surface))"];
 const grouped = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -238,6 +241,20 @@ function latestValidValue(data: LineChartDatum[], key: string): number | null {
   return null;
 }
 
+function downsampleTableRows(data: LineChartDatum[], maxRows = MAX_SR_TABLE_ROWS): LineChartDatum[] {
+  if (maxRows < 2 || data.length <= maxRows) {return data;}
+  const step = (data.length - 1) / (maxRows - 1);
+  const out: LineChartDatum[] = [];
+  let prev = -1;
+  for (let i = 0; i < maxRows; i++) {
+    const idx = i === maxRows - 1 ? data.length - 1 : Math.round(i * step);
+    if (idx === prev) {continue;}
+    prev = idx;
+    out.push(data[idx]!);
+  }
+  return out;
+}
+
 export function LineChart({ data, series, label, unit = "", height = 220, formatValue, formatTick = value => compact.format(value), hiddenSeries, defaultHiddenSeries, onHiddenSeriesChange, onActiveChange, loading = false, emptyLabel = "No data for this range", legend, legendPosition = "top", maxLegendItems = 4, moreLabel, emptySelectionLabel = "Choose a series to show", clearLabel = "Clear", resetLabel = "Show all", categoryLabel = "Date", curve = "smooth", ref, className }: LineChartProps) {
   const reduced = useReducedMotionSafe();
   const figure = useRef<HTMLElement>(null);
@@ -263,29 +280,41 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     onHiddenSeriesChange?.(next);
   };
   const toggle = (key: string) => applyHidden(hidden.includes(key) ? hidden.filter(item => item !== key) : [...hidden, key]);
-  const visible = series.filter(item => !hidden.includes(item.key));
+  const visible = useMemo(() => series.filter(item => !hidden.includes(item.key)), [series, hidden]);
   const showLegend = legend ?? (series.length > 1 || visible.length < series.length);
 
-  const signature = `${curve}|${series.map(item => item.key).join(",")}|${data.map(item => `${item.key}:${series.map(line => { const v = item.values[line.key]; return isValidNumber(v) ? v : ""; }).join(",")}`).join(";")}`;
-  const targets = useMemo(() => new Map(series.map(line => [line.key, segmentsFor(data.map(item => item.values[line.key]), curve === "smooth")])), [signature]); // eslint-disable-line react-hooks/exhaustive-deps
-  let low = Infinity; let high = -Infinity;
-  for (const line of visible) {
-    for (const item of data) {
-      const value = item.values[line.key];
-      if (isValidNumber(value)) {
-        low = Math.min(low, value);
-        high = Math.max(high, value);
+  const targets = useMemo(
+    () => new Map(series.map(line => [line.key, segmentsFor(data.map(item => item.values[line.key]), curve === "smooth")])),
+    [data, series, curve],
+  );
+  const singlePointsBySeries = useMemo(() => {
+    const map = new Map<string, Point[]>();
+    for (const [key, segs] of targets) {
+      map.set(key, segs.filter(seg => seg.length === 1).map(seg => seg[0]!));
+    }
+    return map;
+  }, [targets]);
+  const range = useMemo(() => {
+    let low = Infinity; let high = -Infinity;
+    for (const line of visible) {
+      for (const item of data) {
+        const value = item.values[line.key];
+        if (isValidNumber(value)) {
+          low = Math.min(low, value);
+          high = Math.max(high, value);
+        }
       }
     }
-  }
-  const range = Number.isFinite(low) ? niceScale(low, high) : null;
+    return Number.isFinite(low) ? niceScale(low, high) : null;
+  }, [data, visible]);
   const [steady, setSteady] = useState(() => range ?? niceScale(0, 100));
   if (range && (range.min !== steady.min || range.max !== steady.max)) {setSteady(range);}
   const scale = { min: useMotionValue(steady.min), max: useMotionValue(steady.max) };
 
   const [active, setActive] = useState<number | null>(null);
-  const [seenSignature, setSeenSignature] = useState(signature);
-  if (seenSignature !== signature) { setSeenSignature(signature); setActive(null); }
+  const [seenRangeKey, setSeenRangeKey] = useState(() => `${data.length}:${data[0]?.key ?? ""}:${data[last]?.key ?? ""}:${series.map(s => s.key).join(",")}`);
+  const rangeKey = `${data.length}:${data[0]?.key ?? ""}:${data[last]?.key ?? ""}:${series.map(s => s.key).join(",")}`;
+  if (seenRangeKey !== rangeKey) { setSeenRangeKey(rangeKey); setActive(null); }
   const index = active === null || empty ? null : Math.min(active, last);
   const scrubbing = index !== null;
 
@@ -386,11 +415,13 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
 
   const morph = useRef<{ stop: () => void } | null>(null);
   useEffect(() => {
+    const visibleCount = live.current.series.filter(item => !live.current.hidden.includes(item.key)).length;
+    const skipMorph = reduced || visibleCount > MAX_MORPH_SERIES || live.current.data.length > MAX_MORPH_POINTS;
     const moves: { track: Track; xs: number[]; from: number[]; to: number[]; target: Segment[] }[] = [];
     for (const [key, target] of targets) {
       const track = tracks.current.get(key);
       if (!track) { tracks.current.set(key, { segments: target, presence: live.current.hidden.includes(key) ? 0 : 1, fade: null }); continue; }
-      if (reduced || !isFullSpanSingleSegment(track.segments) || !isFullSpanSingleSegment(target)) {
+      if (skipMorph || !isFullSpanSingleSegment(track.segments) || !isFullSpanSingleSegment(target)) {
         update(track, { segments: target });
         continue;
       }
@@ -494,7 +525,8 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
   const activeDatum = reading ?? data[last];
   const valueText = reading ? `${reading.label}: ${visible.map(line => `${line.label} ${formatMaybe(reading.values[line.key], line)}`).join(", ")}` : empty ? emptyLabel : `${visible.length} of ${series.length} series shown`;
   const summary = empty ? `${label}. ${emptyLabel}.` : `${label}, ${data[0]!.label} to ${data[last]!.label}. ${visible.map(line => `${line.label}, latest ${formatMaybe(latestValidValue(data, line.key), line)}`).join(". ")}.`;
-  const picks = axisPicks(data, plotWidth);
+  const picks = useMemo(() => axisPicks(data, plotWidth), [data, plotWidth]);
+  const srTableRows = useMemo(() => downsampleTableRows(data, MAX_SR_TABLE_ROWS), [data]);
   const allHidden = !empty && visible.length === 0;
   const tipX = reduced ? tipTargetX : tipSpringX; const tipY = reduced ? tipTargetY : tipSpringY;
 
@@ -550,7 +582,7 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
           <line ref={crosshair} className={styles.crosshair} y1={TOP - 4} y2={height} />
           <g className={styles.series} clipPath={`url(#${uid}-draw)`}>
             {series.map((line, at) => {
-              const singlePoints = (targets.get(line.key) ?? []).filter(seg => seg.length === 1).map(seg => seg[0]!);
+              const singlePoints = singlePointsBySeries.get(line.key) ?? [];
               return <g key={line.key} ref={node => { if (node) {groups.current.set(line.key, node);} else {groups.current.delete(line.key);} }} style={{ "--series": colorOf(line, at) } as CSSProperties}>
                 {(line.area ?? at === 0) && <path ref={node => { if (node) {areas.current.set(line.key, node);} else {areas.current.delete(line.key);} }} className={styles.area} data-series={line.key} />}
                 <path ref={node => { if (node) {lines.current.set(line.key, node);} else {lines.current.delete(line.key);} }} className={styles.line} data-series={line.key} data-dashed={line.dashed || undefined} />
@@ -590,7 +622,7 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     {!empty && <div className={styles.srOnly}><table>
       <caption>{label}</caption>
       <thead><tr><th scope="col">{categoryLabel}</th>{series.map(line => <th key={line.key} scope="col">{line.label}</th>)}</tr></thead>
-      <tbody>{data.map(item => <tr key={item.key}><th scope="row">{item.label}</th>{series.map(line => <td key={line.key}>{formatMaybe(item.values[line.key], line)}</td>)}</tr>)}</tbody>
+      <tbody>{srTableRows.map(item => <tr key={item.key}><th scope="row">{item.label}</th>{series.map(line => <td key={line.key}>{formatMaybe(item.values[line.key], line)}</td>)}</tr>)}</tbody>
     </table></div>}
     <p className={styles.srOnly} aria-live="polite" aria-atomic="true">{loading ? "Loading" : ""}</p>
   </figure>;

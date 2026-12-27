@@ -552,7 +552,7 @@ export function HomeDashboard() {
               <HostsTab query={query} update={update} />
             </TabsContent>
             <TabsContent value='platform'>
-              <PlatformTab />
+              <PlatformTab query={query} />
             </TabsContent>
             <TabsContent value='list'>
               <JobListTab

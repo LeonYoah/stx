@@ -105,17 +105,39 @@ type SchedulerConnectionRequest struct {
 	DolphinVersion     string  `json:"dolphin_version"`
 }
 
+type TestSchedulerConnectionRequest struct {
+	ConnectionID   uint   `json:"connection_id,omitempty"`
+	BaseURL        string `json:"base_url"`
+	Token          string `json:"token"`
+	APIStyle       string `json:"api_style,omitempty"`
+	DolphinVersion string `json:"dolphin_version,omitempty"`
+	Version        string `json:"version,omitempty"`
+}
+
+type TestSchedulerConnectionResult struct {
+	OK           bool   `json:"ok"`
+	LatencyMS    int64  `json:"latency_ms"`
+	ProjectCount int    `json:"project_count"`
+	TenantCount  int    `json:"tenant_count"`
+	APIStyle     string `json:"api_style"`
+	Message      string `json:"message,omitempty"`
+}
+
 // DolphinPushRequest 描述一次推送到 Dolphin 的请求。
 // DolphinPushRequest describes one push into DolphinScheduler.
 type DolphinPushRequest struct {
 	Mode               string  `json:"mode"`
 	ConnectionID       uint    `json:"connection_id"`
 	ProjectCode        int64   `json:"project_code"`
+	TenantCode         string  `json:"tenant_code"`
 	WorkflowName       string  `json:"workflow_name"`
 	WorkflowCode       int64   `json:"workflow_code"`
 	Upstreams          []int64 `json:"upstreams"`
 	Downstreams        []int64 `json:"downstreams"`
-	UseBuiltinSchedule bool    `json:"use_builtin_schedule"`
+	UseBuiltinSchedule bool              `json:"use_builtin_schedule"`
+	ScheduleCron       string            `json:"schedule_cron"`
+	ScheduleTimezone   string            `json:"schedule_timezone"`
+	ScheduleOnline     *bool             `json:"schedule_online,omitempty"`
 	// Timeout 已忽略：生成脚本不再写入 --timeout，保留字段只为兼容旧请求体。
 	// Timeout is ignored: generated scripts omit --timeout; kept only for old request bodies.
 	Timeout         string            `json:"timeout"`
@@ -206,6 +228,12 @@ type DolphinTaskStatus struct {
 type DolphinProject struct {
 	Code int64  `json:"code"`
 	Name string `json:"name"`
+}
+
+type DolphinTenant struct {
+	ID          int64  `json:"id"`
+	TenantCode  string `json:"tenant_code"`
+	Description string `json:"description,omitempty"`
 }
 
 // DolphinWorkflowSummary 是复用工作流时的候选列表项。

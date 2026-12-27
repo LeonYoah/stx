@@ -309,6 +309,7 @@ func (s *Service) DeleteJobsForActor(ctx context.Context, actor executionapp.Act
 	}
 	for _, job := range targets {
 		s.forgetCDCDelayJob(job.ID)
+		s.notifyJobStateChanged(job.ID)
 		result.Deleted = append(result.Deleted, job.ID)
 	}
 	return result, nil

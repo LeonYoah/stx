@@ -33,10 +33,10 @@ var unreplacedCLIPlaceholder = regexp.MustCompile(`^\$\{.+\}$`)
 
 func newSyncTaskDolphinPushCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
-	var newWorkflow, dryRun, useBuiltinSchedule bool
+	var newWorkflow, dryRun, useBuiltinSchedule, scheduleOnline bool
 	var connectionID, projectCode, workflowCode uint64
 	var expectedVersion int
-	var workflowName, workerGroup, environment string
+	var workflowName, tenantCode, workerGroup, environment, scheduleCron, scheduleTimezone string
 	var upstreams, downstreams, varFlags []string
 
 	command := &cobra.Command{
@@ -80,6 +80,18 @@ func newSyncTaskDolphinPushCommand(storeProvider authStoreProvider) *cobra.Comma
 			if expectedVersion > 0 {
 				body["expected_version"] = expectedVersion
 			}
+			if strings.TrimSpace(tenantCode) != "" {
+				body["tenant_code"] = strings.TrimSpace(tenantCode)
+			}
+			if strings.TrimSpace(scheduleCron) != "" {
+				body["schedule_cron"] = strings.TrimSpace(scheduleCron)
+				if strings.TrimSpace(scheduleTimezone) != "" {
+					body["schedule_timezone"] = strings.TrimSpace(scheduleTimezone)
+				}
+			}
+			if command.Flags().Changed("schedule-online") {
+				body["schedule_online"] = scheduleOnline
+			}
 			if len(variables) > 0 {
 				body["variables"] = variables
 			}
@@ -97,9 +109,13 @@ func newSyncTaskDolphinPushCommand(storeProvider authStoreProvider) *cobra.Comma
 	command.Flags().Uint64Var(&connectionID, "connection-id", 0, "Scheduler connection ID")
 	command.Flags().Uint64Var(&projectCode, "project-code", 0, "DolphinScheduler project code")
 	command.Flags().StringVar(&workflowName, "workflow-name", "", "Name for a newly created workflow")
+	command.Flags().StringVar(&tenantCode, "tenant-code", "", "DolphinScheduler tenant code for a newly created workflow")
 	command.Flags().StringArrayVar(&upstreams, "upstream", nil, "Upstream task codes when reusing a workflow")
 	command.Flags().StringArrayVar(&downstreams, "downstream", nil, "Downstream task codes when reusing a workflow")
 	command.Flags().BoolVar(&useBuiltinSchedule, "use-builtin-schedule", false, "Copy the STX built-in cron onto a new workflow (ignored for existing workflows, which keep their own schedule)")
+	command.Flags().StringVar(&scheduleCron, "schedule-cron", "", "Custom 5-field cron expression for a newly created workflow")
+	command.Flags().StringVar(&scheduleTimezone, "schedule-timezone", "", "IANA timezone for --schedule-cron (defaults to server display timezone)")
+	command.Flags().BoolVar(&scheduleOnline, "schedule-online", true, "Bring the created schedule online immediately (for --schedule-cron or --use-builtin-schedule)")
 	command.Flags().StringVar(&workerGroup, "worker-group", "", "DolphinScheduler worker group")
 	command.Flags().StringVar(&environment, "environment", "", "DolphinScheduler worker environment name")
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "Validate the push without writing DolphinScheduler")
@@ -184,6 +200,49 @@ func newSchedulerConnectionCreateCommand(storeProvider authStoreProvider) *cobra
 	command.Flags().StringVar(&apiStyle, "api-style", "auto", "API style: auto, process (3.1/3.2), or workflow (3.3+)")
 	command.Flags().StringVar(&dolphinVersion, "dolphin-version", "", "DolphinScheduler 3.x version such as 3.2.2 or 3.3.1")
 	command.Flags().Int64Var(&defaultProjectCode, "default-project-code", 0, "Default project code")
+	return command
+}
+
+func newSchedulerConnectionTestCommand(storeProvider authStoreProvider) *cobra.Command {
+	var namespace string
+	var connectionID uint
+	var baseURL, token, apiStyle, dolphinVersion string
+
+	command := &cobra.Command{
+		Use:     "test",
+		Short:   "Test connectivity to a DolphinScheduler endpoint without saving",
+		Example: "stx sync scheduler connection test --base-url http://127.0.0.1:12345/dolphinscheduler --token <token>",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			if connectionID == 0 && (strings.TrimSpace(baseURL) == "" || strings.TrimSpace(token) == "") {
+				return clioutput.NewError(clioutput.CodeUsage, "--base-url and --token are required unless --connection-id is provided", clioutput.ExitUsage, false)
+			}
+			operationID := "sync.scheduler.connection.test"
+			client, err := clientForNamespace(storeProvider, namespace)
+			if err != nil {
+				return err
+			}
+			body := map[string]any{
+				"connection_id":   connectionID,
+				"base_url":        baseURL,
+				"token":           token,
+				"api_style":       apiStyle,
+				"dolphin_version": dolphinVersion,
+			}
+			var data any
+			requestID, err := client.Request(command.Context(), http.MethodPost, "/api/v1/sync/scheduler-connections/test", body, &data)
+			if err != nil {
+				return err
+			}
+			return renderCommandResultWithRequestID(command, operationID, requestID, data)
+		},
+	}
+	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
+	command.Flags().UintVar(&connectionID, "connection-id", 0, "Optional existing connection ID to reuse stored credentials")
+	command.Flags().StringVar(&baseURL, "base-url", "", "DolphinScheduler API base URL")
+	command.Flags().StringVar(&token, "token", "", "DolphinScheduler Open API token")
+	command.Flags().StringVar(&apiStyle, "api-style", "auto", "API style: auto, process (3.1/3.2), or workflow (3.3+)")
+	command.Flags().StringVar(&dolphinVersion, "dolphin-version", "", "DolphinScheduler 3.x version such as 3.1.9 or 3.3.1")
 	return command
 }
 

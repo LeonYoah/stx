@@ -18,8 +18,10 @@
 'use client';
 
 import {useTranslations} from 'next-intl';
-import {Info, TriangleAlert} from 'lucide-react';
+import {TriangleAlert} from 'lucide-react';
 import {AnimatedCalendarClockIcon as CalendarClock} from '@/components/icons/animated';
+import {Badge} from '@/components/arc/badge/badge';
+import {HelpPopover} from '@/components/common/layout/HelpPopover';
 
 import type {
   DolphinBuiltinSchedule,
@@ -37,39 +39,52 @@ export function DolphinScheduleNotice({
   const online = (workflow.release_state ?? '').toUpperCase() === 'ONLINE';
   const schedules = workflow.schedules ?? [];
   const noSchedule = !workflow.schedule_error && schedules.length === 0;
+  const builtinCron = builtinSchedule?.cron_expr?.trim() || '';
+  const statePillLabel = online
+    ? t('dolphinWorkflowOnlinePill')
+    : t('dolphinWorkflowOfflinePill');
+  const stateHelpContent = online
+    ? t('dolphinWorkflowOnlineCycle')
+    : t('dolphinWorkflowOfflineKept');
 
   return (
     <div
-      className='space-y-2.5 rounded-lg border border-border/50 bg-muted/10 p-3 text-xs'
+      className='space-y-2 rounded-[var(--radius-panel)] bg-muted/30 px-3.5 py-2.5 text-xs'
       data-testid='dolphin-schedule-notice'
     >
-      <div className='flex items-center gap-1.5 font-medium'>
-        <CalendarClock className='size-3.5 shrink-0' />
-        {t('dolphinScheduleNoticeTitle')}
-      </div>
-
-      <div className='flex items-start gap-2 rounded-[var(--radius-control)] border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-sky-800 dark:text-sky-300'>
-        <Info className='mt-0.5 size-3.5 shrink-0' />
-        <span>
-          {online
-            ? t('dolphinWorkflowOnlineCycle')
-            : t('dolphinWorkflowOfflineKept')}
-        </span>
-      </div>
-
-      <div className='space-y-1'>
-        <div className='text-[11px] text-muted-foreground'>
-          {t('dolphinWorkflowSchedules')}
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <div className='flex items-center gap-1.5 font-medium text-foreground'>
+          <CalendarClock className='size-3.5 shrink-0 text-muted-foreground' />
+          <span>{t('dolphinWorkflowSchedules')}</span>
         </div>
-        {workflow.schedule_error ? (
-          <p className='break-words text-amber-700 dark:text-amber-400'>
-            {t('dolphinScheduleReadFailed', {error: workflow.schedule_error})}
-          </p>
-        ) : noSchedule ? (
-          <p className='text-muted-foreground'>
-            {t('dolphinNoWorkflowSchedule')}
-          </p>
-        ) : (
+        <div className='flex items-center gap-1.5'>
+          <Badge tone={online ? 'success' : 'neutral'} size='sm' dot pill>
+            {statePillLabel}
+          </Badge>
+          <HelpPopover
+            label={statePillLabel}
+            content={stateHelpContent}
+            data-testid='dolphin-workflow-state-help'
+          />
+        </div>
+      </div>
+
+      {workflow.schedule_error ? (
+        <p className='break-words text-amber-700 dark:text-amber-400'>
+          {t('dolphinScheduleReadFailed', {error: workflow.schedule_error})}
+        </p>
+      ) : noSchedule ? (
+        <div className='flex items-start gap-1.5 text-amber-800 dark:text-amber-300'>
+          <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
+          <span className='leading-relaxed'>
+            {t('dolphinNoScheduleNeverRuns')}
+            {builtinCron
+              ? ` ${t('dolphinBuiltinCronNotCarried', {cron: builtinCron})}`
+              : ''}
+          </span>
+        </div>
+      ) : (
+        <div className='space-y-1.5'>
           <ul className='flex flex-wrap gap-1.5'>
             {schedules.map((item) => {
               const scheduleOnline =
@@ -77,9 +92,9 @@ export function DolphinScheduleNotice({
               return (
                 <li
                   key={item.id}
-                  className='flex items-center gap-1.5 rounded-[var(--radius-control)] border border-border/60 px-1.5 py-0.5 tabular-nums'
+                  className='flex items-center gap-1.5 rounded-md bg-background/80 px-2 py-0.5 tabular-nums'
                 >
-                  <code className='whitespace-nowrap font-mono text-[11px]'>
+                  <code className='whitespace-nowrap font-mono text-[11px] text-foreground'>
                     {item.crontab}
                   </code>
                   {item.timezone ? (
@@ -90,7 +105,7 @@ export function DolphinScheduleNotice({
                   <span
                     className={
                       scheduleOnline
-                        ? 'whitespace-nowrap text-[11px] text-green-700 dark:text-green-400'
+                        ? 'whitespace-nowrap text-[11px] font-medium text-green-700 dark:text-green-400'
                         : 'whitespace-nowrap text-[11px] text-muted-foreground'
                     }
                   >
@@ -102,30 +117,13 @@ export function DolphinScheduleNotice({
               );
             })}
           </ul>
-        )}
-      </div>
-
-      <div
-        className={
-          noSchedule
-            ? 'flex items-start gap-2 rounded-[var(--radius-control)] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-300'
-            : 'flex items-start gap-2 text-muted-foreground'
-        }
-      >
-        {noSchedule ? (
-          <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
-        ) : (
-          <Info className='mt-0.5 size-3.5 shrink-0' />
-        )}
-        <span>
-          {builtinSchedule?.cron_expr
-            ? t('dolphinBuiltinCronNotCarried', {
-                cron: builtinSchedule.cron_expr,
-              })
-            : t('dolphinWorkflowScheduleDrives')}
-          {noSchedule ? ` ${t('dolphinNoScheduleNeverRuns')}` : ''}
-        </span>
-      </div>
+          {builtinCron ? (
+            <p className='text-[11px] leading-relaxed text-muted-foreground'>
+              {t('dolphinBuiltinCronNotCarried', {cron: builtinCron})}
+            </p>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

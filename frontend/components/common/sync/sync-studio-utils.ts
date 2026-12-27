@@ -3159,14 +3159,10 @@ export function dolphinPushBlockedReason(
     pushed_version?: number;
     binding?: unknown;
   } | null,
-): 'unpublished' | 'no_new_version' | null {
+): 'unpublished' | null {
   const published = Number(status?.published_version || 0);
   if (published <= 0) {
     return 'unpublished';
-  }
-  const pushed = Number(status?.pushed_version || 0);
-  if (status?.binding && pushed > 0 && published <= pushed) {
-    return 'no_new_version';
   }
   return null;
 }

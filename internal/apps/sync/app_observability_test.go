@@ -119,6 +119,7 @@ func newAppTestDB(t *testing.T) *gorm.DB {
 		&GlobalVariable{},
 		&EngineEventChannel{},
 		&EngineEvent{},
+		&SyncClusterReconcileLease{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}

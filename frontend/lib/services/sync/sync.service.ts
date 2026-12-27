@@ -79,7 +79,10 @@ import type {
   SyncCuratedComboParseResult,
   SchedulerConnection,
   SchedulerConnectionRequest,
+  TestSchedulerConnectionRequest,
+  TestSchedulerConnectionResult,
   DolphinProject,
+  DolphinTenant,
   DolphinWorkflowSummary,
   DolphinWorkflowDetail,
   DolphinScriptResult,
@@ -905,6 +908,15 @@ export class SyncService extends BaseService {
     );
   }
 
+  static async testSchedulerConnection(
+    request: TestSchedulerConnectionRequest,
+  ): Promise<TestSchedulerConnectionResult> {
+    return this.post<TestSchedulerConnectionResult>(
+      '/scheduler-connections/test',
+      request,
+    );
+  }
+
   static async updateSchedulerConnection(
     id: number,
     request: SchedulerConnectionRequest,
@@ -936,6 +948,15 @@ export class SyncService extends BaseService {
   ): Promise<DolphinProject[]> {
     const data = await this.get<DolphinProject[]>(
       `/scheduler-connections/${connectionId}/projects`,
+    );
+    return data ?? [];
+  }
+
+  static async listDolphinTenants(
+    connectionId: number,
+  ): Promise<DolphinTenant[]> {
+    const data = await this.get<DolphinTenant[]>(
+      `/scheduler-connections/${connectionId}/tenants`,
     );
     return data ?? [];
   }

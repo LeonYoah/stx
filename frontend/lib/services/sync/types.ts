@@ -997,9 +997,33 @@ export interface SchedulerConnectionRequest {
   dolphin_version?: string;
 }
 
+export interface TestSchedulerConnectionRequest {
+  connection_id?: number;
+  base_url?: string;
+  token?: string;
+  api_style?: string;
+  dolphin_version?: string;
+  version?: string;
+}
+
+export interface TestSchedulerConnectionResult {
+  ok: boolean;
+  latency_ms: number;
+  project_count: number;
+  tenant_count: number;
+  api_style?: string;
+  message?: string;
+}
+
 export interface DolphinProject {
   code: number;
   name: string;
+}
+
+export interface DolphinTenant {
+  id: number;
+  tenant_code: string;
+  description?: string;
 }
 
 export interface DolphinWorkflowSummary {
@@ -1073,11 +1097,15 @@ export interface DolphinPushRequest {
   mode: 'new' | 'reuse' | 'update';
   connection_id: number;
   project_code?: number;
+  tenant_code?: string;
   workflow_name?: string;
   workflow_code?: number;
   upstreams?: number[];
   downstreams?: number[];
   use_builtin_schedule?: boolean;
+  schedule_cron?: string;
+  schedule_timezone?: string;
+  schedule_online?: boolean;
   timeout?: string;
   variables?: Record<string, string>;
   worker_group?: string;

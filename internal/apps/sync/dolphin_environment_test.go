@@ -50,8 +50,10 @@ func newSchedulerHandlerRouter(h *Handler, actor *auth.User) *gin.Engine {
 	g := r.Group("/api/v1/sync/scheduler-connections")
 	g.GET("", h.ListSchedulerConnections)
 	g.POST("", h.CreateSchedulerConnection)
+	g.POST("/test", h.TestSchedulerConnection)
 	g.PUT("/:id", h.UpdateSchedulerConnection)
 	g.DELETE("/:id", h.DeleteSchedulerConnection)
+	g.GET("/:id/tenants", h.ListDolphinTenants)
 	r.POST("/api/v1/sync/tasks/:id/dolphin/push", h.PushDolphin)
 	return r
 }
@@ -307,4 +309,150 @@ func TestPushDolphinProductionPublishGuardAndEnvironmentMismatch(t *testing.T) {
 	require.Equal(t, "prod", unsetRes.TaskEnvironment)
 	require.Equal(t, "dev", unsetRes.ConnectionEnvironment)
 	require.NotEmpty(t, unsetRes.Warning)
+}
+
+func TestDolphinTenantsHandlerAndDuplicateWorkflowConflict409(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case strings.HasSuffix(request.URL.Path, "/tenants/list"):
+			writeDolphinOK(writer, []map[string]any{
+				{"id": 1, "tenantCode": "default", "description": "default tenant"},
+				{"id": 2, "tenantCode": "biz_team", "description": "business tenant"},
+			})
+		case strings.Contains(request.URL.Path, "gen-task-codes"):
+			writeDolphinOK(writer, []int64{88001})
+		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/process-definition"):
+			writer.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": 10114,
+				"msg":  "process definition name dup-wf already exists",
+				"data": nil,
+			})
+		default:
+			writeDolphinOK(writer, map[string]any{})
+		}
+	}))
+	defer server.Close()
+
+	service := newTestSyncService(t)
+	service.SetDolphinHTTPClient(server.Client())
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	conn, err := service.CreateSchedulerConnectionForActor(ctx, admin, &SchedulerConnectionRequest{
+		Name: "ds-319", BaseURL: server.URL, Token: "tok-319", APIStyle: SchedulerAPIStyleProcess,
+	})
+	require.NoError(t, err)
+
+	folder, err := service.CreateTask(ctx, &CreateTaskRequest{NodeType: string(TaskNodeTypeFolder), Name: "root", ContentFormat: string(ContentFormatHOCON)}, 1)
+	require.NoError(t, err)
+	task, err := service.CreateTask(ctx, &CreateTaskRequest{
+		ParentID: uintPtr(folder.ID), NodeType: string(TaskNodeTypeFile), Name: "dup-wf", Mode: string(TaskModeBatch), ContentFormat: string(ContentFormatHOCON), Content: "env {}",
+	}, 1)
+	require.NoError(t, err)
+	task, _, err = service.PublishTask(ctx, task.ID, "v1", 1)
+	require.NoError(t, err)
+
+	h := NewHandler(service)
+	router := newSchedulerHandlerRouter(h, &auth.User{ID: 1, Username: "admin", IsAdmin: true})
+
+	tenantsRec := doReq(router, http.MethodGet, fmt.Sprintf("/api/v1/sync/scheduler-connections/%d/tenants", conn.ID), "")
+	require.Equal(t, http.StatusOK, tenantsRec.Code, tenantsRec.Body.String())
+	var tenantsResp DolphinTenantListResponse
+	require.NoError(t, json.Unmarshal(tenantsRec.Body.Bytes(), &tenantsResp))
+	require.Len(t, tenantsResp.Data, 2)
+	require.Equal(t, "default", tenantsResp.Data[0].TenantCode)
+	require.Equal(t, "biz_team", tenantsResp.Data[1].TenantCode)
+
+	dupRec := doReq(router, http.MethodPost, fmt.Sprintf("/api/v1/sync/tasks/%d/dolphin/push", task.ID),
+		fmt.Sprintf(`{"mode":"new","connection_id":%d,"project_code":7,"workflow_name":"dup-wf"}`, conn.ID))
+	require.Equal(t, http.StatusConflict, dupRec.Code, dupRec.Body.String())
+	var dupResp DolphinPushResponse
+	require.NoError(t, json.Unmarshal(dupRec.Body.Bytes(), &dupResp))
+	require.Contains(t, dupResp.ErrorMsg, "already exists")
+}
+
+func TestSchedulerConnectionTestEndpoint(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("token") != "valid-ds-token" {
+			writer.WriteHeader(http.StatusUnauthorized)
+			_, _ = writer.Write([]byte("unauthorized"))
+			return
+		}
+		switch {
+		case strings.HasSuffix(request.URL.Path, "/projects"):
+			writeDolphinOK(writer, map[string]any{"totalList": []any{
+				map[string]any{"code": 1001, "name": "proj-a"},
+				map[string]any{"code": 1002, "name": "proj-b"},
+			}})
+		case strings.HasSuffix(request.URL.Path, "/tenants/list"):
+			writeDolphinOK(writer, []map[string]any{
+				{"id": 1, "tenantCode": "default", "description": "default"},
+				{"id": 2, "tenantCode": "biz_team", "description": "biz"},
+			})
+		case strings.Contains(request.URL.Path, "workflow-definition"):
+			writeDolphinHTMLFallback(writer)
+		case strings.Contains(request.URL.Path, "process-definition"):
+			writeDolphinOK(writer, map[string]any{"totalList": []any{}})
+		default:
+			writeDolphinOK(writer, map[string]any{})
+		}
+	}))
+	defer server.Close()
+
+	service := newTestSyncService(t)
+	service.SetDolphinHTTPClient(server.Client())
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	savedConn, err := service.CreateSchedulerConnectionForActor(ctx, admin, &SchedulerConnectionRequest{
+		Name: "ds-dev", BaseURL: server.URL, Token: "valid-ds-token", Environment: strPtr("dev"),
+	})
+	require.NoError(t, err)
+	prodConn, err := service.CreateSchedulerConnectionForActor(ctx, admin, &SchedulerConnectionRequest{
+		Name: "ds-prod", BaseURL: server.URL, Token: "valid-ds-token", Environment: strPtr("prod"),
+	})
+	require.NoError(t, err)
+
+	h := NewHandler(service)
+	adminRouter := newSchedulerHandlerRouter(h, &auth.User{ID: 1, Username: "admin", IsAdmin: true})
+	userRouter := newSchedulerHandlerRouter(h, &auth.User{ID: 2, Username: "alice", IsAdmin: false})
+
+	okRec := doReq(adminRouter, http.MethodPost, "/api/v1/sync/scheduler-connections/test",
+		fmt.Sprintf(`{"base_url":%q,"token":"valid-ds-token"}`, server.URL))
+	require.Equal(t, http.StatusOK, okRec.Code, okRec.Body.String())
+	var okResp TestSchedulerConnectionResponse
+	require.NoError(t, json.Unmarshal(okRec.Body.Bytes(), &okResp))
+	require.NotNil(t, okResp.Data)
+	require.True(t, okResp.Data.OK)
+	require.Equal(t, 2, okResp.Data.ProjectCount)
+	require.Equal(t, 2, okResp.Data.TenantCount)
+	require.Equal(t, SchedulerAPIStyleProcess, okResp.Data.APIStyle)
+	require.GreaterOrEqual(t, okResp.Data.LatencyMS, int64(0))
+	require.NotContains(t, okRec.Body.String(), "valid-ds-token")
+
+	badTokenRec := doReq(adminRouter, http.MethodPost, "/api/v1/sync/scheduler-connections/test",
+		fmt.Sprintf(`{"base_url":%q,"token":"wrong-token"}`, server.URL))
+	require.Equal(t, http.StatusOK, badTokenRec.Code, badTokenRec.Body.String())
+	var badTokenResp TestSchedulerConnectionResponse
+	require.NoError(t, json.Unmarshal(badTokenRec.Body.Bytes(), &badTokenResp))
+	require.NotNil(t, badTokenResp.Data)
+	require.False(t, badTokenResp.Data.OK)
+	require.Contains(t, badTokenResp.Data.Message, "401")
+
+	reuseRec := doReq(userRouter, http.MethodPost, "/api/v1/sync/scheduler-connections/test",
+		fmt.Sprintf(`{"connection_id":%d,"base_url":%q,"token":""}`, savedConn.ID, server.URL))
+	require.Equal(t, http.StatusOK, reuseRec.Code, reuseRec.Body.String())
+	var reuseResp TestSchedulerConnectionResponse
+	require.NoError(t, json.Unmarshal(reuseRec.Body.Bytes(), &reuseResp))
+	require.NotNil(t, reuseResp.Data)
+	require.True(t, reuseResp.Data.OK)
+	require.Equal(t, 2, reuseResp.Data.ProjectCount)
+	require.Equal(t, 2, reuseResp.Data.TenantCount)
+
+	prodDeniedRec := doReq(userRouter, http.MethodPost, "/api/v1/sync/scheduler-connections/test",
+		fmt.Sprintf(`{"connection_id":%d,"base_url":%q,"token":""}`, prodConn.ID, server.URL))
+	require.Equal(t, http.StatusForbidden, prodDeniedRec.Code, prodDeniedRec.Body.String())
+
+	badURLRec := doReq(adminRouter, http.MethodPost, "/api/v1/sync/scheduler-connections/test",
+		`{"base_url":"not-a-valid-url","token":"valid-ds-token"}`)
+	require.Equal(t, http.StatusBadRequest, badURLRec.Code, badURLRec.Body.String())
 }

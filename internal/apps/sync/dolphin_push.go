@@ -21,6 +21,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -144,6 +146,124 @@ func (s *Service) DeleteSchedulerConnectionForActor(ctx context.Context, actor e
 	return existing, nil
 }
 
+func (s *Service) TestSchedulerConnectionForActor(ctx context.Context, actor executionapp.Actor, req *TestSchedulerConnectionRequest) (*TestSchedulerConnectionResult, error) {
+	if req == nil {
+		return nil, ErrSchedulerConnectionInvalid
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	token := strings.TrimSpace(req.Token)
+	style := strings.TrimSpace(req.APIStyle)
+	version := strings.TrimSpace(req.DolphinVersion)
+	if version == "" {
+		version = strings.TrimSpace(req.Version)
+	}
+
+	if req.ConnectionID > 0 {
+		existing, err := s.repo.GetSchedulerConnectionByID(ctx, req.ConnectionID)
+		if err != nil {
+			return nil, err
+		}
+		if productionEnvironment(existing.Environment) && !environment.CanManageProdEnv(actor.IsAdmin) {
+			return nil, fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
+				"仅管理员可测试或复用生产环境调度器连接凭证",
+				"only administrators can test or reuse credentials of a production scheduler connection",
+			))
+		}
+		if baseURL == "" {
+			baseURL = strings.TrimRight(strings.TrimSpace(existing.BaseURL), "/")
+		}
+		if token == "" && strings.TrimSpace(existing.Token) != "" {
+			decrypted, err := secretbox.Decrypt(existing.Token)
+			if err != nil {
+				return nil, err
+			}
+			token = strings.TrimSpace(decrypted)
+		}
+		if style == "" {
+			style = strings.TrimSpace(existing.APIStyle)
+		}
+		if version == "" {
+			version = strings.TrimSpace(existing.DolphinVersion)
+		}
+	}
+
+	parsedURL, err := url.Parse(baseURL)
+	if baseURL == "" || err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || strings.TrimSpace(parsedURL.Host) == "" {
+		return nil, fmt.Errorf("%w: %s", ErrSchedulerConnectionInvalid, locale.Pick(ctx,
+			"Open API 地址必须是有效的 http:// 或 https:// URL",
+			"base_url must be a valid http:// or https:// URL",
+		))
+	}
+	if token == "" {
+		return nil, fmt.Errorf("%w: token is required", ErrSchedulerConnectionInvalid)
+	}
+	if style == "" {
+		style = SchedulerAPIStyleAuto
+	}
+	switch style {
+	case SchedulerAPIStyleAuto, SchedulerAPIStyleProcess, SchedulerAPIStyleWorkflow:
+	default:
+		return nil, fmt.Errorf("%w: unsupported api_style", ErrSchedulerConnectionInvalid)
+	}
+	if version != "" {
+		family, err := dolphinAPIFamilyFromVersion(version)
+		if err != nil {
+			return nil, err
+		}
+		if style == SchedulerAPIStyleAuto && family != "" {
+			style = family
+		}
+	}
+
+	httpClient := s.dolphinHTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 10 * time.Second}
+	}
+	client := newDolphinClient(&SchedulerConnection{
+		BaseURL:        baseURL,
+		Token:          token,
+		APIStyle:       style,
+		DolphinVersion: version,
+	}, httpClient)
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	projects, err := client.ListProjects(probeCtx)
+	if err != nil {
+		return &TestSchedulerConnectionResult{
+			OK:        false,
+			LatencyMS: time.Since(start).Milliseconds(),
+			APIStyle:  client.style,
+			Message:   err.Error(),
+		}, nil
+	}
+	if len(projects) > 0 && client.style == SchedulerAPIStyleAuto {
+		_ = client.ensureStyle(probeCtx, projects[0].Code)
+	}
+	tenants, err := client.ListTenants(probeCtx)
+	if err != nil {
+		return &TestSchedulerConnectionResult{
+			OK:           false,
+			LatencyMS:    time.Since(start).Milliseconds(),
+			ProjectCount: len(projects),
+			APIStyle:     client.style,
+			Message:      err.Error(),
+		}, nil
+	}
+	return &TestSchedulerConnectionResult{
+		OK:           true,
+		LatencyMS:    time.Since(start).Milliseconds(),
+		ProjectCount: len(projects),
+		TenantCount:  len(tenants),
+		APIStyle:     client.style,
+		Message: locale.Pick(ctx,
+			fmt.Sprintf("连接成功，检测到 %d 个项目、%d 个租户", len(projects), len(tenants)),
+			fmt.Sprintf("Connected: %d projects, %d tenants detected", len(projects), len(tenants)),
+		),
+	}, nil
+}
+
 func (s *Service) ListDolphinProjects(ctx context.Context, connectionID uint) ([]DolphinProject, error) {
 	client, _, err := s.dolphinClient(ctx, connectionID)
 	if err != nil {
@@ -155,6 +275,21 @@ func (s *Service) ListDolphinProjects(ctx context.Context, connectionID uint) ([
 	}
 	if items == nil {
 		items = []DolphinProject{}
+	}
+	return items, nil
+}
+
+func (s *Service) ListDolphinTenants(ctx context.Context, connectionID uint) ([]DolphinTenant, error) {
+	client, _, err := s.dolphinClient(ctx, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := client.ListTenants(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []DolphinTenant{}
 	}
 	return items, nil
 }
@@ -326,10 +461,23 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 	script := BuildDolphinShellScript(task, req.Variables, req.WorkerGroup, req.Environment)
 	result := &DolphinPushResult{DryRun: req.DryRun, Mode: mode, Script: script, Cycle: false, Schedules: []DolphinScheduleInfo{}, SchedulesRestored: []int64{}}
 
-	if req.ConnectionID == 0 && binding != nil {
-		req.ConnectionID = binding.ConnectionID
+	connectionID := req.ConnectionID
+	if binding != nil {
+		if connectionID != 0 && connectionID != binding.ConnectionID {
+			return nil, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+				"已绑定任务只能更新当前绑定的调度器连接，切换连接请先解除绑定",
+				"bound task can only update its bound scheduler connection; unbind before switching connections",
+			))
+		}
+		connectionID = binding.ConnectionID
+		if req.ProjectCode != 0 && req.ProjectCode != binding.ProjectCode {
+			return nil, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+				"已绑定任务只能更新当前绑定的项目，切换项目请先解除绑定",
+				"bound task can only update its bound project; unbind before switching projects",
+			))
+		}
 	}
-	client, conn, err := s.dolphinClient(ctx, req.ConnectionID)
+	client, conn, err := s.dolphinClient(ctx, connectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -344,11 +492,11 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 		))
 	}
 	projectCode := req.ProjectCode
+	if binding != nil {
+		projectCode = binding.ProjectCode
+	}
 	if projectCode == 0 {
 		projectCode = conn.DefaultProjectCode
-	}
-	if projectCode == 0 && binding != nil {
-		projectCode = binding.ProjectCode
 	}
 	if projectCode == 0 && mode != "update" {
 		return nil, fmt.Errorf("%w: project_code is required", ErrDolphinPushInvalid)
@@ -356,6 +504,9 @@ func (s *Service) PushDolphin(ctx context.Context, actor executionapp.Actor, tas
 
 	if req.UseBuiltinSchedule && mode != "new" {
 		result.Warning = joinWarning(result.Warning, locale.Pick(ctx, "use_builtin_schedule 仅对新建工作流生效；已有工作流沿用其自身定时，STX 内置定时将关闭", "use_builtin_schedule only applies to new workflows; an existing workflow keeps its own schedule and the STX built-in schedule is turned off"))
+	}
+	if strings.TrimSpace(req.ScheduleCron) != "" && mode != "new" {
+		result.Warning = joinWarning(result.Warning, locale.Pick(ctx, "schedule_cron 仅对新建工作流生效；已有工作流沿用其自身定时，未修改其定时配置", "schedule_cron only applies to new workflows; existing workflow schedules are kept unchanged"))
 	}
 	switch mode {
 	case "new":
@@ -391,9 +542,41 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 	if name == "" {
 		return nil, fmt.Errorf("%w: workflow_name is required", ErrDolphinPushInvalid)
 	}
+	scheduleCron, scheduleTZ, scheduleOnline, err := resolveNewWorkflowSchedule(ctx, task, req)
+	if err != nil {
+		return nil, err
+	}
+	if scheduleCron != "" {
+		result.Warning = joinWarning(result.Warning, domDowWarning(ctx, scheduleCron))
+	}
 	if req.DryRun {
-		result.Message = "create a one-node SHELL workflow"
+		if _, err := resolveNewWorkflowTenant(ctx, client, req.TenantCode); err != nil {
+			return nil, err
+		}
+		if scheduleCron != "" {
+			quartz := dolphinCrontab(scheduleCron)
+			if scheduleOnline {
+				result.Message = locale.Pick(ctx,
+					fmt.Sprintf("预演通过：将新建单节点 SHELL 工作流，并创建且上线定时（%s · %s）", quartz, scheduleTZ),
+					fmt.Sprintf("Dry run passed: will create a one-node SHELL workflow and create and online schedule (%s, %s)", quartz, scheduleTZ),
+				)
+			} else {
+				result.Message = locale.Pick(ctx,
+					fmt.Sprintf("预演通过：将新建单节点 SHELL 工作流，并创建暂停态定时（%s · %s）", quartz, scheduleTZ),
+					fmt.Sprintf("Dry run passed: will create a one-node SHELL workflow and create paused schedule (%s, %s)", quartz, scheduleTZ),
+				)
+			}
+		} else {
+			result.Message = locale.Pick(ctx,
+				"预演通过：将新建单节点 SHELL 工作流",
+				"Dry run passed: will create a one-node SHELL workflow",
+			)
+		}
 		return result, nil
+	}
+	tenantCode, err := resolveNewWorkflowTenant(ctx, client, req.TenantCode)
+	if err != nil {
+		return nil, err
 	}
 	codes, err := client.GenTaskCodes(ctx, projectCode, 1)
 	if err != nil {
@@ -411,7 +594,7 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 		Name:          name,
 		Description:   strings.TrimSpace(task.Description),
 		ExecutionType: "PARALLEL",
-		TenantCode:    "default",
+		TenantCode:    tenantCode,
 		GlobalParams:  "[]",
 		Locations:     fmt.Sprintf(`[{"taskCode":%d,"x":240,"y":160}]`, shell.Code),
 		Tasks:         []json.RawMessage{marshalRaw(shell)},
@@ -430,17 +613,14 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 	if err := client.Release(ctx, projectCode, graph.Code, dolphinReleaseOnline); err != nil {
 		result.Warning = joinWarning(result.Warning, err.Error())
 	}
-	if req.UseBuiltinSchedule {
-		cronExpr, timezone := builtinScheduleForDolphin(task)
-		if cronExpr != "" {
-			result.Warning = joinWarning(result.Warning, domDowWarning(ctx, cronExpr))
-			if err := client.CreateSchedule(ctx, projectCode, graph.Code, dolphinCrontab(cronExpr), timezone, envCode); err != nil {
+	if scheduleCron != "" {
+		if err := client.CreateSchedule(ctx, projectCode, graph.Code, dolphinCrontab(scheduleCron), scheduleTZ, envCode); err != nil {
+			result.Warning = joinWarning(result.Warning, err.Error())
+		} else if scheduleOnline {
+			if err := client.OnlineSchedules(ctx, projectCode, graph.Code); err != nil {
 				result.Warning = joinWarning(result.Warning, err.Error())
 			}
 		}
-	}
-	if err := client.OnlineSchedules(ctx, projectCode, graph.Code); err != nil {
-		result.Warning = joinWarning(result.Warning, err.Error())
 	}
 	saved, err := s.saveBindingAfterPush(ctx, task.ID, conn, projectCode, graph.Code, shell.Code, name, uint(actor.UserID), client.style, task.CurrentVersion)
 	if err != nil {
@@ -455,6 +635,49 @@ func (s *Service) pushNewWorkflow(ctx context.Context, actor executionapp.Actor,
 	result.Version = graph.Version
 	result.ReleaseState = dolphinReleaseOnline
 	return result, nil
+}
+
+func resolveNewWorkflowSchedule(ctx context.Context, task *Task, req *DolphinPushRequest) (string, string, bool, error) {
+	online := true
+	if req.ScheduleOnline != nil {
+		online = *req.ScheduleOnline
+	}
+	if rawCron := strings.TrimSpace(req.ScheduleCron); rawCron != "" {
+		if err := schedulex.Validate(rawCron); err != nil {
+			return "", "", false, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+				"定时 Cron 表达式无效："+err.Error(),
+				"invalid schedule cron expression: "+err.Error(),
+			))
+		}
+		tz := schedulex.NormalizeTimezone(req.ScheduleTimezone)
+		if _, err := schedulex.LoadLocation(tz); err != nil {
+			return "", "", false, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+				"定时时区无效："+tz,
+				"invalid schedule timezone: "+tz,
+			))
+		}
+		return rawCron, tz, online, nil
+	}
+	if req.UseBuiltinSchedule {
+		cronExpr, tz := builtinScheduleForDolphin(task)
+		if strings.TrimSpace(cronExpr) != "" {
+			if err := schedulex.Validate(cronExpr); err != nil {
+				return "", "", false, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+					"内置定时 Cron 表达式无效："+err.Error(),
+					"invalid built-in schedule cron expression: "+err.Error(),
+				))
+			}
+			normalizedTZ := schedulex.NormalizeTimezone(tz)
+			if _, err := schedulex.LoadLocation(normalizedTZ); err != nil {
+				return "", "", false, fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+					"内置定时时区无效："+normalizedTZ,
+					"invalid built-in schedule timezone: "+normalizedTZ,
+				))
+			}
+			return strings.TrimSpace(cronExpr), normalizedTZ, online, nil
+		}
+	}
+	return "", "", false, nil
 }
 
 func (s *Service) pushReuseWorkflow(ctx context.Context, actor executionapp.Actor, client *DolphinClient, conn *SchedulerConnection, task *Task, _ *TaskSchedulerBinding, req *DolphinPushRequest, script *DolphinScriptResult, result *DolphinPushResult, projectCode int64) (*DolphinPushResult, error) {
@@ -504,7 +727,10 @@ func (s *Service) pushReuseWorkflow(ctx context.Context, actor executionapp.Acto
 		return nil, err
 	}
 	if req.DryRun {
-		result.Message = "add a SHELL node and selected edges"
+		result.Message = locale.Pick(ctx,
+			"预演通过：将向已有工作流追加 SHELL 节点及所选连线",
+			"Dry run passed: will add a SHELL node and selected edges to the workflow",
+		)
 		return result, nil
 	}
 
@@ -604,7 +830,10 @@ func (s *Service) pushUpdateNode(ctx context.Context, actor executionapp.Actor, 
 		return nil, err
 	}
 	if req.DryRun {
-		result.Message = "overwrite the bound SHELL node without changing edges"
+		result.Message = locale.Pick(ctx,
+			"预演通过：将覆盖已绑定 SHELL 节点并保留现有连线",
+			"Dry run passed: will overwrite the bound SHELL node and keep existing edges",
+		)
 		return result, nil
 	}
 
@@ -630,12 +859,11 @@ func (s *Service) pushUpdateNode(ctx context.Context, actor executionapp.Actor, 
 	if err != nil {
 		return nil, wrapOfflineWarning(offlineWarning, err)
 	}
-	patched, version, err := patchShellTaskRaw(graph.Tasks[index], defaultString(strings.TrimSpace(task.Name), currentPeek.Name), script.Script, defaultString(script.WorkerGroup, ""), envCode)
+	patched, _, err := patchShellTaskRaw(graph.Tasks[index], defaultString(strings.TrimSpace(task.Name), currentPeek.Name), script.Script, defaultString(script.WorkerGroup, ""), envCode)
 	if err != nil {
 		return nil, wrapOfflineWarning(offlineWarning, err)
 	}
 	graph.Tasks[index] = patched
-	graph.Relations = bumpRelationTaskVersion(graph.Relations, binding.TaskCode, version)
 	if err := assertGraphSafeToWrite(graph, baseline); err != nil {
 		return nil, wrapOfflineWarning(offlineWarning, err)
 	}
@@ -716,15 +944,9 @@ func restoreOnlineSchedules(ctx context.Context, client *DolphinClient, projectC
 	return restored, nil
 }
 
-func requirePublishedVersionForPush(task *Task, binding *TaskSchedulerBinding) error {
+func requirePublishedVersionForPush(task *Task, _ *TaskSchedulerBinding) error {
 	if task == nil || task.CurrentVersion <= 0 {
 		return ErrTaskNotPublished
-	}
-	if binding == nil {
-		return nil
-	}
-	if binding.TaskVersion > 0 && task.CurrentVersion <= binding.TaskVersion {
-		return ErrDolphinPushNoNewVersion
 	}
 	return nil
 }
@@ -748,6 +970,28 @@ func (s *Service) saveBindingAfterPush(ctx context.Context, taskID uint, conn *S
 		return nil, err
 	}
 	return item, nil
+}
+
+func resolveNewWorkflowTenant(ctx context.Context, client *DolphinClient, requested string) (string, error) {
+	if trimmed := strings.TrimSpace(requested); trimmed != "" {
+		return trimmed, nil
+	}
+	tenants, err := client.ListTenants(ctx)
+	if err != nil {
+		return "default", nil
+	}
+	if len(tenants) == 0 {
+		return "", fmt.Errorf("%w: %s", ErrDolphinPushInvalid, locale.Pick(ctx,
+			"目标 DolphinScheduler 尚未创建任何租户，请先在 DolphinScheduler 安全中心创建租户后再推送",
+			"no tenant exists in target DolphinScheduler; create a tenant in DolphinScheduler Security Center before pushing",
+		))
+	}
+	for _, item := range tenants {
+		if strings.EqualFold(item.TenantCode, "default") {
+			return item.TenantCode, nil
+		}
+	}
+	return tenants[0].TenantCode, nil
 }
 
 func (s *Service) dolphinClient(ctx context.Context, connectionID uint) (*DolphinClient, *SchedulerConnection, error) {

@@ -1003,7 +1003,7 @@ describe('getRunModeLabel', () => {
 });
 
 describe('dolphinPushBlockedReason', () => {
-  it('requires a published version and a newer version before update', () => {
+  it('blocks only unpublished tasks and allows updating bound tasks on the same published version', () => {
     expect(dolphinPushBlockedReason({published_version: 0})).toBe('unpublished');
     expect(
       dolphinPushBlockedReason({
@@ -1011,7 +1011,7 @@ describe('dolphinPushBlockedReason', () => {
         pushed_version: 1,
         binding: {id: 1},
       }),
-    ).toBe('no_new_version');
+    ).toBeNull();
     expect(
       dolphinPushBlockedReason({
         published_version: 2,

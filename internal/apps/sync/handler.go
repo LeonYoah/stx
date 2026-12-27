@@ -19,6 +19,7 @@ package sync
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -605,6 +606,10 @@ func (h *Handler) SubmitTask(c *gin.Context) {
 		details["error"] = err.Error()
 		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c),
 			"submit", "sync_task", strconv.FormatUint(uint64(id), 10), "", details)
+		var rateErr *SubmitRateLimitedError
+		if errors.As(err, &rateErr) {
+			c.Header("Retry-After", strconv.Itoa(rateErr.RetryAfterSeconds()))
+		}
 		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
 		return
 	}
@@ -763,6 +768,19 @@ func (h *Handler) GetJobSparklines(c *gin.Context) {
 	c.JSON(http.StatusOK, JobSparklinesResponse{Data: data})
 }
 
+func parseWatchQuery(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	switch strings.ToLower(trimmed) {
+	case "0", "false", "no", "n", "off":
+		return false
+	default:
+		return true
+	}
+}
+
 func (h *Handler) GetJob(c *gin.Context) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -771,12 +789,61 @@ func (h *Handler) GetJob(c *gin.Context) {
 	}
 	fresh := strings.EqualFold(strings.TrimSpace(c.Query("fresh")), "1") ||
 		strings.EqualFold(strings.TrimSpace(c.Query("fresh")), "true")
-	job, err := h.service.GetJobForActor(c.Request.Context(), currentExecutionActor(c), id, fresh)
+	watch := parseWatchQuery(c.Query("watch"))
+	job, err := h.service.GetJobForActor(c.Request.Context(), currentExecutionActor(c), id, fresh, watch)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorMsg: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, JobResponse{Data: sanitizeJobForResponse(job)})
+	sanitized := sanitizeJobForResponse(job)
+	etag := computeJobETag(sanitized)
+	if etag != "" {
+		c.Header("ETag", etag)
+		if etagMatches(c.GetHeader("If-None-Match"), etag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, JobResponse{Data: sanitized})
+}
+
+// @Summary 长轮询等待作业状态变更或进入终态
+// @Tags Sync
+// @Produce json
+// @Param id path int true "作业 ID"
+// @Param timeout query string false "本次长轮询等待时长（秒或 Go duration，默认 25s，上限 30s）"
+// @Param since_status query string false "客户端上次观察到的作业状态"
+// @Param since_updated_at query string false "客户端上次观察到的更新时间（RFC3339 或 Unix 时间戳）"
+// @Success 200 {object} JobResponse
+// @Failure 400 {object} JobResponse
+// @Failure 403 {object} JobResponse
+// @Failure 404 {object} JobResponse
+// @Router /api/v1/sync/jobs/{id}/wait [get]
+func (h *Handler) WaitJob(c *gin.Context) {
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: "invalid job id"})
+		return
+	}
+	opts := JobWaitOptions{
+		Timeout:        parseWaitTimeoutQuery(c.Query("timeout")),
+		SinceStatus:    strings.TrimSpace(c.Query("since_status")),
+		SinceUpdatedAt: strings.TrimSpace(c.Query("since_updated_at")),
+	}
+	job, err := h.service.WaitJobForActor(c.Request.Context(), currentExecutionActor(c), id, opts)
+	if err != nil {
+		if errors.Is(err, context.Canceled) && c.Request.Context().Err() != nil {
+			c.Status(http.StatusRequestTimeout)
+			return
+		}
+		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorMsg: err.Error()})
+		return
+	}
+	sanitized := sanitizeJobForResponse(job)
+	if etag := computeJobETag(sanitized); etag != "" {
+		c.Header("ETag", etag)
+	}
+	c.JSON(http.StatusOK, JobResponse{Data: sanitized})
 }
 
 // @Summary 获取作业实时指标与瓶颈提示
@@ -1147,10 +1214,12 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrTaskNameRequired), errors.Is(err, ErrTaskNameInvalid), errors.Is(err, ErrTaskParentCycle), errors.Is(err, ErrRootFileNotAllowed), errors.Is(err, ErrInvalidTaskMode), errors.Is(err, ErrInvalidTaskStatus), errors.Is(err, ErrInvalidRunType), errors.Is(err, ErrInvalidPreviewMode), errors.Is(err, ErrTaskDefinitionEmpty), errors.Is(err, ErrPreviewHTTPSinkEmpty), errors.Is(err, ErrPreviewUnsupportedForCluster), errors.Is(err, ErrTaskNotPublished), errors.Is(err, ErrInvalidNodeType), errors.Is(err, ErrParentTaskNotFolder), errors.Is(err, ErrFolderContentUnsupported), errors.Is(err, ErrTaskNotFile), errors.Is(err, ErrInvalidContentFormat), errors.Is(err, ErrRecoverSourceRequired), errors.Is(err, ErrLocalClusterRequired), errors.Is(err, ErrLocalSavepointUnsupported), errors.Is(err, ErrPreviewPayloadInvalid), errors.Is(err, ErrGlobalVariableKeyRequired), errors.Is(err, ErrGlobalVariableKeyInvalid), errors.Is(err, ErrGlobalVariableValueInvalid), errors.Is(err, ErrReservedBuiltinVariableKey), errors.Is(err, ErrExecutionTargetClusterMismatch), errors.Is(err, ErrMaskedSecretCannotBeRestored), errors.Is(err, ErrInvalidTaskCollaborator), errors.Is(err, ErrInvalidTaskAccessLevel), errors.Is(err, ErrCuratedTemplateNameRequired), errors.Is(err, ErrCuratedTemplateContentRequired), errors.Is(err, ErrCuratedTemplateSectionInvalid), errors.Is(err, ErrCuratedBuiltinIDRequired), errors.Is(err, ErrUnreplacedVariable), errors.Is(err, ErrUndefinedTemplateVariable), errors.Is(err, ErrInvalidScheduleTime), errors.Is(err, ErrSchedulerConnectionInvalid), errors.Is(err, ErrDolphinPushInvalid), errors.Is(err, ErrDolphinCycle), errors.Is(err, ErrScheduleLockedByDolphin), errors.Is(err, ErrDolphinNodeMissing), errors.Is(err, ErrDolphinUnsupportedVersion), errors.Is(err, ErrEventChannelUnsupportedInfra), errors.Is(err, ErrEventChannelVersionUnsupported), errors.Is(err, ErrEventChannelExternalURLMissing), errors.Is(err, ErrEventChannelSecretMissing), errors.Is(err, ErrEventChannelCallbackLoopback), errors.Is(err, ErrEventChannelCallbackNotApplicable), errors.Is(err, ErrInvalidTaskTimeout), errors.Is(err, ErrInvalidJobListQuery), errors.Is(err, ErrInvalidJobDeleteRequest), errors.Is(err, ErrInvalidJobCleanupRequest), errors.Is(err, ErrEphemeralClusterTargetForbidden), errors.Is(err, ErrApplicationSavepointUnavailable), errors.Is(err, ErrInvalidRestoreMode), errors.Is(err, ErrApplicationSavepointRestoreUnsupported):
 		return http.StatusBadRequest
-	case errors.Is(err, ErrTaskArchived), errors.Is(err, ErrJobAlreadyFinished), errors.Is(err, ErrJobStatusChanged), errors.Is(err, ErrGlobalVariableKeyDuplicate), errors.Is(err, ErrTaskNameDuplicate), errors.Is(err, executionapp.ErrIdempotencyConflict), errors.Is(err, ErrAttachGenerationMismatch), errors.Is(err, ErrJobCancellingTimeout), errors.Is(err, ErrDolphinVersionConflict), errors.Is(err, ErrSchedulerBindingExists), errors.Is(err, ErrDolphinPushNoNewVersion), errors.Is(err, ErrSubmitOutcomePending), errors.Is(err, ErrTaskAlreadyRunning):
+	case errors.Is(err, ErrTaskArchived), errors.Is(err, ErrJobAlreadyFinished), errors.Is(err, ErrJobStatusChanged), errors.Is(err, ErrGlobalVariableKeyDuplicate), errors.Is(err, ErrTaskNameDuplicate), errors.Is(err, executionapp.ErrIdempotencyConflict), errors.Is(err, ErrAttachGenerationMismatch), errors.Is(err, ErrJobCancellingTimeout), errors.Is(err, ErrDolphinVersionConflict), errors.Is(err, ErrDolphinWorkflowExists), errors.Is(err, ErrSchedulerBindingExists), errors.Is(err, ErrDolphinPushNoNewVersion), errors.Is(err, ErrSubmitOutcomePending), errors.Is(err, ErrTaskAlreadyRunning):
 		return http.StatusConflict
 	case errors.Is(err, ErrConnectorMissing), errors.Is(err, ErrConnectorInitFailed), errors.Is(err, ErrPreviewSinkIncompatible), errors.Is(err, ErrRestoreCheckpointNotFound):
 		return http.StatusConflict
+	case errors.Is(err, ErrSubmitRateLimited):
+		return http.StatusTooManyRequests
 	default:
 		return http.StatusInternalServerError
 	}

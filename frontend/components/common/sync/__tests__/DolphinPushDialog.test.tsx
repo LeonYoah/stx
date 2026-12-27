@@ -24,6 +24,7 @@ import {DolphinPushDialog} from '../DolphinPushDialog';
 
 const listSchedulerConnections = vi.fn();
 const createSchedulerConnection = vi.fn();
+const testSchedulerConnection = vi.fn();
 const listDolphinProjects = vi.fn();
 const listDolphinTenants = vi.fn();
 const listDolphinWorkflows = vi.fn();
@@ -42,6 +43,8 @@ vi.mock('@/lib/services/sync/sync.service', () => ({
       listSchedulerConnections(...args),
     createSchedulerConnection: (...args: unknown[]) =>
       createSchedulerConnection(...args),
+    testSchedulerConnection: (...args: unknown[]) =>
+      testSchedulerConnection(...args),
     listDolphinProjects: (...args: unknown[]) => listDolphinProjects(...args),
     listDolphinTenants: (...args: unknown[]) => listDolphinTenants(...args),
     listDolphinWorkflows: (...args: unknown[]) => listDolphinWorkflows(...args),
@@ -71,8 +74,17 @@ function renderDialog(
       workflow_name?: string;
     } | null;
     connection?: {id: number; name: string; environment?: string};
-    script?: {script: string; env_notes: string; worker_group: string; environment: string};
-    builtin_schedule?: {cron_expr: string; timezone: string; enabled: boolean} | null;
+    script?: {
+      script: string;
+      env_notes: string;
+      worker_group: string;
+      environment: string;
+    };
+    builtin_schedule?: {
+      cron_expr: string;
+      timezone: string;
+      enabled: boolean;
+    } | null;
   },
   extra?: {taskName?: string; open?: boolean; taskId?: number},
 ) {
@@ -103,7 +115,15 @@ describe('DolphinPushDialog', () => {
     createSchedulerConnection.mockResolvedValue({
       id: 9,
       name: 'ds-live',
+      base_url: 'http://127.0.0.1:12345/dolphinscheduler',
       token_set: true,
+    });
+    testSchedulerConnection.mockResolvedValue({
+      ok: true,
+      latency_ms: 28,
+      project_count: 2,
+      tenant_count: 2,
+      api_style: 'process',
     });
   });
 
@@ -113,7 +133,7 @@ describe('DolphinPushDialog', () => {
     expect(screen.getByTestId('dolphin-connections-skeleton')).toBeTruthy();
   });
 
-  it('shows a labeled required Open API token when no connection exists', async () => {
+  it('defaults directly into the create-conn subview when no connection exists', async () => {
     listSchedulerConnections.mockResolvedValue({items: []});
     renderDialog();
 
@@ -125,7 +145,9 @@ describe('DolphinPushDialog', () => {
       'password',
     );
     expect(screen.getByText(/调用 Dolphin Open API 必填/)).toBeTruthy();
-    expect(screen.queryByText('选择连接')).toBeNull();
+    expect(screen.queryByTestId('dolphin-confirm-push')).toBeNull();
+    expect(screen.queryByTestId('dolphin-back-to-push')).toBeNull();
+    expect(screen.getByTestId('dolphin-test-connection-btn')).toBeTruthy();
   });
 
   it('shows inline field validation error when Open API token is missing', async () => {
@@ -140,7 +162,7 @@ describe('DolphinPushDialog', () => {
       target: {value: 'http://127.0.0.1:12345/dolphinscheduler'},
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: '保存连接'}));
+      fireEvent.click(screen.getByTestId('dolphin-save-create-connection'));
     });
 
     expect(createSchedulerConnection).not.toHaveBeenCalled();
@@ -150,9 +172,68 @@ describe('DolphinPushDialog', () => {
     ).toBeTruthy();
   });
 
-  it('submits the Open API token when creating a connection', async () => {
+  it('tests connection inline without firing toasts for both success and 401 failure', async () => {
+    const {toast} = await import('@/lib/toast');
+    listSchedulerConnections.mockResolvedValue({
+      items: [{id: 1, name: 'ds-319', base_url: 'http://ds', token_set: true}],
+    });
+    listDolphinProjects.mockResolvedValue([{code: 10, name: 'Demo'}]);
+    testSchedulerConnection
+      .mockResolvedValueOnce({
+        ok: true,
+        latency_ms: 28,
+        project_count: 2,
+        tenant_count: 2,
+        api_style: 'process',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        latency_ms: 19,
+        project_count: 0,
+        tenant_count: 0,
+        message: 'HTTP 401: invalid token',
+      });
+
+    renderDialog({published_version: 1});
+
+    fireEvent.click(await screen.findByTestId('dolphin-toggle-new-connection'));
+    expect(screen.getByTestId('dolphin-back-to-push')).toBeTruthy();
+    expect(screen.queryByTestId('dolphin-confirm-push')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/Open API 地址/), {
+      target: {value: 'http://127.0.0.1:12345/dolphinscheduler'},
+    });
+    fireEvent.change(screen.getByTestId('dolphin-open-api-token'), {
+      target: {value: 'good-token'},
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('dolphin-test-connection-btn'));
+    });
+    expect(
+      await screen.findByTestId('dolphin-test-conn-result'),
+    ).toHaveTextContent('连接成功 · 28 ms · 检测到 2 个项目、2 个租户');
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId('dolphin-open-api-token'), {
+      target: {value: 'bad-token'},
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('dolphin-test-connection-btn'));
+    });
+    expect(
+      await screen.findByTestId('dolphin-test-conn-result'),
+    ).toHaveTextContent('HTTP 401: invalid token');
+    expect(toast.error).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('dolphin-back-to-push'));
+    expect(screen.getByTestId('dolphin-confirm-push')).toBeTruthy();
+  });
+
+  it('submits the Open API token when creating a connection and switches back to push view', async () => {
     listSchedulerConnections.mockResolvedValue({items: []});
-    renderDialog();
+    renderDialog({published_version: 1});
 
     fireEvent.change(await screen.findByLabelText('连接名称'), {
       target: {value: 'ds-live'},
@@ -164,7 +245,7 @@ describe('DolphinPushDialog', () => {
       target: {value: 'ds-open-api-token'},
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: '保存连接'}));
+      fireEvent.click(screen.getByTestId('dolphin-save-create-connection'));
     });
 
     await waitFor(() => {
@@ -176,6 +257,7 @@ describe('DolphinPushDialog', () => {
         environment: 'dev',
       });
     });
+    expect(await screen.findByTestId('dolphin-confirm-push')).toBeTruthy();
   });
 
   it('prefills workflow name from taskName, renders tenant select for multiple tenants, and disables builtin schedule checkbox when task has no cron', async () => {
@@ -249,14 +331,14 @@ describe('DolphinPushDialog', () => {
       fireEvent.click(screen.getByTestId('dolphin-dry-run'));
     });
 
-    expect(await screen.findByTestId('dolphin-dry-run-result')).toHaveTextContent(
-      'create a one-node SHELL workflow',
-    );
+    expect(
+      await screen.findByTestId('dolphin-dry-run-result'),
+    ).toHaveTextContent('create a one-node SHELL workflow');
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
   });
 
-  it('renders read-only binding summary and non-break-all script preview when bound', async () => {
+  it('collapses identical bound scripts by default and expands a single non-break-all script preview on toggle', async () => {
     listSchedulerConnections.mockResolvedValue({
       items: [
         {
@@ -313,12 +395,74 @@ describe('DolphinPushDialog', () => {
     expect(screen.queryByTestId('dolphin-toggle-new-connection')).toBeNull();
     expect(screen.queryByTestId('dolphin-connection-env-filter')).toBeNull();
 
+    const previewBar = await screen.findByTestId('dolphin-script-preview-bar');
+    expect(previewBar).toHaveTextContent('与 Dolphin 当前脚本一致');
+    expect(summary.querySelectorAll('pre').length).toBe(0);
+
+    fireEvent.click(screen.getByTestId('dolphin-script-toggle'));
     const pres = summary.querySelectorAll('pre');
-    expect(pres.length).toBeGreaterThanOrEqual(1);
-    pres.forEach((pre) => {
-      expect(pre.className).toContain('whitespace-pre');
-      expect(pre.className).not.toContain('break-all');
+    expect(pres.length).toBe(1);
+    expect(pres[0].className).toContain('whitespace-pre');
+    expect(pres[0].className).not.toContain('break-all');
+  });
+
+  it('shows diff state and expands both remote and generated scripts when bound script changed', async () => {
+    listSchedulerConnections.mockResolvedValue({
+      items: [
+        {
+          id: 3,
+          name: 'ds-prod',
+          environment: 'prod',
+          base_url: 'http://ds',
+          token_set: true,
+        },
+      ],
     });
+    getDolphinWorkflow.mockResolvedValue({
+      code: 200,
+      name: 'wf_orders',
+      version: 2,
+      release_state: 'ONLINE',
+      tasks: [
+        {
+          code: 300,
+          name: 'orders',
+          raw_script: 'old script',
+        },
+      ],
+      relations: [],
+      schedules: [],
+    });
+
+    renderDialog({
+      published_version: 2,
+      pushed_version: 1,
+      binding: {
+        id: 4,
+        connection_id: 3,
+        project_code: 100,
+        workflow_code: 200,
+        task_code: 300,
+        workflow_name: 'wf_orders',
+      },
+      script: {
+        script: 'new script',
+        env_notes: '',
+        worker_group: 'default',
+        environment: '',
+      },
+    });
+
+    const previewBar = await screen.findByTestId('dolphin-script-preview-bar');
+    await waitFor(() => {
+      expect(previewBar).toHaveTextContent('与 Dolphin 当前脚本有变更');
+    });
+    const toggle = screen.getByTestId('dolphin-script-toggle');
+    expect(toggle).toHaveTextContent('展开对比');
+
+    fireEvent.click(toggle);
+    const summary = screen.getByTestId('dolphin-bound-summary');
+    expect(summary.querySelectorAll('pre').length).toBe(2);
   });
 
   it('blocks push with aria-disabled and a reason tooltip until a new published version exists', async () => {

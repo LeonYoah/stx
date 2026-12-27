@@ -105,6 +105,24 @@ type SchedulerConnectionRequest struct {
 	DolphinVersion     string  `json:"dolphin_version"`
 }
 
+type TestSchedulerConnectionRequest struct {
+	ConnectionID   uint   `json:"connection_id,omitempty"`
+	BaseURL        string `json:"base_url"`
+	Token          string `json:"token"`
+	APIStyle       string `json:"api_style,omitempty"`
+	DolphinVersion string `json:"dolphin_version,omitempty"`
+	Version        string `json:"version,omitempty"`
+}
+
+type TestSchedulerConnectionResult struct {
+	OK           bool   `json:"ok"`
+	LatencyMS    int64  `json:"latency_ms"`
+	ProjectCount int    `json:"project_count"`
+	TenantCount  int    `json:"tenant_count"`
+	APIStyle     string `json:"api_style"`
+	Message      string `json:"message,omitempty"`
+}
+
 // DolphinPushRequest 描述一次推送到 Dolphin 的请求。
 // DolphinPushRequest describes one push into DolphinScheduler.
 type DolphinPushRequest struct {

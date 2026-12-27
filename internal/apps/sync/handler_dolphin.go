@@ -40,6 +40,11 @@ type SchedulerConnectionListResponse struct {
 	Data     *SchedulerConnectionListData `json:"data"`
 }
 
+type TestSchedulerConnectionResponse struct {
+	ErrorMsg string                         `json:"error_msg"`
+	Data     *TestSchedulerConnectionResult `json:"data"`
+}
+
 type DolphinProjectListResponse struct {
 	ErrorMsg string           `json:"error_msg"`
 	Data     []DolphinProject `json:"data"`
@@ -183,6 +188,30 @@ func (h *Handler) UpdateSchedulerConnection(c *gin.Context) {
 			"result_status":        "succeeded",
 		})
 	c.JSON(http.StatusOK, SchedulerConnectionResponse{Data: item})
+}
+
+// @Summary 测试调度器连接连通性
+// @Tags Sync
+// @Accept json
+// @Produce json
+// @Param request body TestSchedulerConnectionRequest true "待测试的连接参数"
+// @Success 200 {object} TestSchedulerConnectionResponse
+// @Failure 400 {object} TestSchedulerConnectionResponse
+// @Failure 403 {object} TestSchedulerConnectionResponse
+// @Failure 404 {object} TestSchedulerConnectionResponse
+// @Router /api/v1/sync/scheduler-connections/test [post]
+func (h *Handler) TestSchedulerConnection(c *gin.Context) {
+	var req TestSchedulerConnectionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, TestSchedulerConnectionResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	result, err := h.service.TestSchedulerConnectionForActor(c.Request.Context(), currentExecutionActor(c), &req)
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), TestSchedulerConnectionResponse{ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, TestSchedulerConnectionResponse{Data: result})
 }
 
 // @Summary 删除调度器连接

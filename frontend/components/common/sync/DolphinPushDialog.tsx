@@ -21,15 +21,18 @@ import {useEffect, useId, useMemo, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {toast} from '@/lib/toast';
 import {
+  ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Loader2,
   Pencil,
+  PlugZap,
   Plus,
   RotateCw,
   Search,
   Trash2,
   TriangleAlert,
-  X,
 } from 'lucide-react';
 
 import {Button} from '@/components/arc/button/button';
@@ -40,7 +43,6 @@ import {Input} from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {Select} from '@/components/arc/select/select';
 import {Skeleton} from '@/components/arc/skeleton/skeleton';
-import {ScrollArea} from '@/components/ui/scroll-area';
 import {DisabledReasonTooltip} from '@/components/common/DisabledReasonTooltip';
 import {HelpPopover} from '@/components/common/layout/HelpPopover';
 import {TruncatedText} from '@/components/common/layout/TruncatedText';
@@ -60,6 +62,7 @@ import type {
   DolphinWorkflowDetail,
   DolphinWorkflowSummary,
   SchedulerConnection,
+  TestSchedulerConnectionResult,
 } from '@/lib/services/sync/types';
 import {dolphinPushBlockedReason} from '@/components/common/sync/sync-studio-utils';
 import {DolphinScheduleNotice} from '@/components/common/sync/DolphinScheduleNotice';
@@ -67,6 +70,7 @@ import {isProduction} from '@/components/common/sync/environment';
 
 type ConnectionEnvFilter = 'all' | 'dev' | 'test' | 'prod';
 type PendingAction = 'dry_run' | 'push' | null;
+type DialogView = 'push' | 'create-conn' | 'edit-conn';
 
 interface ConnectionFieldErrors {
   name?: string;
@@ -121,6 +125,7 @@ export function DolphinPushDialog({
   const pushBlocked = dolphinPushBlockedReason(status);
   const hasBuiltinCron = Boolean(status?.builtin_schedule?.cron_expr?.trim());
 
+  const [view, setView] = useState<DialogView>('push');
   const [mode, setMode] = useState<'new' | 'reuse'>('new');
   const [connections, setConnections] = useState<SchedulerConnection[]>([]);
   const [connectionsLoaded, setConnectionsLoaded] = useState(false);
@@ -157,8 +162,8 @@ export function DolphinPushDialog({
   const [upstreams, setUpstreams] = useState<number[]>([]);
   const [downstreams, setDownstreams] = useState<number[]>([]);
   const [useBuiltinSchedule, setUseBuiltinSchedule] = useState(false);
+  const [scriptExpanded, setScriptExpanded] = useState(false);
 
-  const [showCreateForm, setShowCreateForm] = useState(false);
   const [creating, setCreating] = useState(false);
   const [connName, setConnName] = useState('');
   const [connURL, setConnURL] = useState('');
@@ -167,16 +172,21 @@ export function DolphinPushDialog({
   const [connEnv, setConnEnv] = useState('dev');
   const [createErrors, setCreateErrors] = useState<ConnectionFieldErrors>({});
   const [createSubmitError, setCreateSubmitError] = useState('');
+
   const [editingConnId, setEditingConnId] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
   const [editURL, setEditURL] = useState('');
   const [editToken, setEditToken] = useState('');
   const [editVersion, setEditVersion] = useState('');
-  const [editEnv, setEditEnv] = useState('');
+  const [editEnv, setEditEnv] = useState('dev');
   const [editErrors, setEditErrors] = useState<ConnectionFieldErrors>({});
   const [editSubmitError, setEditSubmitError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingConn, setDeletingConn] = useState(false);
+
+  const [testingConn, setTestingConn] = useState(false);
+  const [testResult, setTestResult] =
+    useState<TestSchedulerConnectionResult | null>(null);
 
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [cycle, setCycle] = useState(false);
@@ -253,20 +263,34 @@ export function DolphinPushDialog({
     selectedConnection && (isAdmin || !isProduction(selectedConnection)),
   );
 
+  const effectiveView: DialogView = bound
+    ? 'push'
+    : connectionsLoaded &&
+        !connectionsError &&
+        connections.length === 0 &&
+        view === 'push'
+      ? 'create-conn'
+      : view;
+  const canGoBackToPush = connections.length > 0;
+
   useEffect(() => {
     if (!open) {
       setConnectionsLoaded(false);
       setConnectionsError('');
-      setShowCreateForm(false);
+      setView('push');
       setEditingConnId(null);
       setCreateErrors({});
       setCreateSubmitError('');
       setEditErrors({});
       setEditSubmitError('');
+      setTestingConn(false);
+      setTestResult(null);
       setDryRunResult(null);
       setPushError('');
+      setScriptExpanded(false);
       return;
     }
+    setView('push');
     setMode('new');
     setCycle(false);
     setEnvFilter('all');
@@ -278,9 +302,7 @@ export function DolphinPushDialog({
     setUpstreams([]);
     setDownstreams([]);
     setProjects([]);
-    setProjectCode(
-      binding?.project_code ? String(binding.project_code) : '',
-    );
+    setProjectCode(binding?.project_code ? String(binding.project_code) : '');
     setProjectsError('');
     setTenants([]);
     setTenantsLoaded(false);
@@ -288,14 +310,16 @@ export function DolphinPushDialog({
     setTenantsError('');
     setWorkflows([]);
     setWorkflowsError('');
-    setShowCreateForm(false);
     setEditingConnId(null);
     setCreateErrors({});
     setCreateSubmitError('');
     setEditErrors({});
     setEditSubmitError('');
+    setTestingConn(false);
+    setTestResult(null);
     setDryRunResult(null);
     setPushError('');
+    setScriptExpanded(false);
     setRuntimeEnv(status?.script?.environment ?? '');
   }, [
     open,
@@ -329,7 +353,9 @@ export function DolphinPushDialog({
           return;
         }
         setConnections([]);
-        setConnectionId(binding?.connection_id ? String(binding.connection_id) : '');
+        setConnectionId(
+          binding?.connection_id ? String(binding.connection_id) : '',
+        );
         setConnectionsError(errorMessageOf(error, t('dolphinLoadFailed')));
         setConnectionsLoaded(true);
       });
@@ -544,6 +570,13 @@ export function DolphinPushDialog({
   const boundRemoteScript = tasks.find(
     (item) => item.code === binding?.task_code,
   )?.raw_script;
+  const generatedScript = status?.script?.script ?? '';
+  const hasComparableScripts = Boolean(boundRemoteScript || generatedScript);
+  const scriptsIdentical = Boolean(
+    boundRemoteScript &&
+      generatedScript &&
+      boundRemoteScript.trim() === generatedScript.trim(),
+  );
 
   const cyclePreview = useMemo(() => {
     if (mode !== 'reuse' || bound || !workflow) {
@@ -593,11 +626,110 @@ export function DolphinPushDialog({
   }, [cyclePreview]);
 
   const effectiveConnectionId = bound
-    ? binding?.connection_id ?? 0
+    ? (binding?.connection_id ?? 0)
     : Number(connectionId || 0);
   const effectiveProjectCode = bound
-    ? binding?.project_code ?? 0
+    ? (binding?.project_code ?? 0)
     : Number(projectCode || 0);
+
+  const backToPushView = () => {
+    setView('push');
+    setEditingConnId(null);
+    setCreateErrors({});
+    setCreateSubmitError('');
+    setEditErrors({});
+    setEditSubmitError('');
+    setTestResult(null);
+  };
+
+  const openCreateConnectionView = () => {
+    setEditingConnId(null);
+    setCreateErrors({});
+    setCreateSubmitError('');
+    setTestResult(null);
+    setView('create-conn');
+  };
+
+  const startEditConnection = (conn: SchedulerConnection) => {
+    setEditingConnId(conn.id);
+    setEditName(conn.name);
+    setEditURL(conn.base_url);
+    setEditToken('');
+    setEditVersion(conn.dolphin_version ?? '');
+    setEditEnv(normalizeEnvironment(conn.environment) || 'dev');
+    setEditErrors({});
+    setEditSubmitError('');
+    setTestResult(null);
+    setView('edit-conn');
+  };
+
+  const runTestConnection = async () => {
+    setTestResult(null);
+    if (effectiveView === 'create-conn') {
+      const nextErrors: ConnectionFieldErrors = {};
+      if (!connURL.trim()) {
+        nextErrors.url = t('dolphinBaseURLRequired');
+      }
+      if (!connToken.trim()) {
+        nextErrors.token = t('dolphinTokenMissing');
+      }
+      setCreateErrors((prev) => ({
+        ...prev,
+        url: nextErrors.url,
+        token: nextErrors.token,
+      }));
+      if (nextErrors.url || nextErrors.token) {
+        return;
+      }
+      setTestingConn(true);
+      try {
+        const res = await SyncService.testSchedulerConnection({
+          base_url: connURL.trim(),
+          token: connToken.trim(),
+          dolphin_version: connVersion.trim() || undefined,
+        });
+        setTestResult(res);
+      } catch (error) {
+        setTestResult({
+          ok: false,
+          latency_ms: 0,
+          project_count: 0,
+          tenant_count: 0,
+          message: errorMessageOf(error, t('dolphinLoadFailed')),
+        });
+      } finally {
+        setTestingConn(false);
+      }
+      return;
+    }
+
+    if (effectiveView === 'edit-conn' && editingConnId !== null) {
+      if (!editURL.trim()) {
+        setEditErrors((prev) => ({...prev, url: t('dolphinBaseURLRequired')}));
+        return;
+      }
+      setTestingConn(true);
+      try {
+        const res = await SyncService.testSchedulerConnection({
+          connection_id: editingConnId,
+          base_url: editURL.trim(),
+          ...(editToken.trim() ? {token: editToken.trim()} : {}),
+          dolphin_version: editVersion.trim() || undefined,
+        });
+        setTestResult(res);
+      } catch (error) {
+        setTestResult({
+          ok: false,
+          latency_ms: 0,
+          project_count: 0,
+          tenant_count: 0,
+          message: errorMessageOf(error, t('dolphinLoadFailed')),
+        });
+      } finally {
+        setTestingConn(false);
+      }
+    }
+  };
 
   const submit = async (dryRun: boolean) => {
     if (!effectiveConnectionId) {
@@ -710,25 +842,14 @@ export function DolphinPushDialog({
       setConnEnv('dev');
       setCreateErrors({});
       setCreateSubmitError('');
-      setShowCreateForm(false);
+      setTestResult(null);
+      setView('push');
       toast.success(t('dolphinConnectionSaved'));
     } catch (error) {
       setCreateSubmitError(errorMessageOf(error, t('dolphinPushFailed')));
     } finally {
       setCreating(false);
     }
-  };
-
-  const startEditConnection = (conn: SchedulerConnection) => {
-    setShowCreateForm(false);
-    setEditingConnId(conn.id);
-    setEditName(conn.name);
-    setEditURL(conn.base_url);
-    setEditToken('');
-    setEditVersion(conn.dolphin_version ?? '');
-    setEditEnv(normalizeEnvironment(conn.environment) || 'dev');
-    setEditErrors({});
-    setEditSubmitError('');
   };
 
   const saveEditConnection = async () => {
@@ -766,6 +887,8 @@ export function DolphinPushDialog({
       setEditToken('');
       setEditErrors({});
       setEditSubmitError('');
+      setTestResult(null);
+      setView('push');
       toast.success(t('dolphinConnectionSaved'));
     } catch (error) {
       setEditSubmitError(errorMessageOf(error, t('dolphinPushFailed')));
@@ -786,6 +909,7 @@ export function DolphinPushDialog({
       }
       if (editingConnId === target.id) {
         setEditingConnId(null);
+        setView('push');
       }
       toast.success(t('connectionDeleted'));
     } catch (error) {
@@ -804,7 +928,8 @@ export function DolphinPushDialog({
         ? t('dolphinNeedNewVersion', {pushed: status?.pushed_version || 0})
         : null;
 
-  const isDialogLocked = busy || creating || savingEdit || deletingConn;
+  const isDialogLocked =
+    busy || creating || savingEdit || deletingConn || testingConn;
 
   const blockingMessages: string[] = [];
   if (pushError) {
@@ -830,6 +955,47 @@ export function DolphinPushDialog({
     !tenantsError &&
     tenants.length === 0;
 
+  const dialogTitle =
+    effectiveView === 'create-conn' ? (
+      canGoBackToPush ? (
+        <div className='flex min-w-0 items-center gap-2'>
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            disabled={isDialogLocked}
+            data-testid='dolphin-back-to-push'
+            onClick={backToPushView}
+          >
+            <ArrowLeft className='size-3.5' />
+            {t('dolphinBackToPush')}
+          </Button>
+          <span className='truncate'>{t('dolphinCreateConnTitle')}</span>
+        </div>
+      ) : (
+        t('dolphinCreateConnTitle')
+      )
+    ) : effectiveView === 'edit-conn' ? (
+      <div className='flex min-w-0 items-center gap-2'>
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          disabled={isDialogLocked}
+          data-testid='dolphin-back-to-push'
+          onClick={backToPushView}
+        >
+          <ArrowLeft className='size-3.5' />
+          {t('dolphinBackToPush')}
+        </Button>
+        <span className='truncate'>{t('dolphinEditConnTitle')}</span>
+      </div>
+    ) : bound ? (
+      t('dolphinUpdateNode')
+    ) : (
+      t('dolphinPushTitle')
+    );
+
   return (
     <Dialog
       open={open}
@@ -841,17 +1007,184 @@ export function DolphinPushDialog({
     >
       <DialogContent
         aria-describedby={undefined}
-        title={bound ? t('dolphinUpdateNode') : t('dolphinPushTitle')}
-        className='arc-compact'
-        style={{width: 'min(94vw, 896px)', maxHeight: '88vh'}}
-        bodyClassName='flex min-h-0 flex-1 flex-col overflow-hidden'
+        title={dialogTitle}
+        className='arc-compact max-h-[86dvh]! w-[min(94vw,720px)]!'
+        bodyClassName='flex min-h-0 flex-1 flex-col p-0! overflow-hidden!'
       >
-        <div
-          className='flex min-h-0 flex-1 flex-col overflow-hidden'
-          style={{margin: 'calc(var(--space-5) * -1)'}}
-        >
-          <ScrollArea constrainContent className='min-h-0 flex-1 px-5 py-4'>
-            <div className='space-y-4'>
+        <div className='min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-4'>
+          {effectiveView === 'create-conn' ? (
+            <div
+              className='space-y-4'
+              data-testid='dolphin-new-connection-form'
+            >
+              {connections.length === 0 ? (
+                <p className='text-xs leading-relaxed text-muted-foreground'>
+                  {t('dolphinNoConnectionHint')}
+                </p>
+              ) : null}
+              <div className='grid gap-3 sm:grid-cols-2'>
+                <Input
+                  id='dolphin-connection-name'
+                  label={t('dolphinConnectionName')}
+                  value={connName}
+                  error={createErrors.name}
+                  onChange={(event) => {
+                    setConnName(event.target.value);
+                    setCreateErrors((prev) => ({...prev, name: undefined}));
+                  }}
+                  placeholder={t('dolphinConnectionName')}
+                />
+                <Input
+                  id='dolphin-connection-url'
+                  label={`${t('dolphinBaseURL')} *`}
+                  value={connURL}
+                  error={createErrors.url}
+                  onChange={(event) => {
+                    setConnURL(event.target.value);
+                    setCreateErrors((prev) => ({...prev, url: undefined}));
+                    setTestResult(null);
+                  }}
+                  placeholder='http://dolphin:12345/dolphinscheduler'
+                  autoComplete='off'
+                />
+                <div className='sm:col-span-2'>
+                  <Input
+                    id='dolphin-open-api-token'
+                    label={`${t('dolphinOpenApiToken')} *`}
+                    description={t('dolphinOpenApiTokenHint')}
+                    error={createErrors.token}
+                    data-testid='dolphin-open-api-token'
+                    type='password'
+                    value={connToken}
+                    onChange={(event) => {
+                      setConnToken(event.target.value);
+                      setCreateErrors((prev) => ({...prev, token: undefined}));
+                      setTestResult(null);
+                    }}
+                    placeholder={t('dolphinTokenPlaceholder')}
+                    autoComplete='new-password'
+                    required
+                    aria-required='true'
+                  />
+                </div>
+                <div className='min-w-0'>
+                  <EnvironmentPicker
+                    label={t('schedulerConnectionEnv')}
+                    description={
+                      isAdmin ? t('schedulerConnectionEnvHint') : undefined
+                    }
+                    value={connEnv}
+                    onChange={setConnEnv}
+                    allowProduction={isAdmin}
+                    data-testid='dolphin-create-connection-env'
+                  />
+                </div>
+                <div className='min-w-0'>
+                  <Input
+                    id='dolphin-connection-version'
+                    label={t('dolphinVersion')}
+                    description={t('dolphinVersionHint')}
+                    value={connVersion}
+                    onChange={(event) => {
+                      setConnVersion(event.target.value);
+                      setTestResult(null);
+                    }}
+                    placeholder={t('dolphinVersionPlaceholder')}
+                  />
+                </div>
+              </div>
+
+              {testResult ? (
+                <ConnectionTestFeedback result={testResult} />
+              ) : null}
+
+              {createSubmitError ? (
+                <p role='alert' className='text-xs text-destructive'>
+                  {createSubmitError}
+                </p>
+              ) : null}
+            </div>
+          ) : effectiveView === 'edit-conn' ? (
+            <div
+              className='space-y-4'
+              data-testid='dolphin-edit-connection-form'
+            >
+              <div className='grid gap-3 sm:grid-cols-2'>
+                <Input
+                  id='dolphin-edit-connection-name'
+                  label={t('dolphinConnectionName')}
+                  value={editName}
+                  error={editErrors.name}
+                  onChange={(event) => {
+                    setEditName(event.target.value);
+                    setEditErrors((prev) => ({...prev, name: undefined}));
+                  }}
+                />
+                <Input
+                  id='dolphin-edit-connection-url'
+                  label={`${t('dolphinBaseURL')} *`}
+                  value={editURL}
+                  error={editErrors.url}
+                  onChange={(event) => {
+                    setEditURL(event.target.value);
+                    setEditErrors((prev) => ({...prev, url: undefined}));
+                    setTestResult(null);
+                  }}
+                  autoComplete='off'
+                />
+                <div className='min-w-0'>
+                  <EnvironmentPicker
+                    label={t('schedulerConnectionEnv')}
+                    description={
+                      isAdmin ? t('schedulerConnectionEnvHint') : undefined
+                    }
+                    value={editEnv}
+                    onChange={setEditEnv}
+                    disabled={!isAdmin}
+                    disabledReason={t('onlyAdminCanManageEnv')}
+                    allowProduction={isAdmin}
+                    data-testid='dolphin-edit-connection-env'
+                  />
+                </div>
+                <Input
+                  id='dolphin-edit-connection-version'
+                  label={t('dolphinVersion')}
+                  value={editVersion}
+                  onChange={(event) => {
+                    setEditVersion(event.target.value);
+                    setTestResult(null);
+                  }}
+                  placeholder={t('dolphinVersionPlaceholder')}
+                />
+                <div className='sm:col-span-2'>
+                  <Input
+                    id='dolphin-edit-open-api-token'
+                    label={t('dolphinOpenApiToken')}
+                    description={t('dolphinOpenApiTokenHint')}
+                    type='password'
+                    value={editToken}
+                    onChange={(event) => {
+                      setEditToken(event.target.value);
+                      setTestResult(null);
+                    }}
+                    placeholder={t('dolphinTokenPlaceholder')}
+                    autoComplete='new-password'
+                  />
+                </div>
+              </div>
+
+              {testResult ? (
+                <ConnectionTestFeedback result={testResult} />
+              ) : null}
+
+              {editSubmitError ? (
+                <p role='alert' className='text-xs text-destructive'>
+                  {editSubmitError}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div className='min-w-0 space-y-4'>
               {!connectionsLoaded ? (
                 <div
                   className='space-y-4 py-1'
@@ -872,7 +1205,7 @@ export function DolphinPushDialog({
                 </div>
               ) : bound && binding ? (
                 <div
-                  className='space-y-3 rounded-[var(--radius-panel)] bg-muted/30 p-3.5 text-xs'
+                  className='min-w-0 space-y-3 rounded-[var(--radius-panel)] bg-muted/30 p-3.5 text-xs'
                   data-testid='dolphin-bound-summary'
                 >
                   <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -893,7 +1226,7 @@ export function DolphinPushDialog({
                       />
                     ) : null}
                   </div>
-                  <dl className='grid gap-x-4 gap-y-2 sm:grid-cols-2 tabular-nums'>
+                  <dl className='grid gap-x-4 gap-y-2 tabular-nums sm:grid-cols-2'>
                     <div className='min-w-0'>
                       <dt className='text-[11px] text-muted-foreground'>
                         {t('dolphinConnection')}
@@ -947,6 +1280,7 @@ export function DolphinPushDialog({
                       </dd>
                     </div>
                   </dl>
+
                   {workflowLoading ? (
                     <div className='flex items-center gap-1.5 text-[11px] text-muted-foreground'>
                       <Loader2 className='size-3 animate-spin' />
@@ -958,24 +1292,86 @@ export function DolphinPushDialog({
                       retryLabel={t('dolphinRetry')}
                       onRetry={() => setWorkflowAttempt((n) => n + 1)}
                     />
-                  ) : boundRemoteScript ? (
-                    <div className='min-w-0'>
-                      <div className='mb-1 text-[11px] text-muted-foreground'>
-                        {t('dolphinRemoteScript')}
-                      </div>
-                      <pre className='max-h-36 overflow-auto whitespace-pre rounded-lg bg-background/80 px-3 py-2 font-mono text-[11px] leading-relaxed'>
-                        {boundRemoteScript}
-                      </pre>
-                    </div>
                   ) : null}
-                  {status?.script?.script ? (
-                    <div className='min-w-0'>
-                      <div className='mb-1 text-[11px] text-muted-foreground'>
-                        {t('dolphinGeneratedScript')}
+
+                  {hasComparableScripts ? (
+                    <div
+                      className='min-w-0 space-y-2 border-t border-border/50 pt-2.5'
+                      data-testid='dolphin-script-preview-section'
+                    >
+                      <div
+                        className='flex flex-wrap items-center justify-between gap-2'
+                        data-testid='dolphin-script-preview-bar'
+                      >
+                        <div className='flex min-w-0 items-center gap-1.5 text-xs'>
+                          <span className='text-muted-foreground'>
+                            {t('dolphinScriptStatus')}：
+                          </span>
+                          <span
+                            className={
+                              scriptsIdentical
+                                ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                                : 'font-medium text-amber-700 dark:text-amber-400'
+                            }
+                          >
+                            {scriptsIdentical
+                              ? t('dolphinScriptSame')
+                              : t('dolphinScriptChanged')}
+                          </span>
+                        </div>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          data-testid='dolphin-script-toggle'
+                          aria-expanded={scriptExpanded}
+                          onClick={() => setScriptExpanded((prev) => !prev)}
+                        >
+                          {scriptExpanded ? (
+                            <ChevronDown className='size-3.5' />
+                          ) : (
+                            <ChevronRight className='size-3.5' />
+                          )}
+                          {scriptExpanded
+                            ? t('dolphinScriptCollapse')
+                            : scriptsIdentical
+                              ? t('dolphinScriptExpandView')
+                              : t('dolphinScriptExpandDiff')}
+                        </Button>
                       </div>
-                      <pre className='max-h-40 overflow-auto whitespace-pre rounded-lg bg-background/80 px-3 py-2 font-mono text-[11px] leading-relaxed'>
-                        {status.script.script}
-                      </pre>
+
+                      {scriptExpanded ? (
+                        scriptsIdentical ? (
+                          <div className='min-w-0'>
+                            <pre className='max-h-40 w-full max-w-full overflow-x-auto overflow-y-auto whitespace-pre rounded-lg bg-background/80 px-3 py-2 font-mono text-[11px] leading-relaxed'>
+                              {generatedScript}
+                            </pre>
+                          </div>
+                        ) : (
+                          <div className='min-w-0 space-y-2.5'>
+                            {boundRemoteScript ? (
+                              <div className='min-w-0'>
+                                <div className='mb-1 text-[11px] text-muted-foreground'>
+                                  {t('dolphinRemoteScript')}
+                                </div>
+                                <pre className='max-h-40 w-full max-w-full overflow-x-auto overflow-y-auto whitespace-pre rounded-lg bg-background/80 px-3 py-2 font-mono text-[11px] leading-relaxed'>
+                                  {boundRemoteScript}
+                                </pre>
+                              </div>
+                            ) : null}
+                            {generatedScript ? (
+                              <div className='min-w-0'>
+                                <div className='mb-1 text-[11px] text-muted-foreground'>
+                                  {t('dolphinGeneratedScript')}
+                                </div>
+                                <pre className='max-h-40 w-full max-w-full overflow-x-auto overflow-y-auto whitespace-pre rounded-lg bg-background/80 px-3 py-2 font-mono text-[11px] leading-relaxed'>
+                                  {generatedScript}
+                                </pre>
+                              </div>
+                            ) : null}
+                          </div>
+                        )
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -987,43 +1383,8 @@ export function DolphinPushDialog({
                     onRetry={() => setConnectionsAttempt((n) => n + 1)}
                   />
                 </div>
-              ) : connections.length === 0 ? (
-                <div
-                  className='space-y-3 rounded-[var(--radius-panel)] bg-muted/25 p-3.5'
-                  data-testid='dolphin-new-connection-form'
-                >
-                  <p className='text-xs leading-relaxed text-muted-foreground'>
-                    {t('dolphinNoConnectionHint')}
-                  </p>
-                  <ConnectionCreateFields
-                    connName={connName}
-                    connURL={connURL}
-                    connToken={connToken}
-                    connVersion={connVersion}
-                    connEnv={connEnv}
-                    errors={createErrors}
-                    submitError={createSubmitError}
-                    isAdmin={isAdmin}
-                    creating={creating}
-                    onNameChange={(value) => {
-                      setConnName(value);
-                      setCreateErrors((prev) => ({...prev, name: undefined}));
-                    }}
-                    onURLChange={(value) => {
-                      setConnURL(value);
-                      setCreateErrors((prev) => ({...prev, url: undefined}));
-                    }}
-                    onTokenChange={(value) => {
-                      setConnToken(value);
-                      setCreateErrors((prev) => ({...prev, token: undefined}));
-                    }}
-                    onVersionChange={setConnVersion}
-                    onEnvChange={setConnEnv}
-                    onSave={() => void createConnection()}
-                  />
-                </div>
               ) : (
-                <div className='space-y-3'>
+                <div className='min-w-0 space-y-3'>
                   <div className='flex flex-wrap items-center justify-between gap-2'>
                     <span className='text-xs font-medium text-foreground'>
                       {t('dolphinTargetSection')}
@@ -1033,66 +1394,12 @@ export function DolphinPushDialog({
                       variant='ghost'
                       size='sm'
                       data-testid='dolphin-toggle-new-connection'
-                      onClick={() => {
-                        setEditingConnId(null);
-                        setCreateErrors({});
-                        setCreateSubmitError('');
-                        setShowCreateForm((prev) => !prev);
-                      }}
+                      onClick={openCreateConnectionView}
                     >
-                      {showCreateForm ? (
-                        <>
-                          <X className='size-3.5' />
-                          {t('cancel')}
-                        </>
-                      ) : (
-                        <>
-                          <Plus className='size-3.5' />
-                          {t('dolphinNewConnection')}
-                        </>
-                      )}
+                      <Plus className='size-3.5' />
+                      {t('dolphinNewConnection')}
                     </Button>
                   </div>
-
-                  {showCreateForm ? (
-                    <div
-                      className='space-y-3 rounded-[var(--radius-panel)] bg-muted/25 p-3.5'
-                      data-testid='dolphin-new-connection-form'
-                    >
-                      <ConnectionCreateFields
-                        connName={connName}
-                        connURL={connURL}
-                        connToken={connToken}
-                        connVersion={connVersion}
-                        connEnv={connEnv}
-                        errors={createErrors}
-                        submitError={createSubmitError}
-                        isAdmin={isAdmin}
-                        creating={creating}
-                        onNameChange={(value) => {
-                          setConnName(value);
-                          setCreateErrors((prev) => ({
-                            ...prev,
-                            name: undefined,
-                          }));
-                        }}
-                        onURLChange={(value) => {
-                          setConnURL(value);
-                          setCreateErrors((prev) => ({...prev, url: undefined}));
-                        }}
-                        onTokenChange={(value) => {
-                          setConnToken(value);
-                          setCreateErrors((prev) => ({
-                            ...prev,
-                            token: undefined,
-                          }));
-                        }}
-                        onVersionChange={setConnVersion}
-                        onEnvChange={setConnEnv}
-                        onSave={() => void createConnection()}
-                      />
-                    </div>
-                  ) : null}
 
                   <div className='grid gap-3 sm:grid-cols-2'>
                     <div className='min-w-0 space-y-1.5'>
@@ -1114,7 +1421,6 @@ export function DolphinPushDialog({
                                 clearConnectionDependents();
                                 setConnectionId(nextId);
                               }
-                              setEditingConnId(null);
                             }}
                             options={filteredConnections.map((item) => ({
                               value: String(item.id),
@@ -1130,7 +1436,6 @@ export function DolphinPushDialog({
                             onValueChange={(next) => {
                               const nextFilter = next as ConnectionEnvFilter;
                               setEnvFilter(nextFilter);
-                              setEditingConnId(null);
                               const matching =
                                 nextFilter === 'all'
                                   ? connections
@@ -1235,11 +1540,7 @@ export function DolphinPushDialog({
                               if (!canManageSelected) {
                                 return;
                               }
-                              if (editingConnId === selectedConnection.id) {
-                                setEditingConnId(null);
-                              } else {
-                                startEditConnection(selectedConnection);
-                              }
+                              startEditConnection(selectedConnection);
                             }}
                           >
                             <Pencil className='size-3.5' />
@@ -1286,116 +1587,10 @@ export function DolphinPushDialog({
                       </div>
                     </div>
                   ) : null}
-
-                  {editingConnId !== null && selectedConnection ? (
-                    <div
-                      className='space-y-3 rounded-[var(--radius-panel)] bg-muted/25 p-3.5'
-                      data-testid='dolphin-edit-connection-form'
-                    >
-                      <div className='grid gap-3 sm:grid-cols-2'>
-                        <Input
-                          id='dolphin-edit-connection-name'
-                          label={t('dolphinConnectionName')}
-                          value={editName}
-                          error={editErrors.name}
-                          onChange={(event) => {
-                            setEditName(event.target.value);
-                            setEditErrors((prev) => ({
-                              ...prev,
-                              name: undefined,
-                            }));
-                          }}
-                        />
-                        <Input
-                          id='dolphin-edit-connection-url'
-                          label={`${t('dolphinBaseURL')} *`}
-                          value={editURL}
-                          error={editErrors.url}
-                          onChange={(event) => {
-                            setEditURL(event.target.value);
-                            setEditErrors((prev) => ({
-                              ...prev,
-                              url: undefined,
-                            }));
-                          }}
-                          autoComplete='off'
-                        />
-                        <div className='min-w-0'>
-                          <EnvironmentPicker
-                            label={t('schedulerConnectionEnv')}
-                            description={
-                              isAdmin
-                                ? t('schedulerConnectionEnvHint')
-                                : undefined
-                            }
-                            value={editEnv}
-                            onChange={setEditEnv}
-                            disabled={!isAdmin}
-                            disabledReason={t('onlyAdminCanManageEnv')}
-                            allowProduction={isAdmin}
-                            data-testid='dolphin-edit-connection-env'
-                          />
-                        </div>
-                        <Input
-                          id='dolphin-edit-connection-version'
-                          label={t('dolphinVersion')}
-                          value={editVersion}
-                          onChange={(event) =>
-                            setEditVersion(event.target.value)
-                          }
-                          placeholder={t('dolphinVersionPlaceholder')}
-                        />
-                        <div className='sm:col-span-2'>
-                          <Input
-                            id='dolphin-edit-open-api-token'
-                            label={t('dolphinOpenApiToken')}
-                            description={t('dolphinOpenApiTokenHint')}
-                            type='password'
-                            value={editToken}
-                            onChange={(event) =>
-                              setEditToken(event.target.value)
-                            }
-                            placeholder={t('dolphinTokenPlaceholder')}
-                            autoComplete='new-password'
-                          />
-                        </div>
-                      </div>
-                      {editSubmitError ? (
-                        <p
-                          role='alert'
-                          className='text-xs text-destructive'
-                        >
-                          {editSubmitError}
-                        </p>
-                      ) : null}
-                      <div className='flex items-center justify-end gap-2'>
-                        <Button
-                          type='button'
-                          variant='secondary'
-                          size='sm'
-                          disabled={savingEdit}
-                          onClick={() => setEditingConnId(null)}
-                        >
-                          {t('cancel')}
-                        </Button>
-                        <Button
-                          type='button'
-                          variant='primary'
-                          size='sm'
-                          loading={savingEdit}
-                          disabled={savingEdit}
-                          data-testid='dolphin-save-edit-connection'
-                          onClick={() => void saveEditConnection()}
-                        >
-                          {t('dolphinSaveConnection')}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
                 </div>
               )}
 
-              {connectionsLoaded && !bound ? (
+              {connectionsLoaded && !bound && !connectionsError ? (
                 <div className='space-y-3 border-t border-border/60 pt-4'>
                   <SegmentedControl
                     label={t('dolphinPushTitle')}
@@ -1504,7 +1699,7 @@ export function DolphinPushDialog({
                           </span>
                         </DisabledReasonTooltip>
                         {status?.builtin_schedule?.cron_expr ? (
-                          <code className='whitespace-nowrap rounded-md bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums'>
+                          <code className='whitespace-nowrap rounded-md bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground'>
                             {status.builtin_schedule.cron_expr}
                           </code>
                         ) : (
@@ -1604,14 +1799,26 @@ export function DolphinPushDialog({
                 </div>
               ) : null}
 
-              {connectionsLoaded ? (
+              {connectionsLoaded && !connectionsError ? (
                 <div className='border-t border-border/60 pt-4'>
+                  <div className='mb-1.5 flex items-center gap-1.5'>
+                    <label
+                      htmlFor='dolphin-runtime-env'
+                      className='text-xs font-medium text-foreground'
+                    >
+                      {t('dolphinRuntimeEnv')}
+                    </label>
+                    <HelpPopover
+                      label={t('dolphinRuntimeEnv')}
+                      content={t('dolphinRuntimeEnvHint')}
+                      data-testid='dolphin-runtime-env-help'
+                    />
+                  </div>
                   <Input
                     id='dolphin-runtime-env'
-                    label={t('dolphinRuntimeEnv')}
-                    description={t('dolphinRuntimeEnvHint')}
                     data-testid='dolphin-runtime-env-input'
                     value={runtimeEnv}
+                    placeholder={t('dolphinRuntimeEnvPlaceholder')}
                     onChange={(event) => setRuntimeEnv(event.target.value)}
                   />
                 </div>
@@ -1682,59 +1889,163 @@ export function DolphinPushDialog({
                 </div>
               ) : null}
             </div>
-          </ScrollArea>
-          <div className='flex flex-col-reverse gap-2 border-t border-border/60 bg-muted/20 px-5 py-3 sm:flex-row sm:justify-end'>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              disabled={isDialogLocked}
-              onClick={() => onOpenChange(false)}
-            >
-              {t('cancel')}
-            </Button>
-            <DisabledReasonTooltip reason={blockedReason}>
+          )}
+        </div>
+
+        <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-5 py-3'>
+          {effectiveView === 'create-conn' || effectiveView === 'edit-conn' ? (
+            <>
               <Button
                 type='button'
                 variant='secondary'
                 size='sm'
-                data-testid='dolphin-dry-run'
-                aria-disabled={blockedReason ? 'true' : undefined}
-                loading={showDryRunSpinner}
-                disabled={busy || !connectionsLoaded}
-                onClick={() => {
-                  if (blockedReason) {
-                    return;
-                  }
-                  void submit(true);
-                }}
+                loading={testingConn}
+                disabled={testingConn || creating || savingEdit}
+                data-testid='dolphin-test-connection-btn'
+                onClick={() => void runTestConnection()}
               >
-                {t('dolphinDryRun')}
+                <PlugZap className='size-3.5' />
+                {testingConn
+                  ? t('dolphinTestingConnection')
+                  : t('dolphinTestConnection')}
               </Button>
-            </DisabledReasonTooltip>
-            <DisabledReasonTooltip reason={blockedReason}>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Button
+                  type='button'
+                  variant='secondary'
+                  size='sm'
+                  disabled={isDialogLocked}
+                  onClick={() => {
+                    if (canGoBackToPush) {
+                      backToPushView();
+                    } else {
+                      onOpenChange(false);
+                    }
+                  }}
+                >
+                  {t('cancel')}
+                </Button>
+                {effectiveView === 'create-conn' ? (
+                  <Button
+                    type='button'
+                    variant='primary'
+                    size='sm'
+                    loading={creating}
+                    disabled={creating || testingConn}
+                    data-testid='dolphin-save-create-connection'
+                    onClick={() => void createConnection()}
+                  >
+                    {t('dolphinSaveAndUse')}
+                  </Button>
+                ) : (
+                  <Button
+                    type='button'
+                    variant='primary'
+                    size='sm'
+                    loading={savingEdit}
+                    disabled={savingEdit || testingConn}
+                    data-testid='dolphin-save-edit-connection'
+                    onClick={() => void saveEditConnection()}
+                  >
+                    {t('dolphinSaveConnection')}
+                  </Button>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className='flex w-full flex-wrap items-center justify-end gap-2'>
               <Button
                 type='button'
-                variant='primary'
+                variant='secondary'
                 size='sm'
-                data-testid='dolphin-confirm-push'
-                aria-disabled={blockedReason ? 'true' : undefined}
-                loading={showPushSpinner}
-                disabled={busy || !connectionsLoaded}
-                onClick={() => {
-                  if (blockedReason) {
-                    return;
-                  }
-                  void submit(false);
-                }}
+                disabled={isDialogLocked}
+                onClick={() => onOpenChange(false)}
               >
-                {t('dolphinConfirmPush')}
+                {t('cancel')}
               </Button>
-            </DisabledReasonTooltip>
-          </div>
+              <DisabledReasonTooltip reason={blockedReason}>
+                <Button
+                  type='button'
+                  variant='secondary'
+                  size='sm'
+                  data-testid='dolphin-dry-run'
+                  aria-disabled={blockedReason ? 'true' : undefined}
+                  loading={showDryRunSpinner}
+                  disabled={busy || !connectionsLoaded}
+                  onClick={() => {
+                    if (blockedReason) {
+                      return;
+                    }
+                    void submit(true);
+                  }}
+                >
+                  {t('dolphinDryRun')}
+                </Button>
+              </DisabledReasonTooltip>
+              <DisabledReasonTooltip reason={blockedReason}>
+                <Button
+                  type='button'
+                  variant='primary'
+                  size='sm'
+                  data-testid='dolphin-confirm-push'
+                  aria-disabled={blockedReason ? 'true' : undefined}
+                  loading={showPushSpinner}
+                  disabled={busy || !connectionsLoaded}
+                  onClick={() => {
+                    if (blockedReason) {
+                      return;
+                    }
+                    void submit(false);
+                  }}
+                >
+                  {t('dolphinConfirmPush')}
+                </Button>
+              </DisabledReasonTooltip>
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ConnectionTestFeedback({
+  result,
+}: {
+  result: TestSchedulerConnectionResult;
+}) {
+  const t = useTranslations('workbenchStudio');
+  if (result.ok) {
+    return (
+      <div
+        role='status'
+        data-testid='dolphin-test-conn-result'
+        className='flex items-start gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300'
+      >
+        <CheckCircle2 className='mt-0.5 size-3.5 shrink-0' />
+        <span className='tabular-nums'>
+          {t('dolphinTestSuccess', {
+            latency: result.latency_ms,
+            projects: result.project_count,
+            tenants: result.tenant_count,
+          })}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      role='alert'
+      data-testid='dolphin-test-conn-result'
+      className='flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive'
+    >
+      <TriangleAlert className='mt-0.5 size-3.5 shrink-0' />
+      <span className='min-w-0 break-words'>
+        {t('dolphinTestFailed', {
+          error: result.message || t('dolphinLoadFailed'),
+        })}
+      </span>
+    </div>
   );
 }
 
@@ -1762,118 +2073,6 @@ function InlineLoadError({
       >
         <RotateCw className='size-3' />
         {retryLabel}
-      </Button>
-    </div>
-  );
-}
-
-function ConnectionCreateFields({
-  connName,
-  connURL,
-  connToken,
-  connVersion,
-  connEnv,
-  errors,
-  submitError,
-  isAdmin,
-  creating,
-  onNameChange,
-  onURLChange,
-  onTokenChange,
-  onVersionChange,
-  onEnvChange,
-  onSave,
-}: {
-  connName: string;
-  connURL: string;
-  connToken: string;
-  connVersion: string;
-  connEnv: string;
-  errors: ConnectionFieldErrors;
-  submitError: string;
-  isAdmin: boolean;
-  creating: boolean;
-  onNameChange: (value: string) => void;
-  onURLChange: (value: string) => void;
-  onTokenChange: (value: string) => void;
-  onVersionChange: (value: string) => void;
-  onEnvChange: (value: string) => void;
-  onSave: () => void;
-}) {
-  const t = useTranslations('workbenchStudio');
-  return (
-    <div className='space-y-3'>
-      <div className='grid gap-3 sm:grid-cols-2'>
-        <Input
-          id='dolphin-connection-name'
-          label={t('dolphinConnectionName')}
-          value={connName}
-          error={errors.name}
-          onChange={(event) => onNameChange(event.target.value)}
-          placeholder={t('dolphinConnectionName')}
-        />
-        <Input
-          id='dolphin-connection-url'
-          label={`${t('dolphinBaseURL')} *`}
-          value={connURL}
-          error={errors.url}
-          onChange={(event) => onURLChange(event.target.value)}
-          placeholder='http://dolphin:12345/dolphinscheduler'
-          autoComplete='off'
-        />
-        <div className='sm:col-span-2'>
-          <Input
-            id='dolphin-open-api-token'
-            label={`${t('dolphinOpenApiToken')} *`}
-            description={t('dolphinOpenApiTokenHint')}
-            error={errors.token}
-            data-testid='dolphin-open-api-token'
-            type='password'
-            value={connToken}
-            onChange={(event) => onTokenChange(event.target.value)}
-            placeholder={t('dolphinTokenPlaceholder')}
-            autoComplete='new-password'
-            required
-            aria-required='true'
-          />
-        </div>
-        <div className='min-w-0'>
-          <EnvironmentPicker
-            label={t('schedulerConnectionEnv')}
-            description={isAdmin ? t('schedulerConnectionEnvHint') : undefined}
-            value={connEnv}
-            onChange={onEnvChange}
-            allowProduction={isAdmin}
-            data-testid='dolphin-create-connection-env'
-          />
-        </div>
-        <div className='min-w-0'>
-          <Input
-            id='dolphin-connection-version'
-            label={t('dolphinVersion')}
-            description={t('dolphinVersionHint')}
-            value={connVersion}
-            onChange={(event) => onVersionChange(event.target.value)}
-            placeholder={t('dolphinVersionPlaceholder')}
-          />
-        </div>
-      </div>
-
-      {submitError ? (
-        <p role='alert' className='text-xs text-destructive'>
-          {submitError}
-        </p>
-      ) : null}
-
-      <Button
-        type='button'
-        variant='secondary'
-        size='sm'
-        loading={creating}
-        disabled={creating}
-        onClick={onSave}
-      >
-        {t('dolphinSaveConnection')}
       </Button>
     </div>
   );
@@ -1913,7 +2112,7 @@ function NodeChecks({
       <div className='flex items-center justify-between gap-2'>
         <span className='text-xs font-medium text-foreground'>{title}</span>
         {selected.length > 0 ? (
-          <span className='font-mono text-[11px] text-muted-foreground tabular-nums'>
+          <span className='font-mono text-[11px] tabular-nums text-muted-foreground'>
             {selected.length}
           </span>
         ) : null}
@@ -1965,7 +2164,7 @@ function NodeChecks({
                     text={task.name}
                     className='min-w-0 text-xs text-foreground'
                   />
-                  <span className='shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums'>
+                  <span className='shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground'>
                     #{task.code}
                   </span>
                 </label>

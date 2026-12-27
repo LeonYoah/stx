@@ -21,6 +21,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -142,6 +144,124 @@ func (s *Service) DeleteSchedulerConnectionForActor(ctx context.Context, actor e
 	}
 	existing.MaskToken()
 	return existing, nil
+}
+
+func (s *Service) TestSchedulerConnectionForActor(ctx context.Context, actor executionapp.Actor, req *TestSchedulerConnectionRequest) (*TestSchedulerConnectionResult, error) {
+	if req == nil {
+		return nil, ErrSchedulerConnectionInvalid
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	token := strings.TrimSpace(req.Token)
+	style := strings.TrimSpace(req.APIStyle)
+	version := strings.TrimSpace(req.DolphinVersion)
+	if version == "" {
+		version = strings.TrimSpace(req.Version)
+	}
+
+	if req.ConnectionID > 0 {
+		existing, err := s.repo.GetSchedulerConnectionByID(ctx, req.ConnectionID)
+		if err != nil {
+			return nil, err
+		}
+		if productionEnvironment(existing.Environment) && !environment.CanManageProdEnv(actor.IsAdmin) {
+			return nil, fmt.Errorf("%w: %s", ErrTaskPermissionDenied, locale.Pick(ctx,
+				"仅管理员可测试或复用生产环境调度器连接凭证",
+				"only administrators can test or reuse credentials of a production scheduler connection",
+			))
+		}
+		if baseURL == "" {
+			baseURL = strings.TrimRight(strings.TrimSpace(existing.BaseURL), "/")
+		}
+		if token == "" && strings.TrimSpace(existing.Token) != "" {
+			decrypted, err := secretbox.Decrypt(existing.Token)
+			if err != nil {
+				return nil, err
+			}
+			token = strings.TrimSpace(decrypted)
+		}
+		if style == "" {
+			style = strings.TrimSpace(existing.APIStyle)
+		}
+		if version == "" {
+			version = strings.TrimSpace(existing.DolphinVersion)
+		}
+	}
+
+	parsedURL, err := url.Parse(baseURL)
+	if baseURL == "" || err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || strings.TrimSpace(parsedURL.Host) == "" {
+		return nil, fmt.Errorf("%w: %s", ErrSchedulerConnectionInvalid, locale.Pick(ctx,
+			"Open API 地址必须是有效的 http:// 或 https:// URL",
+			"base_url must be a valid http:// or https:// URL",
+		))
+	}
+	if token == "" {
+		return nil, fmt.Errorf("%w: token is required", ErrSchedulerConnectionInvalid)
+	}
+	if style == "" {
+		style = SchedulerAPIStyleAuto
+	}
+	switch style {
+	case SchedulerAPIStyleAuto, SchedulerAPIStyleProcess, SchedulerAPIStyleWorkflow:
+	default:
+		return nil, fmt.Errorf("%w: unsupported api_style", ErrSchedulerConnectionInvalid)
+	}
+	if version != "" {
+		family, err := dolphinAPIFamilyFromVersion(version)
+		if err != nil {
+			return nil, err
+		}
+		if style == SchedulerAPIStyleAuto && family != "" {
+			style = family
+		}
+	}
+
+	httpClient := s.dolphinHTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 10 * time.Second}
+	}
+	client := newDolphinClient(&SchedulerConnection{
+		BaseURL:        baseURL,
+		Token:          token,
+		APIStyle:       style,
+		DolphinVersion: version,
+	}, httpClient)
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	projects, err := client.ListProjects(probeCtx)
+	if err != nil {
+		return &TestSchedulerConnectionResult{
+			OK:        false,
+			LatencyMS: time.Since(start).Milliseconds(),
+			APIStyle:  client.style,
+			Message:   err.Error(),
+		}, nil
+	}
+	if len(projects) > 0 && client.style == SchedulerAPIStyleAuto {
+		_ = client.ensureStyle(probeCtx, projects[0].Code)
+	}
+	tenants, err := client.ListTenants(probeCtx)
+	if err != nil {
+		return &TestSchedulerConnectionResult{
+			OK:           false,
+			LatencyMS:    time.Since(start).Milliseconds(),
+			ProjectCount: len(projects),
+			APIStyle:     client.style,
+			Message:      err.Error(),
+		}, nil
+	}
+	return &TestSchedulerConnectionResult{
+		OK:           true,
+		LatencyMS:    time.Since(start).Milliseconds(),
+		ProjectCount: len(projects),
+		TenantCount:  len(tenants),
+		APIStyle:     client.style,
+		Message: locale.Pick(ctx,
+			fmt.Sprintf("连接成功，检测到 %d 个项目、%d 个租户", len(projects), len(tenants)),
+			fmt.Sprintf("Connected: %d projects, %d tenants detected", len(projects), len(tenants)),
+		),
+	}, nil
 }
 
 func (s *Service) ListDolphinProjects(ctx context.Context, connectionID uint) ([]DolphinProject, error) {

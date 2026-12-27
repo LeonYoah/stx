@@ -944,6 +944,24 @@ export interface SchedulerConnectionRequest {
   dolphin_version?: string;
 }
 
+export interface TestSchedulerConnectionRequest {
+  connection_id?: number;
+  base_url?: string;
+  token?: string;
+  api_style?: string;
+  dolphin_version?: string;
+  version?: string;
+}
+
+export interface TestSchedulerConnectionResult {
+  ok: boolean;
+  latency_ms: number;
+  project_count: number;
+  tenant_count: number;
+  api_style?: string;
+  message?: string;
+}
+
 export interface DolphinProject {
   code: number;
   name: string;

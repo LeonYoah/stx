@@ -77,6 +77,8 @@ import type {
   SyncCuratedComboParseResult,
   SchedulerConnection,
   SchedulerConnectionRequest,
+  TestSchedulerConnectionRequest,
+  TestSchedulerConnectionResult,
   DolphinProject,
   DolphinTenant,
   DolphinWorkflowSummary,
@@ -803,6 +805,15 @@ export class SyncService extends BaseService {
       '/scheduler-connections',
       request,
       {headers: executionHeaders.headers},
+    );
+  }
+
+  static async testSchedulerConnection(
+    request: TestSchedulerConnectionRequest,
+  ): Promise<TestSchedulerConnectionResult> {
+    return this.post<TestSchedulerConnectionResult>(
+      '/scheduler-connections/test',
+      request,
     );
   }
 

@@ -87,6 +87,7 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 	}
 	connectionCommand.AddCommand(
 		newSchedulerConnectionCreateCommand(storeProvider),
+		newSchedulerConnectionTestCommand(storeProvider),
 		newSchedulerConnectionUpdateCommand(storeProvider),
 	)
 

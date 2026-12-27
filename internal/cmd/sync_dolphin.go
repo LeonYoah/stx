@@ -191,6 +191,49 @@ func newSchedulerConnectionCreateCommand(storeProvider authStoreProvider) *cobra
 	return command
 }
 
+func newSchedulerConnectionTestCommand(storeProvider authStoreProvider) *cobra.Command {
+	var namespace string
+	var connectionID uint
+	var baseURL, token, apiStyle, dolphinVersion string
+
+	command := &cobra.Command{
+		Use:     "test",
+		Short:   "Test connectivity to a DolphinScheduler endpoint without saving",
+		Example: "stx sync scheduler connection test --base-url http://127.0.0.1:12345/dolphinscheduler --token <token>",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(command *cobra.Command, _ []string) error {
+			if connectionID == 0 && (strings.TrimSpace(baseURL) == "" || strings.TrimSpace(token) == "") {
+				return clioutput.NewError(clioutput.CodeUsage, "--base-url and --token are required unless --connection-id is provided", clioutput.ExitUsage, false)
+			}
+			operationID := "sync.scheduler.connection.test"
+			client, err := clientForNamespace(storeProvider, namespace)
+			if err != nil {
+				return err
+			}
+			body := map[string]any{
+				"connection_id":   connectionID,
+				"base_url":        baseURL,
+				"token":           token,
+				"api_style":       apiStyle,
+				"dolphin_version": dolphinVersion,
+			}
+			var data any
+			requestID, err := client.Request(command.Context(), http.MethodPost, "/api/v1/sync/scheduler-connections/test", body, &data)
+			if err != nil {
+				return err
+			}
+			return renderCommandResultWithRequestID(command, operationID, requestID, data)
+		},
+	}
+	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
+	command.Flags().UintVar(&connectionID, "connection-id", 0, "Optional existing connection ID to reuse stored credentials")
+	command.Flags().StringVar(&baseURL, "base-url", "", "DolphinScheduler API base URL")
+	command.Flags().StringVar(&token, "token", "", "DolphinScheduler Open API token")
+	command.Flags().StringVar(&apiStyle, "api-style", "auto", "API style: auto, process (3.1/3.2), or workflow (3.3+)")
+	command.Flags().StringVar(&dolphinVersion, "dolphin-version", "", "DolphinScheduler 3.x version such as 3.1.9 or 3.3.1")
+	return command
+}
+
 func newSchedulerConnectionUpdateCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
 	var name, baseURL, token, apiStyle, dolphinVersion string

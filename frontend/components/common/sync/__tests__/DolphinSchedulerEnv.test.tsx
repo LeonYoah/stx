@@ -149,8 +149,9 @@ describe('DolphinPushDialog environment governance & mismatch warnings', () => {
     );
 
     const runtimeEnvInput = screen.getByTestId('dolphin-runtime-env-input');
+    fireEvent.click(screen.getByTestId('dolphin-runtime-env-help'));
     expect(
-      screen.getByText(zh.workbenchStudio.dolphinRuntimeEnvHint),
+      await screen.findByText(zh.workbenchStudio.dolphinRuntimeEnvHint),
     ).toBeInTheDocument();
     fireEvent.change(runtimeEnvInput, {target: {value: 'spark-shell-env'}});
 
@@ -290,13 +291,19 @@ describe('DolphinPushDialog environment governance & mismatch warnings', () => {
       ),
     );
 
-    fireEvent.click(adminDeleteBtn);
+    const refreshedDeleteHost = await screen.findByTestId(
+      'dolphin-delete-connection-confirm',
+    );
+    const refreshedDeleteBtn = within(refreshedDeleteHost).getByRole('button', {
+      name: zh.workbenchStudio.deleteConnection,
+    });
+    fireEvent.click(refreshedDeleteBtn);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 320));
     });
     await act(async () => {
       fireEvent.click(
-        within(deleteMorphHost).getByRole('button', {
+        within(refreshedDeleteHost).getByRole('button', {
           name: zh.workbenchStudio.delete,
         }),
       );

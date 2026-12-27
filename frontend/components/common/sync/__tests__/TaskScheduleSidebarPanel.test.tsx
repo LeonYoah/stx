@@ -15,17 +15,13 @@
  * limitations under the License.
  */
 
-// 推送侧栏只负责 SHELL 节点，不得带令牌管理入口。
-// The push sidebar only owns the SHELL node and must not open token management.
-
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
+import {TooltipProvider} from '@/components/ui/tooltip';
 import {TaskScheduleSidebarPanel} from '../TaskScheduleSidebarPanel';
 
-// Radix Tooltip 打开时测量尺寸，jsdom 没有 ResizeObserver，这里给个空实现
-// Radix Tooltip measures size when open; jsdom lacks ResizeObserver, so stub it
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
     observe() {}
@@ -44,10 +40,6 @@ vi.mock('@/lib/services/sync/sync.service', () => ({
   },
 }));
 
-vi.mock('@/components/common/schedule/CronExpressionEditor', () => ({
-  CronExpressionEditor: () => <div data-testid='cron-editor' />,
-}));
-
 vi.mock('@/components/common/sync/DolphinPushDialog', () => ({
   DolphinPushDialog: () => null,
 }));
@@ -58,6 +50,28 @@ vi.mock('@/lib/toast', () => ({
     error: vi.fn(),
   },
 }));
+
+function renderPanel(
+  props: Partial<React.ComponentProps<typeof TaskScheduleSidebarPanel>> = {},
+) {
+  return render(
+    <NextIntlClientProvider locale='zh' messages={zh}>
+      <TooltipProvider>
+        <TaskScheduleSidebarPanel
+          value={{
+            enabled: false,
+            cron_expr: '0 0 * * *',
+            timezone: 'Asia/Shanghai',
+          }}
+          onChange={vi.fn()}
+          taskId={42}
+          canEdit
+          {...props}
+        />
+      </TooltipProvider>
+    </NextIntlClientProvider>,
+  );
+}
 
 describe('TaskScheduleSidebarPanel', () => {
   beforeEach(() => {
@@ -72,7 +86,15 @@ describe('TaskScheduleSidebarPanel', () => {
         workflow_code: 22,
         task_code: 33,
         workflow_name: 'orders',
-        console_url: 'http://127.0.0.1:12345/dolphinscheduler/ui/projects/11/workflow-definition/22',
+        console_url:
+          'http://127.0.0.1:12345/dolphinscheduler/ui/projects/11/workflow/definitions/22',
+      },
+      connection: {
+        id: 3,
+        name: 'ds-prod',
+        kind: 'dolphin',
+        environment: 'prod',
+        base_url: 'http://127.0.0.1:12345/dolphinscheduler',
       },
       published_version: 1,
       pushed_version: 1,
@@ -93,94 +115,147 @@ describe('TaskScheduleSidebarPanel', () => {
           updated_at: '',
           external_ref: 'ds:1001:88',
         },
+        {
+          id: 6,
+          task_id: 42,
+          task_version: 1,
+          run_type: 'schedule',
+          platform_job_id: 'p6',
+          engine_job_id: '',
+          status: 'success',
+          submit_spec: {trigger_source: 'dolphin'},
+          result_preview: {},
+          error_message: '',
+          created_by: 1,
+          created_at: '',
+          updated_at: '',
+          external_ref: 'ds:1000:87',
+        },
+        {
+          id: 5,
+          task_id: 42,
+          task_version: 1,
+          run_type: 'schedule',
+          platform_job_id: 'p5',
+          engine_job_id: '',
+          status: 'success',
+          submit_spec: {trigger_source: 'dolphin'},
+          result_preview: {},
+          error_message: '',
+          created_by: 1,
+          created_at: '',
+          updated_at: '',
+          external_ref: 'ds:999:86',
+        },
       ],
       builtin_locked: true,
     });
   });
 
-  it('keeps push actions and does not open token management', async () => {
-    render(
-      <NextIntlClientProvider locale='zh' messages={zh}>
-        <TaskScheduleSidebarPanel
-          value={{enabled: false, cron_expr: '0 0 * * *', timezone: 'Asia/Shanghai'}}
-          onChange={vi.fn()}
-          taskId={42}
-          canEdit
-        />
-      </NextIntlClientProvider>,
-    );
+  it('defaults to DolphinScheduler tab when bound, caps recent jobs to 2, and exposes no token link', async () => {
+    renderPanel();
 
     await waitFor(() => {
       expect(screen.getByRole('button', {name: /更新节点/})).toBeTruthy();
     });
+    expect(screen.getByTestId('dolphin-bound-card')).toBeTruthy();
     expect(screen.getByRole('button', {name: /复制节点脚本/})).toBeTruthy();
     expect(screen.getByText(/已发布 v1 · 已推送 v1/)).toBeTruthy();
     expect(screen.getByText(/ds:1001:88/)).toBeTruthy();
-    expect(screen.getByText(/Dolphin 调度/)).toBeTruthy();
+    expect(screen.getByText(/ds:1000:87/)).toBeTruthy();
+    expect(screen.queryByText(/ds:999:86/)).toBeNull();
+    expect(screen.getAllByText(/Dolphin 调度/).length).toBe(2);
     expect(screen.getByText(/请先发布新版本再更新节点/)).toBeTruthy();
     expect(screen.queryByRole('button', {name: /打开令牌管理/})).toBeNull();
-    expect(screen.queryByText('打开令牌管理')).toBeNull();
     expect(
       document.querySelector('a[href="/admin/users?tab=tokens"]'),
     ).toBeNull();
   });
 
-  it('moves schedule copy into the badge tooltip and shows the unsaved hint only when dirty', async () => {
-    const renderPanel = (hasUnsavedChanges: boolean) => (
-      <NextIntlClientProvider locale='zh' messages={zh}>
-        <TaskScheduleSidebarPanel
-          value={{enabled: false, cron_expr: '0 0 * * *', timezone: 'Asia/Shanghai'}}
-          onChange={vi.fn()}
-          taskId={42}
-          canEdit
-          hasUnsavedChanges={hasUnsavedChanges}
-        />
-      </NextIntlClientProvider>
-    );
-    const {rerender} = render(renderPanel(false));
+  it('switches to built-in tab, collapses disabled form into summary, and keeps locked switch tooltip', async () => {
+    renderPanel();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', {name: /更新节点/})).toBeTruthy();
-    });
-    const ws = zh.workbenchStudio as unknown as Record<string, string>;
-    expect(screen.getByTestId('schedule-production-notice')).toBeTruthy();
-    expect(screen.queryByText(ws.scheduleProductionNoticeDesc)).toBeNull();
-    expect(screen.queryByText(ws.scheduleUnsavedHint)).toBeNull();
-    expect(screen.queryByText(ws.dolphinBuiltinLocked)).toBeNull();
-    expect(screen.getByText(ws.scheduleLightweightBadge)).toBeTruthy();
-    expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(true);
-
-    rerender(renderPanel(true));
-    const unsavedHint = screen.getByText(ws.scheduleUnsavedHint);
-    expect(unsavedHint.className).not.toContain('truncate');
-  });
-
-  it('opens the schedule help popover and locked switch tooltip', async () => {
-    render(
-      <NextIntlClientProvider locale='zh' messages={zh}>
-        <TaskScheduleSidebarPanel
-          value={{enabled: false, cron_expr: '0 0 * * *', timezone: 'Asia/Shanghai'}}
-          onChange={vi.fn()}
-          taskId={42}
-          canEdit
-        />
-      </NextIntlClientProvider>,
-    );
-    await waitFor(() => {
-      expect(screen.getByRole('button', {name: /更新节点/})).toBeTruthy();
+      expect(screen.getByTestId('schedule-dolphin-panel')).toBeTruthy();
     });
     const ws = zh.workbenchStudio as unknown as Record<string, string>;
 
     fireEvent.click(screen.getByTestId('schedule-production-notice'));
     await waitFor(() => {
-      expect(screen.getAllByText(ws.scheduleLightweightBadgeHint).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(ws.scheduleHelpCombined).length).toBeGreaterThan(
+        0,
+      );
     });
 
-    const switchWrapper = screen.getByRole('switch').parentElement as HTMLElement;
+    fireEvent.click(screen.getByTestId('schedule-tab-builtin'));
+    expect(
+      screen.getByTestId('schedule-builtin-disabled-summary'),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('cron-editor-compact')).toBeNull();
+
+    const switchEl = screen.getByRole('switch');
+    expect(switchEl.hasAttribute('disabled')).toBe(true);
+    const switchWrapper = switchEl.parentElement as HTMLElement;
     expect(switchWrapper.getAttribute('tabindex')).toBe('0');
     fireEvent.focus(switchWrapper);
     await waitFor(() => {
-      expect(screen.getAllByText(ws.dolphinBuiltinLocked).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(ws.dolphinBuiltinLocked).length).toBeGreaterThan(
+        0,
+      );
     });
+  });
+
+  it('shows compact CronExpressionEditor with always-visible preview, 3-to-5 run toggle, and collapsed 5-field segments when enabled', async () => {
+    getDolphinTaskStatus.mockResolvedValue({
+      binding: null,
+      published_version: 1,
+      pushed_version: 0,
+      recent_jobs: [],
+      builtin_locked: false,
+    });
+
+    const {rerender} = renderPanel({
+      value: {
+        enabled: true,
+        cron_expr: '0 0 * * *',
+        timezone: 'Asia/Shanghai',
+      },
+      hasUnsavedChanges: false,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cron-editor-compact')).toBeTruthy();
+    });
+    const ws = zh.workbenchStudio as unknown as Record<string, string>;
+    expect(screen.queryByText(ws.scheduleUnsavedHint)).toBeNull();
+    expect(screen.getByTestId('cron-compact-preview')).toBeTruthy();
+    expect(screen.queryByTestId('cron-segments-panel')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('cron-segments-toggle'));
+    expect(screen.getByTestId('cron-segments-panel')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('schedule-tab-dolphin'));
+    expect(screen.getByTestId('dolphin-unbound-card')).toBeTruthy();
+    expect(screen.getByRole('button', {name: /推送到 Dolphin/})).toBeTruthy();
+
+    rerender(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <TooltipProvider>
+          <TaskScheduleSidebarPanel
+            value={{
+              enabled: true,
+              cron_expr: '0 0 * * *',
+              timezone: 'Asia/Shanghai',
+            }}
+            onChange={vi.fn()}
+            taskId={42}
+            canEdit
+            hasUnsavedChanges
+          />
+        </TooltipProvider>
+      </NextIntlClientProvider>,
+    );
+    const unsavedHint = screen.getByText(ws.scheduleUnsavedHint);
+    expect(unsavedHint.className).not.toContain('truncate');
   });
 });

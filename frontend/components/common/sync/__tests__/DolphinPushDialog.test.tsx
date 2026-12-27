@@ -138,13 +138,13 @@ describe('DolphinPushDialog', () => {
     renderDialog();
 
     expect(
-      await screen.findByLabelText(/Dolphin Open API Token/),
+      await screen.findByLabelText(/DolphinScheduler API Token/),
     ).toBeTruthy();
     expect(screen.getByTestId('dolphin-open-api-token')).toHaveAttribute(
       'type',
       'password',
     );
-    expect(screen.getByText(/调用 Dolphin Open API 必填/)).toBeTruthy();
+    expect(screen.getByText(/调用 DolphinScheduler Open API 必填/)).toBeTruthy();
     expect(screen.queryByTestId('dolphin-confirm-push')).toBeNull();
     expect(screen.queryByTestId('dolphin-back-to-push')).toBeNull();
     expect(screen.getByTestId('dolphin-test-connection-btn')).toBeTruthy();
@@ -168,7 +168,7 @@ describe('DolphinPushDialog', () => {
     expect(createSchedulerConnection).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
     expect(
-      await screen.findByText('请填写 Dolphin Open API Token'),
+      await screen.findByText('请填写 DolphinScheduler API Token'),
     ).toBeTruthy();
   });
 
@@ -310,7 +310,7 @@ describe('DolphinPushDialog', () => {
     fireEvent.click(await screen.findByTestId('dolphin-sched-mode-custom'));
     expect(screen.getByTestId('dolphin-custom-schedule-panel')).toBeTruthy();
     expect(screen.getByTestId('dolphin-quartz-preview')).toHaveTextContent(
-      '将写入 Dolphin：0 0 9 ? * MON-FRI',
+      '将写入 DolphinScheduler：0 0 9 ? * MON-FRI',
     );
     expect(
       screen.getByRole('checkbox', {name: '创建后立即上线定时'}),
@@ -355,7 +355,7 @@ describe('DolphinPushDialog', () => {
     const builtinBtn = await screen.findByTestId('dolphin-sched-mode-builtin');
     expect(builtinBtn).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('dolphin-quartz-preview')).toHaveTextContent(
-      '将写入 Dolphin：0 0 8 ? * *',
+      '将写入 DolphinScheduler：0 0 8 ? * *',
     );
   });
 
@@ -468,7 +468,13 @@ describe('DolphinPushDialog', () => {
     expect(screen.queryByTestId('dolphin-connection-env-filter')).toBeNull();
 
     const previewBar = await screen.findByTestId('dolphin-script-preview-bar');
-    expect(previewBar).toHaveTextContent('与 Dolphin 当前脚本一致');
+    expect(previewBar).toHaveTextContent('远端节点已是最新');
+    expect(previewBar).toHaveTextContent(
+      zh.workbenchStudio.dolphinUpToDateSubnote,
+    );
+    expect(screen.getByTestId('dolphin-relocate-guide')).toHaveTextContent(
+      zh.workbenchStudio.dolphinRelocateGuide,
+    );
     expect(summary.querySelectorAll('pre').length).toBe(0);
 
     fireEvent.click(screen.getByTestId('dolphin-script-toggle'));
@@ -527,7 +533,7 @@ describe('DolphinPushDialog', () => {
 
     const previewBar = await screen.findByTestId('dolphin-script-preview-bar');
     await waitFor(() => {
-      expect(previewBar).toHaveTextContent('与 Dolphin 当前脚本有变更');
+      expect(previewBar).toHaveTextContent('检测到远端脚本或配置存在差异');
     });
     const toggle = screen.getByTestId('dolphin-script-toggle');
     expect(toggle).toHaveTextContent('展开对比');
@@ -537,16 +543,16 @@ describe('DolphinPushDialog', () => {
     expect(summary.querySelectorAll('pre').length).toBe(2);
   });
 
-  it('blocks push with aria-disabled and a reason tooltip until a new published version exists', async () => {
+  it('blocks push only when unpublished and allows updating a bound node on the same published version', async () => {
     listSchedulerConnections.mockResolvedValue({items: []});
-    renderDialog({
-      published_version: 1,
-      pushed_version: 1,
+    const unpublished = renderDialog({
+      published_version: 0,
+      pushed_version: 0,
       binding: {id: 4},
     });
 
     expect(
-      await screen.findByText(/已推送 v1，请先发布新版本再更新节点/),
+      await screen.findByText(zh.workbenchStudio.dolphinNeedPublish),
     ).toBeTruthy();
     const dryRun = screen.getByRole('button', {name: '预演'});
     const confirm = screen.getByRole('button', {name: '确认推送'});
@@ -561,8 +567,19 @@ describe('DolphinPushDialog', () => {
       fireEvent.focus(confirm);
     });
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      /已推送 v1，请先发布新版本再更新节点/,
+      zh.workbenchStudio.dolphinNeedPublish,
     );
+    unpublished.unmount();
+
+    renderDialog({
+      published_version: 1,
+      pushed_version: 1,
+      binding: {id: 4},
+    });
+    const sameVersionConfirm = await screen.findByRole('button', {
+      name: '确认推送',
+    });
+    expect(sameVersionConfirm).not.toHaveAttribute('aria-disabled');
   });
 
   it('keeps an enabled confirm button tooltip-free and exposes the bound hint via HelpPopover', async () => {
@@ -651,7 +668,7 @@ describe('DolphinPushDialog', () => {
     });
     await waitFor(() => {
       expect(screen.getByTestId('dolphin-operation-impact')).toHaveTextContent(
-        zh.workbenchStudio.dolphinImpactUpdateOnline,
+        zh.workbenchStudio.dolphinImpactUpdateOnline.replace('{version}', '2'),
       );
     });
     boundOnline.unmount();
@@ -679,7 +696,7 @@ describe('DolphinPushDialog', () => {
     });
     await waitFor(() => {
       expect(screen.getByTestId('dolphin-operation-impact')).toHaveTextContent(
-        zh.workbenchStudio.dolphinImpactUpdateOffline,
+        zh.workbenchStudio.dolphinImpactUpdateOffline.replace('{version}', '2'),
       );
     });
   });

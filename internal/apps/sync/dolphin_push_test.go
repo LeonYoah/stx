@@ -774,7 +774,7 @@ func TestPushDolphinRejectsUnpublishedTask(t *testing.T) {
 	}
 }
 
-func TestPushDolphinRejectsSamePublishedVersion(t *testing.T) {
+func TestPushDolphinAllowsUpdateOnSamePublishedVersion(t *testing.T) {
 	server, _ := newDolphinFakeServer(t, dolphinFakeProcess)
 	service, task, connID := newPushServiceWithDolphin(t, server, "3.2.2", SchedulerAPIStyleAuto)
 	if err := service.repo.SaveSchedulerBinding(context.Background(), &TaskSchedulerBinding{
@@ -782,11 +782,14 @@ func TestPushDolphinRejectsSamePublishedVersion(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save binding: %v", err)
 	}
-	_, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
+	samePreview, err := service.PushDolphin(context.Background(), executionapp.Actor{UserID: 1, IsAdmin: true}, task.ID, &DolphinPushRequest{
 		Mode: "update", DryRun: true,
 	})
-	if !errors.Is(err, ErrDolphinPushNoNewVersion) {
-		t.Fatalf("expected no-new-version, got %v", err)
+	if err != nil {
+		t.Fatalf("same-version dry-run should be allowed, got %v", err)
+	}
+	if !samePreview.DryRun {
+		t.Fatal("expected dry-run preview on same published version")
 	}
 	if _, _, err := service.PublishTask(context.Background(), task.ID, "v2", 1); err != nil {
 		t.Fatalf("publish v2: %v", err)

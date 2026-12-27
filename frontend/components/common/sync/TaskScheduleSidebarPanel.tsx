@@ -430,12 +430,16 @@ export function TaskScheduleSidebarPanel({
                     <div className='text-[11px] text-muted-foreground'>
                       {t('dolphinBoundVersionLabel')}
                     </div>
-                    <div className='truncate text-[11px] font-medium text-foreground'>
-                      {t('dolphinPublishedPushed', {
+                    <div className='text-[11px] font-medium leading-snug text-foreground'>
+                      {t('dolphinAutoRunLatestVersion', {
                         published: dolphin.published_version || 0,
-                        pushed: dolphin.pushed_version || 0,
                       })}
                     </div>
+                    {hasUnsavedChanges ? (
+                      <div className='text-[10px] leading-snug text-muted-foreground'>
+                        {t('dolphinAutoRunPublishHint')}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -443,13 +447,6 @@ export function TaskScheduleSidebarPanel({
               {pushBlocked === 'unpublished' ? (
                 <p className='text-[11px] text-amber-600 dark:text-amber-400'>
                   {t('dolphinNeedPublish')}
-                </p>
-              ) : null}
-              {pushBlocked === 'no_new_version' ? (
-                <p className='text-[11px] text-amber-600 dark:text-amber-400'>
-                  {t('dolphinNeedNewVersion', {
-                    pushed: dolphin.pushed_version || 0,
-                  })}
                 </p>
               ) : null}
 

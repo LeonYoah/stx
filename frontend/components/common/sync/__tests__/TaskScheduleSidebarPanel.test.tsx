@@ -160,15 +160,15 @@ describe('TaskScheduleSidebarPanel', () => {
     });
     expect(screen.getByTestId('dolphin-bound-card')).toBeTruthy();
     expect(screen.getByRole('button', {name: /复制节点脚本/})).toBeTruthy();
-    expect(screen.getByText(/已发布 v1 · 已推送 v1/)).toBeTruthy();
+    expect(screen.getByText(/自动运行最新已发布版本 \(v1\)/)).toBeTruthy();
     expect(screen.getByText(/ds:1001:88/)).toBeTruthy();
     expect(screen.getByText(/ds:1000:87/)).toBeTruthy();
     expect(screen.queryByText(/ds:999:86/)).toBeNull();
-    expect(screen.getAllByText(/Dolphin 调度/).length).toBe(2);
-    expect(screen.getByText(/请先发布新版本再更新节点/)).toBeTruthy();
+    expect(screen.getAllByText(/DolphinScheduler/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/请先发布新版本再更新节点/)).toBeNull();
     const ws = zh.workbenchStudio as unknown as Record<string, string>;
     expect(screen.getByTestId('dolphin-unbind-section')).toHaveTextContent(
-      '仅断开 STX 关联，不会删除或下线 Dolphin 远端工作流；内置定时也不会自动开启。',
+      '仅断开 STX 关联，不会删除或下线 DolphinScheduler 远端工作流；内置定时也不会自动开启。',
     );
     expect(ws.dolphinUnbindPrompt).toBe('确认解绑？');
     expect(screen.queryByRole('button', {name: /打开令牌管理/})).toBeNull();
@@ -242,7 +242,9 @@ describe('TaskScheduleSidebarPanel', () => {
 
     fireEvent.click(screen.getByTestId('schedule-tab-dolphin'));
     expect(screen.getByTestId('dolphin-unbound-card')).toBeTruthy();
-    expect(screen.getByRole('button', {name: /推送到 Dolphin/})).toBeTruthy();
+    expect(
+      screen.getByRole('button', {name: /推送到 DolphinScheduler/}),
+    ).toBeTruthy();
 
     rerender(
       <NextIntlClientProvider locale='zh' messages={zh}>

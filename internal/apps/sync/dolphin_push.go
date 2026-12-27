@@ -945,15 +945,9 @@ func restoreOnlineSchedules(ctx context.Context, client *DolphinClient, projectC
 	return restored, nil
 }
 
-func requirePublishedVersionForPush(task *Task, binding *TaskSchedulerBinding) error {
+func requirePublishedVersionForPush(task *Task, _ *TaskSchedulerBinding) error {
 	if task == nil || task.CurrentVersion <= 0 {
 		return ErrTaskNotPublished
-	}
-	if binding == nil {
-		return nil
-	}
-	if binding.TaskVersion > 0 && task.CurrentVersion <= binding.TaskVersion {
-		return ErrDolphinPushNoNewVersion
 	}
 	return nil
 }

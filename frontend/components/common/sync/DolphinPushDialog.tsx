@@ -25,6 +25,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   Info,
   Loader2,
   Pencil,
@@ -612,6 +613,9 @@ export function DolphinPushDialog({
       generatedScript &&
       boundRemoteScript.trim() === generatedScript.trim(),
   );
+  const initialRuntimeEnv = (status?.script?.environment ?? '').trim();
+  const runtimeEnvChanged = runtimeEnv.trim() !== initialRuntimeEnv;
+  const nodeUpToDate = scriptsIdentical && !runtimeEnvChanged;
 
   const cyclePreview = useMemo(() => {
     if (mode !== 'reuse' || bound || !workflow) {
@@ -996,9 +1000,7 @@ export function DolphinPushDialog({
       ? t('invalidCronExpression')
       : pushBlocked === 'unpublished'
         ? t('dolphinNeedPublish')
-        : pushBlocked === 'no_new_version'
-          ? t('dolphinNeedNewVersion', {pushed: status?.pushed_version || 0})
-          : null;
+        : null;
 
   const isDialogLocked =
     busy || creating || savingEdit || deletingConn || testingConn;
@@ -1012,10 +1014,6 @@ export function DolphinPushDialog({
   }
   if (pushBlocked === 'unpublished') {
     blockingMessages.push(t('dolphinNeedPublish'));
-  } else if (pushBlocked === 'no_new_version') {
-    blockingMessages.push(
-      t('dolphinNeedNewVersion', {pushed: status?.pushed_version || 0}),
-    );
   }
 
   const showNoTenantWarning =
@@ -1034,9 +1032,12 @@ export function DolphinPushDialog({
       return '';
     }
     if (bound) {
+      if (!workflow) {
+        return t('dolphinImpactUpdateFallback');
+      }
       return workflowIsOnline
-        ? t('dolphinImpactUpdateOnline')
-        : t('dolphinImpactUpdateOffline');
+        ? t('dolphinImpactUpdateOnline', {version: workflow.version || 1})
+        : t('dolphinImpactUpdateOffline', {version: workflow.version || 1});
     }
     if (mode === 'new') {
       if (effectiveScheduleMode === 'none') {
@@ -1050,8 +1051,8 @@ export function DolphinPushDialog({
       return t('dolphinImpactReuseUnselected');
     }
     return workflowIsOnline
-      ? t('dolphinImpactReuseOnline')
-      : t('dolphinImpactReuseOffline');
+      ? t('dolphinImpactReuseOnline', {version: workflow.version || 1})
+      : t('dolphinImpactReuseOffline', {version: workflow.version || 1});
   }, [
     bound,
     connectionsError,
@@ -1330,11 +1331,31 @@ export function DolphinPushDialog({
                         data-testid='dolphin-bound-hint'
                       />
                     </div>
-                    {selectedConnection?.environment ? (
-                      <EnvironmentBadge
-                        environment={selectedConnection.environment}
-                      />
-                    ) : null}
+                    <div className='flex flex-wrap items-center gap-1.5'>
+                      {selectedConnection?.environment ? (
+                        <EnvironmentBadge
+                          environment={selectedConnection.environment}
+                        />
+                      ) : null}
+                      {binding.console_url ? (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          data-testid='dolphin-open-console-link'
+                          onClick={() =>
+                            window.open(
+                              binding.console_url,
+                              '_blank',
+                              'noopener,noreferrer',
+                            )
+                          }
+                        >
+                          <ExternalLink className='size-3.5' />
+                          {t('dolphinOpen')}
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                   <dl className='grid gap-x-4 gap-y-2 tabular-nums sm:grid-cols-2'>
                     <div className='min-w-0'>
@@ -1391,6 +1412,13 @@ export function DolphinPushDialog({
                     </div>
                   </dl>
 
+                  <p
+                    className='text-[11px] leading-relaxed text-muted-foreground'
+                    data-testid='dolphin-relocate-guide'
+                  >
+                    {t('dolphinRelocateGuide')}
+                  </p>
+
                   {workflowLoading ? (
                     <div className='flex items-center gap-1.5 text-[11px] text-muted-foreground'>
                       <Loader2 className='size-3 animate-spin' />
@@ -1410,44 +1438,55 @@ export function DolphinPushDialog({
                       data-testid='dolphin-script-preview-section'
                     >
                       <div
-                        className='flex flex-wrap items-center justify-between gap-2'
+                        className='space-y-1'
                         data-testid='dolphin-script-preview-bar'
                       >
-                        <div className='flex min-w-0 items-center gap-1.5 text-xs'>
-                          <span className='text-muted-foreground'>
-                            {t('dolphinScriptStatus')}：
-                          </span>
-                          <span
-                            className={
-                              scriptsIdentical
-                                ? 'font-medium text-emerald-700 dark:text-emerald-400'
-                                : 'font-medium text-amber-700 dark:text-amber-400'
-                            }
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <div className='flex min-w-0 items-center gap-1.5 text-xs'>
+                            <span
+                              className={
+                                nodeUpToDate
+                                  ? 'inline-block size-2 shrink-0 rounded-full bg-emerald-500'
+                                  : 'inline-block size-2 shrink-0 rounded-full bg-amber-500'
+                              }
+                            />
+                            <span
+                              className={
+                                nodeUpToDate
+                                  ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                                  : 'font-medium text-amber-700 dark:text-amber-400'
+                              }
+                            >
+                              {nodeUpToDate
+                                ? t('dolphinScriptSame')
+                                : t('dolphinScriptChanged')}
+                            </span>
+                          </div>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='sm'
+                            data-testid='dolphin-script-toggle'
+                            aria-expanded={scriptExpanded}
+                            onClick={() => setScriptExpanded((prev) => !prev)}
                           >
-                            {scriptsIdentical
-                              ? t('dolphinScriptSame')
-                              : t('dolphinScriptChanged')}
-                          </span>
+                            {scriptExpanded ? (
+                              <ChevronDown className='size-3.5' />
+                            ) : (
+                              <ChevronRight className='size-3.5' />
+                            )}
+                            {scriptExpanded
+                              ? t('dolphinScriptCollapse')
+                              : nodeUpToDate
+                                ? t('dolphinScriptExpandView')
+                                : t('dolphinScriptExpandDiff')}
+                          </Button>
                         </div>
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='sm'
-                          data-testid='dolphin-script-toggle'
-                          aria-expanded={scriptExpanded}
-                          onClick={() => setScriptExpanded((prev) => !prev)}
-                        >
-                          {scriptExpanded ? (
-                            <ChevronDown className='size-3.5' />
-                          ) : (
-                            <ChevronRight className='size-3.5' />
-                          )}
-                          {scriptExpanded
-                            ? t('dolphinScriptCollapse')
-                            : scriptsIdentical
-                              ? t('dolphinScriptExpandView')
-                              : t('dolphinScriptExpandDiff')}
-                        </Button>
+                        {nodeUpToDate ? (
+                          <p className='text-[11px] leading-relaxed text-muted-foreground'>
+                            {t('dolphinUpToDateSubnote')}
+                          </p>
+                        ) : null}
                       </div>
 
                       {scriptExpanded ? (

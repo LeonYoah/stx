@@ -2369,6 +2369,7 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 	instance := &JobInstance{
 		TaskID:                  task.ID,
 		TaskVersion:             task.CurrentVersion,
+		Mode:                    string(task.Mode),
 		RunType:                 runType,
 		PlatformJobID:           platformJobID,
 		RecoveredFromInstanceID: recoveredFrom,

@@ -998,6 +998,11 @@ func (s *Service) decorateJobRuntime(job *JobInstance) {
 	if job == nil {
 		return
 	}
+	if strings.TrimSpace(job.Mode) == "" {
+		if m := strings.TrimSpace(stringValue(job.SubmitSpec, "mode")); m != "" {
+			job.Mode = m
+		}
+	}
 	job.CDCDelay = s.jobCDCDelay(job.ID)
 }
 

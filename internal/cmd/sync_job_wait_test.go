@@ -338,3 +338,147 @@ func TestSyncTaskPreviewWaitTreatsTruncatedCancelAsSuccess(t *testing.T) {
 		runCase(t, false, 10)
 	})
 }
+
+func TestSyncTaskSubmitWaitDynamicCloseJobByMode(t *testing.T) {
+	cases := []struct {
+		name         string
+		mode         string
+		extraArgs    []string
+		wantCanceled bool
+	}{
+		{
+			name:         "streaming omitted close-job does not cancel on timeout",
+			mode:         "streaming",
+			wantCanceled: false,
+		},
+		{
+			name:         "batch omitted close-job cancels on timeout",
+			mode:         "batch",
+			wantCanceled: true,
+		},
+		{
+			name:         "streaming explicit close-job true cancels on timeout",
+			mode:         "streaming",
+			extraArgs:    []string{"--close-job=true"},
+			wantCanceled: true,
+		},
+		{
+			name:         "batch explicit close-job false does not cancel on timeout",
+			mode:         "batch",
+			extraArgs:    []string{"--close-job=false"},
+			wantCanceled: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			cancelCount := 0
+			taskGetCount := 0
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				switch request.URL.Path {
+				case "/api/v1/capabilities":
+					writeSyncCapabilities(t, writer, "sync.task.submit", "R2")
+				case "/api/v1/sync/tasks/42":
+					mu.Lock()
+					taskGetCount++
+					mu.Unlock()
+					_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 42, "mode": tc.mode}})
+				case "/api/v1/sync/tasks/42/submit":
+					_ = json.NewEncoder(writer).Encode(map[string]any{
+						"data": map[string]any{
+							"id":         99,
+							"task_id":    42,
+							"mode":       tc.mode,
+							"status":     "pending",
+							"sync_state": "ok",
+						},
+					})
+				case "/api/v1/sync/jobs/99/wait":
+					http.NotFound(writer, request)
+				case "/api/v1/sync/jobs/99":
+					_ = json.NewEncoder(writer).Encode(map[string]any{
+						"data": map[string]any{
+							"id":         99,
+							"task_id":    42,
+							"mode":       tc.mode,
+							"status":     "pending",
+							"sync_state": "ok",
+						},
+					})
+				case "/api/v1/sync/jobs/99/cancel":
+					mu.Lock()
+					cancelCount++
+					mu.Unlock()
+					_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"id": 99, "status": "canceled"}})
+				default:
+					t.Fatalf("unexpected path: %s", request.URL.Path)
+				}
+			}))
+			defer server.Close()
+
+			shortenWaitIntervals(t)
+			store := newExecutionTestStore(t, server.URL, "test-token")
+			args := []string{"sync", "task", "submit", "42", "--confirm", "--wait", "--log-mode", "on-failure", "--timeout", "120ms"}
+			args = append(args, tc.extraArgs...)
+			_, stderr, exitCode := runSyncCommand(t, store, args...)
+			if exitCode != int(clioutput.ExitTimeout) {
+				t.Fatalf("exitCode=%d want=%d stderr=%s", exitCode, clioutput.ExitTimeout, stderr)
+			}
+			mu.Lock()
+			gotCancel := cancelCount
+			gotTaskGets := taskGetCount
+			mu.Unlock()
+			if tc.wantCanceled && gotCancel == 0 {
+				t.Fatalf("expected /cancel to be called for %s", tc.name)
+			}
+			if !tc.wantCanceled && gotCancel != 0 {
+				t.Fatalf("expected /cancel NOT to be called for %s, got %d", tc.name, gotCancel)
+			}
+			if gotTaskGets != 0 {
+				t.Fatalf("expected zero extra GET /api/v1/sync/tasks/42 when submit returns mode, got %d", gotTaskGets)
+			}
+		})
+	}
+}
+
+func TestSyncTaskSubmitWaitStreamingExitsZeroOnRunningWithoutCloseJobFlag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/api/v1/capabilities":
+			writeSyncCapabilities(t, writer, "sync.task.submit", "R2")
+		case "/api/v1/sync/tasks/42/submit":
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{
+					"id":         108,
+					"task_id":    42,
+					"mode":       "streaming",
+					"status":     "pending",
+					"sync_state": "ok",
+				},
+			})
+		case "/api/v1/sync/jobs/108/wait":
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"data": map[string]any{
+					"id":         108,
+					"task_id":    42,
+					"mode":       "streaming",
+					"status":     "running",
+					"sync_state": "ok",
+				},
+			})
+		default:
+			t.Fatalf("unexpected path: %s", request.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	shortenWaitIntervals(t)
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	stdout, stderr, exitCode := runSyncCommand(t, store, "sync", "task", "submit", "42", "--confirm", "--wait", "--log-mode", "on-failure")
+	if exitCode != int(clioutput.ExitSuccess) {
+		t.Fatalf("streaming running exit=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
+	}
+}

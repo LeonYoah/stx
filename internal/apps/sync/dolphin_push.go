@@ -859,12 +859,11 @@ func (s *Service) pushUpdateNode(ctx context.Context, actor executionapp.Actor, 
 	if err != nil {
 		return nil, wrapOfflineWarning(offlineWarning, err)
 	}
-	patched, version, err := patchShellTaskRaw(graph.Tasks[index], defaultString(strings.TrimSpace(task.Name), currentPeek.Name), script.Script, defaultString(script.WorkerGroup, ""), envCode)
+	patched, _, err := patchShellTaskRaw(graph.Tasks[index], defaultString(strings.TrimSpace(task.Name), currentPeek.Name), script.Script, defaultString(script.WorkerGroup, ""), envCode)
 	if err != nil {
 		return nil, wrapOfflineWarning(offlineWarning, err)
 	}
 	graph.Tasks[index] = patched
-	graph.Relations = bumpRelationTaskVersion(graph.Relations, binding.TaskCode, version)
 	if err := assertGraphSafeToWrite(graph, baseline); err != nil {
 		return nil, wrapOfflineWarning(offlineWarning, err)
 	}

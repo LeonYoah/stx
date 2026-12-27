@@ -799,13 +799,10 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 				return err
 			}
 
-			mode := loadTaskMode(command.Context(), client, taskID)
+			explicitCloseJob := command.Flags().Changed("close-job")
 			closeJob := wait
-			if command.Flags().Changed("close-job") {
+			if explicitCloseJob {
 				closeJob = closeJobFlag
-			}
-			if strings.EqualFold(mode, "streaming") {
-				closeJob = false
 			}
 			timeout, err := parseCLIWaitTimeout(timeoutRaw)
 			if err != nil {
@@ -822,8 +819,8 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 			if strings.TrimSpace(scheduleTime) != "" {
 				body["schedule_time"] = strings.TrimSpace(scheduleTime)
 			}
-			if closeJob {
-				body["close_job"] = true
+			if explicitCloseJob {
+				body["close_job"] = closeJob
 			}
 			if strings.TrimSpace(appOverridesFile) != "" {
 				if err := setJSONFileValue(body, "application_overrides", appOverridesFile); err != nil {
@@ -832,7 +829,7 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 			}
 
 			var pipe *os.File
-			if closeJob && strings.TrimSpace(externalRef) != "" {
+			if explicitCloseJob && closeJob && strings.TrimSpace(externalRef) != "" {
 				pipe, err = startJobGuard(client, externalRef)
 				if err != nil {
 					return clioutput.WrapError(err, clioutput.CodeServer, "start job guard: "+err.Error(), clioutput.ExitServer, false)
@@ -846,13 +843,23 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 				return handleSecureWriteError(command, operationID, err)
 			}
 			emitWriteOutcomeWarning(command, operationID, requestID, data.ID, data.SubmitSpec, data.ResultPreview)
-			if strings.TrimSpace(data.Mode) != "" {
-				mode = data.Mode
+			mode := data.resolvedMode("")
+			if wait && mode == "" {
+				mode = loadTaskMode(command.Context(), client, taskID)
 			}
-			if strings.EqualFold(mode, "streaming") {
-				closeJob = false
-				writeGuardDone(pipe)
-				pipe = nil
+			if !explicitCloseJob {
+				if wait {
+					closeJob = !strings.EqualFold(mode, "streaming")
+				} else {
+					closeJob = false
+				}
+			}
+			if wait && closeJob && pipe == nil && strings.TrimSpace(externalRef) != "" {
+				pipe, err = startJobGuard(client, externalRef)
+				if err != nil {
+					return clioutput.WrapError(err, clioutput.CodeServer, "start job guard: "+err.Error(), clioutput.ExitServer, false)
+				}
+				defer writeGuardDone(pipe)
 			}
 
 			if wait && data.ID != 0 {
@@ -884,7 +891,7 @@ func newSyncTaskSubmitCommand(storeProvider authStoreProvider) *cobra.Command {
 	}
 	addSecureWriteFlags(command, &options)
 	command.Flags().BoolVar(&wait, "wait", false, "Poll GET /api/v1/sync/jobs/{id} until the job reaches the expected state")
-	command.Flags().BoolVar(&closeJobFlag, "close-job", false, "Cancel the job when this CLI exits; defaults to true with --wait")
+	command.Flags().BoolVar(&closeJobFlag, "close-job", false, "Cancel the job when this CLI exits; when omitted with --wait, defaults to false for streaming tasks and true for batch tasks")
 	command.Flags().StringVar(&timeoutRaw, "timeout", "", "Optional --wait ceiling such as 6h; omit to wait until the job ends")
 	command.Flags().DurationVar(&observationTimeout, "observation-timeout", defaultJobObservationTimeout, "Fail --wait when sync_state stays stale longer than this; 0 disables")
 	command.Flags().StringVar(&logMode, "log-mode", cliLogModeStream, "Job log mode while --wait is active: stream, on-failure, or summary")

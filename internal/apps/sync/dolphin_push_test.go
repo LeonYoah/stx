@@ -395,8 +395,11 @@ func TestPushDolphinUpdatePreservesSiblingNodesAfterOffline(t *testing.T) {
 	if !strings.Contains(putForm.Get("taskRelationJson"), `"id":55`) || !strings.Contains(putForm.Get("taskRelationJson"), `"operator":1`) {
 		t.Fatalf("relation extras dropped: %s", putForm.Get("taskRelationJson"))
 	}
-	if !strings.Contains(putForm.Get("taskRelationJson"), `"postTaskVersion":2`) {
-		t.Fatalf("bound relation version was not bumped: %s", putForm.Get("taskRelationJson"))
+	if !strings.Contains(putForm.Get("taskRelationJson"), `"postTaskVersion":1`) {
+		t.Fatalf("bound relation version must stay untouched for DS server bump: %s", putForm.Get("taskRelationJson"))
+	}
+	if !strings.Contains(string(tasks[1]), `"version":1`) {
+		t.Fatalf("bound SHELL must preserve server version 1: %s", tasks[1])
 	}
 	if !strings.Contains(putForm.Get("locations"), `"extra":"pin"`) || !strings.Contains(putForm.Get("locations"), `"taskCode":11`) {
 		t.Fatalf("OFFLINE empty locations wiped canvas: %s", putForm.Get("locations"))
@@ -1252,4 +1255,71 @@ func TestPushDolphinNewWorkflowCustomSchedule(t *testing.T) {
 			t.Fatalf("expected builtin schedule online, calls=%v", *calls)
 		}
 	})
+}
+
+func TestPushDolphinUpdatePreservesTaskVersionAndSupportsRepeatedEdits(t *testing.T) {
+	server, fake := newDolphinFakeServer(t, dolphinFakeProcess)
+	fake.definition["releaseState"] = "ONLINE"
+	service, task, connID := newBoundPushService(t, server)
+	if err := service.repo.SaveSchedulerBinding(context.Background(), &TaskSchedulerBinding{
+		TaskID: task.ID, Kind: SchedulerKindDolphin, ConnectionID: connID, ProjectCode: 7, WorkflowCode: 9, TaskCode: 88,
+	}); err != nil {
+		t.Fatalf("save binding: %v", err)
+	}
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+	if _, err := service.PushDolphin(context.Background(), actor, task.ID, &DolphinPushRequest{
+		Mode: "update", ConnectionID: connID, WorkerGroup: "wg-a",
+	}); err != nil {
+		t.Fatalf("first STX update failed: %v", err)
+	}
+	if len(fake.tasks) != 2 {
+		t.Fatalf("expected 2 unique task rows after first STX update, got %d: %+v", len(fake.tasks), fake.tasks)
+	}
+	if jsonNumberInt(fake.tasks[1]["version"]) != 2 {
+		t.Fatalf("expected DS to bump task 88 to version 2, got %v", fake.tasks[1]["version"])
+	}
+	if jsonNumberInt(fake.relations[0]["postTaskVersion"]) != 2 {
+		t.Fatalf("expected DS to sync postTaskVersion to 2, got %v", fake.relations[0]["postTaskVersion"])
+	}
+
+	client := newDolphinClient(&SchedulerConnection{BaseURL: server.URL, Token: "tok"}, nil)
+	if err := client.Release(context.Background(), 7, 9, "OFFLINE"); err != nil {
+		t.Fatalf("canvas offline failed: %v", err)
+	}
+	canvasDef, err := client.GetDefinition(context.Background(), 7, 9)
+	if err != nil {
+		t.Fatalf("canvas get failed: %v", err)
+	}
+	var editedTasks []json.RawMessage
+	for _, raw := range canvasDef.Tasks {
+		var obj map[string]any
+		_ = json.Unmarshal(raw, &obj)
+		if fakeInt64(obj["code"]) == 88 {
+			obj["description"] = "edited in DS canvas"
+		}
+		editedTasks = append(editedTasks, marshalRaw(obj))
+	}
+	canvasDef.Tasks = editedTasks
+	if err := client.UpdateDefinition(context.Background(), 7, canvasDef); err != nil {
+		t.Fatalf("simulated DS canvas save failed: %v", err)
+	}
+	if err := client.Release(context.Background(), 7, 9, "ONLINE"); err != nil {
+		t.Fatalf("canvas online failed: %v", err)
+	}
+	if len(fake.tasks) != 2 || jsonNumberInt(fake.tasks[1]["version"]) != 3 {
+		t.Fatalf("expected single task row at version 3 after canvas save, got len=%d ver=%v", len(fake.tasks), fake.tasks[1]["version"])
+	}
+
+	if _, err := service.PushDolphin(context.Background(), actor, task.ID, &DolphinPushRequest{
+		Mode: "update", ConnectionID: connID, WorkerGroup: "wg-b",
+	}); err != nil {
+		t.Fatalf("second STX update failed: %v", err)
+	}
+	if len(fake.tasks) != 2 || jsonNumberInt(fake.tasks[1]["version"]) != 4 {
+		t.Fatalf("expected single task row at version 4 after second STX update, got len=%d ver=%v", len(fake.tasks), fake.tasks[1]["version"])
+	}
+	if fake.definition["releaseState"] != "ONLINE" {
+		t.Fatalf("expected workflow restored to ONLINE, got %v", fake.definition["releaseState"])
+	}
 }

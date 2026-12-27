@@ -89,6 +89,20 @@ type syncJobWaitResult struct {
 	SubmitSpec       map[string]interface{} `json:"submit_spec,omitempty"`
 }
 
+func (r syncJobWaitResult) resolvedMode(fallback string) string {
+	if m := strings.ToLower(strings.TrimSpace(r.Mode)); m != "" {
+		return m
+	}
+	if r.SubmitSpec != nil {
+		if raw, ok := r.SubmitSpec["mode"].(string); ok {
+			if m := strings.ToLower(strings.TrimSpace(raw)); m != "" {
+				return m
+			}
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(fallback))
+}
+
 func writeOutcomeWarning(jobID uint, submitSpec, resultPreview map[string]interface{}) string {
 	if outcome, _ := submitSpec["submit_outcome"].(string); strings.TrimSpace(outcome) == "unknown" {
 		deadline, _ := submitSpec["submit_deadline"].(string)

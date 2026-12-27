@@ -8020,7 +8020,7 @@
     "dolphinImpactReuseUnselected": "仅向所选工作流追加 1 个 SHELL 节点和所选连线，不改动其余节点、全局参数和定时。",
     "dolphinImpactUpdateOnline": "仅覆盖当前 SHELL 节点的脚本和运行环境，保留原工作流其余节点、连线、全局参数和定时；写入前校验工作流版本（v{version}），若期间在 DolphinScheduler 保存了新版本将自动拦截冲突、绝不静默覆盖；因工作流在线，写入时会短暂下线再恢复上线。",
     "dolphinImpactUpdateOffline": "仅覆盖当前 SHELL 节点的脚本和运行环境，保留原工作流其余节点、连线、全局参数和定时，并保持原下线状态；写入前校验工作流版本（v{version}），若期间在 DolphinScheduler 保存了新版本将自动拦截冲突、绝不静默覆盖。",
-    "dolphinUpToDateSubnote": "日常修改配置并发布后会自动生效；仅调整运行环境、批流模式或覆盖远端改动时才需重新写入。",
+    "dolphinUpToDateSubnote": "日常修改配置、集群、变量或批/流模式并发布后会自动生效；仅调整运行环境、同步节点名称或覆盖远端改动时才需重新写入。",
     "dolphinRelocateGuide": "调整上下游连线请点击「打开 DolphinScheduler」在画布修改；更换目标工作流请先解除绑定。",
     "dolphinAutoRunLatestVersion": "自动运行最新已发布版本 (v{published})",
     "dolphinAutoRunPublishHint": "修改配置并发布后自动生效，无需重推",

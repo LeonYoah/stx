@@ -74,18 +74,21 @@ func TestBuildDolphinShellScriptAppendsOverrides(t *testing.T) {
 	}
 }
 
-func TestPatchShellTaskRawPreservesExistingTimeout(t *testing.T) {
+func TestPatchShellTaskRawPreservesExistingTimeoutAndVersion(t *testing.T) {
 	raw := json.RawMessage(`{"code":88,"name":"stx","taskType":"SHELL","version":1,"timeoutFlag":"OPEN","timeoutNotifyStrategy":"FAILED","timeout":120,"taskParams":{"rawScript":"old"}}`)
 	patched, version, err := patchShellTaskRaw(raw, "stx", "exec stx sync task submit 1 --wait --confirm", "default", -1)
 	if err != nil {
 		t.Fatalf("patch: %v", err)
 	}
-	if version != 2 {
-		t.Fatalf("version = %d", version)
+	if version != 1 {
+		t.Fatalf("version must stay at server version 1, got %d", version)
 	}
 	var obj map[string]any
 	if err := json.Unmarshal(patched, &obj); err != nil {
 		t.Fatal(err)
+	}
+	if jsonNumberInt(obj["version"]) != 1 {
+		t.Fatalf("update must preserve task version 1: %+v", obj)
 	}
 	if obj["timeoutFlag"] != "OPEN" {
 		t.Fatalf("update must keep timeoutFlag: %+v", obj)
@@ -98,10 +101,14 @@ func TestPatchShellTaskRawPreservesExistingTimeout(t *testing.T) {
 	}
 }
 
-func TestBuildDolphinShellScriptDisablesCloseJobForStreaming(t *testing.T) {
-	script := BuildDolphinShellScript(&Task{ID: 9, Name: "stream", Mode: TaskModeStreaming}, nil, "", "")
-	if !strings.Contains(script.Script, "--wait --log-mode on-failure --close-job=false --confirm") {
-		t.Fatalf("streaming script should disable close-job: %s", script.Script)
+func TestBuildDolphinShellScriptUnifiedAcrossBatchAndStreaming(t *testing.T) {
+	batchScript := BuildDolphinShellScript(&Task{ID: 9, Name: "job", Mode: TaskModeBatch}, nil, "", "")
+	streamScript := BuildDolphinShellScript(&Task{ID: 9, Name: "job", Mode: TaskModeStreaming}, nil, "", "")
+	if strings.Contains(streamScript.Script, "--close-job") {
+		t.Fatalf("streaming script must omit --close-job so mode changes take effect at runtime: %s", streamScript.Script)
+	}
+	if batchScript.Script != streamScript.Script {
+		t.Fatalf("batch and streaming scripts must match:\nbatch:\n%s\nstreaming:\n%s", batchScript.Script, streamScript.Script)
 	}
 }
 

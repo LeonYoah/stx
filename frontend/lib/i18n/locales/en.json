@@ -8020,7 +8020,7 @@
     "dolphinImpactReuseUnselected": "Appends only 1 SHELL node and selected edges to the selected workflow without altering other nodes, global params, or schedules.",
     "dolphinImpactUpdateOnline": "Overwrites only this SHELL node's script and runtime environment while keeping all other nodes, edges, global params, and schedules; checks workflow version (v{version}) before writing to block concurrent conflicts rather than silently overwriting; takes the online workflow offline briefly during write and brings it back online.",
     "dolphinImpactUpdateOffline": "Overwrites only this SHELL node's script and runtime environment while keeping all other nodes, edges, global params, and schedules, keeping it offline; checks workflow version (v{version}) before writing to block concurrent conflicts rather than silently overwriting.",
-    "dolphinUpToDateSubnote": "Routine config edits take effect upon publish; re-write only to change runtime env, job mode, or overwrite remote edits.",
+    "dolphinUpToDateSubnote": "Routine config, cluster, variable, or batch/streaming mode edits take effect upon publish; re-write only to change runtime env, sync node name, or overwrite remote edits.",
     "dolphinRelocateGuide": "To edit upstream/downstream edges, click Open DolphinScheduler to edit in the canvas; to switch workflows, unbind first.",
     "dolphinAutoRunLatestVersion": "Runs latest published version (v{published})",
     "dolphinAutoRunPublishHint": "Config edits take effect upon publish; no re-push needed",

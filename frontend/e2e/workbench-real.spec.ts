@@ -53,6 +53,38 @@ import {
 
 const seatunnelVersion = process.env.E2E_INSTALLER_REAL_VERSION ?? '2.3.13';
 
+test('creates a root folder from resource actions after clicking empty tree space', async ({page}) => {
+  const folder = {id: 1, node_type: 'folder', name: 'e2e-test-tree-A', is_collaborator: true};
+  const created = {...folder, id: 2, name: 'e2e-test-tree-root'};
+  const items = [folder];
+  await page.route('**/api/v1/sync/tree*', (route) =>
+    route.fulfill({json: {error_msg: '', data: {items}}}),
+  );
+  await page.route('**/api/v1/sync/tasks', (route) => {
+    items.push(created);
+    return route.fulfill({json: {error_msg: '', data: created}});
+  });
+
+  await page.goto('/workbench');
+  const row = page.getByRole('treeitem', {name: folder.name});
+  await row.click();
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await page.getByTestId('studio-tree-area').click();
+  await expect(row).toHaveAttribute('aria-selected', 'false');
+  await page.getByRole('button', {name: /资源操作|Resource actions/i}).click();
+  await page.getByRole('menuitem', {name: /新建目录|New Folder/i}).click();
+  const input = page.getByPlaceholder(/新建目录|New Folder/i);
+  await input.fill(created.name);
+  const request = page.waitForRequest((req) =>
+    req.method() === 'POST' && new URL(req.url()).pathname === '/api/v1/sync/tasks',
+  );
+  await input.press('Enter');
+  const payload = (await request).postDataJSON();
+  expect(payload).toMatchObject({name: created.name, node_type: 'folder'});
+  expect(payload).not.toHaveProperty('parent_id');
+  await expect(page.getByRole('treeitem', {name: created.name})).toHaveAttribute('aria-level', '1');
+});
+
 test.describe.serial('workbench real flows', () => {
   test.setTimeout(30 * 60 * 1000);
 

@@ -123,7 +123,6 @@ function getFileIcon(name: string) {
 export interface TreeViewProps {
   nodes: SyncTaskTreeNode[];
   selectedNodeId: number | null;
-  selectedFolderId: number | null;
   expandedFolderIds: number[];
   onSelect: (node: SyncTaskTreeNode) => void;
   onContextMenu: (
@@ -156,7 +155,6 @@ export interface TreeViewProps {
 function TreeViewComponent({
   nodes,
   selectedNodeId,
-  selectedFolderId,
   expandedFolderIds,
   onSelect,
   onContextMenu,
@@ -257,13 +255,6 @@ function TreeViewComponent({
         .filter((id) => Number.isFinite(id) && id > 0),
     );
   };
-
-  const selectedValue =
-    selectedNodeId != null
-      ? String(selectedNodeId)
-      : selectedFolderId != null
-        ? String(selectedFolderId)
-        : null;
 
   const renderCreateRow = (): ReactNode => {
     if (!creatingNode) {return null;}
@@ -443,7 +434,7 @@ function TreeViewComponent({
 
   return (
     <FileTree
-      value={selectedValue}
+      value={selectedNodeId === null ? null : String(selectedNodeId)}
       onValueChange={handleValueChange}
       expandedIds={expandedFolderIds.map(String)}
       onExpandedChange={handleExpandedChange}
@@ -470,7 +461,6 @@ function areTreeViewPropsEqual(prev: TreeViewProps, next: TreeViewProps): boolea
   return (
     prev.nodes === next.nodes &&
     prev.selectedNodeId === next.selectedNodeId &&
-    prev.selectedFolderId === next.selectedFolderId &&
     prev.expandedFolderIds === next.expandedFolderIds &&
     prev.onExpandedChange === next.onExpandedChange &&
     prev.onSelect === next.onSelect &&

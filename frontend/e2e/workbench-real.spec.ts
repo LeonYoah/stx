@@ -57,6 +57,15 @@ test('creates a root folder from resource actions after clicking empty tree spac
   const folder = {id: 1, node_type: 'folder', name: 'e2e-test-tree-A', is_collaborator: true};
   const created = {...folder, id: 2, name: 'e2e-test-tree-root'};
   const items = [folder];
+  await page.route(
+    (url) => url.pathname === '/api/v1/clusters',
+    (route) => {
+      if (route.request().method() !== 'GET') {
+        return route.fallback();
+      }
+      return route.fulfill({json: {error_msg: '', data: {clusters: [], total: 0}}});
+    },
+  );
   await page.route('**/api/v1/sync/tree*', (route) =>
     route.fulfill({json: {error_msg: '', data: {items}}}),
   );

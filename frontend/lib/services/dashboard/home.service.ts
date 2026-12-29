@@ -86,7 +86,25 @@ export interface HomeClusterCard {
   endpoints_down?: number;
 }
 
+export interface ScrapeFailure {
+  kind: 'http' | 'hazelcast';
+  url: string;
+  code: string;
+  status_code?: number;
+}
+
+export interface NodeScrapeStatus {
+  kind: 'http' | 'hazelcast';
+  url: string;
+  state: 'up' | 'down';
+  last_scrape_at: string;
+  last_success_at?: string;
+  switched_from?: ScrapeFailure;
+  failures?: ScrapeFailure[];
+}
+
 export interface HomeClusterNode {
+  latest_scrape?: NodeScrapeStatus;
   cluster_id: number;
   cluster_name: string;
   node_id: number;

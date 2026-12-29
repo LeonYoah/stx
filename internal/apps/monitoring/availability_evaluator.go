@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -343,22 +342,7 @@ func availabilityNodeOfflineReasons(node *cluster.NodeInfo, signals *availabilit
 			reasons = append(reasons, availabilityReasonProcessMissing)
 		}
 	}
-	return appendMetricAvailabilityReasons(reasons, signals, node.ClusterID, availabilityNodeInstance(node))
-}
-
-func availabilityNodeInstance(node *cluster.NodeInfo) string {
-	if node == nil {
-		return ""
-	}
-	host := strings.TrimSpace(node.HostIP)
-	port := node.HazelcastPort
-	if port <= 0 && node.Role == cluster.NodeRoleWorker {
-		port = node.WorkerPort
-	}
-	if host == "" || port <= 0 || port > 65535 {
-		return ""
-	}
-	return net.JoinHostPort(host, strconv.Itoa(port))
+	return appendMetricAvailabilityReasons(reasons, signals, node.ClusterID, node.MetricsInstance())
 }
 
 func availabilityNodeHealthy(node *cluster.NodeInfo, reasons []string) bool {

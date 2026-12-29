@@ -179,6 +179,7 @@ func TestEvaluateClusterHealth_EngineNotReadyIsUnhealthy(t *testing.T) {
 	cluster, info := healthTestCluster(ClusterStatusRunning, 1)
 	cluster.Nodes[0].Role = NodeRoleMasterWorker
 	cluster.Version = "3.0.0"
+	cluster.Config = ClusterConfig{"runtime": map[string]any{"enable_http": true}}
 	cluster.Nodes[0].APIPort = 28080
 	cluster.Nodes[0].HazelcastPort = 15801
 	newHealthTestService(sender).evaluateClusterHealth(context.Background(), cluster, info)
@@ -788,7 +789,7 @@ func TestEvaluateK8sClusterHealth_PopulatesStatusNodes(t *testing.T) {
 }
 
 func TestStandaloneMetricsEndpointRespectsClusterOverrides(t *testing.T) {
-	c := &Cluster{Version: "3.0.0", Config: ClusterConfig{"ports": map[string]interface{}{"master_api_port": 28722}}}
+	c := &Cluster{Version: "3.0.0", Config: ClusterConfig{"ports": map[string]interface{}{"master_api_port": 28722}, "runtime": map[string]any{"enable_http": true}}}
 	node := &NodeInfo{Role: NodeRoleMaster, HazelcastPort: 15801}
 	if endpoint := c.StandaloneMetricsEndpoint(node); endpoint.Port != 28722 {
 		t.Fatalf("expected configured master API port, got %d", endpoint.Port)
@@ -809,5 +810,31 @@ func TestStandaloneMetricsEndpointRespectsClusterOverrides(t *testing.T) {
 		if (MetricsEndpoint{Path: path}).DiagnosticPath() != "/metrics" {
 			t.Fatal("diagnostic path exposed query or fragment")
 		}
+	}
+}
+
+func TestStandaloneMetricsRoutePreferenceAndRestrictions(t *testing.T) {
+	for _, tc := range []struct {
+		name, version       string
+		enabled             any
+		role                NodeRole
+		port, first, second int
+	}{
+		{"unknown default", "2.3.13", nil, NodeRoleMaster, 8080, 5801, 8080},
+		{"unknown custom", "2.3.9", nil, NodeRoleMasterWorker, 28080, 5801, 28080},
+		{"explicit", "2.3.12", true, NodeRoleMasterWorker, 28080, 28080, 5801},
+		{"disabled", "3.0.0", false, NodeRoleMaster, 8080, 5801, 0},
+		{"legacy", "2.3.8", true, NodeRoleMaster, 8080, 5801, 0},
+		{"unknown version", "unknown", true, NodeRoleMaster, 8080, 5801, 0},
+		{"invalid", "3.0.0", true, NodeRoleMaster, 65536, 5801, 0},
+		{"worker", "3.0.0", true, NodeRoleWorker, 8080, 5801, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Cluster{ID: 7, Version: tc.version, Config: ClusterConfig{"runtime": map[string]any{"enable_http": tc.enabled}}}
+			route := c.StandaloneMetricsRoute(&NodeInfo{HostIP: "::1", Role: tc.role, HazelcastPort: 5801, APIPort: tc.port})
+			if route.Instance != "[::1]:5801" || route.Primary.Port != tc.first || route.Alternate.Port != tc.second {
+				t.Fatalf("unexpected metrics route: %+v", route)
+			}
+		})
 	}
 }

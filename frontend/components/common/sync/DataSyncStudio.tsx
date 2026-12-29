@@ -308,6 +308,7 @@ import {
   resolveEnumSuggestRange,
   resolveEnumSuggestionItems,
   resolveEnumValueBounds,
+  resolveFolderParent,
   findSyncJobsByIdInput,
   isCursorAtFinishedEnumValue,
   resolveOptionAssignmentContext,
@@ -450,7 +451,11 @@ export function DataSyncStudio() {
   }, []);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
-  const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
+  const [selectedTreeNodeId, setSelectedTreeNodeId] = useState<number | null>(null);
+  const selectedFolder = useMemo(() => {
+    const folderId = resolveFolderParent(selectedTreeNodeId, tree);
+    return folderId ? findTreeNode(tree, folderId) : null;
+  }, [selectedTreeNodeId, tree]);
   const [renamingNodeId, setRenamingNodeId] = useState<number | null>(null);
   const [creatingNode, setCreatingNode] = useState<{
     parentId: number | null;
@@ -1499,9 +1504,10 @@ export function DataSyncStudio() {
       taskId: number,
       fallbackEditor: EditorState,
       fallbackRows: VariableRow[],
+      source: 'tree' | 'task',
     ) => {
-      const draft = editorDrafts[taskId];
-      if (draft) {
+      const draft = editorDraftsRef.current[taskId];
+      if (draft && (source === 'tree' || draft.dirty)) {
         setEditor(draft.editor);
         setCustomVariableRows(draft.customVariableRows);
         return true;
@@ -1510,7 +1516,7 @@ export function DataSyncStudio() {
       setCustomVariableRows(fallbackRows);
       return false;
     },
-    [editorDrafts],
+    [],
   );
 
   const syncOpenTabs = useCallback((task: Pick<SyncTask, 'id' | 'name'>) => {
@@ -1562,6 +1568,9 @@ export function DataSyncStudio() {
 
         setOpenTabs(restoredTabs);
         setSelectedNodeId(nextSelected);
+        if (nextSelected && nextSelected !== currentTask.current) {
+          setSelectedTreeNodeId(nextSelected);
+        }
         if (nextSelected) {
           const treeTask =
             allFiles.find((node) => node.id === nextSelected) || null;
@@ -1569,6 +1578,7 @@ export function DataSyncStudio() {
             nextSelected,
             extractEditorStateFromTreeNode(treeTask),
             extractVariableRowsFromDefinition(treeTask?.definition || {}),
+            'tree',
           );
           setJobs([]);
           setSelectedJobId(null);
@@ -1593,6 +1603,7 @@ export function DataSyncStudio() {
             nextSelected,
             editorWithPreferred,
             loadedRows,
+            'task',
           );
           if (!usedDraft) {
             markEditorDraft(
@@ -3275,6 +3286,18 @@ export function DataSyncStudio() {
     [],
   );
 
+  const refreshTree = useCallback(async () => {
+    setLoading(true);
+    try {
+      const {items} = await services.sync.getTree();
+      setTree(items ?? []);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t('loadStudioFailed'));
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+
   const handleTreeDialogSubmit = async () => {
     const name = treeDialog.name.trim();
     if (treeDialog.action !== 'move') {
@@ -3298,7 +3321,7 @@ export function DataSyncStudio() {
           content_format: 'hocon',
         });
         toast.success(t('folderCreated'));
-        await loadWorkspace(selectedNodeId);
+        await refreshTree();
       } else if (treeDialog.action === 'create-file') {
         const parentId = treeDialog.targetParentId || null;
         if (!parentId) {
@@ -3531,7 +3554,7 @@ export function DataSyncStudio() {
           });
           toast.success(t('folderCreated'));
           setCreatingNode(null);
-          await loadWorkspace(selectedNodeId);
+          await refreshTree();
         } else {
           const task = await services.sync.createTask({
             parent_id: parentId || undefined,
@@ -3553,7 +3576,7 @@ export function DataSyncStudio() {
         );
       }
     },
-    [creatingNode, editor.clusterId, loadWorkspace, selectedNodeId, syncOpenTabs, t, tree],
+    [creatingNode, editor.clusterId, loadWorkspace, refreshTree, syncOpenTabs, t, tree],
   );
 
   const handleDragStart = useCallback((node: SyncTaskTreeNode) => {
@@ -3640,12 +3663,11 @@ export function DataSyncStudio() {
   }, []);
 
   const handleSelectNode = async (node: SyncTaskTreeNode) => {
+    setSelectedTreeNodeId(node.id);
     if (node.node_type === 'folder') {
-      setSelectedFolderId(node.id);
       return;
     }
     setSelectedNodeId(node.id);
-    setSelectedFolderId(node.parent_id || null);
     if (overlaySidebars) {
       setIsLeftSidebarCollapsed(true);
     }
@@ -3653,6 +3675,7 @@ export function DataSyncStudio() {
       node.id,
       extractEditorStateFromTreeNode(node),
       extractVariableRowsFromDefinition(node.definition || {}),
+      'tree',
     );
     syncOpenTabs(node);
     setDagResult(null);
@@ -3669,6 +3692,7 @@ export function DataSyncStudio() {
         node.id,
         loadedEditor,
         loadedRows,
+        'task',
       );
       if (!usedDraft) {
         markEditorDraft(node.id, loadedEditor, loadedRows, false);
@@ -3682,14 +3706,15 @@ export function DataSyncStudio() {
 
   const handleSelectTab = async (taskId: number) => {
     setSelectedNodeId(taskId);
+    setSelectedTreeNodeId(taskId);
     const treeTask = findTreeNode(tree, taskId);
     if (treeTask && treeTask.node_type === 'file') {
       applyDraftOrLoadedState(
         taskId,
         extractEditorStateFromTreeNode(treeTask),
         extractVariableRowsFromDefinition(treeTask.definition || {}),
+        'tree',
       );
-      setSelectedFolderId(treeTask.parent_id || null);
       setJobs([]);
       setSelectedJobId(null);
     }
@@ -3703,11 +3728,11 @@ export function DataSyncStudio() {
         taskId,
         loadedEditor,
         loadedRows,
+        'task',
       );
       if (!usedDraft) {
         markEditorDraft(taskId, loadedEditor, loadedRows, false);
       }
-      setSelectedFolderId(task.parent_id || null);
       await loadJobs(taskId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('loadFileFailed'));
@@ -3812,6 +3837,7 @@ export function DataSyncStudio() {
       await handleSelectTab(nextTab.id);
     } else {
       setSelectedNodeId(null);
+      setSelectedTreeNodeId(selectedFolder?.id ?? null);
       setEditor(EMPTY_EDITOR);
       setCustomVariableRows(extractVariableRowsFromDefinition({}));
       setJobs([]);
@@ -3829,6 +3855,7 @@ export function DataSyncStudio() {
   const handleCloseAllTabs = () => {
     setOpenTabs([]);
     setSelectedNodeId(null);
+    setSelectedTreeNodeId(selectedFolder?.id ?? null);
     setEditor(EMPTY_EDITOR);
     setCustomVariableRows(extractVariableRowsFromDefinition({}));
     setJobs([]);
@@ -5688,11 +5715,8 @@ export function DataSyncStudio() {
                 >
                   <DropdownMenuItem
                     onSelect={() => {
-                      const folderNode = selectedFolderId
-                        ? findTreeNode(tree, selectedFolderId)
-                        : null;
                       skipExplorerMenuFocusRestoreRef.current = true;
-                      handleInlineCreateFolder(folderNode);
+                      handleInlineCreateFolder(selectedFolder);
                     }}
                   >
                     <FolderPlus className='size-3.5' />
@@ -5700,15 +5724,12 @@ export function DataSyncStudio() {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
-                      const folderNode = selectedFolderId
-                        ? findTreeNode(tree, selectedFolderId)
-                        : null;
-                      if (!folderNode) {
+                      if (!selectedFolder) {
                         toast.error(t('selectFolderBeforeCreateFile'));
                         return;
                       }
                       skipExplorerMenuFocusRestoreRef.current = true;
-                      handleInlineCreateFile(folderNode);
+                      handleInlineCreateFile(selectedFolder);
                     }}
                   >
                     <FilePlus2 className='size-3.5' />
@@ -5784,7 +5805,19 @@ export function DataSyncStudio() {
             </div>
 
             <ScrollArea
+              data-testid='studio-tree-area'
               className='min-h-0 min-w-0 flex-1 overflow-x-hidden'
+              onClick={(event) => {
+                const target = event.target;
+                if (
+                  event.button === 0 &&
+                  target instanceof Element &&
+                  target.closest('[data-slot="scroll-area-viewport"]') &&
+                  !target.closest('[role="treeitem"], button, input')
+                ) {
+                  setSelectedTreeNodeId(null);
+                }
+              }}
               onContextMenu={(event) =>
                 openTreeContextMenu(event, 'root', null)
               }
@@ -5812,8 +5845,7 @@ export function DataSyncStudio() {
                 ) : (
                   <TreeView
                     nodes={filteredTree}
-                    selectedNodeId={selectedNodeId}
-                    selectedFolderId={selectedFolderId}
+                    selectedNodeId={selectedTreeNodeId}
                     expandedFolderIds={expandedFolderIds}
                     onExpandedChange={setExpandedFolderIds}
                     onSelect={handleTreeSelect}
@@ -5932,11 +5964,8 @@ export function DataSyncStudio() {
                     variant='outline'
                     className='mt-2 h-7 gap-1.5 border-dashed text-xs shadow-none'
                     onClick={() => {
-                      const folderNode = selectedFolderId
-                        ? findTreeNode(tree, selectedFolderId)
-                        : null;
-                      if (folderNode) {
-                        openTreeDialog('create-file', folderNode);
+                      if (selectedFolder) {
+                        openTreeDialog('create-file', selectedFolder);
                         return;
                       }
                       const firstFolder = flattenTree(tree).find(
@@ -7414,20 +7443,14 @@ export function DataSyncStudio() {
           await handleLocateJobId(String(jobId));
         }}
         onNewFile={() => {
-          const folderNode = selectedFolderId
-            ? findTreeNode(tree, selectedFolderId)
-            : null;
-          if (folderNode) {
-            handleInlineCreateFile(folderNode);
+          if (selectedFolder) {
+            handleInlineCreateFile(selectedFolder);
           } else {
             toast.error(t('selectFolderBeforeCreateFile'));
           }
         }}
         onNewFolder={() => {
-          const folderNode = selectedFolderId
-            ? findTreeNode(tree, selectedFolderId)
-            : null;
-          handleInlineCreateFolder(folderNode);
+          handleInlineCreateFolder(selectedFolder);
         }}
       />
 

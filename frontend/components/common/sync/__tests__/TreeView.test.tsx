@@ -134,7 +134,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -156,7 +155,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[]}
         onSelect={onSelect}
         onExpandedChange={onExpandedChange}
@@ -175,7 +173,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={onSelect}
         onContextMenu={vi.fn()}
@@ -192,7 +189,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -210,7 +206,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -227,7 +222,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -247,7 +241,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes[0].children!}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -277,7 +270,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={onSelect}
         onExpandedChange={onExpandedChange}
@@ -300,7 +292,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes[0].children!}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -322,7 +313,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -346,7 +336,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -373,7 +362,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}
@@ -397,7 +385,6 @@ describe('TreeView', () => {
       <TreeView
         nodes={mockNodes}
         selectedNodeId={null}
-        selectedFolderId={null}
         expandedFolderIds={[1]}
         onSelect={vi.fn()}
         onContextMenu={vi.fn()}

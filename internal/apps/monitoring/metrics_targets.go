@@ -25,18 +25,8 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/embedts"
 )
 
-// scrapeJobName 是 SeaTunnel 引擎抓取目标的 job 标签值（沿用退役 prometheus.yml 的 job_name）。
-// scrapeJobName is the job label value for SeaTunnel engine scrape targets (kept from the
-// retired prometheus.yml job_name).
 const scrapeJobName = "seatunnel_engine_http"
 
-// ScrapeTargets 实现 embedts.MetricsTargetProvider：把受管集群在线节点翻译成抓取目标集。
-// 注入标签与原 HTTP SD 目标组标签保持一致（job/instance/cluster/cluster_id/cluster_name/env），
-// 保证既有 PromQL 查询（大盘、告警模板）的标签匹配不漂移。
-// ScrapeTargets implements embedts.MetricsTargetProvider: it translates online nodes of managed
-// clusters into scrape targets. Injected labels stay identical to the retired HTTP SD target
-// groups (job/instance/cluster/cluster_id/cluster_name/env) so existing PromQL queries
-// (dashboards, alert templates) keep matching the same labels.
 func (s *Service) ScrapeTargets(ctx context.Context) ([]embedts.ScrapeTarget, error) {
 	targets, err := s.collectManagedMetricsTargets(ctx)
 	if err != nil {
@@ -61,11 +51,12 @@ func (s *Service) ScrapeTargets(ctx context.Context) ([]embedts.ScrapeTarget, er
 		}
 		out = append(out, embedts.ScrapeTarget{
 			URL:       item.ProbeURL,
+			Route:     item.Route,
 			Transport: item.Transport,
 			Labels: map[string]string{
 				"job":          scrapeJobName,
 				"instance":     item.Target,
-				"cluster":      clusterName, // 大盘 PromQL 变量按 cluster 过滤 / dashboard PromQL filters on cluster
+				"cluster":      clusterName,
 				"cluster_name": clusterName,
 				"cluster_id":   clusterID,
 				"env":          env,

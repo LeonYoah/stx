@@ -21,7 +21,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -471,7 +470,7 @@ func (s *Service) GetIntegrationStatus(ctx context.Context) (*IntegrationStatusD
 		GeneratedAt: timex.Now(),
 		Components: []*IntegrationComponentStatus{
 			s.embeddedTSDBComponent(obsCfg),
-			s.seatunnelMetricsComponent(ctx, obsCfg),
+			s.seatunnelMetricsComponent(ctx),
 		},
 	}, nil
 }
@@ -542,20 +541,38 @@ func (s *Service) embeddedTSDBComponent(obsCfg config.ObservabilityConfig) *Inte
 	return component
 }
 
-func (s *Service) seatunnelMetricsComponent(ctx context.Context, obsCfg config.ObservabilityConfig) *IntegrationComponentStatus {
-	component := &IntegrationComponentStatus{
-		Name: "seatunnel_metrics",
-		URL:  ensureLeadingSlash(obsCfg.SeatunnelMetric.Path),
+func LatestScrape(target embedts.ScrapeTarget) *ScrapeStatus {
+	state, seen := target.State()
+	if !seen {
+		return nil
 	}
+	status := &ScrapeStatus{
+		Kind: state.Kind, URL: redactEndpointURL(state.URL), State: "down", Healthy: state.Healthy,
+		StatusCode: state.StatusCode, LastError: state.LastError, LastScrapeAt: &state.LastScrapeAt,
+		Failures: state.Failures,
+	}
+	for i := range status.Failures {
+		status.Failures[i].URL = redactEndpointURL(status.Failures[i].URL)
+	}
+	if !state.LastSuccessAt.IsZero() {
+		status.LastSuccessAt = &state.LastSuccessAt
+	}
+	if state.Healthy {
+		status.State = "up"
+		status.SwitchedFrom = state.SwitchedFrom
+		if status.SwitchedFrom != nil {
+			status.SwitchedFrom.URL = redactEndpointURL(status.SwitchedFrom.URL)
+		}
+	}
+	return status
+}
 
-	statesByURL := make(map[string]embedts.TargetState)
-	for _, state := range embedts.TargetStates() {
-		statesByURL[state.URL] = state
-	}
+func (s *Service) seatunnelMetricsComponent(ctx context.Context) *IntegrationComponentStatus {
+	component := &IntegrationComponentStatus{Name: "seatunnel_metrics"}
 
 	targets, err := s.collectManagedMetricsTargets(ctx)
 	if err != nil {
-		component.Error = err.Error()
+		component.Error = "could not load metrics targets"
 		return component
 	}
 
@@ -568,48 +585,29 @@ func (s *Service) seatunnelMetricsComponent(ctx context.Context, obsCfg config.O
 		if target == nil {
 			continue
 		}
-		redactedURL := redactEndpointURL(target.ProbeURL)
-		item := &IntegrationTargetStatus{
-			ClusterID:   target.ClusterID,
-			ClusterName: target.ClusterName,
-			Target:      target.Target,
-			URL:         redactedURL,
-			Scope:       target.Scope,
-		}
+		item := &IntegrationTargetStatus{ClusterID: target.ClusterID, ClusterName: target.ClusterName, Target: target.Target, Scope: target.Scope}
 		if target.Scope == metricsTargetScopeMasterService && target.ClusterID > 0 {
 			masterOnlyClusters[target.ClusterID] = struct{}{}
 		}
-		state, seen := statesByURL[target.ProbeURL]
-		switch {
-		case seen && state.Healthy:
-			up++
-			item.State = "up"
-			item.Healthy = true
-			item.StatusCode = state.StatusCode
-			if !state.LastScrapeAt.IsZero() {
-				ts := state.LastScrapeAt.UTC()
-				item.LastScrapeAt = &ts
+		if status := LatestScrape(embedts.ScrapeTarget{URL: target.ProbeURL, Route: target.Route}); status != nil {
+			item.ScrapeStatus = *status
+			if component.URL == "" || (status.Healthy && up == 0) {
+				component.URL, component.StatusCode = status.URL, status.StatusCode
 			}
-			if component.URL == "" || component.StatusCode == 0 {
-				component.URL = redactedURL
-				component.StatusCode = state.StatusCode
+			if status.Healthy {
+				up++
+			} else {
+				down++
+				if firstErr == "" {
+					firstErr = status.LastError
+				}
 			}
-		case seen:
-			down++
-			item.State = "down"
-			item.Healthy = false
-			item.StatusCode = state.StatusCode
-			item.LastError = strings.TrimSpace(state.LastError)
-			if !state.LastScrapeAt.IsZero() {
-				ts := state.LastScrapeAt.UTC()
-				item.LastScrapeAt = &ts
-			}
-			if firstErr == "" {
-				firstErr = item.LastError
-			}
-		default:
+		} else {
 			pending++
 			item.State = "pending"
+			if target.Scope != metricsTargetScopeNode {
+				item.URL = redactEndpointURL(embedts.ScrapeDisplayURL(target.ProbeURL))
+			}
 		}
 		targetStatuses = append(targetStatuses, item)
 	}
@@ -638,7 +636,7 @@ func (s *Service) seatunnelMetricsComponent(ctx context.Context, obsCfg config.O
 
 	switch {
 	case total == 0:
-		component.Error = "no managed cluster node exposes api_port for metrics probing"
+		component.Error = "no managed cluster node is available for metrics scraping"
 	case up == 0 && pending > 0:
 		component.Error = fmt.Sprintf("waiting for first scrape round on %d/%d targets", pending, total)
 	case up == 0:
@@ -656,6 +654,7 @@ func (s *Service) seatunnelMetricsComponent(ctx context.Context, obsCfg config.O
 }
 
 type managedMetricsTarget struct {
+	Route       embedts.NodeRoute
 	ClusterID   uint
 	ClusterName string
 	Env         string
@@ -695,26 +694,22 @@ func (s *Service) collectManagedMetricsTargets(ctx context.Context) ([]*managedM
 			if node == nil || !node.IsOnline {
 				continue
 			}
-			endpoint := c.StandaloneMetricsEndpoint(node)
-			if endpoint.Port <= 0 || endpoint.Port > 65535 {
+			route := c.StandaloneMetricsRoute(node)
+			if route.Instance == "" {
 				continue
 			}
-			instance := availabilityNodeInstance(node)
-			if instance == "" {
+			key := route.Key()
+			if _, ok := seen[key]; ok {
 				continue
 			}
-			if _, ok := seen[instance]; ok {
-				continue
-			}
-			seen[instance] = struct{}{}
-			address := net.JoinHostPort(strings.TrimSpace(node.HostIP), strconv.Itoa(endpoint.Port))
-
+			seen[key] = struct{}{}
 			results = append(results, &managedMetricsTarget{
 				ClusterID:   c.ID,
 				ClusterName: strings.TrimSpace(c.Name),
 				Env:         resolveClusterEnvLabel(c),
-				Target:      instance,
-				ProbeURL:    "http://" + address + endpoint.Path,
+				Target:      route.Instance,
+				Route:       route,
+				ProbeURL:    route.Primary.URL(route.Host),
 				Scope:       metricsTargetScopeNode,
 			})
 		}

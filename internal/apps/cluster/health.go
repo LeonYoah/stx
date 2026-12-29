@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/config"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/k8s"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
 	seatunnelmeta "github.com/LeonYoah/stx/internal/seatunnel"
@@ -255,25 +257,35 @@ func (s *Service) probeNodeMembers(ctx context.Context, node *ClusterNode, hostI
 	return result
 }
 
-func (c ClusterConfig) httpDisabled() bool {
+func (c ClusterConfig) httpEnabled() (bool, bool) {
 	runtime, _ := c["runtime"].(map[string]interface{})
 	enabled, ok := runtime["enable_http"].(bool)
+	return enabled, ok
+}
+
+func (c ClusterConfig) httpDisabled() bool {
+	enabled, ok := c.httpEnabled()
 	return ok && !enabled
 }
 
-type MetricsEndpoint struct {
-	Port int
-	Path string
-}
+type MetricsEndpoint = embedts.MetricsEndpoint
 
-func (e MetricsEndpoint) DiagnosticPath() string {
-	if idx := strings.IndexAny(e.Path, "?#"); idx >= 0 {
-		return e.Path[:idx]
+func (node *NodeInfo) MetricsInstance() string {
+	if node == nil {
+		return ""
 	}
-	return e.Path
+	host := strings.TrimSpace(node.HostIP)
+	port := node.HazelcastPort
+	if port <= 0 && node.Role == NodeRoleWorker {
+		port = node.WorkerPort
+	}
+	if host == "" || strings.ContainsAny(host, "/?#@") || port <= 0 || port > 65535 {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-func (c *Cluster) StandaloneMetricsEndpoint(node *NodeInfo) MetricsEndpoint {
+func (c *Cluster) StandaloneMetricsRoute(node *NodeInfo) embedts.NodeRoute {
 	const legacyPath = "/hazelcast/rest/instance/metrics"
 	path := strings.TrimSpace(config.Config.Observability.SeatunnelMetric.Path)
 	if path == "" {
@@ -281,15 +293,20 @@ func (c *Cluster) StandaloneMetricsEndpoint(node *NodeInfo) MetricsEndpoint {
 	} else if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	fallback := MetricsEndpoint{Port: node.HazelcastPort, Path: path}
-	if node.Role == NodeRoleWorker && fallback.Port <= 0 {
-		fallback.Port = node.WorkerPort
+	hz := MetricsEndpoint{Kind: "hazelcast", Port: node.HazelcastPort, Path: path}
+	if node.Role == NodeRoleWorker && hz.Port <= 0 {
+		hz.Port = node.WorkerPort
 	}
-	if node.Role != NodeRoleMaster && node.Role != NodeRoleMasterWorker {
-		return fallback
+	route := embedts.NodeRoute{
+		ClusterID: c.ID, NodeID: node.ID, Instance: node.MetricsInstance(), Host: strings.TrimSpace(node.HostIP),
+		Version: c.Version, Primary: hz, VerifyEngine: node.Role == NodeRoleMaster || node.Role == NodeRoleMasterWorker,
 	}
-	if c.Config.httpDisabled() || !seatunnelmeta.IsParseableVersion(c.Version) || !seatunnelmeta.CapabilitiesForVersion(c.Version).SupportsHTTPService {
-		return fallback
+	if !route.VerifyEngine {
+		return route
+	}
+	enabled, known := c.Config.httpEnabled()
+	if (known && !enabled) || !seatunnelmeta.IsParseableVersion(c.Version) || !seatunnelmeta.CapabilitiesForVersion(c.Version).SupportsHTTPService {
+		return route
 	}
 	port := node.APIPort
 	if port == 0 {
@@ -298,12 +315,29 @@ func (c *Cluster) StandaloneMetricsEndpoint(node *NodeInfo) MetricsEndpoint {
 		}
 	}
 	if validateRequiredPort(port, ErrInvalidAPIPort) != nil {
-		return fallback
+		return route
 	}
+	api := MetricsEndpoint{Kind: "http", Port: port, Path: path}
 	if path == legacyPath {
-		path = "/metrics"
+		api.Path = "/metrics"
+	} else if api.RequiresSinglePort() {
+		route.Primary = api
+		return route
 	}
-	return MetricsEndpoint{Port: port, Path: path}
+	if enabled {
+		route.Primary, route.Alternate = api, hz
+	} else {
+		route.Alternate = api
+	}
+	return route
+}
+
+func (c *Cluster) StandaloneMetricsEndpoint(node *NodeInfo) MetricsEndpoint {
+	route := c.StandaloneMetricsRoute(node)
+	if state, ok := route.Target().State(); ok && route.Alternate.Kind != "" && state.Kind == route.Alternate.Kind {
+		return route.Alternate
+	}
+	return route.Primary
 }
 
 func (s *Service) checkEngineReadiness(ctx context.Context, cluster *Cluster, runningNodes []*NodeStatusInfo) ([]string, []ClusterHealthReason) {
@@ -329,7 +363,9 @@ func (s *Service) checkEngineReadiness(ctx context.Context, cluster *Cluster, ru
 			continue
 		}
 		reasons = append(reasons, locale.Pick(ctx, fmt.Sprintf("节点 %s 的 SeaTunnel 引擎未就绪：%s", nodeLabel(info), probe.reason), fmt.Sprintf("SeaTunnel engine on node %s is not ready: %s", nodeLabel(info), probe.reason)))
-		endpoint := cluster.StandaloneMetricsEndpoint(buildNodeInfo(node))
+		metricsNode := buildNodeInfo(node)
+		metricsNode.HostIP = info.HostIP
+		endpoint := cluster.StandaloneMetricsEndpoint(metricsNode)
 		details = append(details, ClusterHealthReason{
 			Code: ClusterHealthReasonEngineNotReady, Node: nodeLabel(info), Detail: probe.reason,
 			NodeID: node.ID, MetricsPort: endpoint.Port, MetricsPath: endpoint.DiagnosticPath(),

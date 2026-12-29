@@ -18,7 +18,9 @@
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import en from '@/lib/i18n/locales/en.json';
 import zh from '@/lib/i18n/locales/zh.json';
+import {formatDateTimeTz} from '@/lib/timezone';
 import type {
   HomeClusterDashboard,
   HomeClusterDetail,
@@ -285,6 +287,92 @@ describe('ClusterTab', () => {
     expect(await entry()).toHaveAttribute('href', '/clusters/2?tab=nodes');
     rerender(view());
     expect(await entry()).toHaveAttribute('href', '#cluster-nodes');
+  });
+
+  it('keeps the latest endpoint separate from historical cells and scopes it to the cluster', async () => {
+    const data = dashboard('prometheus');
+    const lastSuccess = '2026-12-29T07:03:04Z';
+    data.nodes[0]!.latest_scrape = {
+      state: 'up',
+      kind: 'http',
+      url: 'http://user:private@10.0.0.1:28080/custom/metrics?token=private#hidden',
+      last_scrape_at: lastSuccess,
+      last_success_at: lastSuccess,
+      switched_from: {
+        kind: 'hazelcast',
+        code: 'http',
+        status_code: 404,
+        url: 'http://10.0.0.1:5801/custom/metrics',
+      },
+    };
+    data.series[0]!.cluster_id = 1;
+    data.series.push({...data.series[0]!, cluster_id: 2});
+    home.getClusters.mockResolvedValue(data);
+    renderTab();
+    const panel = within(await screen.findByTestId('home-availability'));
+    const [trigger] = panel.getAllByRole('button', {name: /最近采集 · HTTP/});
+    expect(panel.getAllByText('最近采集 · HTTP :28080')).toHaveLength(1);
+    expect(trigger).toHaveAccessibleName(/prod/);
+    expect(panel.getAllByTestId('status-bar')[0]).toHaveTextContent('up,down');
+    expect(screen.queryByText('切换原因')).toBeNull();
+    fireEvent.mouseEnter(trigger!);
+    expect(await screen.findByText('切换原因')).toBeVisible();
+    expect(screen.getByText('http://10.0.0.1:28080/custom/metrics')).toBeVisible();
+    expect(screen.getByText(formatDateTimeTz(lastSuccess))).toBeVisible();
+    expect(screen.getByText(/Hazelcast · 路径不存在/)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/private|token=|hidden/);
+    fireEvent.click(trigger!);
+    fireEvent.mouseLeave(trigger!);
+    expect(trigger).toHaveAttribute('data-pinned', 'true');
+    fireEvent.keyDown(document, {key: 'Escape'});
+    await waitFor(() => expect(screen.queryByText('切换原因')).toBeNull());
+  });
+
+  it('opens both sanitized failures on tap and supports keyboard dismissal in English', async () => {
+    const data = dashboard('prometheus');
+    data.series[0]!.cluster_id = 1;
+    data.nodes[0]!.latest_scrape = {
+      state: 'down',
+      kind: 'http',
+      url: 'http://10.0.0.1:8080/metrics',
+      last_scrape_at: '2026-12-29T07:04:04Z',
+      failures: [
+        {kind: 'hazelcast', url: 'http://10.0.0.1:5801/custom?token=private', code: 'timeout'},
+        {kind: 'http', url: 'http://10.0.0.1:8080/metrics', code: 'http', status_code: 403},
+      ],
+    };
+    home.getClusters.mockResolvedValue(data);
+    render(
+      <NextIntlClientProvider locale='en' messages={en} timeZone='UTC'>
+        <ClusterTab query={query} update={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+    const panel = within(await screen.findByTestId('home-availability'));
+    const trigger = panel.getByRole('button', {name: /Scrape failed/});
+    expect(trigger).toHaveClass('text-[var(--danger)]');
+    fireEvent.pointerDown(trigger, {pointerType: 'touch'});
+    fireEvent.click(trigger);
+    expect(await screen.findByText('Hazelcast · Request timed out')).toBeVisible();
+    expect(screen.getByText('HTTP · Access denied (HTTP 403)')).toBeVisible();
+    expect(screen.getByText('No successful scrapes')).toBeVisible();
+    expect(screen.getByText('http://10.0.0.1:5801/custom')).toBeVisible();
+    expect(document.body.textContent).not.toContain('private');
+    fireEvent.keyDown(document, {key: 'Escape'});
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger, {detail: 0});
+    expect(await screen.findByText('No successful scrapes')).toBeVisible();
+  });
+
+  it('does not infer an endpoint from the instance or previous availability', async () => {
+    const data = dashboard('prometheus');
+    data.series[0]!.cluster_id = 1;
+    home.getClusters.mockResolvedValue(data);
+    renderTab();
+    const panel = within(await screen.findByTestId('home-availability'));
+    expect(panel.queryByRole('button', {name: /最近采集/})).toBeNull();
+    expect(panel.getByTestId('status-bar')).toHaveTextContent('up,down');
   });
 
   it('renders cards, availability, trends with the heap reference line, nodes and signals', async () => {

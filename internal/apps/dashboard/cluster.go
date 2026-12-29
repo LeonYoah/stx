@@ -88,6 +88,8 @@ type ClusterCard struct {
 }
 
 type ClusterNodeRow struct {
+	LatestScrape *monitoring.ScrapeStatus `json:"latest_scrape,omitempty"`
+
 	ClusterID              uint     `json:"cluster_id"`
 	ClusterName            string   `json:"cluster_name"`
 	NodeID                 uint     `json:"node_id"`
@@ -436,8 +438,9 @@ func (s *ClusterDashboardService) fillBareMetalInventoryNodes(ctx context.Contex
 			ClusterID: c.ID, ClusterName: c.Name, NodeID: node.ID, Role: string(node.Role),
 			Status: string(node.Status), AgentOnline: node.IsOnline,
 		}
-		if host := strings.TrimSpace(node.HostIP); host != "" && node.HazelcastPort > 0 {
-			row.Instance = net.JoinHostPort(host, strconv.Itoa(node.HazelcastPort))
+		row.Instance = node.MetricsInstance()
+		if node.IsOnline && row.Instance != "" {
+			row.LatestScrape = monitoring.LatestScrape(c.StandaloneMetricsRoute(node).Target())
 		}
 		out.Nodes = append(out.Nodes, row)
 	}

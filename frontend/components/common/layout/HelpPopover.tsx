@@ -40,6 +40,7 @@ const HOVER_CLOSE_DELAY_MS = 160;
 const TOUCH_GUARD_WINDOW_MS = 800;
 
 export interface HelpPopoverProps {
+  trigger?: ReactNode;
   content: string | readonly string[] | ReactNode;
   title?: ReactNode;
   ariaLabel?: string;
@@ -102,6 +103,7 @@ function renderPopoverBody(
 }
 
 export function HelpPopover({
+  trigger,
   content,
   title,
   ariaLabel,
@@ -285,7 +287,9 @@ export function HelpPopover({
             className,
           )}
         >
-          <CircleHelp className={cn('size-3.5', iconClassName)} aria-hidden />
+          {trigger ?? (
+            <CircleHelp className={cn('size-3.5', iconClassName)} aria-hidden />
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent

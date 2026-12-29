@@ -81,6 +81,7 @@ import {
   type ClusterScopeItem,
 } from './ClusterScopeStrip';
 import {DashboardPanel} from './DashboardPanel';
+import {NodeScrapeHint} from './NodeScrapeHint';
 import {formatPartialErrorKeys} from './dashboard-copy';
 import {TrendEmptyState} from './TrendEmptyState';
 import {
@@ -282,6 +283,7 @@ export function ClusterTab({
               : item.label;
         return {
           key,
+          clusterId: item.cluster_id,
           name: dup && clusterName ? `${item.label} · ${clusterName}` : item.label,
           points: item.points,
           color: nodeColors.get(item.label),
@@ -627,6 +629,16 @@ export function ClusterTab({
     data || lastItems.current.length === 0 ? items : lastItems.current;
 
   const availability = byKey.get('availability') ?? [];
+  const latestScrapes = useMemo(
+    () =>
+      new Map(
+        (data?.nodes ?? []).map((node) => [
+          `${node.instance}#${node.cluster_id}`,
+          node.latest_scrape,
+        ]),
+      ),
+    [data],
+  );
   const cellText = data
     ? formatDurationSeconds(data.cell_seconds, durationUnits)
     : '';
@@ -767,11 +779,17 @@ export function ClusterTab({
                           key={item.key}
                           className='grid grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_3.5rem]'
                         >
-                          <TruncatedText
-                            text={item.name}
-                            mono
-                            className='text-xs text-muted-foreground'
-                          />
+                          <div className='flex min-w-0 flex-col items-start'>
+                            <TruncatedText
+                              text={item.name}
+                              mono
+                              className='max-w-full text-xs text-muted-foreground'
+                            />
+                            <NodeScrapeHint
+                              name={item.name}
+                              status={item.clusterId ? latestScrapes.get(item.key) : undefined}
+                            />
+                          </div>
                           <StatusBar
                             className='order-last col-span-2 sm:order-none sm:col-span-1'
                             label={item.name}

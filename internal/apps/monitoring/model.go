@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/LeonYoah/stx/internal/apps/monitor"
+	"github.com/LeonYoah/stx/internal/pkg/embedts"
 	"github.com/LeonYoah/stx/internal/pkg/syncalert"
 )
 
@@ -326,16 +327,24 @@ type AlertInstanceActionResult struct {
 }
 
 type IntegrationTargetStatus struct {
-	ClusterID    uint       `json:"cluster_id"`
-	ClusterName  string     `json:"cluster_name"`
-	Target       string     `json:"target"`
-	URL          string     `json:"url"`
-	Scope        string     `json:"scope,omitempty"`
-	State        string     `json:"state"`
-	Healthy      bool       `json:"healthy"`
-	StatusCode   int        `json:"status_code"`
-	LastError    string     `json:"last_error,omitempty"`
-	LastScrapeAt *time.Time `json:"last_scrape_at,omitempty"`
+	ClusterID   uint   `json:"cluster_id"`
+	ClusterName string `json:"cluster_name"`
+	Target      string `json:"target"`
+	Scope       string `json:"scope,omitempty"`
+	ScrapeStatus
+}
+
+type ScrapeStatus struct {
+	Kind          string                  `json:"kind,omitempty"`
+	URL           string                  `json:"url"`
+	State         string                  `json:"state"`
+	Healthy       bool                    `json:"healthy"`
+	StatusCode    int                     `json:"status_code"`
+	LastError     string                  `json:"last_error,omitempty"`
+	LastScrapeAt  *time.Time              `json:"last_scrape_at,omitempty"`
+	LastSuccessAt *time.Time              `json:"last_success_at,omitempty"`
+	SwitchedFrom  *embedts.ScrapeFailure  `json:"switched_from,omitempty"`
+	Failures      []embedts.ScrapeFailure `json:"failures,omitempty"`
 }
 
 type IntegrationComponentStatus struct {
@@ -777,18 +786,18 @@ type AlertPolicyConditionDTO struct {
 }
 
 type NotificationDeliveryFilter struct {
-	ChannelID uint                          `json:"channel_id"`
-	PolicyID  uint                          `json:"policy_id"`
-	Status    NotificationDeliveryStatus    `json:"status"`
+	ChannelID         uint                          `json:"channel_id"`
+	PolicyID          uint                          `json:"policy_id"`
+	Status            NotificationDeliveryStatus    `json:"status"`
 	EventType         NotificationDeliveryEventType `json:"event_type"`
 	ClusterID         string                        `json:"cluster_id"`
 	Environment       string                        `json:"environment,omitempty"`
 	ClusterIDs        []string                      `json:"-"`
 	ExcludeClusterIDs []string                      `json:"-"`
 	StartTime         *time.Time                    `json:"start_time"`
-	EndTime   *time.Time                    `json:"end_time"`
-	Page      int                           `json:"page"`
-	PageSize  int                           `json:"page_size"`
+	EndTime           *time.Time                    `json:"end_time"`
+	Page              int                           `json:"page"`
+	PageSize          int                           `json:"page_size"`
 }
 
 type NotificationDeliveryDTO struct {

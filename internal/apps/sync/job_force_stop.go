@@ -37,10 +37,6 @@ var forceStopActiveStatuses = []JobStatus{
 	JobStatusDoingSavepoint, JobStatusFailing,
 }
 
-// ForceStopJob 尽力向引擎再发一次普通停止，无论结果如何都把作业记为已取消，用于引擎无响应、作业卡在停止中等场景。
-// 引擎侧作业可能仍在运行，需要用户到集群确认。
-// ForceStopJob makes a best-effort plain stop on the engine, then marks the job canceled whatever the outcome; it is
-// for an unresponsive engine or a job stuck stopping. The engine-side job may still run, so users must check the cluster.
 func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, error) {
 	ctx = context.WithoutCancel(ctx)
 	instance, err := s.repo.GetJobInstanceByID(ctx, id)
@@ -49,6 +45,9 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 	}
 	if isFinalNormalizedJobStatus(instance.Status) {
 		return nil, ErrJobAlreadyFinished
+	}
+	if err := s.verifyExternalRun(ctx, instance); err != nil {
+		return nil, err
 	}
 	s.bestEffortEngineStop(ctx, instance)
 	previousStatus := instance.Status
@@ -63,15 +62,18 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 		JobStatus:    "CANCELED",
 		FinishedTime: now.Format(time.RFC3339),
 	})
+	if instance.Source == JobSourceExternal {
+		instance.ExternalRunPending = true
+		delete(instance.ResultPreview, "force_stop_verified")
+	}
 	instance.ResultPreview[forceStoppedAtKey] = now.Format(time.RFC3339)
-	// 快照要在写库前采集，才能随 result_preview 一起落库。
-	// Snapshots must be captured before the write so they persist with result_preview.
 	s.archiveApplicationTerminalSnapshots(ctx, instance, "")
 	if err := s.repo.UpdateJobStatus(ctx, instance.ID, forceStopActiveStatuses, applyJobDerivedUpdates(instance, map[string]any{
-		"status":         instance.Status,
-		"finished_at":    instance.FinishedAt,
-		"result_preview": instance.ResultPreview,
-		"error_message":  "",
+		"external_run_pending": instance.ExternalRunPending,
+		"status":               instance.Status,
+		"finished_at":          instance.FinishedAt,
+		"result_preview":       instance.ResultPreview,
+		"error_message":        "",
 	})); err != nil {
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, id)
@@ -90,16 +92,12 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 		logger.WarnF(ctx, "[Sync] force stop: sync preview session failed: job=%d err=%v", instance.ID, err)
 	}
 	logger.WarnF(ctx, "[Sync] job force stopped: job=%d task=%d engine_job_id=%s", instance.ID, instance.TaskID, instance.EngineJobID)
-	// 作业已落为终态，执行记录同步失败不能让请求报错，否则用户会以为没停掉。
-	// The job is already terminal; failing the request on an execution sync error would suggest it was not stopped.
 	if err := s.syncExecutionFromJob(ctx, instance); err != nil {
 		logger.WarnF(ctx, "[Sync] force stop: sync execution failed: job=%d err=%v", instance.ID, err)
 	}
 	return instance, nil
 }
 
-// bestEffortEngineStop 在限定时间内发送普通停止并忽略错误；强制停止不依赖它的结果。
-// bestEffortEngineStop sends a plain stop within a time limit and ignores errors; force stop never depends on it.
 func (s *Service) bestEffortEngineStop(ctx context.Context, instance *JobInstance) {
 	stopCtx, cancel := context.WithTimeout(ctx, forceStopEngineTimeout)
 	defer cancel()

@@ -66,12 +66,6 @@ func (r *Repository) MarkJobInstancesTaskDeleted(ctx context.Context, taskIDs []
 		UpdateColumn("task_deleted_at", at.UTC()).Error
 }
 
-func (r *Repository) BackfillEngineEventJobInstanceID(ctx context.Context, clusterID uint, engineJobID string, jobInstanceID uint) error {
-	return r.db.WithContext(ctx).Model(&EngineEvent{}).
-		Where("cluster_id = ? AND engine_job_id = ? AND job_instance_id IS NULL", clusterID, engineJobID).
-		UpdateColumn("job_instance_id", jobInstanceID).Error
-}
-
 func (r *Repository) ExistingEngineJobIDs(ctx context.Context, clusterID uint, engineJobIDs []string) (map[string]struct{}, error) {
 	out := make(map[string]struct{}, len(engineJobIDs))
 	for start := 0; start < len(engineJobIDs); start += 500 {
@@ -504,7 +498,7 @@ func jobListSubmitSpecSelect(dialect string) string {
 func jobListSelectColumns(dialect string) []string {
 	return []string{
 		"id", "execution_id", "task_id", "task_version", "run_type", "platform_job_id", "engine_job_id",
-		"recovered_from_instance_id", "status", "cluster_id", "job_mode", "source", "task_deleted_at",
+		"external_run_pending", "recovered_from_instance_id", "status", "cluster_id", "job_mode", "source", "task_deleted_at",
 		"last_synced_at", "sync_state", "sync_fail_count", "result_preview", "error_message", "started_at",
 		"finished_at", "created_by", "created_at", "updated_at", "external_ref", "attach_generation",
 		jobListSubmitSpecSelect(dialect) + " AS submit_spec",
@@ -817,6 +811,9 @@ func (r *Repository) CountJobInstancesByStatus(ctx context.Context, filter *JobF
 }
 
 func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter *JobFilter, withStatus bool) *gorm.DB {
+	if filter == nil || filter.JobID == 0 {
+		query = query.Where("external_next_id IS NULL")
+	}
 	if filter == nil {
 		return query
 	}
@@ -1201,6 +1198,7 @@ func (r *Repository) ListRecentTerminalJobInstances(ctx context.Context, limit i
 	}
 	var instances []*JobInstance
 	q := r.db.WithContext(ctx).
+		Where("external_next_id IS NULL").
 		Where("status IN ?", terminal).
 		Where("engine_job_id <> ''")
 	if !since.IsZero() {
@@ -1342,7 +1340,7 @@ func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []Jo
 		return err
 	}
 	result := r.db.WithContext(ctx).Model(&JobInstance{}).
-		Where("id = ? AND status IN ?", id, expected).
+		Where("id = ? AND status IN ? AND external_next_id IS NULL", id, expected).
 		Updates(updates)
 	if result.Error != nil {
 		return result.Error

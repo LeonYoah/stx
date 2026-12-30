@@ -7051,6 +7051,7 @@ export function DataSyncStudio() {
 
       <JobDetailDialog
         job={detailJob}
+        onSelectRun={(next) => openJobDetail(next, detailTab)}
         open={detailJob !== null}
         onOpenChange={(open) => {
           if (!open) {

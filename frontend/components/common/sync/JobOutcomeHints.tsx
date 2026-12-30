@@ -33,10 +33,6 @@ import {
   isSubmitOutcomeUnknown,
 } from './sync-studio-utils';
 
-/**
- * 作业状态旁的结果提示：提交确认中、提交超时、停止超时、停止未生效。没有需要提示的情况时不渲染。
- * Outcome hints next to a job status: confirming submit, submit timed out, stop overdue, stop reverted. Renders nothing otherwise.
- */
 export function JobOutcomeHints({
   job,
   className,
@@ -49,6 +45,14 @@ export function JobOutcomeHints({
     return null;
   }
   const hints: Array<{key: string; label: string; tooltip: string; tone: 'warn' | 'error'}> = [];
+  if (job.external_run_pending) {
+    hints.push({
+      key: 'run-pending',
+      label: t('jobDetail.runPending'),
+      tooltip: t('jobDetail.runPendingHint'),
+      tone: 'warn',
+    });
+  }
   if (isSubmitOutcomeUnknown(job)) {
     const deadline = getSubmitOutcomeDeadline(job);
     hints.push({

@@ -7654,6 +7654,11 @@
       "retentionHint": "保留 7 天"
     },
     "jobDetail": {
+      "runPending": "轮次待确认",
+      "runPendingHint": "引擎记录与本次运行不一致，正在核实创建时间。",
+      "runHistory": "历次运行",
+      "endedUnknown": "结束状态未知",
+      "runLoadFailed": "无法读取这次运行，请重新选择。",
       "title": "作业 #{id}",
       "copy": "复制",
       "copied": "已复制",

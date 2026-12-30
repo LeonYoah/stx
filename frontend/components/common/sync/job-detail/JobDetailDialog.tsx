@@ -17,7 +17,7 @@
 
 'use client';
 
-import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
 import {useRouter} from 'next/navigation';
 import {ArrowUpRight, TriangleAlert} from 'lucide-react';
@@ -32,6 +32,7 @@ import {
 import {useTranslations} from 'next-intl';
 import {Badge, type BadgeTone} from '@/components/arc/badge/badge';
 import {Button} from '@/components/arc/button/button';
+import {Select} from '@/components/arc/select/select';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {EmptyState} from '@/components/arc/empty-state/empty-state';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -150,6 +151,7 @@ export function JobDetailDialog({
   job,
   open,
   onOpenChange,
+  onSelectRun,
   tab,
   onTabChange,
   actionContext,
@@ -165,6 +167,7 @@ export function JobDetailDialog({
   job: SyncJobInstance | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onSelectRun?: (next: SyncJobInstance) => void;
   tab: JobDetailTab;
   onTabChange: (tab: JobDetailTab) => void;
   actionContext: JobDetailActionContext;
@@ -267,6 +270,7 @@ export function JobDetailDialog({
     statusLower === 'failed' ||
     statusLower === 'canceled' ||
     statusLower === 'cancelled' ||
+    statusLower === 'ended_unknown' ||
     statusLower === 'savepoint_done' ||
     statusLower === 'savepoint_failed';
 
@@ -300,6 +304,31 @@ export function JobDetailDialog({
   );
   const effectiveMetricsUnit: MetricUnitMode = canSwitchMetricsUnit ? metricsUnit : 'rows';
 
+  const runRequest = useRef<symbol | null>(null);
+  const [runLoadFailed, setRunLoadFailed] = useState(false);
+  useEffect(() => {
+    setRunLoadFailed(false);
+    return () => {
+      runRequest.current = null;
+    };
+  }, [job?.id, open]);
+
+  async function selectRun(id: number) {
+    const request = Symbol();
+    runRequest.current = request;
+    setRunLoadFailed(false);
+    try {
+      const next = await services.sync.getJob(id);
+      if (request === runRequest.current && next.id === id) {
+        onSelectRun?.(next);
+      }
+    } catch {
+      if (request === runRequest.current) {
+        setRunLoadFailed(true);
+      }
+    }
+  }
+
   if (!job) {
     return null;
   }
@@ -322,7 +351,10 @@ export function JobDetailDialog({
     ? eventsSnapshot!.events
     : k8sEvents;
 
-  const duration = formatJobDuration(job.started_at, job.finished_at);
+  const duration = job.status === 'ended_unknown' ? '-' : formatJobDuration(job.started_at, job.finished_at);
+  const runs = job.external_runs ?? [];
+  const historical = runs.length > 0 && runs[0].id !== job.id;
+  const runLabel = (status: string) => status === 'ended_unknown' ? t('endedUnknown') : getJobStatusLabel(status);
   const meta: Array<{label: string; value: string; mono?: boolean; copy?: boolean}> = [
     ...(job.platform_job_id ? [{label: t('meta.platformJobId'), value: job.platform_job_id, mono: true, copy: true}] : []),
     ...(applicationId
@@ -347,11 +379,25 @@ export function JobDetailDialog({
           <span className='flex flex-wrap items-center gap-2 pr-4'>
             <span>{jobDisplayName(job)}</span>
             <Badge tone={jobStatusTone(displayStatus)} size='sm' dot outline>
-              {job.status === 'cancelling' || job.status === 'cancel_requested' ? tJob('groups.stopping') : getJobStatusLabel(displayStatus)}
+              {job.status === 'cancelling' || job.status === 'cancel_requested' ? tJob('groups.stopping') : runLabel(job.status === 'ended_unknown' ? job.status : displayStatus)}
             </Badge>
             <JobOutcomeHints job={job} />
+            {onSelectRun && runs.length > 1 ? (
+              <span className='min-w-0 max-w-full tabular-nums'>
+                <Select
+                  aria-label={t('runHistory')}
+                  value={String(job.id)}
+                  options={runs.map((run) => ({
+                    value: String(run.id),
+                    label: `#${run.id} · ${formatJobDateTime(run.started_at)} · ${runLabel(run.status)}`,
+                  }))}
+                  onValueChange={(id) => void selectRun(Number(id))}
+                />
+              </span>
+            ) : null}
+            {runLoadFailed ? <span role='alert'>{t('runLoadFailed')}</span> : null}
             <span className='ml-auto flex flex-wrap items-center gap-1.5'>
-              {clusterId && engineJobId && !local && !isK8sAppJob ? (
+              {clusterId && engineJobId && !historical && !job.external_run_pending && !local && !isK8sAppJob ? (
                 <SeaTunnelObserveMenu clusterId={clusterId} engineJobId={engineJobId} variant='button' />
               ) : null}
               {showOpenInWorkbench && job.source !== 'external' && Number(job.task_id) > 0 ? (

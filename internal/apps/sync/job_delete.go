@@ -91,7 +91,7 @@ var ErrInvalidJobDeleteRequest = errors.New("sync: invalid job delete request")
 
 func isJobDeletableStatus(status JobStatus) bool {
 	switch status {
-	case JobStatusSuccess, JobStatusSavepointDone, JobStatusFailed, JobStatusCanceled:
+	case JobStatusSuccess, JobStatusSavepointDone, JobStatusEndedUnknown, JobStatusFailed, JobStatusCanceled:
 		return true
 	default:
 		return false

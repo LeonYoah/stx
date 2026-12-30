@@ -3061,6 +3061,14 @@ export function getDisplayJobLifecycleStatus(
   if (!job) {
     return '-';
   }
+  if (job.source === 'external') {
+    if (job.status === 'cancel_requested' || job.status === 'cancelling') {
+      return 'CANCELING';
+    }
+    if (job.status === 'doing_savepoint' || isJobLifecycleTerminal(job.status)) {
+      return normalizeJobLifecycleStatus(job.status);
+    }
+  }
   const rawJobStatus = String(toObject(job.result_preview).job_status || '')
     .trim()
     .toUpperCase();
@@ -3188,6 +3196,7 @@ export function isJobLifecycleActive(
     case 'SUBMITTED':
     case 'RECONCILING':
     case 'RUNNING':
+    case 'FAILING':
     case 'DOING_SAVEPOINT':
     case 'CANCELING':
       return true;
@@ -3204,7 +3213,7 @@ export function isJobLifecycleTerminal(
     case 'FINISHED':
     case 'SAVEPOINT_DONE':
     case 'FAILED':
-    case 'FAILING':
+    case 'ENDED_UNKNOWN':
     case 'CANCELED':
     case 'CANCELLED':
       return true;
@@ -3227,6 +3236,7 @@ export function canRecoverFromJob(job: SyncJobSummary | null): boolean {
 }
 
 const DELETABLE_JOB_STATUSES: SyncJobStatus[] = [
+  'ended_unknown',
   'success',
   'savepoint_done',
   'failed',
@@ -3294,11 +3304,11 @@ export function getJobActionState(
       canRecoverFromJob(job) &&
       permittedRecover,
     showStop,
-    canStop: permittedStop,
+    canStop: !job.external_run_pending && permittedStop,
     showDelete: isJobDeletable(job),
     canDelete: permittedDelete,
     showForceStop: isForceStoppable(job),
-    canForceStop: job.can_force_stop ?? permittedDelete,
+    canForceStop: !job.external_run_pending && (job.can_force_stop ?? permittedDelete),
   };
 }
 

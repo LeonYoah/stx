@@ -522,9 +522,12 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 		}
 		finishedMap[strings.TrimSpace(item.JobID)] = item
 	}
+	var observations map[string][]externalObservation
 	if discover {
+		var ids []string
+		ids, observations = externalObservations(ctx, clusterID, running, finished)
 		defer func() {
-			if err := s.discoverExternalJobs(ctx, clusterID, endpoint, running, finished); err != nil {
+			if err := s.discoverExternalObservations(ctx, clusterID, endpoint, ids, observations); err != nil {
 				logger.WarnF(ctx, "[Sync] external job discovery failed: cluster=%d err=%v", clusterID, err)
 			}
 		}()
@@ -564,7 +567,37 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 		if engineJobID == "" {
 			continue
 		}
-		if item, ok := runningMap[engineJobID]; ok {
+		active, end := runningMap[engineJobID], finishedMap[engineJobID]
+		if job.Source == JobSourceExternal && (active != nil || end != nil) {
+			if observations == nil {
+				_, observations = externalObservations(ctx, clusterID, running, finished)
+			}
+			rows := observations[engineJobID]
+			if len(rows) == 0 {
+				continue
+			}
+			latest := rows[len(rows)-1]
+			if latest.start > runStart(job) {
+				for _, previous := range rows[:len(rows)-1] {
+					if previous.start != runStart(job) || previous.conflict || !isFinalEngineJobStatus(previous.item.JobStatus) || engineStart(ctx, clusterID, previous.item.FinishedTime) > latest.start {
+						continue
+					}
+					if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(previous.item)); err != nil {
+						s.recordJobSyncFailure(ctx, job)
+					}
+					break
+				}
+				continue
+			}
+			if latest.conflict || !sameExternalRun(ctx, job, engineListItemToInfo(latest.item)) {
+				continue
+			}
+			active, end = latest.item, nil
+			if isFinalEngineJobStatus(latest.item.JobStatus) {
+				active, end = nil, latest.item
+			}
+		}
+		if item := active; item != nil {
 			if item.Metrics != nil || !s.jobWatchedRecently(job.ID) {
 				if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(item)); err != nil {
 					s.recordJobSyncFailure(ctx, job)
@@ -580,7 +613,7 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 			})
 			continue
 		}
-		if item, ok := finishedMap[engineJobID]; ok {
+		if item := end; item != nil {
 			if item.Metrics != nil {
 				if _, err := s.applyEngineJobInfoUpdate(ctx, job, engineListItemToInfo(item)); err != nil {
 					s.recordJobSyncFailure(ctx, job)
@@ -677,7 +710,14 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 					}
 					continue
 				}
+				if task.job.Source == JobSourceExternal && task.listItem != nil && !sameExternalRun(ctx, task.job, detail) {
+					detail = engineListItemToInfo(task.listItem)
+				}
 				if task.kind == reconcileDetailOrphanCheck && engineJobInfoLooksOrphaned(detail) {
+					if task.job.Source == JobSourceExternal {
+						s.recordJobSyncFailure(ctx, task.job)
+						continue
+					}
 					if submitOutcomeIsUnknown(task.job) {
 						if submitOutcomePending(task.job, time.Now()) {
 							continue
@@ -790,7 +830,7 @@ func (s *Service) backfillTerminalJobFinalMetrics(ctx context.Context) {
 	unreachable := map[string]bool{}
 	endpointCache := newJobEndpointResolveCache()
 	for _, job := range jobs {
-		if job == nil || isApplicationJob(job) || hasFinalMetricsLog(job.ResultPreview) {
+		if job == nil || job.ExternalNextID != nil || job.ExternalRunPending || isApplicationJob(job) || hasFinalMetricsLog(job.ResultPreview) {
 			continue
 		}
 		if strings.TrimSpace(job.EngineJobID) == "" {

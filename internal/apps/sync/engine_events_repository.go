@@ -158,15 +158,80 @@ func (r *Repository) PurgeEngineEventsBefore(ctx context.Context, cutoff time.Ti
 	return result.RowsAffected, result.Error
 }
 
-func (r *Repository) FindLatestJobInstanceByEngineJobID(ctx context.Context, engineJobID string) (*JobInstance, error) {
-	var instance JobInstance
-	if err := r.db.WithContext(ctx).Where("engine_job_id = ?", engineJobID).Order("id DESC").Take(&instance).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrJobInstanceNotFound
-		}
-		return nil, err
+func (s *Service) clusterEventJobs(ctx context.Context, clusterID uint, engineJobID string) []*JobInstance {
+	var jobs []*JobInstance
+	if err := s.repo.db.WithContext(ctx).Select("id,cluster_id,task_id,source,started_at,finished_at,status,last_synced_at,external_next_id,external_run_pending").Where("cluster_id IN ? AND engine_job_id = ?", []uint{0, clusterID}, engineJobID).Order("id DESC").Find(&jobs).Error; err != nil {
+		return nil
 	}
-	return &instance, nil
+	matches := jobs[:0]
+	for _, job := range jobs {
+		if job.ClusterID == 0 {
+			full, err := s.repo.GetJobInstanceByID(ctx, job.ID)
+			if err != nil || clusterIDForJob(ctx, s, full, map[uint]uint{}) != clusterID {
+				continue
+			}
+			job = full
+		}
+		if job.Source != JobSourceExternal {
+			return []*JobInstance{job}
+		}
+		matches = append(matches, job)
+	}
+	return matches
+}
+
+func eventRun(jobs []*JobInstance, at int64) *JobInstance {
+	for i, job := range jobs {
+		if job.Source != JobSourceExternal {
+			return job
+		}
+		if runStart(job) == 0 || at <= 0 {
+			return nil
+		}
+		if at < runStart(job)*1000 {
+			continue
+		}
+		if job.ExternalRunPending {
+			return nil
+		}
+		if job.Status == JobStatusEndedUnknown && i > 0 && at < runStart(jobs[i-1])*1000 {
+			return job
+		}
+		if end := externalEventEnd(job); end > 0 && at < end {
+			return job
+		}
+		return nil
+	}
+	return nil
+}
+
+func externalEventEnd(job *JobInstance) int64 {
+	if job.FinishedAt != nil {
+		return (job.FinishedAt.Unix() + 1) * 1000
+	}
+	if job.LastSyncedAt != nil {
+		return job.LastSyncedAt.UnixMilli() + 1
+	}
+	return 0
+}
+
+func (r *Repository) reconcileExternalEvents(ctx context.Context, old, job *JobInstance) error {
+	boundary := runStart(job) * 1000
+	if err := r.db.WithContext(ctx).Model(&EngineEvent{}).Where("cluster_id = ? AND engine_job_id = ? AND job_instance_id = ? AND event_time_ms >= ?", job.ClusterID, job.EngineJobID, old.ID, boundary).UpdateColumn("job_instance_id", nil).Error; err != nil {
+		return err
+	}
+	end := min(boundary, externalEventEnd(old))
+	if old.Status == JobStatusEndedUnknown {
+		end = boundary
+	}
+	return r.db.WithContext(ctx).Model(&EngineEvent{}).Where("cluster_id = ? AND engine_job_id = ? AND job_instance_id IS NULL AND event_time_ms >= ? AND event_time_ms < ?", old.ClusterID, old.EngineJobID, runStart(old)*1000, end).UpdateColumn("job_instance_id", old.ID).Error
+}
+
+func (r *Repository) assignExternalEvents(ctx context.Context, job *JobInstance) error {
+	if job.Source != JobSourceExternal || runStart(job) == 0 || job.ExternalNextID != nil || job.ExternalRunPending {
+		return nil
+	}
+	return r.db.WithContext(ctx).Model(&EngineEvent{}).Where("cluster_id = ? AND engine_job_id = ? AND job_instance_id IS NULL AND event_time_ms >= ? AND event_time_ms < ?", job.ClusterID, job.EngineJobID, runStart(job)*1000, externalEventEnd(job)).UpdateColumn("job_instance_id", job.ID).Error
 }
 
 func (r *Repository) ListSchemaChangeEventsBetween(ctx context.Context, start, end time.Time, clusterID uint, limit int) ([]*EngineEvent, error) {

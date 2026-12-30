@@ -30,8 +30,6 @@ import (
 
 const syncExecutionModule = "sync"
 
-// ExecutionRequest 保存一次同步写操作的非敏感请求元数据。
-// ExecutionRequest stores non-sensitive request metadata for one sync write operation.
 type ExecutionRequest struct {
 	RequestID      string
 	IdempotencyKey string
@@ -39,8 +37,6 @@ type ExecutionRequest struct {
 	ClientType     string
 }
 
-// ListJobsForActor 按当前用户归属列出作业，管理员或具备任务查看权限的用户可查看任务历史。
-// ListJobsForActor lists jobs owned by the current user, while administrators or users with task view access may view task job history.
 func (s *Service) ListJobsForActor(ctx context.Context, actor executionapp.Actor, filter *JobFilter) ([]*JobInstance, int64, error) {
 	if filter == nil {
 		filter = &JobFilter{}
@@ -48,8 +44,6 @@ func (s *Service) ListJobsForActor(ctx context.Context, actor executionapp.Actor
 		clone := *filter
 		filter = &clone
 	}
-	// 可见范围与 GetJob 一致：自己创建的作业 + 可查看任务下的作业（见 scopeJobFilterForActor）。
-	// Visibility matches GetJob: own jobs plus jobs under viewable tasks (see scopeJobFilterForActor).
 	if err := s.scopeJobFilterForActor(ctx, actor, filter); err != nil {
 		return nil, 0, err
 	}
@@ -116,15 +110,22 @@ func (s *Service) GetJobForActor(ctx context.Context, actor executionapp.Actor, 
 	}
 	if fresh {
 		refreshed, refreshErr := s.refreshJobInstance(ctx, instance)
-		s.decorateJobRuntime(refreshed)
-		return refreshed, refreshErr
+		if refreshErr != nil {
+			return nil, refreshErr
+		}
+		instance = refreshed
+	}
+	if instance.Source == JobSourceExternal && instance.ClusterID != 0 && instance.EngineJobID != "" {
+		runs, err := s.repo.externalRuns(ctx, instance)
+		if err != nil {
+			return nil, err
+		}
+		instance.ExternalRuns = runs
 	}
 	s.decorateJobRuntime(instance)
 	return instance, nil
 }
 
-// GetJobLogsForActor 在权限检查后读取作业日志。
-// GetJobLogsForActor reads job logs after enforcing permission.
 func (s *Service) GetJobLogsForActor(ctx context.Context, actor executionapp.Actor, id uint, offset string, limitBytes int, keyword, level string) (*JobLogsResult, error) {
 	if _, err := s.getJobInstanceForActor(ctx, actor, id); err != nil {
 		return nil, err
@@ -133,8 +134,6 @@ func (s *Service) GetJobLogsForActor(ctx context.Context, actor executionapp.Act
 	return s.GetJobLogs(ctx, id, offset, limitBytes, keyword, level)
 }
 
-// GetPreviewSnapshotForActor 在权限检查后读取预览结果。
-// GetPreviewSnapshotForActor reads a preview snapshot after enforcing permission.
 func (s *Service) GetPreviewSnapshotForActor(ctx context.Context, actor executionapp.Actor, id uint, tablePath string) (*PreviewSnapshot, error) {
 	if _, err := s.getJobInstanceForActor(ctx, actor, id); err != nil {
 		return nil, err
@@ -142,8 +141,6 @@ func (s *Service) GetPreviewSnapshotForActor(ctx context.Context, actor executio
 	return s.GetPreviewSnapshot(ctx, id, tablePath)
 }
 
-// GetJobCheckpointSnapshotForActor 在权限检查后读取 Checkpoint 信息。
-// GetJobCheckpointSnapshotForActor reads checkpoint data after enforcing permission.
 func (s *Service) GetJobCheckpointSnapshotForActor(ctx context.Context, actor executionapp.Actor, id uint, pipelineID *int, limit int, status string) (*CheckpointSnapshot, error) {
 	if _, err := s.getJobInstanceForActor(ctx, actor, id); err != nil {
 		return nil, err
@@ -151,8 +148,6 @@ func (s *Service) GetJobCheckpointSnapshotForActor(ctx context.Context, actor ex
 	return s.GetJobCheckpointSnapshot(ctx, id, pipelineID, limit, status)
 }
 
-// CancelJobForActor 在权限检查后请求取消作业，权限见 EvaluateJobPermissions。
-// CancelJobForActor requests cancellation after the EvaluateJobPermissions check.
 func (s *Service) CancelJobForActor(ctx context.Context, actor executionapp.Actor, id uint, stopWithSavepoint bool) (*JobInstance, error) {
 	if err := s.enforceSchedulerScope(ctx, 0, id); err != nil {
 		return nil, err
@@ -167,7 +162,6 @@ func (s *Service) CancelJobForActor(ctx context.Context, actor executionapp.Acto
 	return s.CancelJob(ctx, id, stopWithSavepoint)
 }
 
-// PreviewTaskForActor 检查运行权限后启动预览任务。
 func (s *Service) PreviewTaskForActor(ctx context.Context, actor executionapp.Actor, id uint, opts *PreviewTaskRequest, request ExecutionRequest) (*JobInstance, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -179,13 +173,10 @@ func (s *Service) PreviewTaskForActor(ctx context.Context, actor executionapp.Ac
 	return s.PreviewTaskWithExecution(ctx, id, uint(actor.UserID), opts, request)
 }
 
-// SubmitTaskForActor 检查运行权限后提交运行任务。
 func (s *Service) SubmitTaskForActor(ctx context.Context, actor executionapp.Actor, id uint, draft *TaskDraftPayload, request ExecutionRequest) (*JobInstance, error) {
 	return s.SubmitTaskForActorWithOptions(ctx, actor, id, &SubmitOptions{Draft: draft}, request)
 }
 
-// SubmitTaskForActorWithOptions 在权限和调度令牌校验后提交或接管作业。
-// SubmitTaskForActorWithOptions submits or attaches after permission and scheduler-token checks.
 func (s *Service) SubmitTaskForActorWithOptions(ctx context.Context, actor executionapp.Actor, id uint, opts *SubmitOptions, request ExecutionRequest) (*JobInstance, error) {
 	task, err := s.repo.GetTaskByID(ctx, id)
 	if err != nil {
@@ -200,16 +191,12 @@ func (s *Service) SubmitTaskForActorWithOptions(ctx context.Context, actor execu
 	return s.SubmitTaskWithExecutionOptions(ctx, id, uint(actor.UserID), opts, request)
 }
 
-// PreviewTaskWithExecution 创建公共执行记录后启动预览任务。
-// PreviewTaskWithExecution starts a preview task after creating its shared execution record.
 func (s *Service) PreviewTaskWithExecution(ctx context.Context, id, createdBy uint, opts *PreviewTaskRequest, request ExecutionRequest) (*JobInstance, error) {
 	return s.runWithExecution(ctx, createdBy, "sync.task.preview", executionapp.RiskLevelR0, request, func(runCtx context.Context) (*JobInstance, error) {
 		return s.PreviewTask(runCtx, id, createdBy, opts)
 	})
 }
 
-// SubmitTaskWithExecution 创建公共执行记录后提交运行任务。
-// SubmitTaskWithExecution submits a run task after creating its shared execution record.
 func (s *Service) SubmitTaskWithExecution(ctx context.Context, id, createdBy uint, draft *TaskDraftPayload, request ExecutionRequest) (*JobInstance, error) {
 	return s.SubmitTaskWithExecutionOptions(ctx, id, createdBy, &SubmitOptions{Draft: draft}, request)
 }
@@ -356,13 +343,9 @@ func (s *Service) syncExecutionFromJob(ctx context.Context, job *JobInstance) er
 	if item.Status == target {
 		return nil
 	}
-	// 公共执行终态不可逆；忽略作业刷新过程中迟到的非终态结果。
-	// Shared execution terminal states are immutable; ignore stale non-terminal job refreshes.
 	if executionapp.IsTerminal(item.Status) {
 		return nil
 	}
-	// 忽略运行时查询返回的已过期早期状态，避免只读接口触发反向迁移错误。
-	// Ignore stale earlier runtime states so read-only requests do not trigger reverse-transition errors.
 	if staleExecutionRefresh(item.Status, target) {
 		return nil
 	}
@@ -464,8 +447,6 @@ func executionProgressFromJob(status JobStatus) int {
 	}
 }
 
-// RequestCancel 实现公共执行协议的同步任务真实取消入口。
-// RequestCancel implements the real cancellation entry for sync jobs under the shared execution contract.
 func (s *Service) RequestCancel(ctx context.Context, item *executionapp.Execution, _ executionapp.Actor) (executionapp.CancelResult, error) {
 	if item == nil || strings.TrimSpace(item.ModuleRef) == "" {
 		return executionapp.CancelResult{}, ErrJobInstanceNotFound
@@ -490,8 +471,6 @@ func withSyncTransitionSource(ctx context.Context, job *JobInstance) context.Con
 	if source == "" {
 		source = executionapp.TriggerSourceRequest
 	}
-	// 仅在对账写入时把 ds: 作业标成 Dolphin Worker；用户请求路径保持 request。
-	// Only mark ds: jobs as Dolphin Worker on reconciler writes; user request paths stay request.
 	if source == executionapp.TriggerSourceReconciler && job != nil {
 		if _, _, ok := parseDolphinExternalRef(job.ExternalRef); ok {
 			source = executionapp.TriggerSourceDolphinWorker
@@ -522,8 +501,6 @@ func syncExecutionFailureFields(err error) (code, message string) {
 	}
 }
 
-// ForceStopJobForActor 在权限检查后强制结束作业，权限见 EvaluateJobPermissions 的 CanForceStop。
-// ForceStopJobForActor force-ends a job after the CanForceStop check in EvaluateJobPermissions.
 func (s *Service) ForceStopJobForActor(ctx context.Context, actor executionapp.Actor, id uint) (*JobInstance, error) {
 	if err := s.enforceSchedulerScope(ctx, 0, id); err != nil {
 		return nil, err

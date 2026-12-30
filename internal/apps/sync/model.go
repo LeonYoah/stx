@@ -129,6 +129,7 @@ const (
 	JobStatusFailed          JobStatus = "failed"
 	JobStatusCanceled        JobStatus = "canceled"
 	JobStatusSavepointDone   JobStatus = "savepoint_done"
+	JobStatusEndedUnknown    JobStatus = "ended_unknown"
 )
 
 type JobSyncState string
@@ -384,6 +385,10 @@ func (TaskVersion) TableName() string {
 }
 
 type JobInstance struct {
+	ExternalRunKey          *string         `json:"-" gorm:"size:320;uniqueIndex"`
+	ExternalNextID          *uint           `json:"-"`
+	ExternalRunPending      bool            `json:"external_run_pending,omitempty" gorm:"not null;default:false"`
+	ExternalRuns            []ExternalRun   `json:"external_runs,omitempty" gorm:"-"`
 	ID                      uint            `json:"id" gorm:"primaryKey;autoIncrement;index:idx_sync_jobs_sort_started_id,priority:2;index:idx_sync_jobs_task_sort_started_id,priority:3;index:idx_sync_jobs_status_sort_started_id,priority:3;index:idx_sync_jobs_cluster_sort_started_id,priority:3;index:idx_sync_jobs_read_total_id,priority:2;index:idx_sync_jobs_write_total_id,priority:2;index:idx_sync_jobs_read_rate_id,priority:2;index:idx_sync_jobs_write_rate_id,priority:2;index:idx_sync_jobs_source_job_name_id,priority:3"`
 	ExecutionID             string          `json:"execution_id" gorm:"size:36"`
 	TaskID                  uint            `json:"task_id" gorm:"not null;index:idx_sync_jobs_task_status_id,priority:1;index:idx_sync_jobs_task_run_created,priority:1;index:idx_sync_jobs_task_sort_started_id,priority:1"`

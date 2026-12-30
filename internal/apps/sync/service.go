@@ -1885,6 +1885,11 @@ func (s *Service) GetJobCheckpointSnapshot(
 		Available:     false,
 		History:       []*EngineCheckpointRecord{},
 	}
+	if instance.Source == JobSourceExternal && s.verifyExternalRun(ctx, instance) != nil {
+		snapshot.EmptyReason = "checkpoint_run_unavailable"
+		snapshot.Message = locale.Pick(ctx, "无法确认引擎当前运行的是本次作业。", "The current engine run could not be verified.")
+		return snapshot, nil
+	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		snapshot.EmptyReason = "checkpoint_not_supported_local"
 		snapshot.Message = locale.Pick(
@@ -2509,6 +2514,9 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 	}
 	if isFinalNormalizedJobStatus(instance.Status) {
 		return nil, ErrJobAlreadyFinished
+	}
+	if err := s.verifyExternalRun(ctx, instance); err != nil {
+		return nil, err
 	}
 	if stopWithSavepoint && submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		return nil, ErrLocalSavepointUnsupported
@@ -3718,6 +3726,9 @@ func (s *Service) refreshJobInstance(ctx context.Context, instance *JobInstance)
 	if s.engineClient == nil || strings.TrimSpace(instance.EngineJobID) == "" {
 		return instance, nil
 	}
+	if instance.ExternalNextID != nil || instance.Status == JobStatusEndedUnknown {
+		return instance, nil
+	}
 	if isFinalNormalizedJobStatus(instance.Status) {
 		jobStatus := strings.ToUpper(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")))
 
@@ -3770,12 +3781,12 @@ func (s *Service) syncPreviewSessionTerminalState(ctx context.Context, instance 
 }
 
 func isFinalNormalizedJobStatus(status JobStatus) bool {
-	return status == JobStatusSuccess || status == JobStatusFailed || status == JobStatusCanceled || status == JobStatusSavepointDone
+	return status == JobStatusSuccess || status == JobStatusFailed || status == JobStatusCanceled || status == JobStatusSavepointDone || status == JobStatusEndedUnknown
 }
 
 func isFinalEngineJobStatus(status string) bool {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "FINISHED", "SUCCESS", "FAILED", "FAILING", "CANCELED", "CANCELLED", "SAVEPOINT_DONE":
+	case "FINISHED", "SUCCESS", "FAILED", "CANCELED", "CANCELLED", "SAVEPOINT_DONE":
 		return true
 	default:
 		return false

@@ -551,6 +551,9 @@ func (s *Service) getJobLogsForInstance(ctx context.Context, instance *JobInstan
 		EmptyReason: "logs_not_ready",
 		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
+	if instance.ExternalNextID != nil || instance.ExternalRunPending {
+		return attachJobMetricsLog(emptyResult, instance), nil
+	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		result, err := s.getLocalJobLogs(ctx, instance, offset, limitBytes, keyword, level)
 		if errors.Is(err, ErrJobLogsUnavailable) {
@@ -1099,6 +1102,9 @@ func (s *Service) OpenJobLogsDownloadForActor(ctx context.Context, actor executi
 }
 
 func (s *Service) openJobLogsDownloadForInstance(ctx context.Context, instance *JobInstance, role, podName string) (*JobLogsDownloadStream, error) {
+	if instance != nil && (instance.ExternalNextID != nil || instance.ExternalRunPending) {
+		return nil, ErrJobLogsUnavailable
+	}
 	if instance == nil {
 		return nil, ErrJobInstanceNotFound
 	}

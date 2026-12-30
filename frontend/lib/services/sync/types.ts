@@ -38,6 +38,7 @@ export type SyncJobStatus =
   | 'success'
   | 'failed'
   | 'canceled'
+  | 'ended_unknown'
   | 'savepoint_done';
 export type SyncFormat = 'hocon' | 'json';
 
@@ -423,6 +424,8 @@ export interface SyncJobInstance {
   platform_job_id: string;
   engine_job_id: string;
   recovered_from_instance_id?: number;
+  external_run_pending?: boolean;
+  external_runs?: Array<Pick<SyncJobInstance, 'id' | 'status' | 'started_at' | 'finished_at'>>;
   status: SyncJobStatus;
   last_synced_at?: string;
   sync_state?: 'ok' | 'degraded' | 'stale' | 'unknown';

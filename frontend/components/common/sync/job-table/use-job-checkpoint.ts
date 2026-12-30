@@ -117,6 +117,9 @@ export function useJobCheckpoint({
         submitSpec['execution_backend'] === 'kubernetes_application';
       if (
         !target ||
+        target.external_run_pending ||
+        (target.source === 'external' &&
+          (!target.external_runs?.length || target.external_runs[0].id !== target.id)) ||
         submitSpecExecutionMode(target.submit_spec) === 'local' ||
         isK8sAppJob ||
         !clusterId ||
@@ -161,7 +164,17 @@ export function useJobCheckpoint({
         }
         const items = Array.isArray(listResult.data.items)
           ? listResult.data.items
-              .filter((item) => !item.directory && !!item.path)
+              .filter((item) => {
+                if (item.directory || !item.path) {
+                  return false;
+                }
+                if (target.source !== 'external') {
+                  return true;
+                }
+                const modified = Date.parse(item.modified_at ?? '');
+                return modified >= Date.parse(target.started_at ?? '') &&
+                  (!target.finished_at || modified < Date.parse(target.finished_at) + 1000);
+              })
               .sort((left, right) =>
                 (right.modified_at || '').localeCompare(left.modified_at || ''),
               )

@@ -61,7 +61,7 @@ func (s *Service) collectJobObservabilityMetrics(ctx context.Context) {
 	}
 	exporter := getJobPrometheusExporter()
 	for _, job := range jobs {
-		if job == nil || !isRealtimeObservableStatus(job.Status) {
+		if job == nil || job.ExternalNextID != nil || job.ExternalRunPending || !isRealtimeObservableStatus(job.Status) {
 			continue
 		}
 		s.collectOneJobCheckpoint(ctx, job, exporter)

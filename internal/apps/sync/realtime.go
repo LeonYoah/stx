@@ -235,7 +235,7 @@ func (s *Service) getJobRealtime(ctx context.Context, job *JobInstance, windowMs
 		result.Reason = RealtimeReasonVersionUnsupported
 		return result, nil
 	}
-	if !isRealtimeObservableStatus(job.Status) {
+	if !isRealtimeObservableStatus(job.Status) || job.ExternalNextID != nil || job.ExternalRunPending {
 		result.Reason = RealtimeReasonNotRunning
 		return result, nil
 	}

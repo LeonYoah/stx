@@ -104,6 +104,7 @@ const isTerminalStatus = (status?: string) => {
     value === 'failed' ||
     value === 'canceled' ||
     value === 'cancelled' ||
+    value === 'ended_unknown' ||
     value === 'savepoint_done'
   );
 };

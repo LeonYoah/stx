@@ -25,6 +25,7 @@ import (
 	"time"
 
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/LeonYoah/stx/internal/logger"
 )
 
 func engineListItemToInfo(item *EngineJobListItem) *EngineJobInfo {
@@ -66,11 +67,9 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 	if info == nil {
 		return instance, nil
 	}
-	// 提交结果未知的作业：引擎给出真实状态才算确认；空壳交给对账判断是否过期。
-	// 恢复提交沿用旧 jobId，截止前不采信可能属于上一轮运行的终态。
-	// Unknown-outcome submits are confirmed only by a real engine status; empty shells are left to reconcile's expiry
-	// check. Recovery submits reuse the old jobId, so terminal states that may belong to the previous run are ignored
-	// until the deadline.
+	if !s.acceptEngineRun(ctx, instance, info) {
+		return instance, nil
+	}
 	submitConfirmed := false
 	if submitOutcomeIsUnknown(instance) {
 		status := strings.TrimSpace(info.JobStatus)
@@ -84,6 +83,45 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 		submitConfirmed = true
 	}
 	previousStatus := instance.Status
+	updates := prepareEngineUpdate(ctx, instance, info, submitConfirmed)
+	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, updates); err != nil {
+		if errors.Is(err, ErrJobStatusChanged) {
+			return s.repo.GetJobInstanceByID(ctx, instance.ID)
+		}
+		return nil, err
+	}
+	if instance.Source == JobSourceExternal {
+		if err := s.repo.assignExternalEvents(ctx, instance); err != nil {
+			logger.WarnF(ctx, "[Sync] external event assignment failed: job=%d err=%v", instance.ID, err)
+		}
+	}
+	s.reportJobTransition(ctx, instance, previousStatus)
+	if isFinalNormalizedJobStatus(instance.Status) {
+		var finalMetrics map[string]interface{}
+		if info != nil {
+			finalMetrics = info.Metrics
+		}
+		getJobPrometheusExporter().observeJobMetrics(instance, finalMetrics)
+	} else {
+		if info != nil && info.Metrics != nil {
+			getJobPrometheusExporter().observeJobMetrics(instance, info.Metrics)
+		}
+		if delay := s.jobCDCDelay(instance.ID); delay != nil {
+			getJobPrometheusExporter().observeCDCDelay(instance, float64(delay.LatestMs)/1000.0)
+		}
+	}
+	if err := s.syncPreviewSessionTerminalState(ctx, instance); err != nil {
+		return nil, err
+	}
+	reconcileCtx := executionapp.WithTriggerSource(ctx, executionapp.TriggerSourceReconciler)
+	if err := s.syncExecutionFromJob(reconcileCtx, instance); err != nil {
+		return nil, err
+	}
+	return instance, nil
+}
+
+func prepareEngineUpdate(ctx context.Context, instance *JobInstance, info *EngineJobInfo, submitConfirmed bool) map[string]any {
+	previousStatus := instance.Status
 	rawEngineStatus := strings.TrimSpace(info.JobStatus)
 	var observedStatus JobStatus
 	if rawEngineStatus == "" {
@@ -95,12 +133,7 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 	} else {
 		observedStatus = normalizeJobStatus(rawEngineStatus)
 		if previousStatus == JobStatusCancelRequested || previousStatus == JobStatusCancelling || previousStatus == JobStatusDoingSavepoint {
-			if observedStatus == JobStatusPending || observedStatus == JobStatusRunning {
-				// 截止前引擎仍报运行视为停止进行中，保持取消中；越过截止时间仍报运行说明停止请求
-				// 没有送达或没有生效，回到引擎真实状态，否则作业永远卡在 cancelling 且无法重停。
-				// Before the deadline a live engine status means the stop is still in flight, so the job
-				// stays cancelling; past the deadline it proves the stop never landed, so surface the
-				// engine truth or the job is stuck in cancelling forever with no way to stop it again.
+			if observedStatus == JobStatusPending || observedStatus == JobStatusRunning || observedStatus == JobStatusFailing {
 				if isCancelOverdue(instance, time.Now()) {
 					if instance.ResultPreview == nil {
 						instance.ResultPreview = JSONMap{}
@@ -109,9 +142,7 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 				} else {
 					observedStatus = previousStatus
 				}
-			} else if observedStatus == JobStatusSuccess {
-				// Stop-with-savepoint completion is SAVEPOINT_DONE; plain FINISHED while cancelling → canceled.
-				// 带 Savepoint 停完是 SAVEPOINT_DONE；取消过程中若报 FINISHED 则记为 canceled。
+			} else if observedStatus == JobStatusSuccess && instance.Source != JobSourceExternal {
 				observedStatus = JobStatusCanceled
 			}
 		}
@@ -119,8 +150,14 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 	if previousStatus == JobStatusRunning && observedStatus == JobStatusPending {
 		observedStatus = previousStatus
 	}
-	if isFinalNormalizedJobStatus(previousStatus) {
+	if isFinalNormalizedJobStatus(previousStatus) && !externalForceStopUnconfirmed(instance) {
 		observedStatus = previousStatus
+	}
+	forceVerified := externalForceStopUnconfirmed(instance)
+	if forceVerified {
+		instance.ResultPreview["force_stop_verified"] = true
+		delete(instance.ResultPreview, "finished_time")
+		instance.ExternalRunPending = false
 	}
 	instance.Status = observedStatus
 	instance.ResultPreview = mergeJobRuntimeInfo(instance.ResultPreview, info)
@@ -145,8 +182,6 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 			terminal,
 		)
 	} else if terminal && !hasFinalMetricsLog(instance.ResultPreview) {
-		// Engine omitted metrics on this tick: still force a final block from last known structured metrics.
-		// 本轮 job-info 无 metrics 时，用已存结构化指标补写终态块，避免停在中途 snapshot。
 		if existing := mapValue(instance.ResultPreview, "metrics"); len(existing) > 0 {
 			instance.ResultPreview = maybeRecordMetricsLog(instance.ResultPreview, existing, nowUTC, true)
 		}
@@ -164,8 +199,6 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 	} else {
 		instance.FinishedAt = nil
 	}
-	// 停止结果未知的作业到达终态即视为停止已确认。
-	// A stop with an unknown outcome is confirmed once the job reaches a terminal state.
 	if terminal && strings.TrimSpace(stringValue(instance.ResultPreview, cancelOutcomeKey)) == cancelOutcomeUnknown {
 		instance.ResultPreview[cancelOutcomeKey] = cancelOutcomeConfirmed
 	}
@@ -179,44 +212,15 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 		"sync_state":      JobSyncStateOK,
 		"sync_fail_count": 0,
 	}
+	if forceVerified {
+		updates["external_run_pending"] = instance.ExternalRunPending
+	}
 	if submitConfirmed || submitSpecChanged {
 		updates["submit_spec"] = instance.SubmitSpec
 	}
 	applyJobDerivedUpdates(instance, updates)
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, updates); err != nil {
-		if errors.Is(err, ErrJobStatusChanged) {
-			return s.repo.GetJobInstanceByID(ctx, instance.ID)
-		}
-		return nil, err
-	}
 	instance.LastSyncedAt = &now
 	instance.SyncState = JobSyncStateOK
 	instance.SyncFailCount = 0
-	s.reportJobTransition(ctx, instance, previousStatus)
-	// 顺带更新 / 清理作业 Prometheus 导出（受 observability.enabled 控制）。
-	// Opportunistically refresh or clear the job Prometheus export (gated by observability.enabled).
-	if isFinalNormalizedJobStatus(instance.Status) {
-		// 终态：先写入这次对账的终值再删序列，避免最终累计量丢失。
-		// Terminal: record this reconcile's final values before removing the series so the final cumulatives are not lost.
-		var finalMetrics map[string]interface{}
-		if info != nil {
-			finalMetrics = info.Metrics
-		}
-		getJobPrometheusExporter().observeJobMetrics(instance, finalMetrics)
-	} else {
-		if info != nil && info.Metrics != nil {
-			getJobPrometheusExporter().observeJobMetrics(instance, info.Metrics)
-		}
-		if delay := s.jobCDCDelay(instance.ID); delay != nil {
-			getJobPrometheusExporter().observeCDCDelay(instance, float64(delay.LatestMs)/1000.0)
-		}
-	}
-	if err := s.syncPreviewSessionTerminalState(ctx, instance); err != nil {
-		return nil, err
-	}
-	reconcileCtx := executionapp.WithTriggerSource(ctx, executionapp.TriggerSourceReconciler)
-	if err := s.syncExecutionFromJob(reconcileCtx, instance); err != nil {
-		return nil, err
-	}
-	return instance, nil
+	return updates
 }

@@ -51,7 +51,7 @@ func (u *sourceTableUpdate) matches(tx *gorm.DB, current *JobInstance) bool {
 	return NewRepository(tx).uniqueMetadataRun(tx.Statement.Context, current, job.ClusterID)
 }
 
-var sourceTablePathPattern = regexp.MustCompile(`^[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*$`)
+var sourceTablePathPattern = regexp.MustCompile(`^[\p{L}\p{N}_$-]+(?:\.[\p{L}\p{N}_$-]+)*$`)
 
 func (u *sourceTableUpdate) add(m *SourceMetadata, origin JobTableDiscoverySource) bool {
 	id := m.Source

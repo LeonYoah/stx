@@ -150,10 +150,33 @@ func TestSourceTableIndexLifecycle(t *testing.T) {
 	require.Empty(t, sourceIndexRows(t, s, job))
 }
 
+func TestSourceTableIndexDollarInResolvedNames(t *testing.T) {
+	s := newTestSyncService(t)
+	ctx := context.Background()
+	job := sourceIndexJob(t, s, "1002")
+	m := indexedSource(0, "orders$2026")
+	m.Configured = &SourceConfiguration{TablePattern: "app.orders.*$"}
+	for _, update := range []*sourceTableUpdate{
+		planTableUpdate(job, sourcePlanFixture(m)),
+		sourceCKFixture(job, 0, false, "orders$2026"),
+	} {
+		require.Len(t, update.rows, 1)
+		require.True(t, s.saveSourceTables(ctx, update))
+		rows := sourceIndexRows(t, s, job)
+		require.Len(t, rows, 1)
+		require.Equal(t, update.rows[0].DiscoverySource, rows[0].DiscoverySource)
+		for _, term := range []string{"orders$2026", "app.orders$2026"} {
+			checkJobMatches(t, s, 42, JobFilter{Keyword: term}, job.ID)
+			checkJobMatches(t, s, 42, JobFilter{SourceTable: term}, job.ID)
+			checkJobMatches(t, s, 42, JobFilter{SinkTable: term})
+		}
+	}
+}
+
 func TestSourceTableIndexRejectsUnprovenIdentities(t *testing.T) {
 	s := newTestSyncService(t)
 	job := sourceIndexJob(t, s, "1001")
-	for _, bad := range []string{"\nname", "${topic}", "default.default.default", "db.*", "db.(one|two)", "db.a[0-9]", "password=bad", "https://example.invalid/key", "db..lost", "default", "db.******"} {
+	for _, bad := range []string{"\nname", "${topic}", "app.${table}", "app.orders.*$", "default.default.default", "db.*", "db.(one|two)", "db.a[0-9]", "password=bad", "https://example.invalid/key", "db..lost", "default", "db.******"} {
 		m := indexedSource(0, "temp")
 		m.Objects[0].FullName, m.Objects[0].Name = bad, bad
 		require.Empty(t, planTableUpdate(job, sourcePlanFixture(m)).rows)

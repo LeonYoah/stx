@@ -120,6 +120,7 @@ type EngineCheckpointPipeline struct {
 }
 
 type EngineCheckpoint struct {
+	emptyObject        bool
 	CheckpointID       int64  `json:"checkpointId"`
 	CheckpointType     string `json:"checkpointType"`
 	Status             string `json:"status"`
@@ -128,6 +129,17 @@ type EngineCheckpoint struct {
 	DurationMillis     int64  `json:"durationMillis,omitempty"`
 	StateSize          int64  `json:"stateSize,omitempty"`
 	FailureReason      string `json:"failureReason,omitempty"`
+}
+
+func (cp *EngineCheckpoint) UnmarshalJSON(data []byte) error {
+	type checkpoint EngineCheckpoint
+	var value checkpoint
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*cp = EngineCheckpoint(value)
+	cp.emptyObject = len(data) >= 2 && data[0] == '{' && len(bytes.TrimSpace(data[1:len(data)-1])) == 0
+	return nil
 }
 
 type EngineCheckpointInProgress struct {

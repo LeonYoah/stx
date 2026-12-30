@@ -153,11 +153,12 @@ type eventExpectation struct {
 }
 
 type cdcDelayState struct {
-	sampleMs    int64
-	latestMs    int64
-	maxMs       int64
-	windowStart time.Time
-	at          time.Time
+	externalSeen map[int64]int64
+	sampleMs     int64
+	latestMs     int64
+	maxMs        int64
+	windowStart  time.Time
+	at           time.Time
 }
 
 func (e *engineEventState) clock() time.Time {
@@ -814,9 +815,7 @@ func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item 
 			if originalTime <= 0 {
 				dedupeTime = 0
 			} else if eventType == EngineEventTypeMessageDelayed {
-				if job != nil {
-					dedupeTime = max(dedupeTime, runStart(job)*1000)
-				} else {
+				if job == nil {
 					dedupeTime = originalTime
 					pendingDelay = true
 				}
@@ -836,7 +835,11 @@ func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item 
 		id := job.ID
 		event.JobInstanceID = &id
 	}
-	event.DedupeKey = engineEventDedupeKey(clusterID, engineJobID, eventType, jobStatus, dedupeTime, payload)
+	if job != nil && job.Source == JobSourceExternal && eventType == EngineEventTypeMessageDelayed {
+		event.DedupeKey = externalDelayDedupeKey(job, createdTime)
+	} else {
+		event.DedupeKey = engineEventDedupeKey(clusterID, engineJobID, eventType, jobStatus, dedupeTime, payload)
+	}
 	if pendingDelay {
 		event.DedupeKey = pendingDelayPrefix + event.DedupeKey[len(pendingDelayPrefix):]
 	}

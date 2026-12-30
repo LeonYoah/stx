@@ -19,9 +19,12 @@ package sync
 
 import (
 	"context"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	stdsync "sync"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -146,7 +149,7 @@ func (s *Service) repairEventBoundary(ctx context.Context, old, job *JobInstance
 	terminal, pending := eventBoundaryEvidence(events, old)
 	separate := old.FinishedAt != nil && old.FinishedAt.Unix() < runStart(job)
 	changes := map[uint][]uint{}
-	var samples []EngineEvent
+	samples := map[uint][]EngineEvent{}
 	for _, event := range events {
 		var owner uint
 		switch {
@@ -155,26 +158,44 @@ func (s *Service) repairEventBoundary(ctx context.Context, old, job *JobInstance
 		case terminal != 0 && event.EventTimeMs <= terminal:
 			owner = old.ID
 		}
+		if owner != 0 && event.EventType == EngineEventTypeMessageDelayed && strings.HasPrefix(event.DedupeKey, pendingDelayPrefix) {
+			samples[owner] = append(samples[owner], event)
+		}
 		if event.JobInstanceID == nil && owner == 0 || event.JobInstanceID != nil && *event.JobInstanceID == owner {
 			continue
 		}
 		changes[owner] = append(changes[owner], event.ID)
-		if owner == job.ID && event.EventType == EngineEventTypeMessageDelayed && !isFinalNormalizedJobStatus(job.Status) {
-			samples = append(samples, event)
-		}
 	}
-	for owner, ids := range changes {
-		var target *uint
-		if owner != 0 {
-			target = &owner
-		}
-		for i := 0; i < len(ids); i += 500 {
-			if err := s.repo.db.WithContext(ctx).Model(&EngineEvent{}).Where("id IN ?", ids[i:min(i+500, len(ids))]).UpdateColumn("job_instance_id", target).Error; err != nil {
-				return err
+	if len(changes) == 0 && len(samples) == 0 {
+		return nil
+	}
+	err := s.repo.Transaction(ctx, func(tx *Repository) error {
+		for owner, ids := range changes {
+			var target *uint
+			if owner != 0 {
+				target = &owner
+			}
+			for i := 0; i < len(ids); i += 500 {
+				if err := tx.db.WithContext(ctx).Model(&EngineEvent{}).Where("id IN ?", ids[i:min(i+500, len(ids))]).UpdateColumn("job_instance_id", target).Error; err != nil {
+					return err
+				}
 			}
 		}
+		for _, run := range []*JobInstance{old, job} {
+			if len(samples[run.ID]) > 0 {
+				if err := tx.finishPendingDelays(ctx, run, samples[run.ID]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	s.recordExternalDelayBatch(job.ID, samples)
+	if !isFinalNormalizedJobStatus(job.Status) {
+		s.recordExternalDelayBatch(job.ID, samples[job.ID])
+	}
 	return nil
 }
 
@@ -182,7 +203,7 @@ func (s *Service) repairExternalEventHistory(ctx context.Context) error {
 	var after uint
 	for {
 		var previous []JobInstance
-		if err := s.repo.db.WithContext(ctx).Select("id,cluster_id,engine_job_id,external_next_id,finished_at,status").Where("id > ? AND source = ? AND external_next_id IS NOT NULL", after, JobSourceExternal).Order("id").Limit(100).Find(&previous).Error; err != nil {
+		if err := s.repo.db.WithContext(ctx).Select("id,cluster_id,engine_job_id,external_next_id,external_run_key,started_at,finished_at,status").Where("id > ? AND source = ? AND external_next_id IS NOT NULL", after, JobSourceExternal).Order("id").Limit(100).Find(&previous).Error; err != nil {
 			return err
 		}
 		if len(previous) == 0 {
@@ -193,7 +214,11 @@ func (s *Service) repairExternalEventHistory(ctx context.Context) error {
 			ids[i] = *old.ExternalNextID
 		}
 		var next []JobInstance
-		if err := s.repo.db.WithContext(ctx).Select("id,cluster_id,engine_job_id,started_at,status,external_run_pending").Where("id IN ? AND source = ?", ids, JobSourceExternal).Find(&next).Error; err != nil {
+		if err := s.repo.db.WithContext(ctx).Select("id,cluster_id,engine_job_id,external_run_key,started_at,status,external_run_pending").Where("id IN ? AND source = ?", ids, JobSourceExternal).Find(&next).Error; err != nil {
+			return err
+		}
+		var staged []uint
+		if err := s.repo.db.WithContext(ctx).Model(&EngineEvent{}).Distinct("job_instance_id").Where("job_instance_id IN ? AND event_type = ? AND LOWER(dedupe_key) LIKE LOWER(?)", ids, EngineEventTypeMessageDelayed, pendingDelayPrefix+"%").Pluck("job_instance_id", &staged).Error; err != nil {
 			return err
 		}
 		jobs := map[uint]*JobInstance{}
@@ -204,7 +229,7 @@ func (s *Service) repairExternalEventHistory(ctx context.Context) error {
 			old := &previous[i]
 			after = old.ID
 			job := jobs[*old.ExternalNextID]
-			if job == nil || (old.FinishedAt != nil && old.FinishedAt.Unix() < runStart(job)) {
+			if job == nil || (old.FinishedAt != nil && old.FinishedAt.Unix() < runStart(job) && !slices.Contains(staged, job.ID)) {
 				continue
 			}
 			unlock := s.lockExternalEvents(old.ClusterID)
@@ -218,6 +243,15 @@ func (s *Service) repairExternalEventHistory(ctx context.Context) error {
 }
 
 const pendingDelayPrefix = "p:"
+
+func externalDelayDedupeKey(job *JobInstance, at int64) string {
+	minute := at - at%60000
+	id := job.EngineJobID
+	if externalHasPrevious(job) && runStart(job)*1000 == minute {
+		id += ":" + strconv.FormatUint(uint64(job.ID), 10)
+	}
+	return engineEventDedupeKey(job.ClusterID, id, EngineEventTypeMessageDelayed, "", max(runStart(job)*1000, minute), nil)
+}
 
 func (r *Repository) finishPendingDelays(ctx context.Context, job *JobInstance, samples []EngineEvent) error {
 	buckets := map[int64]*EngineEvent{}
@@ -233,7 +267,7 @@ func (r *Repository) finishPendingDelays(ctx context.Context, job *JobInstance, 
 		}
 		sample.ID = 0
 		sample.JobInstanceID = &job.ID
-		sample.DedupeKey = engineEventDedupeKey(job.ClusterID, job.EngineJobID, sample.EventType, "", minute, sample.Payload)
+		sample.DedupeKey = externalDelayDedupeKey(job, sample.EventTimeMs)
 		buckets[minute] = &sample
 	}
 	rows := make([]*EngineEvent, 0, len(buckets))
@@ -259,21 +293,44 @@ func (s *Service) recordExternalDelayBatch(jobID uint, samples []EngineEvent) {
 		return
 	}
 	sort.SliceStable(samples, func(i, j int) bool { return samples[i].EventTimeMs < samples[j].EventTimeMs })
-	s.events.mu.Lock()
-	var last int64
-	if current := s.events.cdcDelays[jobID]; current != nil {
-		last = current.sampleMs
+	state := &s.events
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	now := state.clock()
+	s.noteCDCDelayBatch(jobID, samples[len(samples)-1].EventTimeMs, now)
+	if state.cdcDelays == nil {
+		state.cdcDelays = map[uint]*cdcDelayState{}
 	}
-	s.events.mu.Unlock()
-	if samples[len(samples)-1].EventTimeMs <= last {
-		return
+	current := state.cdcDelays[jobID]
+	if current == nil {
+		current = &cdcDelayState{windowStart: now}
 	}
-	s.noteCDCDelayBatch(jobID, samples[len(samples)-1].EventTimeMs, s.events.clock())
+	if current.externalSeen == nil {
+		current.externalSeen = map[int64]int64{}
+	}
 	for _, sample := range samples {
-		if sample.EventTimeMs <= last {
+		at, delay := sample.EventTimeMs, int64Field(sample.Payload, "delay_ms")
+		if previous, seen := current.externalSeen[at]; seen && previous >= delay {
 			continue
 		}
-		s.recordCDCDelay(jobID, int64Field(sample.Payload, "delay_ms"), sample.EventTimeMs)
-		last = sample.EventTimeMs
+		if at < current.sampleMs-cdcDelayStaleSample.Milliseconds() || !s.addCDCDelaySample(jobID, delay, at, now) {
+			continue
+		}
+		if now.Sub(current.windowStart) > time.Minute {
+			current.windowStart = now
+			current.maxMs = 0
+			for seen := range current.externalSeen {
+				if seen < max(current.sampleMs, at)-cdcDelayStaleSample.Milliseconds() {
+					delete(current.externalSeen, seen)
+				}
+			}
+		}
+		current.externalSeen[at] = delay
+		current.maxMs = max(current.maxMs, delay)
+		if at >= current.sampleMs {
+			current.sampleMs, current.latestMs = at, delay
+		}
+		current.at = now
+		state.cdcDelays[jobID] = current
 	}
 }

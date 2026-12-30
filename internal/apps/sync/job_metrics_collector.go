@@ -69,7 +69,7 @@ func (s *Service) collectJobObservabilityMetrics(ctx context.Context) {
 		if strings.TrimSpace(job.EngineJobID) != "" && !(job.Source == JobSourceExternal && externalHasPrevious(job)) {
 			ep := s.resolveJobRuntimeEndpoint(ctx, job)
 			if ep != nil && !isEngineEndpointV1(ep) {
-				if overview, err := s.engineClient.GetJobCheckpointOverview(ctx, ep, job.EngineJobID); err == nil && checkpointInRun(job, overview, nil) {
+				if overview, err := s.jobCheckpointOverview(ctx, ep, job); err == nil && checkpointInRun(job, overview, nil) {
 					obs.overview = overview
 				}
 			}
@@ -176,6 +176,33 @@ func (obs jobObservation) publish(exporter *jobPrometheusExporter) {
 	exporter.observeCheckpoint(job, latestDur, failedTotal)
 }
 
+func (cp *EngineCheckpoint) withoutPlaceholder() *EngineCheckpoint {
+	if cp != nil && cp.emptyObject {
+		return nil
+	}
+	return cp
+}
+
+func (s *Service) jobCheckpointOverview(ctx context.Context, endpoint *EngineEndpoint, job *JobInstance) (*EngineCheckpointOverview, error) {
+	overview, err := s.engineClient.GetJobCheckpointOverview(ctx, endpoint, job.EngineJobID)
+	if err != nil || overview == nil || job.Source != JobSourceExternal {
+		return overview, err
+	}
+	clean := *overview
+	clean.Pipelines = make([]*EngineCheckpointPipeline, len(overview.Pipelines))
+	for i, pipe := range overview.Pipelines {
+		if pipe == nil {
+			continue
+		}
+		p := *pipe
+		p.LatestCompleted = p.LatestCompleted.withoutPlaceholder()
+		p.LatestFailed = p.LatestFailed.withoutPlaceholder()
+		p.LatestSavepoint = p.LatestSavepoint.withoutPlaceholder()
+		clean.Pipelines[i] = &p
+	}
+	return &clean, nil
+}
+
 func checkpointInRun(job *JobInstance, overview *EngineCheckpointOverview, history []*EngineCheckpointRecord) bool {
 	if job.Source != JobSourceExternal {
 		return true
@@ -193,11 +220,11 @@ func checkpointInRun(job *JobInstance, overview *EngineCheckpointOverview, histo
 		if cp.TriggerTimestamp == 0 {
 			return validTime(cp.CompletedTimestamp)
 		}
-		return validTime(cp.TriggerTimestamp) && (cp.CompletedTimestamp <= 0 || validTime(cp.CompletedTimestamp))
+		return validTime(cp.TriggerTimestamp) && (cp.CompletedTimestamp == 0 || validTime(cp.CompletedTimestamp))
 	}
 	validRows := func(rows []*EngineCheckpointRecord) bool {
 		for _, row := range rows {
-			if row != nil && !valid(row.Checkpoint) {
+			if row == nil || row.Checkpoint == nil || !valid(row.Checkpoint) {
 				return false
 			}
 		}

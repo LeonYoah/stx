@@ -20,6 +20,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
@@ -164,7 +165,7 @@ func (s *Service) listAllActiveJobInstances(ctx context.Context, pageSize int) (
 		cursor uint
 	)
 	for {
-		page, err := s.repo.ListNonTerminalJobInstancesAfterID(ctx, cursor, pageSize)
+		page, err := s.repo.listReconcileJobsAfterID(ctx, cursor, pageSize)
 		if err != nil {
 			return nil, err
 		}
@@ -472,8 +473,12 @@ func (s *Service) reconcileClusterJobs(ctx context.Context, clusterID uint, jobs
 
 func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs []*JobInstance, discover bool) error {
 	previousMissing := map[uint]uint64{}
+	known := map[string]bool{}
 	for _, job := range jobs {
 		if job != nil && job.Source == JobSourceExternal {
+			if job.ClusterID == clusterID && job.TaskID == 0 && job.ExternalNextID == nil {
+				known[job.EngineJobID] = true
+			}
 			if rev, ok := s.external.missing.LoadAndDelete(job.ID); ok {
 				previousMissing[job.ID] = rev.(uint64)
 			}
@@ -536,11 +541,14 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 		finishedMap[strings.TrimSpace(item.JobID)] = item
 	}
 	var observations map[string][]externalObservation
-	if discover {
+	if discover || (clusterID > 0 && len(known) != 0) {
 		var ids []string
 		ids, observations = externalObservations(ctx, clusterID, running, finished)
+		if !discover {
+			ids = slices.DeleteFunc(ids, func(id string) bool { return !known[id] })
+		}
 		defer func() {
-			if err := s.discoverExternalObservations(ctx, clusterID, endpoint, ids, observations); err != nil {
+			if err := s.discoverExternalObservations(ctx, clusterID, endpoint, ids, observations, discover); err != nil {
 				logger.WarnF(ctx, "[Sync] external job discovery failed: cluster=%d err=%v", clusterID, err)
 			}
 		}()
@@ -593,6 +601,9 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 				continue
 			}
 			latest := rows[len(rows)-1]
+			if latest.start == 0 && !latest.conflict && known[engineJobID] && clusterID > 0 {
+				continue
+			}
 			if latest.conflict || latest.start == 0 || runStart(job) == 0 {
 				_ = s.setRunPending(ctx, job, true)
 				continue

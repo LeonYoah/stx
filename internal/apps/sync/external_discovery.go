@@ -49,7 +49,7 @@ type externalDiscoveryState struct {
 	mu          stdsync.Mutex
 	lastRun     map[uint]time.Time
 	wake        map[uint]bool
-	firstSeen   map[uint]map[string]time.Time
+	firstSeen   map[uint]map[string][]int64
 	inflight    map[string]int
 }
 

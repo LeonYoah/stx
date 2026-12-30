@@ -103,6 +103,32 @@ describe('useJobDetail', () => {
     unmount();
   });
 
+  it('停在第一轮详情时，即使自身更新时间未变也能看到第三轮', async () => {
+    vi.useFakeTimers();
+    const first = full({
+      source: 'external',
+      status: 'savepoint_done',
+      updated_at: T1,
+      external_runs: [{id: 2, status: 'running'}, {id: 1, status: 'savepoint_done'}],
+    });
+    getJob.mockResolvedValueOnce(first).mockResolvedValue({
+      ...first,
+      external_runs: [
+        {id: 3, status: 'running'},
+        {id: 2, status: 'canceled'},
+        {id: 1, status: 'savepoint_done'},
+      ],
+    });
+    const {result, unmount} = renderHook(() =>
+      useJobDetail({enabled: true, job: first, activePollMs: 3000}),
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(result.current?.external_runs?.map(run => run.id)).toEqual([3, 2, 1]);
+    expect(result.current?.external_runs?.[1].status).toBe('canceled');
+    expect(result.current?.id).toBe(1);
+    unmount();
+  });
+
   it('全量未落地前先用摘要行渲染，落地后补齐重字段', async () => {
     let resolveGet!: (job: SyncJobInstance) => void;
     getJob.mockReturnValueOnce(

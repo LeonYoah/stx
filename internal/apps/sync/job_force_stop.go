@@ -20,6 +20,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,27 @@ var forceStopActiveStatuses = []JobStatus{
 	JobStatusDoingSavepoint, JobStatusFailing,
 }
 
+func (s *Service) saveStopResult(ctx context.Context, instance *JobInstance, expected []JobStatus, apply func(*JobInstance) map[string]any) error {
+	requestTime := stringValue(instance.ResultPreview, cancelRequestedAtKey)
+	for attempt := 0; ; attempt++ {
+		updates := apply(instance)
+		err := s.repo.updateObservedJob(ctx, instance, expected, applyJobDerivedUpdates(instance, updates))
+		if instance.Source != JobSourceExternal || !errors.Is(err, ErrJobStatusChanged) || attempt >= 3 {
+			return err
+		}
+		current, err := s.repo.GetJobInstanceByID(ctx, instance.ID)
+		if err != nil {
+			return err
+		}
+		if current.Source != JobSourceExternal || current.TaskID != 0 || current.ClusterID != instance.ClusterID || current.EngineJobID != instance.EngineJobID ||
+			current.ExternalNextID != nil || current.ExternalRunPending || !trustedRunStart(ctx, current) || runStart(current) != runStart(instance) ||
+			!slices.Contains(expected, current.Status) || stringValue(current.ResultPreview, cancelRequestedAtKey) != requestTime {
+			return ErrJobStatusChanged
+		}
+		*instance = *current
+	}
+}
+
 func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, error) {
 	ctx = context.WithoutCancel(ctx)
 	instance, err := s.repo.GetJobInstanceByID(ctx, id)
@@ -50,32 +72,35 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 		return nil, err
 	}
 	s.bestEffortEngineStop(ctx, instance)
-	previousStatus := instance.Status
-
+	var previousStatus JobStatus
 	now := time.Now().UTC()
-	instance.Status = JobStatusCanceled
-	instance.FinishedAt = &now
-	instance.ErrorMessage = ""
-	instance.ResultPreview = mergeJobRuntimeInfo(instance.ResultPreview, &EngineJobInfo{
-		JobID:        instance.EngineJobID,
-		JobName:      strings.TrimSpace(stringValue(instance.SubmitSpec, "job_name")),
-		JobStatus:    "CANCELED",
-		FinishedTime: now.Format(time.RFC3339),
+	err = s.saveStopResult(ctx, instance, forceStopActiveStatuses, func(instance *JobInstance) map[string]any {
+		previousStatus = instance.Status
+		instance.Status = JobStatusCanceled
+		instance.FinishedAt = &now
+		instance.ErrorMessage = ""
+		instance.ResultPreview = mergeJobRuntimeInfo(instance.ResultPreview, &EngineJobInfo{
+			JobID:        instance.EngineJobID,
+			JobName:      strings.TrimSpace(stringValue(instance.SubmitSpec, "job_name")),
+			JobStatus:    "CANCELED",
+			FinishedTime: now.Format(time.RFC3339),
+		})
+		if instance.Source == JobSourceExternal {
+			instance.ExternalRunPending = true
+			delete(instance.ResultPreview, "force_stop_verified")
+		}
+		instance.ResultPreview[forceStoppedAtKey] = now.Format(time.RFC3339)
+		s.archiveApplicationTerminalSnapshots(ctx, instance, "")
+		return map[string]any{
+			"external_run_pending": instance.ExternalRunPending,
+			"status":               instance.Status,
+			"finished_at":          instance.FinishedAt,
+			"result_preview":       instance.ResultPreview,
+			"error_message":        "",
+		}
 	})
-	if instance.Source == JobSourceExternal {
-		instance.ExternalRunPending = true
-		delete(instance.ResultPreview, "force_stop_verified")
-	}
-	instance.ResultPreview[forceStoppedAtKey] = now.Format(time.RFC3339)
-	s.archiveApplicationTerminalSnapshots(ctx, instance, "")
-	if err := s.repo.updateObservedJob(ctx, instance, forceStopActiveStatuses, applyJobDerivedUpdates(instance, map[string]any{
-		"external_run_pending": instance.ExternalRunPending,
-		"status":               instance.Status,
-		"finished_at":          instance.FinishedAt,
-		"result_preview":       instance.ResultPreview,
-		"error_message":        "",
-	})); err != nil {
-		if errors.Is(err, ErrJobStatusChanged) {
+	if err != nil {
+		if instance.Source != JobSourceExternal && errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, id)
 		}
 		return nil, err

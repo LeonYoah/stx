@@ -3367,6 +3367,7 @@ export function mergeJobSummaryWithFull(
   return {
     ...full,
     ...row,
+    ...(full.external_runs && {external_runs: full.external_runs}),
     result_preview: {...heavyPreview, ...rowPreview},
     submit_spec:
       'submitted_content' in fullSpec

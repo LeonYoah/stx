@@ -1160,7 +1160,7 @@ func (r *Repository) ListNonTerminalJobInstances(ctx context.Context, limit int)
 	return instances, nil
 }
 
-func (r *Repository) ListNonTerminalJobInstancesAfterID(ctx context.Context, afterID uint, limit int) ([]*JobInstance, error) {
+func (r *Repository) listReconcileJobsAfterID(ctx context.Context, afterID uint, limit int) ([]*JobInstance, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -1175,7 +1175,7 @@ func (r *Repository) ListNonTerminalJobInstancesAfterID(ctx context.Context, aft
 	var instances []*JobInstance
 	err := r.db.WithContext(ctx).
 		Where("id > ?", afterID).
-		Where("status IN ?", active).
+		Where("(status IN ? OR (source = ? AND external_run_pending = ? AND external_next_id IS NULL))", active, JobSourceExternal, true).
 		Where("engine_job_id <> ''").
 		Order("id ASC").
 		Limit(limit).

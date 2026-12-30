@@ -15,11 +15,13 @@
  * limitations under the License.
  */
 
-// 用户状态开关：当前用户不可停用自己；停用他人需确认；启用立即生效（2026-10-23 唯一管理员误点停用自己后被锁在门外）。
-// User status switch: the current user cannot deactivate themselves; deactivating others needs confirmation; enabling
-// applies at once (on 2026-10-23 the sole admin mis-clicked and locked themselves out).
-
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -146,17 +148,25 @@ describe('UserManagement status switch', () => {
     const nicknameInput = screen.getByLabelText('昵称');
     fireEvent.change(nicknameInput, {target: {value: 'Bobby'}});
 
-    // 未保存时切到其他行应拦截弹出 DirtyCloseDialog
-    // Switching rows while dirty should open DirtyCloseDialog
     fireEvent.click(screen.getByTestId('user-row-3'));
-    expect(await screen.findByText('放弃未保存的修改？')).toBeInTheDocument();
+    const dialog = await screen.findByRole('alertdialog', {
+      name: '放弃未保存的修改？',
+    });
+    fireEvent.click(within(dialog).getByRole('button', {name: '继续编辑'}));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument(), {
+      timeout: 2000,
+    });
 
-    // 选择继续编辑后点击保存提交更新
-    // Keep editing then save submits the update
-    fireEvent.click(screen.getByRole('button', {name: '继续编辑'}));
-    fireEvent.click(await screen.findByRole('button', {name: '保存'}));
+    const editor = within(screen.getByTestId('user-detail'));
+    expect(editor.getByRole('textbox', {name: '用户名'})).toHaveValue('bob');
+    expect(editor.getByRole('textbox', {name: '昵称'})).toHaveValue('Bobby');
+    expect(updateUser).not.toHaveBeenCalled();
+    const save = await editor.findByRole('button', {name: '保存'});
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
     await waitFor(() =>
       expect(updateUser).toHaveBeenCalledWith(2, {nickname: 'Bobby'}),
     );
+    expect(updateUser).toHaveBeenCalledTimes(1);
   });
 });

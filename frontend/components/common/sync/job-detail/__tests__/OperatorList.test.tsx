@@ -15,11 +15,12 @@
  * limitations under the License.
  */
 
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, describe, expect, it} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
 import {buildMetricIndex, type DagVertex, type MetricIndex} from '../dag-model';
+import {withSourceTables} from '../source-tables';
 import {OperatorList} from '../OperatorList';
 import {operatorAccent, operatorBadgeTone} from '../operator-style';
 import motion from '@/components/icons/animated/motion.module.css';
@@ -153,5 +154,28 @@ describe('OperatorList', () => {
     renderList(1, 'runtime', metricIndex);
     expect(screen.getByText('120 行/秒')).toBeInTheDocument();
     expect(screen.queryByText('120/s')).toBeNull();
+  });
+  it('sorts and renders the actual source count, not the number of logical outputs', () => {
+    mockLayoutMetrics();
+    const list = vertices(3);
+    list[0].tablePaths = ['db.a', 'db.b'];
+    list[1].tablePaths = ['default.default.default'];
+    list[2].tablePaths = ['default.default.default'];
+    list[1].sourceMetadata = {
+      source: {plugin: 'Jdbc', configIndex: 1, actionName: list[1].displayName},
+      observedAt: '', scope: 'selected', coverage: 'complete', origin: 'catalog', totalCount: 8, knownCount: 8,
+      objects: Array.from({length: 8}, (_, i) => ({
+        kind: 'table', name: `t${i}`, fullName: `db.t${i}`,
+        schema: {coverage: 'unknown', primaryKey: null, columns: []},
+      })),
+    };
+    const graph = withSourceTables({vertices: list, edges: [], envOptions: {}});
+    const {container} = render(
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <OperatorList vertices={graph.vertices} mode='plan' selectedVertexId={null} onSelectVertex={() => {}} />
+      </NextIntlClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', {name: zh.workbenchStudio.jobDetail.col.tables}));
+    expect([...container.querySelectorAll('tbody tr td:last-child')].map(cell => cell.textContent)).toEqual(['8', '2', '—']);
   });
 });

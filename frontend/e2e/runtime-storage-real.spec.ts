@@ -209,7 +209,20 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
       httpPort,
       installDir,
     );
-    console.log('[runtime-storage-real] HDFS HA cluster installed and running');
+    const plugins = process.env.E2E_STORAGE_PLUGINS;
+    if (!plugins) {throw new Error('Missing offline MySQL CDC plugins');}
+    const connectors = path.join(installDir, 'connectors');
+    expect((await fs.readdir(connectors)).some(name => /^connector-cdc-base.*\.jar$/.test(name))).toBe(true);
+    for (const artifact of ['connector-cdc-mysql', 'connector-jdbc']) {
+      const file = `${artifact}-${seatunnelVersion}.jar`;
+      await fs.copyFile(path.join(plugins, file), path.join(connectors, file), fs.constants.COPYFILE_EXCL);
+    }
+    const driver = 'mysql-connector-j-8.0.33.jar';
+    const driverDir = path.join(installDir, 'plugins', 'connector-cdc-mysql');
+    await fs.mkdir(driverDir, {recursive: true});
+    await fs.copyFile(path.join(plugins, driver), path.join(driverDir, driver), fs.constants.COPYFILE_EXCL);
+    await syncTemplatesAndRestartCluster(page, clusterId, [], {hostIP: host.ipAddress, httpPort, installDir});
+    console.log('[runtime-storage-real] HDFS HA cluster installed and running with MySQL CDC');
 
     const files = resolveInstalledConfigPaths(installDir);
     await assertFileContains(files.seatunnel, [
@@ -322,17 +335,18 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     );
   });
 
-  test('2. runs streaming job on HDFS HA and verifies CK + IMAP validate, browse, preview, and inspect', async ({
+  test('2. reads MySQL CDC tables and keys from HDFS HA and verifies CK + IMAP validate, browse, preview, and inspect', async ({
     page,
   }) => {
     const request = page.context().request;
     console.log('[runtime-storage-real] stage 2: running streaming job on HDFS HA');
 
     const job = await runStreamingJobForCheckpoint(
-      request,
+      page,
       clusterId,
       seatunnelVersion,
       'rt-hdfs-ha',
+      'HDFS',
     );
     lastHdfsJobContent = job.content;
     console.log(
@@ -434,7 +448,7 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     );
   });
 
-  test('3. verifies hdfs_site_path mode, UI hot-switch to S3 MinIO, and UI hot-switch to Local + IMAP cleanup', async ({
+  test('3. verifies hdfs_site_path mode, reads MySQL CDC tables and keys after UI switch to S3 MinIO and Local + IMAP cleanup', async ({
     page,
   }) => {
     const request = page.context().request;
@@ -570,10 +584,11 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     );
 
     const s3Job = await runStreamingJobForCheckpoint(
-      request,
+      page,
       clusterId,
       seatunnelVersion,
       'rt-s3-minio',
+      'S3',
     );
     const s3CkFile = await waitForRuntimeStorageMatchingFile(
       request,
@@ -659,10 +674,11 @@ test.describe.serial('runtime storage real e2e (Local + S3 + HDFS HA)', () => {
     );
 
     const localJob = await runStreamingJobForCheckpoint(
-      request,
+      page,
       clusterId,
       seatunnelVersion,
       'rt-local',
+      'LOCAL_FILE',
     );
     const localCkFile = await waitForRuntimeStorageMatchingFile(
       request,

@@ -7644,6 +7644,11 @@
       "refresh": "刷新",
       "noRuntimeDag": "引擎还没有返回该作业的执行流程图。",
       "sourceInfo": {
+        "advanced": "高级信息 · 逻辑输出",
+        "different": "运行时的表与当前计划不同，已显示运行时的表。",
+        "currentSchema": "检查点未保存字段，以下为当前计划的表结构。",
+        "aggregate": "算子汇总",
+        "incomplete": "检查点只记录了部分对象，当前显示计划范围。",
         "title": "源对象与结构",
         "logical": "逻辑输出数",
         "output": "逻辑输出",

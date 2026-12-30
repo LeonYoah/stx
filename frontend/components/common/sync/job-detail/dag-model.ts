@@ -23,6 +23,7 @@ import type {
   SyncRealtimeVertex,
   SyncSinkSaveModePreviewTable,
 } from '@/lib/services/sync';
+import type {SourceTables} from './source-tables';
 import {buildMetricTableAlignment} from '../metric-table-alignment';
 
 export type DagVertexType = 'source' | 'transform' | 'sink' | string;
@@ -37,6 +38,7 @@ export interface DagVertex {
   metricPrefix?: string;
   tablePaths: string[];
   sourceMetadata?: SyncSourceMetadata;
+  sourceTables?: SourceTables;
   tableColumns?: Record<string, string[]>;
   tableSchemas?: Record<string, SyncJSON>;
   saveModePreviews?: Record<string, SyncSinkSaveModePreviewTable>;
@@ -132,7 +134,8 @@ export function normalizeJobDag(jobDag: unknown): DagGraph {
       continue;
     }
     seen.add(vertexId);
-    const rawName = String(entry.connectorType || entry.vertexName || entry.name || `#${vertexId}`);
+    const sourceName = String(entry.type).toLowerCase() === 'source' && /^pipeline-\d+\s+\[Source\[/i.test(String(entry.vertexName)) ? entry.vertexName : undefined;
+    const rawName = String(sourceName || entry.connectorType || entry.vertexName || entry.name || `#${vertexId}`);
     const parsed = parseVertexName(rawName);
     const tablePaths = Array.isArray(entry.tablePaths)
       ? Array.from(new Set(entry.tablePaths.map((path) => String(path)).filter(Boolean)))
@@ -164,7 +167,8 @@ export function normalizeJobDag(jobDag: unknown): DagGraph {
   const pipelines = Object.entries(toObject(root.pipelineEdges)).sort(
     ([left], [right]) => Number(left) - Number(right),
   );
-  for (const [, list] of pipelines) {
+  const membership = new Map<number, Set<number>>();
+  for (const [pipelineId, list] of pipelines) {
     if (!Array.isArray(list)) {
       continue;
     }
@@ -175,6 +179,11 @@ export function normalizeJobDag(jobDag: unknown): DagGraph {
       if (!seen.has(source) || !seen.has(target)) {
         continue;
       }
+      if (Number(pipelineId) > 0) {
+        const ids = membership.get(source) ?? new Set<number>();
+        ids.add(Number(pipelineId));
+        membership.set(source, ids);
+      }
       const id = `${source}->${target}`;
       if (edgeIds.has(id)) {
         continue;
@@ -184,6 +193,12 @@ export function normalizeJobDag(jobDag: unknown): DagGraph {
     }
   }
 
+  for (const vertex of vertices) {
+    const ids = membership.get(vertex.vertexId);
+    if (vertex.type === 'source' && !vertex.pipeline && ids?.size === 1) {
+      vertex.pipeline = [...ids][0];
+    }
+  }
   const envOptions: Record<string, string> = {};
   for (const [key, value] of Object.entries(toObject(root.envOptions))) {
     envOptions[key] = typeof value === 'string' ? value : JSON.stringify(value);
@@ -208,11 +223,11 @@ export function mergeRuntimeWithPlan(runtime: DagGraph, plan: DagGraph | null | 
     plan.vertices.find((candidate) => !used.has(candidate.vertexId) && predicate(candidate));
 
   const vertices = runtime.vertices.map((vertex) => {
-    const sources = vertex.type === 'source' ? plan.vertices.filter(
-      (item) => item.type === 'source' && item.sourceMetadata?.source?.actionName === vertex.displayName,
-    ) : [];
-    const sourceMatch = sources.length === 1 && sources[0].displayName === vertex.displayName ? sources[0] : undefined;
-    if (vertex.type === 'source' && !sourceMatch && plan.vertices.some((item) => item.type === 'source' && item.sourceMetadata)) {
+    const isSource = vertex.type === 'source';
+    const sources = isSource ? plan.vertices.filter(item => item.type === 'source' && item.displayName === vertex.displayName) : [];
+    const sourceMatch = sources.length === 1 && runtime.vertices.filter(v => v.type === 'source' && v.displayName === vertex.displayName).length === 1 &&
+      (!sources[0].sourceMetadata || sources[0].sourceMetadata.source?.actionName === vertex.displayName) ? sources[0] : undefined;
+    if (isSource && !sourceMatch && (vertex.metricPrefix || plan.vertices.some(item => item.type === 'source' && item.sourceMetadata))) {
       return {...vertex, sourceMetadata: undefined, planMatched: false};
     }
     const match = sourceMatch ??

@@ -26,6 +26,7 @@ import {
   buildStreamingFakeTaskContent,
   cleanupWorkbenchRealMySQLFixture,
   createSyncTask,
+  expectSourceTableView,
   getJobCheckpointSnapshot,
   getSyncDAG,
   getSyncJob,
@@ -193,6 +194,12 @@ test.describe.serial('workbench real flows', () => {
       300000,
     );
     expect((finishedHundredJob.status ?? '').toLowerCase()).toBe('success');
+    await page.setViewportSize({width: 1600, height: 960});
+    await page.goto(`/workbench?task=${hundredTask.taskId}`);
+    await page.getByRole('button', {name: 'DAG', exact: true}).click({timeout: 60000});
+    await expectSourceTableView(page, 100, 'seatunnel_demo.bulk_100', 'id');
+    await page.goto(`/dashboard?tab=list&job=${hundredJob.id}`);
+    await expectSourceTableView(page, 100, 'seatunnel_demo.bulk_100', 'id');
   });
 
   test('covers streaming savepoint, recover, checkpoint details and schedule trigger', async ({page}) => {

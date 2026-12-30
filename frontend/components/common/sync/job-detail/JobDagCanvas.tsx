@@ -44,6 +44,7 @@ import {useTheme} from 'next-themes';
 import {useTranslations} from 'next-intl';
 import {TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
+import {displayCount, displayPaths} from './source-tables';
 import {
   backpressureStroke,
   backpressureTone,
@@ -113,8 +114,10 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
   const runtime = mode === 'runtime';
 
   const surface = nodeSurface(runtime ? busy : undefined, runtime ? backpressured : undefined, theme);
-  const firstTable = vertex.tablePaths[0];
-  const moreTables = vertex.tablePaths.length - 1;
+  const firstTable = displayPaths(vertex)[0];
+  const name = vertex.type === 'source' && !vertex.sourceTables?.topics ? firstTable?.split('.').at(-1) || firstTable : firstTable;
+  const moreTables = (displayCount(vertex) ?? 0) - 1;
+  const label = name ? shortTablePath(name, moreTables > 0 ? TABLE_LABEL_CHARS - 6 : TABLE_LABEL_CHARS) : '';
   const isSink = vertex.type === 'sink';
   const qps = isSink ? stats?.writeQps : stats?.readQps;
 
@@ -149,17 +152,9 @@ const OperatorNode = memo(function OperatorNode({data}: NodeProps<OperatorNodeTy
           {firstTable ? (
             <>
               <TruncatedText
-                text={shortTablePath(
-                  firstTable,
-                  moreTables > 0 ? TABLE_LABEL_CHARS - 6 : TABLE_LABEL_CHARS,
-                )}
+                text={label}
                 tooltip={firstTable}
-                alwaysTooltip={
-                  shortTablePath(
-                    firstTable,
-                    moreTables > 0 ? TABLE_LABEL_CHARS - 6 : TABLE_LABEL_CHARS,
-                  ) !== firstTable
-                }
+                alwaysTooltip={label !== firstTable}
                 mono
                 className='min-w-0'
               />

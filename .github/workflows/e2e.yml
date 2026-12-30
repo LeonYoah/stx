@@ -240,6 +240,17 @@ jobs:
               - '.github/workflows/e2e.yml'
 
             runtime_storage_real:
+              - 'frontend/e2e/helpers/workbench-real.ts'
+              - 'frontend/e2e/fixtures/offline-guard.ts'
+              - 'frontend/components/common/sync/job-detail/**'
+              - 'frontend/lib/services/sync/**'
+              - 'internal/apps/cluster/source_metadata*.go'
+              - 'internal/apps/sync/source_metadata*.go'
+              - 'internal/apps/sync/engine_client.go'
+              - 'scripts/stx-java-proxy.sh'
+              - 'internal/apps/sync/runtime_support.go'
+              - 'internal/router/router.go'
+              - 'scripts/ci/run-offline-netns.sh'
               - 'frontend/e2e/runtime-storage-real.spec.ts'
               - 'frontend/e2e/helpers/runtime-storage-real.ts'
               - 'frontend/e2e/helpers/install-wizard-real.ts'

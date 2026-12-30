@@ -18,6 +18,7 @@
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {expect, type APIRequestContext, type Page} from '@playwright/test';
+import type {SyncJobSourceMetadata} from '@/lib/services/sync';
 import {ConfigType} from '@/lib/services/config';
 import {
   ensureClusterRunning,
@@ -26,7 +27,8 @@ import {
 } from './install-wizard-real';
 import {syncClusterTemplateToAllNodesApi} from './config-real';
 import {
-  buildStreamingFakeTaskContent,
+  expectSourceTableView,
+  getSyncJob,
   cancelSyncJob,
   createSyncTask,
   getJobCheckpointSnapshot,
@@ -173,8 +175,6 @@ export function readMinioFixture(): MinioFixture {
   };
 }
 
-// 在集群详情页打开「运行时」页签并切换到指定子视图（Checkpoint / IMAP）。
-// Open the cluster detail Runtime tab and switch to the requested sub-view (Checkpoint / IMAP).
 export async function openClusterRuntimeStorageView(
   page: Page,
   clusterId: number,
@@ -184,8 +184,6 @@ export async function openClusterRuntimeStorageView(
   const panel = page.getByTestId('cluster-runtime-panel');
   await expect(panel).toBeVisible({timeout: 120000});
 
-  // Arc SegmentedControl 使用带 data-value 与 aria-pressed 的 button 渲染选项。
-  // Arc SegmentedControl renders options as buttons with data-value and aria-pressed.
   const targetSegment = panel.locator(`button[data-value="${kind}"]`).first();
   if ((await targetSegment.count()) > 0 && (await targetSegment.isVisible())) {
     const pressed = await targetSegment.getAttribute('aria-pressed');
@@ -198,8 +196,6 @@ export async function openClusterRuntimeStorageView(
   });
 }
 
-// 仅替换 YAML 中的 plugin-config 缩进块，保留后续 http/telemetry 等配置段不被截断。
-// Replace only the indented plugin-config block in YAML so subsequent sections (http/telemetry) stay intact.
 export function replaceYamlPluginConfigBlock(
   yamlContent: string,
   entries: string[],
@@ -238,8 +234,6 @@ export function replaceYamlPluginConfigBlock(
   ].join('\n');
 }
 
-// 统一操作 Arc Checkbox / Radix Checkbox，按期望状态决定是否点击。
-// Toggle an Arc or Radix Checkbox only when its checked state differs from desired.
 export async function setCheckboxChecked(
   page: Page,
   testId: string,
@@ -410,8 +404,6 @@ export async function inspectImapWalApi(
   return body.data!;
 }
 
-// 匹配 SeaTunnel 2.3.x 的 wal.txt 以及历史 *_wal.txt 文件名。
-// Match both SeaTunnel 2.3.x wal.txt and legacy *_wal.txt IMAP WAL filenames.
 export function isImapWalFileName(name?: string): boolean {
   const normalized = String(name || '')
     .trim()
@@ -419,8 +411,6 @@ export function isImapWalFileName(name?: string): boolean {
   return normalized === 'wal.txt' || normalized.endsWith('_wal.txt');
 }
 
-// 将已保存的配置模板下发到节点并重启集群，等待引擎 REST v2 与 stx-java-proxy 重新健康就绪。
-// Push saved config templates to nodes, restart the cluster, and wait for SeaTunnel REST v2 + stx-java-proxy readiness.
 export async function syncTemplatesAndRestartCluster(
   page: Page,
   clusterId: number,
@@ -460,20 +450,112 @@ export async function syncTemplatesAndRestartCluster(
   }
 }
 
-// 运行一个短流式 FakeSource 作业，等待真实 Checkpoint 完成后触发 Savepoint 停止。
-// Run a short FakeSource streaming job, wait for a COMPLETED checkpoint, then stop via savepoint.
-export async function runStreamingJobForCheckpoint(
+const storageServers = {HDFS: 32002, S3: 32003, LOCAL_FILE: 32004};
+type CheckpointStorage = keyof typeof storageServers;
+
+function cdcTask(storage: CheckpointStorage) {
+  const port = Number(process.env.E2E_STORAGE_MYSQL_PORT);
+  const password = process.env.E2E_STORAGE_MYSQL_PASSWORD;
+  if (!port || !password) {throw new Error('Missing runtime storage MySQL fixture');}
+  return `env {
+  parallelism = 1
+  job.mode = "STREAMING"
+  checkpoint.interval = 8000
+}
+source {
+  MySQL-CDC {
+    url = "jdbc:mysql://127.0.0.1:${port}/stx_ck?useSSL=false&serverTimezone=UTC"
+    username = "stx_reader"
+    password = "${password}"
+    server-id = "${storageServers[storage]}"
+    startup.mode = "latest"
+    table-names = ["stx_ck.orders", "stx_ck.items"]
+    format = "compatible_debezium_json"
+  }
+}
+sink {
+  Console {}
+}`;
+}
+
+async function expectCheckpointTables(
   request: APIRequestContext,
+  clusterId: number,
+  jobId: number,
+  storage: CheckpointStorage,
+) {
+  const config = (await getRuntimeStorageDetailsApi(request, clusterId)).checkpoint;
+  expect(config?.storage_type?.toUpperCase()).toBe(storage);
+  expect(config?.namespace).toBeTruthy();
+  if (storage === 'HDFS') {expect(config?.hdfs_ha_enabled).toBe(true);}
+  const job = await getSyncJob(request, jobId);
+  expect(job.engine_job_id).toMatch(/^[1-9]\d*$/);
+  expect(job.execution_id).toBeTruthy();
+  await expect(async () => {
+    const response = await request.get(`${backendBaseURL}/api/v1/sync/jobs/${jobId}/source-metadata`, {timeout: 10000});
+    expect(response.status()).toBe(200);
+    const body = await response.json() as {data: SyncJobSourceMetadata; error_msg?: string};
+    expect(body.error_msg || '').toBe('');
+    const data = body.data;
+    expect(data.reason).toBeFalsy();
+    expect(data.jobId).toBe(String(jobId));
+    expect(data.executionId).toBe(job.execution_id);
+    expect(data.engineJobId).toBe(job.engine_job_id);
+    expect(data.pipelines).toHaveLength(1);
+    const [group] = data.pipelines;
+    expect(group.reason).toBeFalsy();
+    expect(group.pipelineId).toBeGreaterThan(0);
+    expect(group.checkpointId).toMatch(/^[1-9]\d*$/);
+    expect(group.sources).toHaveLength(1);
+    const [source] = group.sources;
+    expect(source).toMatchObject({
+      origin: 'checkpoint', scope: 'assigned', coverage: 'complete', knownCount: 2, totalCount: 2,
+      source: {configIndex: 0, plugin: 'MySQL-CDC', actionName: 'Source[0]-MySQL-CDC'},
+      engineJobId: job.engine_job_id, pipelineId: group.pipelineId, checkpointId: group.checkpointId,
+    });
+    expect(Date.parse(source.completedAt!)).toBe(Date.parse(group.completedAt!));
+    const snapshot = await getJobCheckpointSnapshot(request, jobId);
+    expect(snapshot.engine_job_id).toBe(job.engine_job_id);
+    expect(snapshot.overview?.jobId).toBe(job.engine_job_id);
+    const pipeline = snapshot.overview?.pipelines?.find(p => p.pipelineId === group.pipelineId);
+    expect(pipeline?.latestCompleted?.status).toBe('COMPLETED');
+    expect(String(pipeline?.latestCompleted?.checkpointId)).toBe(group.checkpointId);
+    expect(Date.parse(source.completedAt!)).toBe(pipeline?.latestCompleted?.completedTimestamp);
+    const {items} = await listRuntimeStorageApi(request, clusterId, 'checkpoint', config!.namespace!);
+    const suffix = `-${group.pipelineId}-${group.checkpointId}.ser`;
+    const files = items.filter(file => file.path?.split('/').at(-2) === data.engineJobId && file.name?.endsWith(suffix));
+    expect(files).toHaveLength(1);
+    const paths = ['stx_ck.items', 'stx_ck.orders'];
+    expect(source.objects.map(item => item.fullName).sort()).toEqual(paths);
+    expect(source.positions?.flatMap(pos => pos.objects ?? []).sort()).toEqual(paths);
+    for (const item of source.objects) {
+      const orders = item.fullName === 'stx_ck.orders';
+      expect(item.kind).toBe('table');
+      expect(item.schema.coverage).toBe('complete');
+      expect(item.schema.primaryKey).toEqual([orders ? 'order_id' : 'item_id']);
+      expect(item.schema.columns.map(col => [col.name, col.nativeType?.toUpperCase(), col.nullable])).toEqual(
+        orders ? [['order_id', 'BIGINT', false], ['label', 'VARCHAR', false]] : [['item_id', 'INT', false], ['order_ref', 'BIGINT', true]],
+      );
+      if (orders) {expect(item.schema.columns[1].length).toBe(36);}
+    }
+    console.log(`[runtime-storage-real] ${storage} job=${jobId} engine=${data.engineJobId} pipeline=${group.pipelineId} checkpoint=${group.checkpointId} assigned=2 schemas=2 keys=2`);
+  }).toPass({timeout: 75000, intervals: [2000, 3000, 5000]});
+}
+
+export async function runStreamingJobForCheckpoint(
+  page: Page,
   clusterId: number,
   engineVersion: string,
   namePrefix: string,
+  storage: CheckpointStorage,
 ): Promise<{
   taskId: number;
   jobId: number;
   platformJobId: string;
   content: string;
 }> {
-  const content = buildStreamingFakeTaskContent();
+  const request = page.context().request;
+  const content = cdcTask(storage);
   const task = await createSyncTask(request, {
     clusterId,
     engineVersion,
@@ -506,9 +588,12 @@ export async function runStreamingJobForCheckpoint(
     )
     .toBeTruthy();
 
+  await expectCheckpointTables(request, clusterId, submitted.id, storage);
+  if (storage === 'HDFS') {
+    await page.goto(`/dashboard?tab=list&job=${submitted.id}`);
+    await expectSourceTableView(page, 2, 'stx_ck.orders', 'order_id', true);
+  }
   await cancelSyncJob(request, submitted.id, true);
-  // Savepoint 停止成功后后端状态为 savepoint_done 且写入 finished_at，与 workbench-real 对齐。
-  // Savepoint stop finishes with status=savepoint_done and finished_at set, matching workbench-real.
   const terminalStatuses = new Set([
     'canceled',
     'cancelled',
@@ -539,8 +624,6 @@ export async function runStreamingJobForCheckpoint(
   };
 }
 
-// 直接执行打包后的 dist/stx，校验 stdout 单 JSON 与 stderr NDJSON 契约。
-// Execute the packaged dist/stx binary and validate single-JSON stdout + NDJSON stderr.
 export async function runStxCli<T = unknown>(
   cliConfigHome: string,
   args: string[],

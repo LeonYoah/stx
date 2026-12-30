@@ -107,6 +107,7 @@ interface DAGResponse extends ErrorResponse {
 
 interface JobResponse extends ErrorResponse {
   data?: {
+    execution_id?: string;
     id: number;
     task_id: number;
     platform_job_id?: string;
@@ -155,11 +156,14 @@ interface PreviewSnapshotResponse extends ErrorResponse {
 
 interface CheckpointSnapshotResponse extends ErrorResponse {
   data?: {
+    engine_job_id?: string;
     overview?: {
+      jobId?: string;
       pipelines?: Array<{
         pipelineId?: number;
         latestCompleted?: {
           checkpointId?: number;
+          completedTimestamp?: number;
           status?: string;
         };
       }>;
@@ -629,6 +633,37 @@ export async function testSyncConnections(
   expect(body.error_msg ?? '').toBe('');
   expect(body.data).toBeTruthy();
   return body.data as NonNullable<ValidateResponse['data']>;
+}
+
+export async function expectSourceTableView(page: Page, count: number, path: string, key: string, compatible = false) {
+  const list = page.getByTestId('dag-operator-list');
+  const source = list.locator('tbody tr').filter({hasText: /Source\[0\]/i});
+  await expect(source.locator('td').nth(2)).toHaveText(String(count), {timeout: 90000});
+  const node = page.locator('[data-testid^="dag-node-"]').filter({hasText: /Source\[0\]/i}).first();
+  await expect(node).toContainText(`+${count - 1}`);
+  await expect(node).not.toContainText('default.default.default');
+  await source.locator('td').first().click();
+  const drawer = page.getByTestId('dag-node-drawer');
+  await expect(drawer.getByTestId('dag-node-table-count')).toHaveText(String(count));
+  const tables = drawer.getByTestId('dag-node-tables');
+  await expect(tables.locator('li')).toHaveCount(count);
+  await expect(drawer.getByRole('textbox')).toHaveCount(1);
+  await expect(drawer.getByText('default.default.default', {exact: true})).toHaveCount(0);
+  await expect(drawer.locator('summary')).toHaveCount(compatible ? 1 : 0);
+  if (compatible) {
+    await drawer.locator('summary').click();
+    await expect(drawer.locator('details')).toContainText('default.default.default');
+    await expect(drawer.locator('details')).toContainText('topic', {timeout: 40000});
+    await drawer.locator('summary').click();
+  }
+  await drawer.getByRole('textbox').fill(path);
+  await expect(tables.locator('li')).toHaveCount(1);
+  await expect(tables.getByRole('button', {name: /复制表名|Copy table name/i})).toHaveCount(1);
+  await tables.getByRole('button', {name: path, exact: true}).click();
+  await expect(drawer.getByTestId('dag-node-tab-schema')).toHaveAttribute('data-state', 'active');
+  const primary = drawer.locator('tbody tr').filter({has: page.getByText(key, {exact: true})});
+  await expect(primary).toContainText('PK', {timeout: 40000});
+  await expect(primary).toContainText(/int/i);
 }
 
 export async function getSyncDAG(

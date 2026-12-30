@@ -17,24 +17,15 @@
 
 'use client';
 
-import {useEffect, useRef, useState} from 'react';
+import {useState} from 'react';
 import {useFormatter, useTranslations} from 'next-intl';
 import {ChevronRight} from 'lucide-react';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import services from '@/lib/services';
 import type {SyncSourceMetadata} from '@/lib/services/sync';
 
-interface Props {
-  plan?: SyncSourceMetadata;
-  snapshot?: SyncSourceMetadata;
-  jobId?: number;
-  pipelineId?: number;
-  actionName?: string;
-}
-
-function useReason() {
+export function useReason() {
   const t = useTranslations('workbenchStudio.jobDetail.sourceInfo');
   return (reason?: string) => {
     switch (reason) {
@@ -212,79 +203,10 @@ function Scope({data, query}: {data: SyncSourceMetadata; query: string}) {
   );
 }
 
-function SourceScopes({plan, snapshot, jobId, pipelineId, actionName}: Props) {
+function SourceScopes({snapshot}: {snapshot: SyncSourceMetadata}) {
   const t = useTranslations('workbenchStudio.jobDetail.sourceInfo');
-  const reason = useReason();
   const [query, setQuery] = useState('');
-  const [revision, setRevision] = useState(0);
-  const sequence = useRef(0);
-  const [state, setState] = useState<{
-    data?: SyncSourceMetadata;
-    reason?: string;
-    loading?: boolean;
-  }>({loading: Boolean(jobId)});
-  useEffect(() => {
-    if (!jobId) {return;}
-    const match = /^Source\[(\d+)\]-[A-Za-z0-9_-]+$/.exec(actionName ?? '');
-    if (!match || !pipelineId || pipelineId < 1) {
-      setState({reason: 'ambiguous_action'});
-      return;
-    }
-    const controller = new AbortController();
-    const current = ++sequence.current;
-    const sourceIndex = Number(match[1]);
-    setState({loading: true});
-    const timer = window.setTimeout(() => {
-      controller.abort();
-      if (current === sequence.current) {setState({reason: 'timeout'});}
-    }, 5500);
-    services.sync
-      .getJobSourceMetadata(jobId, {
-        pipelineId,
-        sourceIndex,
-        signal: controller.signal,
-      })
-      .then((response) => {
-        if (controller.signal.aborted || current !== sequence.current) {return;}
-        const groups = response.pipelines.filter(
-          (p) => p.pipelineId === pipelineId,
-        );
-        const group =
-          groups.length === 1 && response.jobId === String(jobId)
-            ? groups[0]
-            : undefined;
-        const data = group?.sources.length === 1 ? group.sources[0] : undefined;
-        if (
-          data?.origin === 'checkpoint' &&
-          data.source.actionName === actionName &&
-          data.source.configIndex === sourceIndex &&
-          data.pipelineId === pipelineId &&
-          data.checkpointId === group?.checkpointId &&
-          data.engineJobId === response.engineJobId
-        ) {
-          setState({data});
-        } else {
-          setState({
-            reason: group?.reason ?? response.reason ?? 'ambiguous_action',
-          });
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted && current === sequence.current)
-          {setState({reason: 'inspect_failed'});}
-      })
-      .finally(() => window.clearTimeout(timer));
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [actionName, jobId, pipelineId, revision]);
-  const checkpoint = snapshot ?? state.data;
-  const scopes = [
-    plan,
-    checkpoint,
-    ...(checkpoint?.relatedScopes ?? []),
-  ].filter((v): v is SyncSourceMetadata => Boolean(v));
+  const scopes = [snapshot, ...(snapshot.relatedScopes ?? [])];
   return (
     <div className='min-w-0 space-y-2 pt-2'>
       {scopes.some((s) => s.knownCount > 1) ? (
@@ -302,31 +224,11 @@ function SourceScopes({plan, snapshot, jobId, pipelineId, actionName}: Props) {
           query={query}
         />
       ))}
-      {jobId ? (
-        <div className='flex min-h-8 flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground'>
-          <span role='status'>
-            {state.loading
-              ? t('loading')
-              : state.reason
-                ? reason(state.reason)
-                : t('hint')}
-          </span>
-          {!state.loading ? (
-            <Button
-              size='sm'
-              variant='ghost'
-              onClick={() => setRevision((n) => n + 1)}
-            >
-              {t('refresh')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }
 
-export function SourceMetadataPanel(props: Props) {
+export function SourceMetadataPanel({snapshot}: {snapshot: SyncSourceMetadata}) {
   const t = useTranslations('workbenchStudio.jobDetail.sourceInfo');
   const [open, setOpen] = useState(false);
   return (
@@ -344,18 +246,8 @@ export function SourceMetadataPanel(props: Props) {
           className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
         />
         {t('title')}
-        {props.plan?.totalCount != null ? (
-          <span className='ml-auto text-muted-foreground'>
-            {t('planned', {count: props.plan.totalCount})}
-          </span>
-        ) : null}
       </button>
-      {open ? (
-        <SourceScopes
-          key={`${props.jobId}:${props.pipelineId}:${props.actionName}:${props.snapshot?.checkpointId}`}
-          {...props}
-        />
-      ) : null}
+      {open ? <SourceScopes key={snapshot.checkpointId} snapshot={snapshot} /> : null}
     </div>
   );
 }

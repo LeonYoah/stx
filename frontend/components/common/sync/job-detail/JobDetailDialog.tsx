@@ -589,7 +589,10 @@ export function JobDetailDialog({
                     delay: job.cdc_delay,
                     errorMessage,
                   } : undefined}
+                  key={`${job.id}:${engineJobId}:${job.execution_id}`}
                   jobId={job.id}
+                  engineJobId={open && tab === 'topology' ? engineJobId : undefined}
+                  executionId={job.execution_id}
                   planDagEnabled={!external || hasSubmittedContent}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}
                   running={showFlow ? statusLower === 'running' : realtimeEntry.running}
@@ -611,7 +614,10 @@ export function JobDetailDialog({
                     <JobTopology
                       mode='plan'
                       jobDag={planFallbackDag}
+                      key={`${job.id}:${engineJobId}:${job.execution_id}`}
                       jobId={job.id}
+                      engineJobId={open && tab === 'topology' && !isK8sAppJob ? engineJobId : undefined}
+                      executionId={job.execution_id}
                       planDagEnabled={!external || hasSubmittedContent}
                       warnings={planDag.data?.warnings}
                     />

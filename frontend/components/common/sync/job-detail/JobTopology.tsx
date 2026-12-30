@@ -35,6 +35,8 @@ import {
 import JobDagCanvas, {type DagMode} from './JobDagCanvas';
 import {DagNodeDrawer} from './DagNodeDrawer';
 import {OperatorList} from './OperatorList';
+import {withSourceTables} from './source-tables';
+import {useSourceTables} from './use-source-tables';
 import {useJobPlanDag, useJobRealtime} from './use-job-realtime';
 
 const GRAPH_RATIO = 0.62;
@@ -47,6 +49,8 @@ export interface JobTopologyProps {
   metrics?: unknown;
   flow?: FlowContext;
   jobId?: number;
+  engineJobId?: string;
+  executionId?: string;
   realtimeEnabled?: boolean;
   planDagEnabled?: boolean;
   running?: boolean;
@@ -61,6 +65,8 @@ export default function JobTopology({
   metrics,
   flow,
   jobId,
+  engineJobId,
+  executionId,
   realtimeEnabled = false,
   planDagEnabled = true,
   running = false,
@@ -91,9 +97,14 @@ export default function JobTopology({
         : null,
     [plan.data],
   );
+  const checkpoint = useSourceTables(
+    !k8sAppTerminalSnapshot && baseGraph.vertices.some(v => v.type === 'source') ? jobId : undefined,
+    engineJobId,
+    executionId,
+  );
   const graph = useMemo(
-    () => (runtime ? mergeRuntimeWithPlan(baseGraph, planGraph) : baseGraph),
-    [runtime, baseGraph, planGraph],
+    () => withSourceTables(runtime ? mergeRuntimeWithPlan(baseGraph, planGraph) : baseGraph, checkpoint.data, runtime),
+    [runtime, baseGraph, planGraph, checkpoint.data],
   );
   const metricIndex = useMemo(
     () => (runtime ? buildMetricIndex(metrics, graph.vertices) : undefined),
@@ -348,7 +359,8 @@ export default function JobTopology({
                 </div>
               )}
               <DagNodeDrawer
-                jobId={runtime && !k8sAppTerminalSnapshot ? jobId : undefined}
+                key={selectedVertex.vertexId}
+                checkpoint={checkpoint}
                 vertex={selectedVertex}
                 mode={mode}
                 metricIndex={metricIndex}

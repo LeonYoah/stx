@@ -7644,6 +7644,11 @@
       "refresh": "Refresh",
       "noRuntimeDag": "The engine has not returned this job's execution graph yet.",
       "sourceInfo": {
+        "advanced": "Advanced · Logical output",
+        "different": "The runtime table list differs from the current plan. Showing runtime tables.",
+        "currentSchema": "The checkpoint has no columns for this table. Showing the current plan schema.",
+        "aggregate": "Operator total",
+        "incomplete": "The checkpoint covers only some objects. Showing the current plan.",
         "title": "Source objects and schemas",
         "logical": "Logical outputs",
         "output": "Logical outputs",

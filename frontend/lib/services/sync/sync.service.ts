@@ -649,7 +649,7 @@ export class SyncService extends BaseService {
 
   static async getJobSourceMetadata(
     jobId: number,
-    params: {pipelineId: number; sourceIndex: number; checkpointId?: string; signal: AbortSignal},
+    params: {pipelineId?: number; sourceIndex?: number; checkpointId?: string; signal: AbortSignal},
   ): Promise<SyncJobSourceMetadata> {
     const response = await apiClient.get<ApiResponse<SyncJobSourceMetadata>>(
       `${this.basePath}/jobs/${jobId}/source-metadata`,

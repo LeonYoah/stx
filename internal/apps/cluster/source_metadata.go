@@ -114,12 +114,21 @@ func readMetadataS3(ctx context.Context, cfg *runtimeStorageResolvedConfig, targ
 	if err != nil {
 		return nil, "storage_unavailable"
 	}
-	prefix := strings.TrimRight(sanitizeObjectStorePrefix(cfg.Namespace), "/") + "/" + target.EngineJobID + "/"
+	bucket := sanitizeObjectStoreBucket(cfg.Bucket)
+	namespace := strings.TrimSpace(cfg.Namespace)
+	if scheme, rest, ok := strings.Cut(namespace, "://"); ok {
+		host, path, _ := strings.Cut(rest, "/")
+		if (scheme != "s3a" && scheme != "s3") || host != bucket {
+			return nil, "identity_mismatch"
+		}
+		namespace = path
+	}
+	prefix := strings.TrimLeft(strings.TrimRight(namespace, "/")+"/"+target.EngineJobID+"/", "/")
 	name := regexp.MustCompile(fmt.Sprintf(`^[0-9]+-[0-9]+-%d-%s\.ser$`, target.PipelineID, regexp.QuoteMeta(target.CheckpointID)))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var key string
-	for object := range client.ListObjects(ctx, sanitizeObjectStoreBucket(cfg.Bucket), minio.ListObjectsOptions{Prefix: prefix, Recursive: false, UseV1: true}) {
+	for object := range client.ListObjects(ctx, bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: false, UseV1: true}) {
 		if object.Err != nil {
 			return nil, "storage_unavailable"
 		}

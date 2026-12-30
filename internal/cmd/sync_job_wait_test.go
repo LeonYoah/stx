@@ -482,3 +482,9 @@ func TestSyncTaskSubmitWaitStreamingExitsZeroOnRunningWithoutCloseJobFlag(t *tes
 		t.Fatalf("streaming running exit=%d stdout=%s stderr=%s", exitCode, stdout, stderr)
 	}
 }
+
+func TestExternalJobTerminalStatus(t *testing.T) {
+	if isSyncJobTerminal("FAILING") || !isSyncJobTerminal("ended_unknown") {
+		t.Fatal("job wait must distinguish a transition from an unknown final outcome")
+	}
+}

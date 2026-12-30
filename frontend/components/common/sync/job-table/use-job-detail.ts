@@ -126,7 +126,11 @@ export function useJobDetail({
   const active = detailJob
     ? isJobLifecycleActive(getDisplayJobLifecycleStatus(detailJob))
     : false;
-  const pollActive = activePollMs > 0 ? active : false;
+  const pollMs = active || activePollMs <= 0
+    ? activePollMs
+    : detailJob?.source === 'external'
+      ? Math.max(30_000, activePollMs)
+      : 0;
 
   const loadDetail = useCallback(
     async (id: number, cancelledRef: {current: boolean}) => {
@@ -147,19 +151,19 @@ export function useJobDetail({
     }
     const cancelledRef = {current: false};
     void loadDetail(jobId, cancelledRef);
-    if (!pollActive || activePollMs <= 0) {
+    if (pollMs <= 0) {
       return () => {
         cancelledRef.current = true;
       };
     }
     const timer = window.setInterval(() => {
       void loadDetail(jobId, cancelledRef);
-    }, activePollMs);
+    }, pollMs);
     return () => {
       cancelledRef.current = true;
       window.clearInterval(timer);
     };
-  }, [enabled, jobId, pollActive, activePollMs, loadDetail]);
+  }, [enabled, jobId, pollMs, loadDetail]);
 
   return detailJob;
 }

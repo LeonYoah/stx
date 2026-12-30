@@ -135,34 +135,35 @@ type TaskFilter struct {
 }
 
 type JobFilter struct {
-	TaskID          uint
-	RunType         RunType
-	PlatformJobID   string
-	EngineJobID     string
-	JobID           uint
-	OwnerUserID     uint
-	IncludeAll      bool
-	Page            int
-	Size            int
-	VisibleTaskIDs  []uint
-	Statuses        []JobStatus
-	Mode              string
-	ClusterID         uint
-	Environment       string
-	ClusterIDs        []uint
-	EmptyClusterMatch bool
-	Keyword           string
-	SinkTable       string
-	SourceTable     string
-	Source          JobSource
-	Sort            string
-	Order           string
-	ExcludeRunTypes []RunType
-	IDs             []uint
-	FinishedAfter   *time.Time
-	FinishedBefore  *time.Time
-	ActiveFrom      *time.Time
-	ActiveTo        *time.Time
+	includeExternalHistory bool
+	TaskID                 uint
+	RunType                RunType
+	PlatformJobID          string
+	EngineJobID            string
+	JobID                  uint
+	OwnerUserID            uint
+	IncludeAll             bool
+	Page                   int
+	Size                   int
+	VisibleTaskIDs         []uint
+	Statuses               []JobStatus
+	Mode                   string
+	ClusterID              uint
+	Environment            string
+	ClusterIDs             []uint
+	EmptyClusterMatch      bool
+	Keyword                string
+	SinkTable              string
+	SourceTable            string
+	Source                 JobSource
+	Sort                   string
+	Order                  string
+	ExcludeRunTypes        []RunType
+	IDs                    []uint
+	FinishedAfter          *time.Time
+	FinishedBefore         *time.Time
+	ActiveFrom             *time.Time
+	ActiveTo               *time.Time
 }
 
 type ValidateResult struct {

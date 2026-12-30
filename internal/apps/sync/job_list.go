@@ -58,7 +58,7 @@ var jobStatusGroups = []struct {
 	{JobStatusGroupPending, []JobStatus{JobStatusPending}},
 	{JobStatusGroupStopping, []JobStatus{JobStatusCancelRequested, JobStatusCancelling}},
 	{JobStatusGroupCanceled, []JobStatus{JobStatusCanceled}},
-	{JobStatusGroupFinished, []JobStatus{JobStatusSuccess, JobStatusSavepointDone}},
+	{JobStatusGroupFinished, []JobStatus{JobStatusSuccess, JobStatusSavepointDone, JobStatusEndedUnknown}},
 }
 
 type JobLiveMetrics struct {

@@ -705,7 +705,7 @@ func isPreviewTruncatedSuccess(operationID, status string, job syncJobWaitResult
 
 func isSyncJobTerminal(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "success", "failed", "canceled", "cancelled", "savepoint_done":
+	case "success", "failed", "canceled", "cancelled", "savepoint_done", "ended_unknown":
 		return true
 	default:
 		return false

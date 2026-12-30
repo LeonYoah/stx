@@ -142,6 +142,44 @@ beforeEach(() => {
 });
 
 describe('JobDetailHost logs experience', () => {
+  it('switches external run details and logs together', async () => {
+    const external = {
+      ...fullJob,
+      task_id: 0,
+      source: 'external' as const,
+      submit_spec: {},
+      external_runs: [
+        {id: 88, status: 'running' as const},
+        {id: 41, status: 'ended_unknown' as const},
+      ],
+    };
+    getJob.mockImplementation(async (id: number) => ({
+      ...external,
+      id,
+      status: id === 41 ? 'ended_unknown' : 'running',
+    }));
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>
+        <JobDetailHost
+          job={external}
+          open
+          onOpenChange={vi.fn()}
+          tab='logs'
+          onTabChange={vi.fn()}
+          actor={{isAdmin: true, isOwner: false, canRun: false, disableRecover: false}}
+          onAction={vi.fn()}
+          monacoTheme='vs-dark'
+        />
+      </NextIntlClientProvider>,
+    );
+    const label = zh.workbenchStudio.jobDetail.runHistory;
+    fireEvent.click(await screen.findByLabelText(label));
+    fireEvent.click(await screen.findByRole('option', {name: /#41/}));
+    await waitFor(() => expect(screen.getByLabelText(label)).toHaveTextContent('#41'));
+    await waitFor(() => expect(getJobLogs.mock.calls.at(-1)?.[0]).toBe(41));
+    expect(screen.getByText(zh.workbenchStudio.jobDetail.endedUnknown)).toBeTruthy();
+  });
+
   it('shows expand, load-earlier, role switch, and opens VirtualizedLogViewer with download & keyword search', async () => {
     render(
       <NextIntlClientProvider locale='zh' messages={zh} timeZone='Asia/Shanghai'>

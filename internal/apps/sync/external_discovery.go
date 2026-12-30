@@ -42,11 +42,15 @@ func (s *Service) SetClusterDiscoveryProvider(provider ClusterDiscoveryProvider)
 }
 
 type externalDiscoveryState struct {
-	mu        stdsync.Mutex
-	lastRun   map[uint]time.Time
-	wake      map[uint]bool
-	firstSeen map[uint]map[string]time.Time
-	inflight  map[string]int
+	passes      stdsync.Map
+	eventLocks  stdsync.Map
+	probeCursor map[uint]string
+	missing     stdsync.Map
+	mu          stdsync.Mutex
+	lastRun     map[uint]time.Time
+	wake        map[uint]bool
+	firstSeen   map[uint]map[string][]int64
+	inflight    map[string]int
 }
 
 func externalDiscoveryGloballyEnabled() bool {
@@ -146,112 +150,7 @@ func (s *Service) trackInflightSubmit(jobID string) func() {
 	}
 }
 
-func (s *Service) discoverExternalJobs(ctx context.Context, clusterID uint, endpoint *EngineEndpoint, running, finished []*EngineJobListItem) error {
-	if clusterID == 0 || s.repo == nil {
-		return nil
-	}
-	type candidate struct {
-		item    *EngineJobListItem
-		running bool
-	}
-	var (
-		candidates []candidate
-		ids        []string
-	)
-	seen := map[string]struct{}{}
-	collect := func(items []*EngineJobListItem, isRunning bool) {
-		for _, item := range items {
-			if item == nil {
-				continue
-			}
-			id := strings.TrimSpace(item.JobID)
-			if id == "" {
-				continue
-			}
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			candidates = append(candidates, candidate{item: item, running: isRunning})
-			ids = append(ids, id)
-		}
-	}
-	collect(running, true)
-	collect(finished, false)
-	if len(ids) == 0 {
-		s.resetExternalFirstSeen(clusterID, nil)
-		return nil
-	}
-	existing, err := s.repo.ExistingEngineJobIDs(ctx, clusterID, ids)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	timeout := globalSubmitTimeout()
-	state := &s.external
-	state.mu.Lock()
-	previous := state.firstSeen[clusterID]
-	nextSeen := map[string]time.Time{}
-	var eligible []candidate
-	for _, c := range candidates {
-		id := strings.TrimSpace(c.item.JobID)
-		if _, ok := existing[id]; ok {
-			continue
-		}
-		if state.inflight[id] > 0 {
-			continue
-		}
-		first, sawBefore := previous[id]
-		if !sawBefore {
-			first = now
-		}
-		nextSeen[id] = first
-		old := false
-		if created := parseEngineJobTime(ctx, c.item.CreateTime, clusterID); created != nil && now.Sub(*created) >= timeout {
-			old = true
-		}
-		if sawBefore || old {
-			eligible = append(eligible, c)
-		}
-	}
-	if state.firstSeen == nil {
-		state.firstSeen = map[uint]map[string]time.Time{}
-	}
-	state.firstSeen[clusterID] = nextSeen
-	state.mu.Unlock()
-
-	limit := externalDiscoveryMaxPerPass()
-	imported := 0
-	for _, c := range eligible {
-		if imported >= limit {
-			break
-		}
-		if _, err := s.importExternalJob(ctx, clusterID, endpoint, c.item); err != nil {
-			logger.WarnF(ctx, "[Sync] import external job failed: cluster=%d engine_job_id=%s err=%v", clusterID, c.item.JobID, err)
-			continue
-		}
-		imported++
-		state.mu.Lock()
-		delete(state.firstSeen[clusterID], strings.TrimSpace(c.item.JobID))
-		state.mu.Unlock()
-	}
-	if imported > 0 {
-		logger.InfoF(ctx, "[Sync] imported external jobs: cluster=%d count=%d", clusterID, imported)
-	}
-	return nil
-}
-
-func (s *Service) resetExternalFirstSeen(clusterID uint, seen map[string]time.Time) {
-	state := &s.external
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.firstSeen == nil {
-		state.firstSeen = map[uint]map[string]time.Time{}
-	}
-	state.firstSeen[clusterID] = seen
-}
-
-func (s *Service) importExternalJob(ctx context.Context, clusterID uint, endpoint *EngineEndpoint, item *EngineJobListItem) (*JobInstance, error) {
+func newExternalJob(ctx context.Context, clusterID uint, endpoint *EngineEndpoint, item *EngineJobListItem, previousID uint) *JobInstance {
 	engineJobID := strings.TrimSpace(item.JobID)
 	mode := externalJobMode(item.JobDag)
 	spec := JSONMap{
@@ -274,27 +173,21 @@ func (s *Service) importExternalJob(ctx context.Context, clusterID uint, endpoin
 		}
 	}
 	startedAt := parseEngineJobTime(ctx, item.CreateTime, clusterID)
-	if startedAt == nil {
-		now := time.Now().UTC()
-		startedAt = &now
-	}
+	key := fmt.Sprintf("%d:%s:%d", clusterID, engineJobID, previousID)
 	instance := &JobInstance{
-		Source:      JobSourceExternal,
-		RunType:     RunTypeExternal,
-		EngineJobID: engineJobID,
-		ClusterID:   clusterID,
-		JobMode:     mode,
-		Status:      JobStatusPending,
-		SubmitSpec:  spec,
-		StartedAt:   startedAt,
+		Source:             JobSourceExternal,
+		ExternalRunKey:     &key,
+		ExternalRunPending: startedAt == nil,
+		RunType:            RunTypeExternal,
+		EngineJobID:        engineJobID,
+		ClusterID:          clusterID,
+		JobMode:            mode,
+		Status:             JobStatusPending,
+		SubmitSpec:         spec,
+		StartedAt:          startedAt,
 	}
-	if err := s.repo.CreateJobInstance(ctx, instance); err != nil {
-		return nil, err
-	}
-	if err := s.repo.BackfillEngineEventJobInstanceID(ctx, clusterID, engineJobID, instance.ID); err != nil {
-		logger.WarnF(ctx, "[Sync] backfill external job events failed: cluster=%d job=%d err=%v", clusterID, instance.ID, err)
-	}
-	return s.applyEngineJobInfoUpdate(ctx, instance, engineListItemToInfo(item))
+	prepareEngineUpdate(ctx, instance, engineListItemToInfo(item), false)
+	return instance
 }
 
 func externalJobMode(jobDag map[string]interface{}) string {

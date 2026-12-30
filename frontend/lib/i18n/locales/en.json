@@ -7654,6 +7654,11 @@
       "retentionHint": "Kept for 7 days"
     },
     "jobDetail": {
+      "runPending": "Run unconfirmed",
+      "runPendingHint": "The engine record differs from this run. Checking the creation time.",
+      "runHistory": "Run history",
+      "endedUnknown": "Final status unknown",
+      "runLoadFailed": "Could not load this run. Select it again to retry.",
       "title": "Job #{id}",
       "copy": "Copy",
       "copied": "Copied",

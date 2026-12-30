@@ -52,7 +52,11 @@ export function JobDetailHost({
   onAction,
   monacoTheme,
 }: JobDetailHostProps) {
-  const liveJob = useJobDetail({job, enabled: open, activePollMs: JOB_DETAIL_POLL_MS});
+  const [selectedRun, setSelectedRun] = useState<SyncJobSummary | null>(null);
+  useEffect(() => {
+    setSelectedRun(null);
+  }, [job?.id, open]);
+  const liveJob = useJobDetail({job: selectedRun ?? job, enabled: open, activePollMs: JOB_DETAIL_POLL_MS});
   const jobId = liveJob?.id ?? null;
 
   const [logFilterMode, setLogFilterMode] = useState<LogFilterMode>('all');
@@ -126,7 +130,9 @@ export function JobDetailHost({
   return (
     <>
       <JobDetailDialog
+        key={jobId}
         job={liveJob}
+        onSelectRun={setSelectedRun}
         open={open}
         onOpenChange={onOpenChange}
         tab={tab}

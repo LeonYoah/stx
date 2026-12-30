@@ -47,6 +47,12 @@ export interface UseJobCheckpointResult {
   reload: () => void;
 }
 
+function unverifiedExternalRun(job: SyncJobSummary | null) {
+  return job?.source === 'external' &&
+    (job.external_run_pending || job.external_runs?.length !== 1 ||
+      job.external_runs[0].id !== job.id);
+}
+
 export function useJobCheckpoint({
   job,
   enabled,
@@ -58,6 +64,7 @@ export function useJobCheckpoint({
   const [filesLoading, setFilesLoading] = useState(false);
   const requestVersionRef = useRef(0);
   const jobId = job?.id ?? null;
+  const isolated = unverifiedExternalRun(job);
 
   useEffect(() => {
     requestVersionRef.current += 1;
@@ -65,7 +72,7 @@ export function useJobCheckpoint({
     setFiles([]);
     setLoading(false);
     setFilesLoading(false);
-  }, [jobId]);
+  }, [jobId, isolated]);
 
   const loadSnapshot = useCallback(
     async (id: number | null, silent = false) => {
@@ -117,6 +124,7 @@ export function useJobCheckpoint({
         submitSpec['execution_backend'] === 'kubernetes_application';
       if (
         !target ||
+        unverifiedExternalRun(target) ||
         submitSpecExecutionMode(target.submit_spec) === 'local' ||
         isK8sAppJob ||
         !clusterId ||
@@ -161,7 +169,17 @@ export function useJobCheckpoint({
         }
         const items = Array.isArray(listResult.data.items)
           ? listResult.data.items
-              .filter((item) => !item.directory && !!item.path)
+              .filter((item) => {
+                if (item.directory || !item.path) {
+                  return false;
+                }
+                if (target.source !== 'external') {
+                  return true;
+                }
+                const modified = Date.parse(item.modified_at ?? '');
+                return modified >= Date.parse(target.started_at ?? '') &&
+                  (!target.finished_at || modified < Date.parse(target.finished_at) + 1000);
+              })
               .sort((left, right) =>
                 (right.modified_at || '').localeCompare(left.modified_at || ''),
               )
@@ -181,7 +199,7 @@ export function useJobCheckpoint({
       return;
     }
     void loadSnapshot(jobId);
-  }, [enabled, jobId, loadSnapshot]);
+  }, [enabled, jobId, isolated, loadSnapshot]);
 
   useEffect(() => {
     if (!enabled) {
@@ -209,5 +227,12 @@ export function useJobCheckpoint({
     void loadFiles(job);
   }, [jobId, job, loadSnapshot, loadFiles]);
 
-  return {snapshot, loading, files, filesLoading, reload};
+  const unavailable = isolated || snapshot?.empty_reason === 'checkpoint_run_unavailable';
+  return {
+    snapshot: isolated && snapshot?.available ? null : snapshot,
+    loading,
+    files: unavailable ? [] : files,
+    filesLoading,
+    reload,
+  };
 }

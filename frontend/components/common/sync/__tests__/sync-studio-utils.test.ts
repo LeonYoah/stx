@@ -33,6 +33,7 @@ import {
   getJobStatusLabel,
   getPendingActionLabel,
   isJobLifecycleActive,
+  isJobLifecycleTerminal,
   formatRateDisplay,
   isZeroMetricValue,
   detectVariables,
@@ -1607,6 +1608,15 @@ describe('studio responsive layout engine', () => {
 });
 
 describe('getDisplayJobLifecycleStatus', () => {
+  it('keeps failing active and respects external stop and run boundaries', () => {
+    expect(isJobLifecycleActive('FAILING')).toBe(true);
+    expect(isJobLifecycleTerminal('FAILING')).toBe(false);
+    expect(isJobLifecycleTerminal('ended_unknown')).toBe(true);
+    const job = {source: 'external', status: 'cancelling', result_preview: {job_status: 'RUNNING'}} as unknown as SyncJobInstance;
+    expect(getDisplayJobLifecycleStatus(job)).toBe('CANCELING');
+    expect(getDisplayJobLifecycleStatus({...job, status: 'ended_unknown'})).toBe('ENDED_UNKNOWN');
+  });
+
   it('prefers terminal job.status over stale non-terminal result_preview.job_status', () => {
     const terminalFailed = {
       id: 101,

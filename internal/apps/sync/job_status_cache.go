@@ -127,6 +127,12 @@ func computeJobETag(job *JobInstance) string {
 	}
 	writeField("id", strconv.FormatUint(uint64(job.ID), 10))
 	writeField("status", string(job.Status))
+	writeField("external_run_pending", strconv.FormatBool(job.ExternalRunPending))
+	if len(job.ExternalRuns) > 0 {
+		if raw, err := json.Marshal(job.ExternalRuns); err == nil {
+			_, _ = hasher.Write(raw)
+		}
+	}
 	writeField("sync_state", string(job.SyncState))
 	writeField("sync_fail_count", strconv.Itoa(job.SyncFailCount))
 	writeField("updated_at", strconv.FormatInt(job.UpdatedAt.UTC().UnixNano(), 10))

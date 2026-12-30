@@ -189,7 +189,11 @@ func (s *Service) GetJobRealtimeForActor(ctx context.Context, actor executionapp
 		return nil, err
 	}
 	s.markJobWatched(job.ID)
-	return s.getJobRealtime(ctx, job, normalizeRealtimeWindow(windowMs))
+	result, err := s.getJobRealtime(ctx, job, normalizeRealtimeWindow(windowMs))
+	if err == nil && result != nil && result.Available && job.Source == JobSourceExternal && s.verifyExternalRun(ctx, job) != nil {
+		return &JobRealtimeResult{JobID: job.ID, EngineJobID: job.EngineJobID, Reason: RealtimeReasonNotRunning}, nil
+	}
+	return result, err
 }
 
 func isRealtimeObservableStatus(status JobStatus) bool {
@@ -235,7 +239,7 @@ func (s *Service) getJobRealtime(ctx context.Context, job *JobInstance, windowMs
 		result.Reason = RealtimeReasonVersionUnsupported
 		return result, nil
 	}
-	if !isRealtimeObservableStatus(job.Status) {
+	if !isRealtimeObservableStatus(job.Status) || job.ExternalNextID != nil || job.ExternalRunPending {
 		result.Reason = RealtimeReasonNotRunning
 		return result, nil
 	}
@@ -424,7 +428,7 @@ func interpretRealtimeSeries(result *JobRealtimeResult, job *JobInstance, vertic
 	result.ToMs = vertices.ToMs
 	types, names := realtimeVertexMeta(job)
 	for _, vertex := range vertices.Vertices {
-		points := sortRealtimePoints(vertex.Points)
+		points := realtimePointsInRun(job, vertex.Points)
 		vertexType := types[vertex.VertexID]
 		if vertexType == "" {
 			vertexType = inferRealtimeVertexType(points)
@@ -432,7 +436,7 @@ func interpretRealtimeSeries(result *JobRealtimeResult, job *JobInstance, vertic
 		result.Vertices = append(result.Vertices, RealtimeVertex{VertexID: vertex.VertexID, Type: vertexType, Name: names[vertex.VertexID], Points: points})
 	}
 	for _, edge := range edges.Edges {
-		points := sortRealtimePoints(edge.Points)
+		points := realtimePointsInRun(job, edge.Points)
 		for _, point := range points {
 			if _, ok := point["bpRatio"]; ok {
 				point["bpRatio"] = clampRatio01(realtimeFloat(point, "bpRatio"))
@@ -635,6 +639,20 @@ func inferRealtimeVertexType(points []map[string]any) string {
 		}
 	}
 	return ""
+}
+
+func realtimePointsInRun(job *JobInstance, points []map[string]any) []map[string]any {
+	if job.Source == JobSourceExternal && externalHasPrevious(job) {
+		start := float64((runStart(job) + 1) * 1000)
+		filtered := make([]map[string]any, 0, len(points))
+		for _, point := range points {
+			if realtimeFloat(point, "ts") >= start {
+				filtered = append(filtered, point)
+			}
+		}
+		points = filtered
+	}
+	return sortRealtimePoints(points)
 }
 
 func sortRealtimePoints(points []map[string]any) []map[string]any {

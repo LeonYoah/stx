@@ -20,6 +20,7 @@ package io.github.leonyoah.stx.proxy.service.config;
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
 
 import io.github.leonyoah.stx.proxy.model.JobConfigContext;
+import io.github.leonyoah.stx.proxy.model.ProxyNode;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginClassLoaderUtils;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
 import io.github.leonyoah.stx.proxy.service.support.StringUtils;
@@ -62,18 +63,19 @@ public class ConfigValidationService {
         int timeoutMillis = (int) ProxyRequestUtils.getLong(request, "timeoutMillis", 3500);
 
         JobConfigContext context = jobConfigSupportService.parseJobContext(request, testConnection);
+        List<String> pluginJars = ProxyRequestUtils.getStringList(request, "pluginJars");
         List<String> warnings = filterUserVisibleWarnings(context.getWarnings());
         List<String> infos = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         List<Map<String, Object>> checks = new ArrayList<>();
 
         if (validateOptionRules && optionRuleValidationService != null) {
-            optionRuleValidationService.validate(context, errors, warnings);
+            optionRuleValidationService.validate(context, errors, warnings, pluginJars);
         }
 
         boolean allChecksSucceeded = true;
         if (testConnection) {
-            checks = testConnections(context, timeoutMillis, listener);
+            checks = testConnections(context, timeoutMillis, listener, pluginJars);
             for (Map<String, Object> check : checks) {
                 String status = String.valueOf(check.get("status"));
                 if ("failed".equals(status)) {
@@ -128,48 +130,60 @@ public class ConfigValidationService {
     }
 
     private List<Map<String, Object>> testConnections(
-            JobConfigContext context, int timeoutMillis, ProgressListener listener) {
+            JobConfigContext context,
+            int timeoutMillis,
+            ProgressListener listener,
+            List<String> pluginJars) {
         ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
-        URLClassLoader seatunnelHomeClassLoader = null;
-        ClassLoader classLoader = originalClassLoader;
-        ConnectionTestRunner runner = null;
+        List<URLClassLoader> loaders = new ArrayList<>();
+        ConnectionTestRunner runner =
+                new ConnectionTestRunner(
+                        originalClassLoader,
+                        timeoutMillis,
+                        listener,
+                        context.getAnalysisParallelism());
         try {
-            seatunnelHomeClassLoader =
-                    jobConfigSupportService.createSeatunnelHomeClassLoader(originalClassLoader);
-            if (seatunnelHomeClassLoader != null) {
-                classLoader = seatunnelHomeClassLoader;
-            }
             List<ConnectionTestRunner.NodeTarget> targets = new ArrayList<>();
-            for (int i = 0; i < context.getSources().size(); i++) {
+            int index = 0;
+            for (Config config : context.getSources()) {
                 targets.add(
-                        new ConnectionTestRunner.NodeTarget(
-                                context.getGraph().getNodes().get(i), context.getSources().get(i)));
+                        target(
+                                context.getGraph().getNodes().get(index++),
+                                config,
+                                originalClassLoader,
+                                loaders,
+                                pluginJars));
             }
-            int sinkOffset = context.getSources().size() + context.getTransforms().size();
-            for (int i = 0; i < context.getSinks().size(); i++) {
+            index += context.getTransforms().size();
+            for (Config config : context.getSinks()) {
                 targets.add(
-                        new ConnectionTestRunner.NodeTarget(
-                                context.getGraph().getNodes().get(sinkOffset + i),
-                                context.getSinks().get(i)));
+                        target(
+                                context.getGraph().getNodes().get(index++),
+                                config,
+                                originalClassLoader,
+                                loaders,
+                                pluginJars));
             }
-            runner =
-                    new ConnectionTestRunner(
-                            classLoader, timeoutMillis, listener, context.getAnalysisParallelism());
             return runner.run(targets);
         } finally {
-            releaseWhenProbesFinish(
-                    runner != null ? runner.workerCompletions() : new ArrayList<>(),
-                    seatunnelHomeClassLoader);
+            CompletableFuture.allOf(runner.workerCompletions().toArray(new CompletableFuture<?>[0]))
+                    .whenComplete(
+                            (ignored, error) ->
+                                    loaders.forEach(PluginClassLoaderUtils::closeQuietly));
         }
     }
 
-    private static void releaseWhenProbesFinish(
-            List<CompletableFuture<Void>> completions, URLClassLoader classLoader) {
-        if (classLoader == null) {
-            return;
-        }
-        CompletableFuture.allOf(completions.toArray(new CompletableFuture<?>[0]))
-                .whenComplete((ignored, error) -> PluginClassLoaderUtils.closeQuietly(classLoader));
+    private ConnectionTestRunner.NodeTarget target(
+            ProxyNode node,
+            Config config,
+            ClassLoader parent,
+            List<URLClassLoader> loaders,
+            List<String> pluginJars) {
+        URLClassLoader loader =
+                jobConfigSupportService.createConnectorClassLoader(
+                        parent, node.getKind(), node.getPluginName(), pluginJars);
+        if (loader != null) loaders.add(loader);
+        return new ConnectionTestRunner.NodeTarget(node, config, loader);
     }
 
     private List<String> filterUserVisibleWarnings(List<String> warnings) {

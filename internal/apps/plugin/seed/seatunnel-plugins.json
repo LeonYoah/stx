@@ -1060,15 +1060,6 @@
           "required": true,
           "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
           "note": "附带连接器 / bundled connector"
-        },
-        {
-          "group_id": "org.opengauss",
-          "artifact_id": "opengauss-jdbc",
-          "version": "5.1.0",
-          "target_dir": "plugins/connector-cdc-opengauss",
-          "required": true,
-          "source_url": "https://seatunnel.apache.org/zh-CN/docs/2.3.12/connector-v2",
-          "note": ""
         }
       ],
       "applies_to": "*",

@@ -181,6 +181,24 @@
                                     <artifactId>connector-jdbc</artifactId>
                                     <version>${seatunnel.version}</version>
                                 </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.apache.seatunnel</groupId>
+                                    <artifactId>connector-cdc-postgres</artifactId>
+                                    <version>${seatunnel.version}</version>
+                                    <outputDirectory>${project.build.directory}/cdc-plugins/${seatunnel.version}</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.apache.seatunnel</groupId>
+                                    <artifactId>connector-cdc-opengauss</artifactId>
+                                    <version>${seatunnel.version}</version>
+                                    <outputDirectory>${project.build.directory}/cdc-plugins/${seatunnel.version}</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.apache.seatunnel</groupId>
+                                    <artifactId>connector-cdc-base</artifactId>
+                                    <version>${seatunnel.version}</version>
+                                    <outputDirectory>${project.build.directory}/cdc-plugins/${seatunnel.version}</outputDirectory>
+                                </artifactItem>
                             </artifactItems>
                         </configuration>
                     </execution>

@@ -155,26 +155,26 @@ function TablePicker({tables, value, onChange}: {tables: string[]; value: string
 }
 
 function LogicalOutput({vertex}: {vertex: DagVertex}) {
-  const t = useTranslations('workbenchStudio.jobDetail.sourceInfo');
+  const t = useTranslations('workbenchStudio.jobDetail');
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('');
   const path = vertex.tablePaths.includes(selected) ? selected : vertex.tablePaths[0];
   const schema = open ? summarizeTableSchema(vertex.tableSchemas?.[path]) : null;
   return (
     <details className='mt-4 min-w-0 border-t border-border/60 pt-2 text-xs text-muted-foreground' onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className='cursor-pointer py-1'>{t('advanced')}</summary>
+      <summary className='cursor-pointer py-1'>{t('sourceInfo.advanced')}</summary>
       {open ? (
         <div className='min-w-0 space-y-1.5 py-2'>
           {vertex.tablePaths.length > 1 ? <TablePicker tables={vertex.tablePaths} value={path} onChange={setSelected} /> : (
             <div className='flex items-center gap-1 break-all font-mono'>
-              {path}<CopyButton value={path} label={t('copy')} iconOnly variant='plain' />
+              {path}<CopyButton value={path} label={t('sourceInfo.copy')} iconOnly variant='plain' />
             </div>
           )}
           {schema ? schema.columns.map(column => (
             <div key={column.name} className='flex flex-wrap justify-between gap-x-2 break-all font-mono'>
               <span>{column.name}{column.primaryKey ? ' · PK' : ''}</span><span>{column.dataType}</span>
             </div>
-          )) : <p className='break-all font-mono'>{vertex.tableColumns?.[path]?.join(', ') || t('missingSchema')}</p>}
+          )) : <p className='break-all font-mono'>{vertex.tableColumns?.[path]?.join(', ') || t('sourceInfo.missingSchema')}</p>}
         </div>
       ) : null}
     </details>

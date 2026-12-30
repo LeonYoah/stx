@@ -471,6 +471,10 @@ source {
     startup.mode = "latest"
     table-names = ["stx_ck.orders", "stx_ck.items"]
     format = "compatible_debezium_json"
+    debezium {
+      "key.converter.schemas.enable" = "true"
+      "value.converter.schemas.enable" = "true"
+    }
   }
 }
 sink {

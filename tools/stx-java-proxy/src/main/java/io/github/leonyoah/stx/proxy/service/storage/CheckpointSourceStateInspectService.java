@@ -55,6 +55,9 @@ public class CheckpointSourceStateInspectService {
     private static final String COMPLETED_CHECKPOINT_CLASS =
             "org.apache.seatunnel.engine.server.checkpoint.CompletedCheckpoint";
     private static final int DEFAULT_SPLIT_LIMIT_PER_SUBTASK = 20;
+    private static final int MAX_FILE_BYTES = 8 << 20;
+    private static final java.util.concurrent.Semaphore SLOTS =
+            new java.util.concurrent.Semaphore(2);
 
     private final org.apache.seatunnel.engine.serializer.api.Serializer serializer =
             new ProtoStuffSerializer();
@@ -67,7 +70,14 @@ public class CheckpointSourceStateInspectService {
                 request,
                 "Checkpoint source state inspect",
                 "Check checkpoint path, plugin jars, and jobConfig source targeting.",
-                () -> doInspect(request));
+                () -> {
+                    if (!SLOTS.tryAcquire()) throw new ProxyException(429, "busy");
+                    try {
+                        return doInspect(request);
+                    } finally {
+                        SLOTS.release();
+                    }
+                });
     }
 
     private Map<String, Object> doInspect(Map<String, Object> request) throws Exception {
@@ -89,7 +99,10 @@ public class CheckpointSourceStateInspectService {
             ClassLoader originalClassLoader = currentThread.getContextClassLoader();
             currentThread.setContextClassLoader(runtimeClassLoader);
             try {
+                Map<String, Object> expected = ProxyRequestUtils.getMap(request, "metadataTarget");
+                boolean metadataOnly = !expected.isEmpty();
                 byte[] rawBytes = loadRawBytes(request);
+                if (rawBytes.length > MAX_FILE_BYTES) throw new ProxyException(413, "budget");
                 String version = ProxyRequestUtils.getOptionalString(request, "version");
                 io.github.leonyoah.stx.proxy.adapter.SeaTunnelEngineAdapter adapter =
                         io.github.leonyoah.stx.proxy.adapter.SeaTunnelEngineAdapterRegistry
@@ -101,14 +114,23 @@ public class CheckpointSourceStateInspectService {
                 Object checkpoint = checkpointData.getCompletedCheckpoint();
                 Map<?, ?> actionStates = checkpointData.getActionStates();
 
+                if (metadataOnly && !verified(expected, pipelineState, checkpoint))
+                    throw new ProxyException(409, "identity_mismatch");
                 List<String> warnings = new ArrayList<>();
                 List<Map<String, Object>> sources = new ArrayList<>();
                 List<Map<String, Object>> unsupportedSources = new ArrayList<>();
                 List<CheckpointSourceActionMatcher.SourceTarget> targets;
                 try {
-                    targets = actionMatcher.match(request);
+                    targets =
+                            metadataOnly && Boolean.TRUE.equals(expected.get("external"))
+                                    ? externalTargets(actionStates, pipelineState.getPipelineId())
+                                    : actionMatcher.match(
+                                            request,
+                                            Boolean.FALSE.equals(expected.get("external"))
+                                                    ? version
+                                                    : null);
                 } catch (Exception e) {
-                    warnings.add("Job configuration source matching skipped: " + e.getMessage());
+                    warnings.add("invalid_configuration");
                     targets = Collections.emptyList();
                 }
                 int splitLimitPerSubtask =
@@ -124,9 +146,17 @@ public class CheckpointSourceStateInspectService {
                 boolean includeSubtaskSplits =
                         ProxyRequestUtils.getBoolean(request, "includeSubtaskSplits", true);
 
+                if (targets.size() > 128) throw new ProxyException(413, "budget");
                 for (CheckpointSourceActionMatcher.SourceTarget target : targets) {
+                    if (metadataOnly
+                            && expected.containsKey("sourceIndex")
+                            && ProxyRequestUtils.getLong(expected, "sourceIndex", -1)
+                                    != target.getConfigIndex()) continue;
                     Map<String, Object> actionEntry =
-                            findActionEntry(actionStates, target.getActionName());
+                            findSourceAction(
+                                    actionStates,
+                                    target.getActionName(),
+                                    pipelineState.getPipelineId());
                     if (actionEntry == null) {
                         unsupportedSources.add(
                                 buildUnsupported(
@@ -155,20 +185,24 @@ public class CheckpointSourceStateInspectService {
                                         splitLimitPerSubtask,
                                         includeCoordinator,
                                         includeSubtaskSplits,
+                                        metadataOnly,
                                         checkpoint,
                                         warnings));
-                    } catch (Exception e) {
+                    } catch (Exception | LinkageError e) {
                         unsupportedSources.add(
-                                buildUnsupported(target, "DECODE_FAILED", resolveErrorMessage(e)));
+                                buildUnsupported(target, "DECODE_FAILED", "decode_failed"));
                     }
                 }
 
                 List<Map<String, Object>> sinks = new ArrayList<>();
                 List<CheckpointSourceActionMatcher.SinkTarget> sinkTargets;
                 try {
-                    sinkTargets = actionMatcher.matchSinks(request);
+                    sinkTargets =
+                            metadataOnly
+                                    ? Collections.emptyList()
+                                    : actionMatcher.matchSinks(request);
                 } catch (Exception e) {
-                    warnings.add("Job configuration sink matching skipped: " + e.getMessage());
+                    warnings.add("invalid_configuration");
                     sinkTargets = Collections.emptyList();
                 }
                 for (CheckpointSourceActionMatcher.SinkTarget target : sinkTargets) {
@@ -184,8 +218,17 @@ public class CheckpointSourceStateInspectService {
                 response.put("adapterVersion", adapter.getAdapterVersion());
                 response.put("isIncremental", checkpointData.isIncremental());
                 response.put("isSavepoint", checkpointData.isSavepoint());
-                response.put("pipelineState", buildPipelineState(pipelineState));
-                response.put("completedCheckpoint", buildCompletedCheckpoint(checkpoint));
+                Map<String, Object> pipelineSummary = buildPipelineState(pipelineState);
+                Map<String, Object> checkpointSummary = buildCompletedCheckpoint(checkpoint);
+                if (metadataOnly) {
+                    pipelineSummary.put(
+                            "checkpointId", String.valueOf(pipelineState.getCheckpointId()));
+                    checkpointSummary.put(
+                            "checkpointId", String.valueOf(pipelineState.getCheckpointId()));
+                    checkpointSummary.put("jobId", pipelineState.getJobId());
+                }
+                response.put("pipelineState", pipelineSummary);
+                response.put("completedCheckpoint", checkpointSummary);
                 response.put("sources", sources);
                 response.put("sinks", sinks);
                 response.put("unsupportedSources", unsupportedSources);
@@ -207,6 +250,7 @@ public class CheckpointSourceStateInspectService {
             int splitLimitPerSubtask,
             boolean includeCoordinator,
             boolean includeSubtaskSplits,
+            boolean metadataOnly,
             Object completedCheckpoint,
             List<String> warnings)
             throws Exception {
@@ -220,6 +264,8 @@ public class CheckpointSourceStateInspectService {
             }
         }
 
+        if (splitBytes.size() > 4096 || splitBytes.stream().mapToLong(List::size).sum() > 16384)
+            throw new ProxyException(413, "budget");
         Object coordinatorStateObject = null;
         List<List<Object>> splitObjects = new ArrayList<>();
         if (descriptor.getDecodeStrategy()
@@ -256,6 +302,15 @@ public class CheckpointSourceStateInspectService {
         source.put("configIndex", target.getConfigIndex());
         source.put("pluginName", target.getPluginName());
         source.put("actionName", target.getActionName());
+        source.put(
+                "sourceMetadata",
+                new CheckpointSourceMetadata(target, descriptor)
+                        .extract(
+                                actionState,
+                                coordinatorStateObject,
+                                splitObjects,
+                                completedCheckpoint));
+        if (metadataOnly) return source;
         source.put("decodeStrategy", descriptor.getDecodeStrategy().name());
         source.put(
                 "enumeratorStateClass",
@@ -843,6 +898,100 @@ public class CheckpointSourceStateInspectService {
         return item;
     }
 
+    private boolean verified(Map<String, Object> target, PipelineState state, Object completed) {
+        return String.valueOf(target.get("engineJobId")).equals(state.getJobId())
+                && state.getJobId().equals(String.valueOf(invoke(completed, "getJobId")))
+                && ProxyRequestUtils.getLong(target, "pipelineId", -1) == state.getPipelineId()
+                && Integer.valueOf(state.getPipelineId()).equals(invoke(completed, "getPipelineId"))
+                && ProxyRequestUtils.getLong(target, "checkpointId", -1) == state.getCheckpointId()
+                && Long.valueOf(state.getCheckpointId())
+                        .equals(invoke(completed, "getCheckpointId"))
+                && Long.valueOf(ProxyRequestUtils.getLong(target, "completedTimestamp", -1))
+                        .equals(invoke(completed, "getCompletedTimestamp"))
+                && !Boolean.TRUE.equals(invoke(completed, "isRestored"));
+    }
+
+    private String locate(
+            Map<String, String> config,
+            String storageType,
+            String namespace,
+            Map<String, Object> expected)
+            throws IOException {
+        String job = String.valueOf(expected.get("engineJobId"));
+        if (!job.matches("[0-9]{1,19}")) throw new ProxyException(400, "invalid_identity");
+        Configuration conf = StorageProbeConfigSupport.buildHadoopConfiguration(config);
+        Path root =
+                StorageProbeConfigSupport.resolveTargetPath(
+                        conf, config, storageType, namespace, namespace, "checkpoint");
+        Path dir = new Path(root, job);
+        FileSystem fs = dir.getFileSystem(conf);
+        if (!fs.exists(dir)) throw new ProxyException(404, "file_missing");
+        if (!fs.resolvePath(dir).getParent().equals(fs.resolvePath(root))
+                || !fs.resolvePath(dir).getName().equals(job))
+            throw new ProxyException(409, "identity_mismatch");
+        java.util.regex.Pattern name =
+                java.util.regex.Pattern.compile(
+                        "[0-9]+-[0-9]+-"
+                                + ProxyRequestUtils.getLong(expected, "pipelineId", -1)
+                                + "-"
+                                + ProxyRequestUtils.getLong(expected, "checkpointId", -1)
+                                + "\\.ser");
+        org.apache.hadoop.fs.RemoteIterator<FileStatus> files = fs.listStatusIterator(dir);
+        Path candidate = null;
+        while (files.hasNext()) {
+            if (Thread.currentThread().isInterrupted()) throw new ProxyException(504, "timeout");
+            FileStatus file = files.next();
+            if (!file.isFile() || !name.matcher(file.getPath().getName()).matches()) continue;
+            if (candidate != null
+                    || !fs.resolvePath(file.getPath()).getParent().equals(fs.resolvePath(dir)))
+                throw new ProxyException(409, "ambiguous_file");
+            if (file.getLen() > MAX_FILE_BYTES) throw new ProxyException(413, "budget");
+            candidate = file.getPath();
+        }
+        if (candidate == null) throw new ProxyException(404, "file_missing");
+        return candidate.toString();
+    }
+
+    private String actionName(Object key, int pipeline) {
+        String name = String.valueOf(invoke(key, "getName"));
+        if (name.startsWith("ActionStateKey - "))
+            name = name.substring("ActionStateKey - ".length());
+        String prefix = "pipeline-" + pipeline + " [";
+        if (name.startsWith(prefix) && name.endsWith("]"))
+            name = name.substring(prefix.length(), name.length() - 1);
+        return name;
+    }
+
+    private List<CheckpointSourceActionMatcher.SourceTarget> externalTargets(
+            Map<?, ?> states, int pipeline) {
+        List<CheckpointSourceActionMatcher.SourceTarget> targets = new ArrayList<>();
+        java.util.regex.Pattern pattern =
+                java.util.regex.Pattern.compile("Source\\[([0-9]+)\\]-([a-zA-Z0-9_-]+)");
+        for (Object key : states.keySet()) {
+            java.util.regex.Matcher match = pattern.matcher(actionName(key, pipeline));
+            if (match.matches())
+                targets.add(
+                        new CheckpointSourceActionMatcher.SourceTarget(
+                                Integer.parseInt(match.group(1)), match.group(2), match.group()));
+        }
+        return targets;
+    }
+
+    Map<String, Object> findSourceAction(Map<?, ?> states, String action, int pipeline) {
+        if (states == null) return null;
+        Map<String, Object> found = null;
+        for (Map.Entry<?, ?> entry : states.entrySet()) {
+            if (!action.equals(actionName(entry.getKey(), pipeline))) continue;
+            Object own = invoke(entry.getValue(), "getStateKey");
+            if (found != null || own == null || !action.equals(actionName(own, pipeline)))
+                return null;
+            found = new LinkedHashMap<>();
+            found.put("key", entry.getKey());
+            found.put("actionState", entry.getValue());
+        }
+        return found;
+    }
+
     private Map<String, Object> findActionEntry(Map<?, ?> actionStates, String actionName) {
         if (actionStates == null || actionName == null) {
             return null;
@@ -876,6 +1025,7 @@ public class CheckpointSourceStateInspectService {
     private byte[] loadRawBytes(Map<String, Object> request) throws IOException {
         String inlineContent = ProxyRequestUtils.getOptionalString(request, "contentBase64");
         if (inlineContent != null && !inlineContent.trim().isEmpty()) {
+            if (inlineContent.length() > 11200000) throw new ProxyException(413, "budget");
             return decodeBase64(inlineContent);
         }
 
@@ -892,6 +1042,8 @@ public class CheckpointSourceStateInspectService {
                     400, "Checkpoint source state inspect requires config.namespace");
         }
         String pathValue = ProxyRequestUtils.getOptionalString(request, "path");
+        Map<String, Object> expected = ProxyRequestUtils.getMap(request, "metadataTarget");
+        if (!expected.isEmpty()) pathValue = locate(config, storageType, namespace, expected);
         if (pathValue == null || pathValue.trim().isEmpty()) {
             throw new ProxyException(400, "Checkpoint source state inspect requires path");
         }
@@ -925,6 +1077,8 @@ public class CheckpointSourceStateInspectService {
         try (FSDataInputStream stream = in;
                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             while ((bytesRead = stream.read(buffer)) >= 0) {
+                if (out.size() + bytesRead > MAX_FILE_BYTES)
+                    throw new ProxyException(413, "budget");
                 out.write(buffer, 0, bytesRead);
             }
             return out.toByteArray();
@@ -1251,9 +1405,6 @@ public class CheckpointSourceStateInspectService {
                         }
                         Map<String, Object> item = new LinkedHashMap<>();
                         item.put("subtaskIndex", subtaskIndex);
-                        // 提取分片唯一标识，供前端表格渲染及 Key 去重
-                        // Extract unique split ID for frontend table rendering and Key
-                        // deduplication
                         Object splitId = split.get("splitId");
                         if (splitId == null) {
                             splitId = split.get("id");

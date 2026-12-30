@@ -142,6 +142,12 @@ test.describe.serial('workbench real flows', () => {
     const hundredDagText = JSON.stringify(hundredDag);
     expect(hundredDagText).toContain('seatunnel_demo.bulk_001');
     expect(hundredDagText).toContain('seatunnel_demo.bulk_100');
+    const source = Object.values(hundredDag.webui_job?.jobDag?.vertexInfoMap ?? {}).find(
+      (node) => (node as {type?: string}).type === 'source',
+    );
+    expect(source).toMatchObject({
+      sourceMetadata: {origin: 'catalog', scope: 'selected', knownCount: 100},
+    });
 
     const multiSourceDag = await getSyncDAG(request, multiSourceTask.taskId);
     expect((multiSourceDag.nodes ?? []).length).toBeGreaterThanOrEqual(6);
@@ -220,6 +226,12 @@ test.describe.serial('workbench real flows', () => {
     const checkpointSnapshot = await getJobCheckpointSnapshot(request, streamingJob.id);
     expect(JSON.stringify(checkpointSnapshot)).toContain('COMPLETED');
 
+    const base = process.env.E2E_BACKEND_BASE_URL ?? 'http://127.0.0.1:18000';
+    const metadata = await request.get(`${base}/api/v1/sync/jobs/${streamingJob.id}/source-metadata`, {timeout: 10000});
+    expect(metadata.status()).toBe(200);
+    const body = await metadata.json();
+    expect(body.data.jobId).toBe(String(streamingJob.id));
+    expect(JSON.stringify(body.data)).not.toContain('submitted_content');
     await cancelSyncJob(request, streamingJob.id, true);
     const stoppedJob = await waitForJobStatus(
       request,

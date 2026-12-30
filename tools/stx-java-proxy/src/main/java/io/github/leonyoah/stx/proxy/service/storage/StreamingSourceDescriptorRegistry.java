@@ -177,6 +177,23 @@ public class StreamingSourceDescriptorRegistry {
         Map<String, StreamingSourceDescriptor> items = new LinkedHashMap<>();
         register(
                 items,
+                "Jdbc",
+                DecodeStrategy.DEFAULT_SERIALIZER_TYPED,
+                "org.apache.seatunnel.connectors.seatunnel.jdbc.source.JdbcSourceSplit",
+                "org.apache.seatunnel.connectors.seatunnel.jdbc.state.JdbcSourceState",
+                null,
+                "jdbc-projector");
+        register(
+                items,
+                "DB2-CDC",
+                DecodeStrategy.DEFAULT_SERIALIZER_TYPED,
+                SourceCategory.LOG_STREAM,
+                CDC_SPLIT_CLASS,
+                CDC_ENUMERATOR_STATE_CLASS,
+                null,
+                CDC_PROJECTOR);
+        register(
+                items,
                 "MySQL-CDC",
                 DecodeStrategy.CHANGE_STREAM_FACTORY,
                 SourceCategory.LOG_STREAM,

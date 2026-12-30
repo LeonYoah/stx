@@ -55,6 +55,7 @@ func (s *Service) StartJobReconciler(ctx context.Context) {
 		}
 	}
 	interval := time.Duration(intervalSeconds) * time.Second
+	go s.runSourceTableIndexer(ctx, sourceIndexInterval)
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()

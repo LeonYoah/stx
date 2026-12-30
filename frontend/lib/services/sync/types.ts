@@ -718,7 +718,59 @@ export interface SyncSinkSaveModePreviewTable {
   warnings?: string[];
 }
 
+export interface SyncSourceMetadata {
+  source: {configIndex: number; plugin: string; actionName: string};
+  origin: 'catalog' | 'checkpoint' | 'configuration';
+  observedAt: string;
+  pipelineId?: number;
+  engineJobId?: string;
+  checkpointId?: string;
+  completedAt?: string;
+  scope: 'selected' | 'assigned' | 'snapshotTracked' | 'pending' | 'tracked';
+  coverage: 'complete' | 'partial' | 'unknown';
+  knownCount: number;
+  totalCount: number | null;
+  reason?: string;
+  truncated?: boolean;
+  configured?: {'table-pattern'?: string; 'database-pattern'?: string; 'table-names'?: string[]; truncated?: boolean};
+  objects: Array<{
+    kind: 'table' | 'topic';
+    fullName: string;
+    catalog?: string;
+    database?: string;
+    schemaName?: string;
+    name: string;
+    schema: {
+      coverage: 'complete' | 'partial' | 'unknown';
+      reason?: string;
+      primaryKey: string[] | null;
+      keyOrigin?: string;
+      columns: Array<{
+        name: string;
+        position: number;
+        nativeType?: string;
+        seaTunnelType?: string;
+        length?: number | null;
+        precision?: number | null;
+        scale?: number | null;
+        nullable?: boolean | null;
+      }>;
+    };
+  }>;
+  positions?: Array<{object?: string; objects?: string[]; subtask?: number; splitId?: string; partition?: number; startOffset?: string; endOffset?: string; offset?: Record<string, string>; snapshotId?: string; recordOffset?: string}>;
+  relatedScopes?: SyncSourceMetadata[];
+}
+
+export interface SyncJobSourceMetadata {
+  jobId: string;
+  engineJobId: string;
+  executionId: string;
+  reason?: string;
+  pipelines: Array<{pipelineId: number; checkpointId?: string; completedAt?: string; reason?: string; sources: SyncSourceMetadata[]}>;
+}
+
 export interface SyncWebUIDagVertexInfo {
+  sourceMetadata?: SyncSourceMetadata;
   vertexId: number;
   type: string;
   connectorType: string;
@@ -755,6 +807,7 @@ export type SyncPlanDagReason =
   | 'no_submitted_content'
   | 'local_mode'
   | 'config_tool_unavailable'
+  | 'timeout'
   | 'inspect_failed';
 
 export interface SyncJobPlanDag {

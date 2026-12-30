@@ -69,11 +69,28 @@ final class CatalogTableBatchResolver {
             ProgressListener listener,
             BiFunction<ReadonlyConfig, ClassLoader, List<CatalogTable>> resolver,
             int parallelism) {
+        List<CatalogTable> merged = new ArrayList<>();
+        for (List<CatalogTable> tables :
+                resolveBatches(
+                        nodeInfo, sourceConfig, classLoader, listener, resolver, parallelism)) {
+            merged.addAll(tables);
+        }
+        return merged;
+    }
+
+    static <T> List<T> resolveBatches(
+            Map<String, Object> nodeInfo,
+            Config sourceConfig,
+            ClassLoader classLoader,
+            ProgressListener listener,
+            BiFunction<ReadonlyConfig, ClassLoader, T> resolver,
+            int parallelism) {
         ProgressListener effectiveListener = listener != null ? listener : ProgressListener.NOOP;
         List<ConnectionTestRunner.Batch> batches = ConnectionTestRunner.splitBatches(sourceConfig);
         throwIfCancelled(effectiveListener);
         if (batches.size() <= 1) {
-            return resolver.apply(ReadonlyConfig.fromConfig(sourceConfig), classLoader);
+            return java.util.Collections.singletonList(
+                    resolver.apply(ReadonlyConfig.fromConfig(sourceConfig), classLoader));
         }
         int tableTotal = 0;
         for (ConnectionTestRunner.Batch batch : batches) {
@@ -81,28 +98,20 @@ final class CatalogTableBatchResolver {
         }
         int total = tableTotal;
         int[] checked = {0};
-        List<List<CatalogTable>> results =
-                mapOrdered(
-                        batches,
-                        classLoader,
-                        effectiveListener,
-                        batch ->
-                                resolver.apply(
-                                        ReadonlyConfig.fromConfig(batch.config), classLoader),
-                        (index, tables) -> {
-                            checked[0] += batches.get(index).tables.size();
-                            Map<String, Object> progress = new LinkedHashMap<>(nodeInfo);
-                            progress.put("status", "running");
-                            progress.put("tableTotal", total);
-                            progress.put("tableChecked", checked[0]);
-                            effectiveListener.onProgress(progress);
-                        },
-                        parallelism);
-        List<CatalogTable> merged = new ArrayList<>();
-        for (List<CatalogTable> tables : results) {
-            merged.addAll(tables);
-        }
-        return merged;
+        return mapOrdered(
+                batches,
+                classLoader,
+                effectiveListener,
+                batch -> resolver.apply(ReadonlyConfig.fromConfig(batch.config), classLoader),
+                (index, tables) -> {
+                    checked[0] += batches.get(index).tables.size();
+                    Map<String, Object> progress = new LinkedHashMap<>(nodeInfo);
+                    progress.put("status", "running");
+                    progress.put("tableTotal", total);
+                    progress.put("tableChecked", checked[0]);
+                    effectiveListener.onProgress(progress);
+                },
+                parallelism);
     }
 
     static <T, R> List<R> mapOrdered(

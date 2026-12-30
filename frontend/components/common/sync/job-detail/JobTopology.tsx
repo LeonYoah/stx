@@ -348,6 +348,7 @@ export default function JobTopology({
                 </div>
               )}
               <DagNodeDrawer
+                jobId={runtime && !k8sAppTerminalSnapshot ? jobId : undefined}
                 vertex={selectedVertex}
                 mode={mode}
                 metricIndex={metricIndex}

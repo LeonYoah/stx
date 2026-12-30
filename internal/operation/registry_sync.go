@@ -117,6 +117,12 @@ func syncOperationSpecs() []OperationSpec {
 	}
 	eventChannelInputs := []InputSpec{{Name: "cluster_id", Location: InputPath, Required: true, Description: "Cluster ID"}}
 
+	metadataInputs := []InputSpec{
+		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
+		{Name: "pipeline_id", Flag: "pipeline-id", Aliases: []string{"pipeline_id"}, Location: InputQuery, Description: "Runtime pipeline ID"},
+		{Name: "checkpoint_id", Flag: "checkpoint-id", Aliases: []string{"checkpoint_id"}, Location: InputQuery, Description: "Completed checkpoint ID (requires pipeline-id)"},
+		{Name: "source_index", Flag: "source-index", Aliases: []string{"source_index"}, Location: InputQuery, Description: "Zero-based submitted source index"},
+	}
 	checkpointInputs := []InputSpec{
 		{Name: "id", Location: InputPath, Required: true, Description: "Job instance ID"},
 		{Name: "pipeline_id", Location: InputQuery, Required: false, Description: "Filter by pipeline ID"},
@@ -188,6 +194,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.job.events", []string{"sync", "job", "events"}, "List engine events (status, schema change, CDC delay) of a SeaTunnel job", "GET", "/api/v1/sync/jobs/:id/events", RiskR0, "", jobEventInputs, "stx sync job events 1 --types JOB_STATUS", true, false),
 		syncOp("sync.job.k8s-events", []string{"sync", "job", "k8s-events"}, "List Kubernetes Job/Pod scheduling events for an Application job", "GET", "/api/v1/sync/jobs/:id/k8s-events", RiskR0, "", jobIDInput, "stx sync job k8s-events 1", true, false),
 		syncOp("sync.job.realtime", []string{"sync", "job", "realtime"}, "Get realtime busyness, backpressure and bottleneck hints for a running SeaTunnel 3.x job", "GET", "/api/v1/sync/jobs/:id/realtime", RiskR0, "", realtimeInputs, "stx sync job realtime 1 --window_ms 180000", true, false),
+		syncOp("sync.job.source-metadata", []string{"sync", "job", "source-metadata"}, "Read source metadata recorded in completed checkpoints", "GET", "/api/v1/sync/jobs/:id/source-metadata", RiskR0, "", metadataInputs, "stx sync job source-metadata 1 --pipeline-id 1 --source-index 0", true, false),
 		syncOp("sync.job.plan-dag", []string{"sync", "job", "plan-dag"}, "Get table schemas and save-mode plans derived from a job's submitted config", "GET", "/api/v1/sync/jobs/:id/plan-dag", RiskR0, "", jobIDInput, "stx sync job plan-dag 1", true, false),
 		syncOp("sync.job.timeseries", []string{"sync", "job", "timeseries"}, "Query metric timeseries for a SeaTunnel job (throughput, rows, CDC delay, checkpoint, busy, backpressure, per-table)", "GET", "/api/v1/sync/jobs/:id/timeseries", RiskR0, "", timeseriesInputs, "stx sync job timeseries 1 --start 2026-11-14T12:00:00Z --end 2026-11-14T13:00:00Z", true, false),
 		syncOp("sync.job.checkpoint", []string{"sync", "job", "checkpoint"}, "Get checkpoint snapshot and metrics for a SeaTunnel job", "GET", "/api/v1/sync/jobs/:id/checkpoint", RiskR0, "", checkpointInputs, "stx sync job checkpoint 1", true, false),

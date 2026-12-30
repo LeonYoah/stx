@@ -48,6 +48,7 @@ import {
   type MetricIndex,
   type RealtimeOverlay,
 } from './dag-model';
+import {SourceMetadataPanel} from './SourceMetadataPanel';
 import {copyText} from './copy-text';
 import type {DagMode} from './JobDagCanvas';
 import {OperatorIcon, operatorBadgeTone} from './operator-style';
@@ -152,6 +153,7 @@ function TablePicker({tables, value, onChange}: {tables: string[]; value: string
 }
 
 export function DagNodeDrawer({
+  jobId,
   vertex,
   mode,
   metricIndex,
@@ -162,6 +164,7 @@ export function DagNodeDrawer({
   onToggleFull,
   onClose,
 }: {
+  jobId?: number;
   vertex: DagVertex;
   mode: DagMode;
   metricIndex?: MetricIndex;
@@ -298,7 +301,7 @@ export function DagNodeDrawer({
                 <dd className='font-mono'>{vertex.metricPrefix}</dd>
               </>
             ) : null}
-            <dt className='text-muted-foreground'>{t('tableCount')}</dt>
+            <dt className='text-muted-foreground'>{vertex.type === 'source' ? t('sourceInfo.logical') : t('tableCount')}</dt>
             <dd className='font-sans tabular-nums'>{vertex.tablePaths.length}</dd>
             {runtime ? (
               <>
@@ -309,6 +312,15 @@ export function DagNodeDrawer({
               </>
             ) : null}
           </dl>
+          {vertex.type === 'source' && (jobId || vertex.sourceMetadata) ? (
+            <SourceMetadataPanel
+              key={`${jobId ?? 'plan'}:${vertex.pipeline}:${vertex.displayName}`}
+              plan={vertex.sourceMetadata}
+              jobId={jobId}
+              pipelineId={vertex.pipeline}
+              actionName={vertex.displayName}
+            />
+          ) : null}
           {vertex.saveModeWarnings?.length ? (
             <ul className='mt-3 space-y-1 text-xs text-amber-700 dark:text-amber-300'>
               {vertex.saveModeWarnings.map((warning, index) => (
@@ -318,7 +330,7 @@ export function DagNodeDrawer({
           ) : null}
 
           <div className='mt-4 flex items-center gap-2'>
-            <span className='text-xs font-medium'>{t('tables')}</span>
+            <span className='text-xs font-medium'>{vertex.type === 'source' ? t('sourceInfo.output') : t('tables')}</span>
             <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchTables')} className='h-7 flex-1 text-xs' />
           </div>
           <ul className='mt-2 divide-y divide-border/50 rounded-md border border-border/60'>

@@ -15,18 +15,10 @@
  * limitations under the License.
  */
 
-/**
- * 作业拓扑的纯数据模型：归一化引擎 / config tool 的 WebUI jobDag、合并运行时与计划 DAG、索引按表指标、
- * 叠加实时忙碌度与背压、计算 Flink 风格节点配色。这里不依赖 React，便于单测；
- * dagre 布局在 dag-layout.ts，只随拓扑 chunk 加载。
- * Pure data model for the job topology: normalize the WebUI jobDag from the engine / config tool, merge runtime and
- * plan DAGs, index per-table metrics, overlay realtime busyness and backpressure, and compute Flink-style node colors.
- * Nothing here depends on React so it stays unit-testable; the dagre layout lives in dag-layout.ts and only loads with
- * the topology chunk.
- */
 
 import type {
   SyncJSON,
+  SyncSourceMetadata,
   SyncJobRealtime,
   SyncRealtimeVertex,
   SyncSinkSaveModePreviewTable,
@@ -35,26 +27,20 @@ import {buildMetricTableAlignment} from '../metric-table-alignment';
 
 export type DagVertexType = 'source' | 'transform' | 'sink' | string;
 
-/** 画布、算子列表与抽屉共用的节点模型。/ Vertex model shared by the canvas, operator list and drawer. */
 export interface DagVertex {
   vertexId: number;
   type: DagVertexType;
-  /** 去掉 "pipeline-1 [...]" 外壳后的算子名。/ Operator name without the "pipeline-1 [...]" wrapper. */
   displayName: string;
-  /** 去掉 Source[0]- 角色前缀后的连接器名，卡片主标题用。/ Connector name without the Source[0]- role prefix, used as the card title. */
   connector: string;
-  /** 引擎或 config tool 给出的原始名称，悬停可见。/ Raw name from the engine or config tool, shown on hover. */
   rawName: string;
-  /** 运行时 pipeline 序号，多 pipeline 作业用来区分。/ Runtime pipeline number to tell pipelines apart. */
   pipeline?: number;
-  /** 指标键前缀，如 Source[0]。/ Metric key prefix such as Source[0]. */
   metricPrefix?: string;
   tablePaths: string[];
+  sourceMetadata?: SyncSourceMetadata;
   tableColumns?: Record<string, string[]>;
   tableSchemas?: Record<string, SyncJSON>;
   saveModePreviews?: Record<string, SyncSinkSaveModePreviewTable>;
   saveModeWarnings?: string[];
-  /** 运行时节点是否对应上了计划 DAG。/ Whether a runtime vertex matched a plan vertex. */
   planMatched?: boolean;
 }
 
@@ -81,18 +67,13 @@ export interface TableStats {
 }
 
 export interface MetricIndex {
-  /** prefix → 表 → 指标。/ prefix → table → stats. */
   tables: Map<string, Map<string, TableStats>>;
-  /** prefix → 汇总指标。/ prefix → aggregated stats. */
   vertices: Map<string, TableStats>;
 }
 
 export interface RealtimeOverlay {
-  /** 节点最新忙碌度（0–1）。/ Latest vertex busyness (0–1). */
   busy: Map<number, number>;
-  /** 节点被反压程度 = 出边背压最大值（0–1）。/ How backpressured a vertex is = max bp of its outgoing edges (0–1). */
   backpressured: Map<number, number>;
-  /** 边 id → 最新背压（0–1）。/ Edge id → latest backpressure (0–1). */
   edgeBackpressure: Map<string, number>;
 }
 
@@ -118,10 +99,6 @@ function toNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-/**
- * 解析 "pipeline-1 [Source[0]-Postgres-CDC]" 这类运行时名称。
- * Parse runtime names such as "pipeline-1 [Source[0]-Postgres-CDC]".
- */
 export function parseVertexName(raw: string): {
   displayName: string;
   connector: string;
@@ -142,12 +119,6 @@ export function parseVertexName(raw: string): {
   };
 }
 
-/**
- * 把引擎或 config tool 的 WebUI jobDag 归一成节点与边；兼容 vertexInfoMap 为对象或数组、ID 为字符串或数字，
- * 多个 pipeline 的边合并后按起止去重。
- * Normalize a WebUI jobDag from the engine or config tool into vertices and edges; accepts vertexInfoMap as an object
- * or array and IDs as strings or numbers, merging edges across pipelines and de-duplicating them by endpoints.
- */
 export function normalizeJobDag(jobDag: unknown): DagGraph {
   const root = toObject(jobDag);
   const rawMap = root.vertexInfoMap;
@@ -175,6 +146,7 @@ export function normalizeJobDag(jobDag: unknown): DagGraph {
       pipeline: parsed.pipeline,
       metricPrefix: parsed.metricPrefix,
       tablePaths,
+      sourceMetadata: entry.sourceMetadata as SyncSourceMetadata | undefined,
       tableColumns: entry.tableColumns ? (toObject(entry.tableColumns) as Record<string, string[]>) : undefined,
       tableSchemas: entry.tableSchemas ? (toObject(entry.tableSchemas) as Record<string, SyncJSON>) : undefined,
       saveModePreviews: entry.saveModePreviews
@@ -227,13 +199,6 @@ function sameTables(left: string[], right: string[]): boolean {
   return right.every((path) => set.has(path));
 }
 
-/**
- * 把计划 DAG 的表结构与建表计划合并进运行时 DAG。拓扑以运行时为准；先按 ID + 类型匹配，再按类型 + 表集合，
- * 最后按类型 + 指标前缀兜底（多表 Sink 在运行时会改名为 *-MultiTableSink，ID 通常仍一致）。
- * Merge schemas and save-mode plans from the plan DAG into the runtime DAG. The runtime topology wins; vertices match
- * by id + type first, then type + table set, then type + metric prefix (multi-table sinks are renamed to
- * *-MultiTableSink at runtime but usually keep their id).
- */
 export function mergeRuntimeWithPlan(runtime: DagGraph, plan: DagGraph | null | undefined): DagGraph {
   if (!plan || plan.vertices.length === 0) {
     return runtime;
@@ -243,7 +208,14 @@ export function mergeRuntimeWithPlan(runtime: DagGraph, plan: DagGraph | null | 
     plan.vertices.find((candidate) => !used.has(candidate.vertexId) && predicate(candidate));
 
   const vertices = runtime.vertices.map((vertex) => {
-    const match =
+    const sources = vertex.type === 'source' ? plan.vertices.filter(
+      (item) => item.type === 'source' && item.sourceMetadata?.source?.actionName === vertex.displayName,
+    ) : [];
+    const sourceMatch = sources.length === 1 && sources[0].displayName === vertex.displayName ? sources[0] : undefined;
+    if (vertex.type === 'source' && !sourceMatch && plan.vertices.some((item) => item.type === 'source' && item.sourceMetadata)) {
+      return {...vertex, sourceMetadata: undefined, planMatched: false};
+    }
+    const match = sourceMatch ??
       pick((candidate) => candidate.vertexId === vertex.vertexId && candidate.type === vertex.type) ??
       pick((candidate) => candidate.type === vertex.type && sameTables(candidate.tablePaths, vertex.tablePaths)) ??
       pick(
@@ -260,6 +232,7 @@ export function mergeRuntimeWithPlan(runtime: DagGraph, plan: DagGraph | null | 
       ...vertex,
       metricPrefix: vertex.metricPrefix ?? match.metricPrefix,
       tablePaths: vertex.tablePaths.length > 0 ? vertex.tablePaths : match.tablePaths,
+      sourceMetadata: sourceMatch?.sourceMetadata,
       tableColumns: match.tableColumns,
       tableSchemas: match.tableSchemas,
       saveModePreviews: match.saveModePreviews,
@@ -294,13 +267,6 @@ function addStat(target: TableStats, field: keyof TableStats, value: number) {
   target[field] = (target[field] ?? 0) + value;
 }
 
-/**
- * 一次扫描把 Table* 指标按 "Source[0].库.表" 索引成 prefix → 表 → 指标，并汇总到节点；多表作业不必每个节点重复扫描。
- * 没有按表指标时，若该类型只有一个节点，用作业级指标兜底。
- * Index Table* metrics keyed "Source[0].db.table" into prefix → table → stats in one pass and aggregate per vertex, so
- * multi-table jobs never rescan per vertex. Without per-table metrics, job-level totals fall back to the only vertex of
- * that type.
- */
 export function buildMetricIndex(metrics: unknown, vertices: DagVertex[] = []): MetricIndex {
   const root = toObject(metrics);
   const tables = new Map<string, Map<string, TableStats>>();
@@ -369,8 +335,6 @@ export function buildMetricIndex(metrics: unknown, vertices: DagVertex[] = []): 
     const countField = type === 'source' ? 'readCount' : 'writeCount';
     if ((fallback[countField] ?? 0) > (existing[countField] ?? 0)) {
       totals.set(prefix, {...existing, ...fallback});
-      // 仅当 DAG 明确声明该节点为单表时才用作业总量覆盖表行；多表或未声明 tablePaths 的节点只更新节点总计。
-      // Only overwrite a table row with job totals when the DAG explicitly declares a single tablePath; multi-table or unknown-table vertices update vertex totals only.
       const byTable = tables.get(prefix);
       if (ofType[0].tablePaths.length === 1 && byTable?.size === 1) {
         const [table, tableStats] = [...byTable.entries()][0];
@@ -383,10 +347,6 @@ export function buildMetricIndex(metrics: unknown, vertices: DagVertex[] = []): 
   return {tables, vertices: totals};
 }
 
-/**
- * 取节点最新一个点的忙碌度：source 用读取占比，transform/sink 用忙碌占比。
- * Latest busyness of a vertex: read ratio for sources, busy ratio for transforms and sinks.
- */
 export function latestVertexBusy(vertex: SyncRealtimeVertex): number | null {
   const point = vertex.points[vertex.points.length - 1];
   if (!point) {
@@ -404,13 +364,6 @@ export function latestVertexBusy(vertex: SyncRealtimeVertex): number | null {
   }
 }
 
-/**
- * 把实时接口数据映射到拓扑：节点忙碌度、边背压，以及节点被反压程度（= 出边背压最大值，同 Flink 的 Backpressured）。
- * 引擎的队列只标了目标节点，同一目标有多条入边时无法区分，按该目标的最大值算。
- * Map realtime data onto the topology: vertex busyness, edge backpressure, and how backpressured a vertex is (= max
- * bp of its outgoing edges, like Flink's Backpressured). Engine queues only name the target vertex, so several inputs
- * into one target share that target's maximum.
- */
 export function buildRealtimeOverlay(realtime: SyncJobRealtime | null | undefined, edges: DagEdge[]): RealtimeOverlay {
   const busy = new Map<number, number>();
   const backpressured = new Map<number, number>();
@@ -457,17 +410,10 @@ function blendRgb(from: RGB, to: RGB, ratio: number): RGB {
   return [0, 1, 2].map((index) => Math.round(from[index] + (to[index] - from[index]) * p)) as RGB;
 }
 
-// 颜色取自 Flink node.component.ts：默认蓝，忙向红混合，被反压向灰混合。
-// Colors from Flink's node.component.ts: default blue, blended toward red when busy and toward gray when backpressured.
 const FLINK_DEFAULT = hexToRgb('#1890ff');
 const FLINK_BUSY = hexToRgb('#ee2222');
 const FLINK_BACKPRESSURED = hexToRgb('#888888');
 
-/**
- * Flink 风格节点配色：先按忙碌度混红，再按被反压程度混灰。背景用随强度变化的透明度，亮暗主题都能看清文字。
- * Flink-style node colors: blend toward red by busyness, then toward gray by backpressure. The background uses an
- * intensity-based alpha so text stays readable in both light and dark themes.
- */
 export function nodeColors(
   busy?: number | null,
   backpressured?: number | null,
@@ -481,10 +427,6 @@ export function nodeColors(
   return {border: `rgb(${r}, ${g}, ${b})`, background: `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`, intensity: hue.intensity};
 }
 
-/**
- * 按忙碌度混红、按被反压程度混灰得到节点色相；两者都没有数据时返回 null。
- * Blend the node hue toward red by busyness and toward gray by backpressure; null when neither has data.
- */
 function blendNodeHue(busy?: number | null, backpressured?: number | null): {rgb: RGB; intensity: number} | null {
   const hasBusy = typeof busy === 'number' && Number.isFinite(busy);
   const hasBp = typeof backpressured === 'number' && Number.isFinite(backpressured);
@@ -505,19 +447,8 @@ function blendNodeHue(busy?: number | null, backpressured?: number | null): {rgb
 export type DagTheme = 'light' | 'dark';
 
 const WHITE: RGB = [255, 255, 255];
-// 暗色主题 --card（zinc-900 #18181b）。/ The dark theme's --card color (zinc-900 #18181b).
 const DARK_CARD: RGB = [24, 24, 27];
 
-/**
- * 卡片底色（参照 Flink：每个节点都是同一色相的色块，状态只让这块颜色连续变化，所以颜色不会“突然出现”）。
- * 色相 = nodeColors 的混合结果（无数据时为 Flink 默认蓝）；底色始终是浅色调，100% 忙碌也只是浅玫红底配红边，文字可读。
- * 两种主题都从卡片底色向色相混合成实色：浅色从白色混，避免白卡片融进白画布；暗色从深色卡片色混，画布点阵不会透出来。
- * Card surface (after Flink: every node is a block of the same hue and state only shifts that color continuously, so
- * color never "suddenly appears"). The hue is nodeColors' blend (Flink default blue without data); the fill stays a
- * light tint, so even 100% busy is a pale rose fill with a red border and readable text. Both themes mix from the card
- * color toward the hue into a solid color: light mode from white so white cards no longer melt into the white canvas,
- * dark mode from the dark card color so the canvas dot grid does not show through.
- */
 export function nodeSurface(
   busy: number | null | undefined,
   backpressured: number | null | undefined,
@@ -528,16 +459,11 @@ export function nodeSurface(
   const color = hue?.rgb ?? FLINK_DEFAULT;
   const dark = theme === 'dark';
   const base = dark ? DARK_CARD : WHITE;
-  // 暗色底需要更高混合比才看得出色相。/ A dark base needs a higher ratio for the hue to show.
   const fill = blendRgb(base, color, dark ? 0.12 + 0.16 * intensity : 0.08 + 0.12 * intensity);
   const border = blendRgb(base, color, 0.45 + 0.4 * intensity);
   return {background: `rgb(${fill.join(', ')})`, border: `rgb(${border.join(', ')})`};
 }
 
-/**
- * 背压分档，与 SeaTunnel Web UI 一致：0 灰、<5% 绿、<20% 黄、<50% 橙、≥50% 红。
- * Backpressure tiers matching the SeaTunnel Web UI: 0 gray, <5% green, <20% yellow, <50% orange, ≥50% red.
- */
 export function backpressureTone(ratio: number): string {
   if (ratio <= 0) {
     return 'text-muted-foreground';
@@ -554,7 +480,6 @@ export function backpressureTone(ratio: number): string {
   return 'text-red-600 dark:text-red-400';
 }
 
-/** 与 backpressureTone 同档的连线颜色。/ Edge stroke color using the same tiers as backpressureTone. */
 export function backpressureStroke(ratio: number | undefined): string | undefined {
   if (ratio === undefined || ratio <= 0) {
     return undefined;
@@ -571,10 +496,6 @@ export function backpressureStroke(ratio: number | undefined): string | undefine
   return '#ef4444';
 }
 
-/**
- * 中间省略：长表名保留开头的库名与结尾的表名，比尾部截断更能辨认。
- * Middle ellipsis: keep the database prefix and the table-name suffix, which identifies tables better than tail cuts.
- */
 export function middleEllipsis(text: string, maxChars: number): string {
   if (maxChars < 5 || text.length <= maxChars) {
     return text;
@@ -584,11 +505,6 @@ export function middleEllipsis(text: string, maxChars: number): string {
   return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
 }
 
-/**
- * 卡片上的表名：同一节点的表通常同库，去掉 "库." 前缀，把宽度留给 schema 和表名，再做中间省略。
- * Table label on a card: tables of one vertex usually share the database, so drop the "db." prefix to leave room for
- * the schema and table name, then middle-ellipsize.
- */
 export function shortTablePath(path: string, maxChars: number): string {
   const parts = path.split('.');
   const short = parts.length >= 3 ? parts.slice(1).join('.') : path;
@@ -633,14 +549,12 @@ export function formatBytes(value: number | null | undefined): string {
   return `${unit === 0 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
 }
 
-/** 拓扑结构签名：只有它变化才重新布局。/ Topology signature; only a change here triggers a relayout. */
 export function structureKey(graph: DagGraph): string {
   return `${graph.vertices.map((vertex) => `${vertex.vertexId}:${vertex.type}`).join(',')}|${graph.edges
     .map((edge) => edge.id)
     .join(',')}`;
 }
 
-/** 表列表搜索（不区分大小写）。/ Case-insensitive table list search. */
 export function filterTables(paths: string[], query: string): string[] {
   const keyword = query.trim().toLowerCase();
   if (!keyword) {

@@ -20,9 +20,11 @@ package io.github.leonyoah.stx.proxy.service.storage;
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigException;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigFactory;
+import org.apache.seatunnel.shade.com.typesafe.config.ConfigObject;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigParseOptions;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigResolveOptions;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigSyntax;
+import org.apache.seatunnel.shade.com.typesafe.config.ConfigValue;
 import org.apache.seatunnel.shade.com.typesafe.config.impl.Parseable;
 
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
@@ -44,11 +46,22 @@ public class CheckpointSourceActionMatcher {
         private final int configIndex;
         private final String pluginName;
         private final String actionName;
+        private final int incrementalParallelism;
 
         SourceTarget(int configIndex, String pluginName, String actionName) {
+            this(configIndex, pluginName, actionName, 0);
+        }
+
+        private SourceTarget(
+                int configIndex, String pluginName, String actionName, int incrementalParallelism) {
+            this.incrementalParallelism = incrementalParallelism;
             this.configIndex = configIndex;
             this.pluginName = pluginName;
             this.actionName = actionName;
+        }
+
+        int incrementalParallelism() {
+            return incrementalParallelism;
         }
 
         public int getConfigIndex() {
@@ -95,7 +108,7 @@ public class CheckpointSourceActionMatcher {
         }
         Config config;
         try {
-            config = loadJobConfig(jobConfigRequest);
+            config = resolveJobConfig(parseJobConfig(jobConfigRequest), jobConfigRequest);
         } catch (Exception e) {
             return Collections.emptyList();
         }
@@ -115,12 +128,22 @@ public class CheckpointSourceActionMatcher {
     }
 
     public List<SourceTarget> match(Map<String, Object> request) {
+        return match(request, null);
+    }
+
+    List<SourceTarget> match(Map<String, Object> request, String verifiedJobVersion) {
         Map<String, Object> jobConfigRequest = ProxyRequestUtils.getMap(request, "jobConfig");
         if (jobConfigRequest.isEmpty()) {
             throw new ProxyException(400, "inspect-source-state requires jobConfig");
         }
-        Config config = loadJobConfig(jobConfigRequest);
+        Config submitted = parseJobConfig(jobConfigRequest);
+        Config config = resolveJobConfig(submitted, jobConfigRequest);
         List<Config> sources = getConfigList(config, "source");
+        boolean knownAssignment =
+                verifiedJobVersion != null
+                        && verifiedJobVersion.matches("v?(2\\.3\\.1[123]|3\\.0\\.0)")
+                        && !jobConfigRequest.containsKey("variables")
+                        && submitted.isResolved();
         List<Integer> requestedTargets = getIntegerList(request, "sourceTargets");
         Set<Integer> selectedTargets =
                 requestedTargets.isEmpty() ? null : new LinkedHashSet<>(requestedTargets);
@@ -132,16 +155,37 @@ public class CheckpointSourceActionMatcher {
             }
             Config source = sources.get(index);
             String pluginName = source.getString("plugin_name");
-            results.add(new SourceTarget(index, pluginName, buildActionName(index, pluginName)));
+            results.add(
+                    new SourceTarget(
+                            index,
+                            pluginName,
+                            buildActionName(index, pluginName),
+                            knownAssignment ? incrementalParallelism(source) : 0));
         }
         return results;
+    }
+
+    private static int incrementalParallelism(Config source) {
+        ConfigObject options = source.root();
+        ConfigValue raw = options.get("incremental.parallelism");
+        if (options.containsKey("incremental")) {
+            if (!(options.get("incremental") instanceof ConfigObject)) return 0;
+            ConfigObject nested = (ConfigObject) options.get("incremental");
+            if (nested.containsKey("parallelism")) {
+                if (raw != null) return 0;
+                raw = nested.get("parallelism");
+            }
+        }
+        if (raw == null) return 1;
+        String value = String.valueOf(raw.unwrapped());
+        return value.matches("[1-9][0-9]{0,3}") ? Integer.parseInt(value) : 0;
     }
 
     static String buildActionName(int sourceIndex, String pluginName) {
         return "Source[" + sourceIndex + "]-" + pluginName;
     }
 
-    private Config loadJobConfig(Map<String, Object> request) {
+    private Config parseJobConfig(Map<String, Object> request) {
         String content = ProxyRequestUtils.getOptionalString(request, "content");
         String contentFormat = ProxyRequestUtils.getOptionalString(request, "contentFormat");
         String filePath = ProxyRequestUtils.getOptionalString(request, "filePath");
@@ -152,8 +196,12 @@ public class CheckpointSourceActionMatcher {
         if (StringUtils.isBlank(content)) {
             throw new ProxyException(400, "jobConfig.content is required");
         }
-        return parseConfigContent(
-                content, extractVariables(request.get("variables")), contentFormat);
+        try {
+            return ConfigFactory.parseString(
+                    sanitizeContent(content), buildParseOptions(contentFormat));
+        } catch (ConfigException e) {
+            throw new ProxyException(400, "jobConfig parse failed: " + e.getMessage(), e);
+        }
     }
 
     static final java.util.regex.Pattern UNQUOTED_MASK_PATTERN =
@@ -166,16 +214,12 @@ public class CheckpointSourceActionMatcher {
         return UNQUOTED_MASK_PATTERN.matcher(content).replaceAll("$1\"$2\"$3");
     }
 
-    private Config parseConfigContent(
-            String content, Map<String, String> variables, String contentFormat) {
+    private Config resolveJobConfig(Config submitted, Map<String, Object> request) {
         try {
-            String sanitizedContent = sanitizeContent(content);
+            Map<String, String> variables = extractVariables(request.get("variables"));
             ConfigResolveOptions resolveOptions =
                     ConfigResolveOptions.defaults().setAllowUnresolved(true);
-            ConfigParseOptions parseOptions = buildParseOptions(contentFormat);
-            Config config =
-                    ConfigFactory.parseString(sanitizedContent, parseOptions)
-                            .resolve(resolveOptions);
+            Config config = submitted.resolve(resolveOptions);
             if (!variables.isEmpty()) {
                 Properties properties = new Properties();
                 for (Map.Entry<String, String> entry : variables.entrySet()) {

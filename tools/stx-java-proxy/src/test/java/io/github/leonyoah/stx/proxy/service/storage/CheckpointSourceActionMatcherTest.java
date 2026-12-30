@@ -111,4 +111,51 @@ class CheckpointSourceActionMatcherTest {
         assertEquals("Http", targets.get(0).getPluginName());
         assertEquals(1, targets.get(0).getConfigIndex());
     }
+
+    @Test
+    void trustsOnlyKnownJobVersionAndThisSourcesIncrementalParallelism() {
+        String content =
+                "env { parallelism = 4 }\nsource {\n MySQL-CDC {}\n MySQL-CDC { incremental.parallelism = 2 }\n}";
+        Map<String, Object> request =
+                Collections.singletonMap("jobConfig", Collections.singletonMap("content", content));
+        for (String version : new String[] {"2.3.11", "2.3.12", "2.3.13", "3.0.0", "v3.0.0"}) {
+            List<CheckpointSourceActionMatcher.SourceTarget> sources =
+                    matcher.match(request, version);
+            assertEquals(1, sources.get(0).incrementalParallelism());
+            assertEquals(2, sources.get(1).incrementalParallelism());
+        }
+        assertEquals(0, matcher.match(request).get(0).incrementalParallelism());
+        for (String version : new String[] {"", "3.0.0-SNAPSHOT", "3.1.0", "2.3.10"}) {
+            assertEquals(0, matcher.match(request, version).get(0).incrementalParallelism());
+        }
+    }
+
+    @Test
+    void readsLiteralKeysAndRejectsAmbiguousOrUnresolvedSettings() {
+        String content =
+                "{\"source\":[{\"plugin_name\":\"MySQL-CDC\",\"incremental.parallelism\":\"3\"}]}";
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("contentFormat", "json");
+        config.put("content", content);
+        Map<String, Object> request = Collections.singletonMap("jobConfig", config);
+        assertEquals(3, matcher.match(request, "3.0.0").get(0).incrementalParallelism());
+        config.put("contentFormat", "hocon");
+        for (String setting :
+                new String[] {
+                    "0",
+                    "-1",
+                    "1.2",
+                    "null",
+                    "\"bad\"",
+                    "${?STX_MISSING}",
+                    "${STX_UNRESOLVED}",
+                    "${java.specification.version}"
+                }) {
+            config.put(
+                    "content",
+                    "source { MySQL-CDC { incremental.parallelism = " + setting + " } }");
+            assertEquals(
+                    0, matcher.match(request, "3.0.0").get(0).incrementalParallelism(), setting);
+        }
+    }
 }

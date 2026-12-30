@@ -207,7 +207,10 @@ public class JobConfigSupportService {
                             getNodeDisplayPaths(
                                     displayPaths, nodeId, Collections.singletonList(output)),
                             getNodeDisplayColumns(displayPaths, nodeId),
-                            getNodeDisplaySchemas(displayPaths, nodeId)));
+                            getNodeDisplaySchemas(displayPaths, nodeId),
+                            displayPaths.containsKey(nodeId)
+                                    ? displayPaths.get(nodeId).sourceMetadata
+                                    : null));
             producers.put(output, nodeId);
         }
 
@@ -548,17 +551,23 @@ public class JobConfigSupportService {
         String output = getOutputDataset(readonlyConfig);
         long started = System.nanoTime();
         try {
-            List<CatalogTable> catalogTables =
-                    CatalogTableBatchResolver.resolve(
+            List<SourceCatalog> batches =
+                    CatalogTableBatchResolver.resolveBatches(
                             nodeInfo(NodeKind.SOURCE, index, sourceConfig),
                             sourceConfig,
                             classLoader,
                             listener,
-                            this::resolveSourceCatalogTables,
+                            this::resolveSourceCatalog,
                             tableParallelism);
+            List<CatalogTable> catalogTables = new ArrayList<>();
+            for (SourceCatalog batch : batches) catalogTables.addAll(batch.output);
+            OfficialNodeDisplayInfo info = toDisplayInfo(catalogTables);
+            info.sourceMetadata =
+                    SourceCatalog.metadata(
+                            index, readonlyConfig.get(PLUGIN_NAME), sourceConfig, batches);
             emitNodeFinished(
                     listener, NodeKind.SOURCE, index, sourceConfig, catalogTables, started);
-            return new NodeResolution(nodeId, output, catalogTables, toDisplayInfo(catalogTables));
+            return new NodeResolution(nodeId, output, catalogTables, info);
         } catch (Exception e) {
             if (CatalogTableBatchResolver.isCancellation(e)) {
                 throw (ProxyException) e;
@@ -717,6 +726,11 @@ public class JobConfigSupportService {
 
     List<CatalogTable> resolveSourceCatalogTables(
             ReadonlyConfig readonlyConfig, ClassLoader classLoader) {
+        return resolveSourceCatalog(readonlyConfig, classLoader).output;
+    }
+
+    private SourceCatalog resolveSourceCatalog(
+            ReadonlyConfig readonlyConfig, ClassLoader classLoader) {
         String factoryId = readonlyConfig.get(PLUGIN_NAME);
         Function<PluginIdentifier, SeaTunnelSource> fallbackCreateSource =
                 pluginIdentifier ->
@@ -724,7 +738,7 @@ public class JobConfigSupportService {
         Tuple2<SeaTunnelSource<Object, SourceSplit, Serializable>, List<CatalogTable>> tuple =
                 createAndPrepareSourceCompat(
                         readonlyConfig, classLoader, factoryId, fallbackCreateSource);
-        return tuple._2();
+        return SourceCatalog.from(tuple._1(), tuple._2());
     }
 
     @SuppressWarnings("unchecked")
@@ -1107,6 +1121,7 @@ public class JobConfigSupportService {
     }
 
     private static final class OfficialNodeDisplayInfo {
+        private Map<String, Object> sourceMetadata;
         private final List<String> tablePaths;
         private final Map<String, List<String>> tableColumns;
         private final Map<String, Map<String, Object>> tableSchemas;

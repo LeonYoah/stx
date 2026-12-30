@@ -58,6 +58,8 @@ import (
 var safeTaskNamePattern = regexp.MustCompile(`^[\p{L}\p{N}._-]+$`)
 
 type Service struct {
+	sourceMetadata                      sourceMetadataStore
+	sourceIndexSubmitted                chan uint
 	repo                                *Repository
 	defaultRetentionDays                func(context.Context) (int, error)
 	engineClient                        EngineClient
@@ -207,10 +209,11 @@ const (
 
 func NewService(repo *Repository) *Service {
 	svc := &Service{
-		repo:             repo,
-		jobIDGenerator:   NewJobIDGenerator(),
-		jobBroadcaster:   NewInMemoryJobBroadcaster(),
-		reconcileOwnerID: newReconcileOwnerID(),
+		repo:                 repo,
+		jobIDGenerator:       NewJobIDGenerator(),
+		sourceIndexSubmitted: make(chan uint, 128),
+		jobBroadcaster:       NewInMemoryJobBroadcaster(),
+		reconcileOwnerID:     newReconcileOwnerID(),
 	}
 	if repo != nil {
 		repo.SetOnJobMutated(svc.notifyJobStateChanged)
@@ -2472,6 +2475,10 @@ func (s *Service) submitTaskInstanceWithPayload(ctx context.Context, task *Task,
 		return nil, err
 	}
 
+	select {
+	case s.sourceIndexSubmitted <- instance.ID:
+	default:
+	}
 	s.registerEventExpectation(ctx, instance, task.ClusterID)
 	s.reportSubmitSucceeded(ctx, task, instance)
 	return instance, nil
@@ -3020,6 +3027,9 @@ func extractWebUIDAGNodes(vertexInfoMap map[string]ConfigToolWebUIDAGVertexInfo,
 			"tablePaths":    append([]string{}, item.value.TablePaths...),
 		}
 		if includeDetails {
+			if item.value.SourceMetadata != nil {
+				node["sourceMetadata"] = item.value.SourceMetadata
+			}
 			node["tableColumns"] = item.value.TableColumns
 			node["tableSchemas"] = item.value.TableSchemas
 			node["saveModePreviews"] = item.value.SaveModePreviews

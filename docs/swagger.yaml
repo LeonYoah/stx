@@ -5620,6 +5620,28 @@ definitions:
     x-enum-varnames:
     - JobSourceSTX
     - JobSourceExternal
+  sync.JobSourceMetadata:
+    properties:
+      engineJobId:
+        type: string
+      executionId:
+        type: string
+      jobId:
+        type: string
+      pipelines:
+        items:
+          $ref: '#/definitions/sync.SourceMetadataPipeline'
+        type: array
+      reason:
+        type: string
+    type: object
+  sync.JobSourceMetadataResponse:
+    properties:
+      data:
+        $ref: '#/definitions/sync.JobSourceMetadata'
+      error_msg:
+        type: string
+    type: object
   sync.JobSparklinesResponse:
     properties:
       data:
@@ -5884,6 +5906,170 @@ definitions:
       data:
         $ref: '#/definitions/sync.SchedulerConnection'
       error_msg:
+        type: string
+    type: object
+  sync.SourceColumn:
+    properties:
+      length:
+        type: integer
+      name:
+        type: string
+      nativeType:
+        type: string
+      nullable:
+        type: boolean
+      position:
+        type: integer
+      precision:
+        type: integer
+      scale:
+        type: integer
+      seaTunnelType:
+        type: string
+    type: object
+  sync.SourceConfiguration:
+    properties:
+      database-pattern:
+        type: string
+      scope:
+        type: string
+      table-names:
+        items:
+          type: string
+        type: array
+      table-pattern:
+        type: string
+      truncated:
+        type: boolean
+    type: object
+  sync.SourceIdentity:
+    properties:
+      actionName:
+        type: string
+      configIndex:
+        type: integer
+      plugin:
+        type: string
+    type: object
+  sync.SourceMetadata:
+    properties:
+      checkpointId:
+        type: string
+      completedAt:
+        type: string
+      configured:
+        $ref: '#/definitions/sync.SourceConfiguration'
+      coverage:
+        type: string
+      engineJobId:
+        type: string
+      knownCount:
+        type: integer
+      objects:
+        items:
+          $ref: '#/definitions/sync.SourceObject'
+        type: array
+      observedAt:
+        type: string
+      origin:
+        type: string
+      pipelineId:
+        type: integer
+      positions:
+        items:
+          $ref: '#/definitions/sync.SourcePosition'
+        type: array
+      reason:
+        type: string
+      relatedScopes:
+        items:
+          $ref: '#/definitions/sync.SourceMetadata'
+        type: array
+      scope:
+        type: string
+      source:
+        $ref: '#/definitions/sync.SourceIdentity'
+      totalCount:
+        type: integer
+      truncated:
+        type: boolean
+    type: object
+  sync.SourceMetadataPipeline:
+    properties:
+      checkpointId:
+        type: string
+      completedAt:
+        type: string
+      pipelineId:
+        type: integer
+      reason:
+        type: string
+      sources:
+        items:
+          $ref: '#/definitions/sync.SourceMetadata'
+        type: array
+    type: object
+  sync.SourceObject:
+    properties:
+      catalog:
+        type: string
+      database:
+        type: string
+      fullName:
+        type: string
+      kind:
+        type: string
+      name:
+        type: string
+      schema:
+        $ref: '#/definitions/sync.SourceObjectSchema'
+      schemaName:
+        type: string
+    type: object
+  sync.SourceObjectSchema:
+    properties:
+      columns:
+        items:
+          $ref: '#/definitions/sync.SourceColumn'
+        type: array
+      coverage:
+        type: string
+      keyOrigin:
+        type: string
+      primaryKey:
+        items:
+          type: string
+        type: array
+      reason:
+        type: string
+    type: object
+  sync.SourcePosition:
+    properties:
+      endOffset:
+        type: string
+      object:
+        type: string
+      objects:
+        items:
+          type: string
+        type: array
+      offset:
+        additionalProperties:
+          type: string
+        type: object
+      partition:
+        type: integer
+      recordOffset:
+        type: string
+      snapshotId:
+        type: string
+      splitId:
+        type: string
+      startOffset:
+        type: string
+      subtask:
+        type: integer
+      timestampMs:
         type: string
     type: object
   sync.SyncSinkSaveModePreviewAction:
@@ -10776,6 +10962,48 @@ paths:
           schema:
             $ref: '#/definitions/sync.JobRealtimeResponse'
       summary: 获取作业实时指标与瓶颈提示
+      tags:
+      - Sync
+  /api/v1/sync/jobs/{id}/source-metadata:
+    get:
+      parameters:
+      - description: 作业 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 运行管道 ID
+        in: query
+        name: pipeline_id
+        type: integer
+      - description: 检查点 ID，须同时指定管道
+        in: query
+        name: checkpoint_id
+        type: string
+      - description: 提交时的 Source 序号，从 0 开始
+        in: query
+        name: source_index
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sync.JobSourceMetadataResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/sync.JobSourceMetadataResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/sync.JobSourceMetadataResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/sync.JobSourceMetadataResponse'
+      summary: 查询已完成检查点记录的源元数据
       tags:
       - Sync
   /api/v1/sync/jobs/{id}/timeseries:

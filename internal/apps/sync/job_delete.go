@@ -137,6 +137,10 @@ func (r *Repository) DeleteJobInstancesCascade(ctx context.Context, jobs []*JobI
 		ids = append(ids, job.ID)
 	}
 	return r.Transaction(ctx, func(tx *Repository) error {
+		var locked []uint
+		if err := tx.db.WithContext(ctx).Model(&JobInstance{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id ASC").Pluck("id", &locked).Error; err != nil {
+			return err
+		}
 		sessions := tx.db.WithContext(ctx).Model(&PreviewSession{}).Select("id").Where("job_instance_id IN ?", ids)
 		if err := tx.db.WithContext(ctx).Where("session_id IN (?)", sessions).Delete(&PreviewSchemaEvent{}).Error; err != nil {
 			return err

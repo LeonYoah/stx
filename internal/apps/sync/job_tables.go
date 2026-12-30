@@ -29,6 +29,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/pkg/timex"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type JobTableSide string
@@ -41,9 +42,11 @@ const (
 type JobTableDiscoverySource string
 
 const (
-	JobTableDiscoveryDAG     JobTableDiscoverySource = "dag"
-	JobTableDiscoveryMetrics JobTableDiscoverySource = "metrics"
-	JobTableDiscoveryBoth    JobTableDiscoverySource = "both"
+	JobTableDiscoveryDAG        JobTableDiscoverySource = "dag"
+	JobTableDiscoveryMetrics    JobTableDiscoverySource = "metrics"
+	JobTableDiscoveryBoth       JobTableDiscoverySource = "both"
+	JobTableDiscoveryPlan       JobTableDiscoverySource = "plan"
+	JobTableDiscoveryCheckpoint JobTableDiscoverySource = "checkpoint"
 )
 
 const (
@@ -139,6 +142,32 @@ type jobTableSideVertexPathKey struct {
 	fullPath  string
 }
 
+func newJobTable(jobInstanceID, taskID, clusterID uint, meta jobTableVertexMeta, parsed parsedJobTablePath, source JobTableDiscoverySource) JobTable {
+	var tablePath string
+	var longTablePath *string
+	if utf8.RuneCountInString(parsed.fullPath) > jobTablePathMaxRunes {
+		fullCopy := parsed.fullPath
+		longTablePath = &fullCopy
+	} else {
+		tablePath = parsed.fullPath
+	}
+	return JobTable{
+		JobInstanceID:   jobInstanceID,
+		TaskID:          taskID,
+		ClusterID:       clusterID,
+		Side:            meta.side,
+		PipelineID:      meta.pipelineID,
+		VertexKey:       truncateJobTableRunes(meta.vertexKey, jobTableVertexKeyMaxRunes),
+		Connector:       truncateJobTableRunes(meta.connector, jobTableConnectorMaxRunes),
+		TablePath:       tablePath,
+		LongTablePath:   longTablePath,
+		DatabaseName:    truncateJobTableRunes(parsed.databaseName, jobTableSegmentMaxRunes),
+		SchemaName:      truncateJobTableRunes(parsed.schemaName, jobTableSegmentMaxRunes),
+		Name:            truncateJobTableRunes(parsed.tableName, jobTableNameMaxRunes),
+		DiscoverySource: source,
+	}
+}
+
 func ExtractJobTables(job *JobInstance) []JobTable {
 	if job == nil {
 		return nil
@@ -170,6 +199,15 @@ func ExtractJobTablesFromParts(jobInstanceID, taskID, clusterID uint, jobDag, me
 	dagKeysBySideVertexPath := make(map[jobTableSideVertexPathKey][]jobTableEntryKey)
 
 	addEntry := func(meta jobTableVertexMeta, parsed parsedJobTablePath, source JobTableDiscoverySource) {
+		if meta.side == JobTableSideSource {
+			switch strings.ToLower(meta.connector) {
+			case "kafka", "rocketmq", "pulsar", "rabbitmq":
+				return
+			}
+			if unsafeSourceValue.MatchString(parsed.fullPath) || strings.ContainsAny(parsed.fullPath, `*|{}()[]^$\`) || strings.EqualFold(parsed.fullPath, "default") {
+				return
+			}
+		}
 		key := jobTableEntryKey{
 			side:       meta.side,
 			pipelineID: meta.pipelineID,
@@ -188,29 +226,8 @@ func ExtractJobTablesFromParts(jobInstanceID, taskID, clusterID uint, jobDag, me
 			}
 			return
 		}
-		var tablePath string
-		var longTablePath *string
-		if utf8.RuneCountInString(parsed.fullPath) > jobTablePathMaxRunes {
-			fullCopy := parsed.fullPath
-			longTablePath = &fullCopy
-		} else {
-			tablePath = parsed.fullPath
-		}
-		entries[key] = &JobTable{
-			JobInstanceID:   jobInstanceID,
-			TaskID:          taskID,
-			ClusterID:       clusterID,
-			Side:            meta.side,
-			PipelineID:      meta.pipelineID,
-			VertexKey:       truncateJobTableRunes(meta.vertexKey, jobTableVertexKeyMaxRunes),
-			Connector:       truncateJobTableRunes(meta.connector, jobTableConnectorMaxRunes),
-			TablePath:       tablePath,
-			LongTablePath:   longTablePath,
-			DatabaseName:    truncateJobTableRunes(parsed.databaseName, jobTableSegmentMaxRunes),
-			SchemaName:      truncateJobTableRunes(parsed.schemaName, jobTableSegmentMaxRunes),
-			Name:            truncateJobTableRunes(parsed.tableName, jobTableNameMaxRunes),
-			DiscoverySource: source,
-		}
+		row := newJobTable(jobInstanceID, taskID, clusterID, meta, parsed, source)
+		entries[key] = &row
 		if source == JobTableDiscoveryDAG {
 			spKey := jobTableSidePathKey{side: meta.side, fullPath: parsed.fullPath}
 			dagKeysBySidePath[spKey] = append(dagKeysBySidePath[spKey], key)
@@ -354,6 +371,14 @@ func ExtractJobTablesFromParts(jobInstanceID, taskID, clusterID uint, jobDag, me
 	for _, entry := range entries {
 		out = append(out, *entry)
 	}
+	sortJobTables(out)
+	if len(out) > maxJobTablesPerJob {
+		out = out[:maxJobTablesPerJob]
+	}
+	return out
+}
+
+func sortJobTables(out []JobTable) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Side != out[j].Side {
 			return out[i].Side < out[j].Side
@@ -366,10 +391,6 @@ func ExtractJobTablesFromParts(jobInstanceID, taskID, clusterID uint, jobDag, me
 		}
 		return effectiveJobTableFullPath(&out[i]) < effectiveJobTableFullPath(&out[j])
 	})
-	if len(out) > maxJobTablesPerJob {
-		out = out[:maxJobTablesPerJob]
-	}
-	return out
 }
 
 func effectiveJobTableFullPath(row *JobTable) string {
@@ -714,7 +735,56 @@ func SyncJobTablesWithDB(database *gorm.DB, jobInstanceID uint, desired []JobTab
 	if database == nil || jobInstanceID == 0 {
 		return nil
 	}
+	var existing []JobTable
+	if err := database.Where("job_instance_id = ? AND discovery_source NOT IN ?", jobInstanceID, []JobTableDiscoverySource{JobTableDiscoveryCheckpoint, JobTableDiscoveryPlan}).Find(&existing).Error; err != nil {
+		return err
+	}
+	insert, remove := jobTableDiff(jobInstanceID, existing, desired, nil)
+	if len(insert) == 0 && len(remove) == 0 {
+		return nil
+	}
+	return writeJobTables(database, jobInstanceID, desired, nil)
+}
 
+func writeJobTables(database *gorm.DB, id uint, desired []JobTable, update *sourceTableUpdate) error {
+	return database.Transaction(func(tx *gorm.DB) error {
+		var current JobInstance
+		lock := clause.Locking{Strength: "UPDATE"}
+		result := tx.Clauses(lock).Select("id", "source", "task_id", "task_version", "cluster_id", "created_by", "engine_job_id", "execution_id", "attach_generation", "started_at", "finished_at", "status").Where("id = ?", id).Limit(1).Find(&current)
+		if result.Error != nil {
+			return result.Error
+		}
+		if update != nil && !update.matches(tx, &current) {
+			return ErrJobStatusChanged
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		var existing []JobTable
+		if err := tx.Clauses(lock).Where("job_instance_id = ?", id).Find(&existing).Error; err != nil {
+			return err
+		}
+		toInsert, toDeleteIDs := jobTableDiff(id, existing, desired, update)
+		for start := 0; start < len(toDeleteIDs); start += 500 {
+			end := start + 500
+			if end > len(toDeleteIDs) {
+				end = len(toDeleteIDs)
+			}
+			if err := tx.Where("id IN ?", toDeleteIDs[start:end]).Delete(&JobTable{}).Error; err != nil {
+				return err
+			}
+		}
+		if len(toInsert) > 0 {
+			if err := tx.CreateInBatches(&toInsert, 200).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func jobTableDiff(jobInstanceID uint, existing, desired []JobTable, update *sourceTableUpdate) ([]JobTable, []uint) {
+	desired = mergeSourceTables(existing, desired, update)
 	normalized := make([]JobTable, 0, len(desired))
 	seenSig := make(map[string]struct{}, len(desired))
 	for _, item := range desired {
@@ -729,14 +799,6 @@ func SyncJobTablesWithDB(database *gorm.DB, jobInstanceID uint, desired []JobTab
 		if len(normalized) >= maxJobTablesPerJob {
 			break
 		}
-	}
-
-	var existing []JobTable
-	if err := database.Where("job_instance_id = ?", jobInstanceID).Order("id ASC").Find(&existing).Error; err != nil {
-		return err
-	}
-	if len(existing) == 0 && len(normalized) == 0 {
-		return nil
 	}
 
 	existingBySig := make(map[string][]uint, len(existing))
@@ -760,25 +822,5 @@ func SyncJobTablesWithDB(database *gorm.DB, jobInstanceID uint, desired []JobTab
 		toDeleteIDs = append(toDeleteIDs, ids...)
 	}
 
-	if len(toInsert) == 0 && len(toDeleteIDs) == 0 {
-		return nil
-	}
-
-	return database.Transaction(func(tx *gorm.DB) error {
-		for start := 0; start < len(toDeleteIDs); start += 500 {
-			end := start + 500
-			if end > len(toDeleteIDs) {
-				end = len(toDeleteIDs)
-			}
-			if err := tx.Where("id IN ?", toDeleteIDs[start:end]).Delete(&JobTable{}).Error; err != nil {
-				return err
-			}
-		}
-		if len(toInsert) > 0 {
-			if err := tx.CreateInBatches(&toInsert, 200).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return toInsert, toDeleteIDs
 }

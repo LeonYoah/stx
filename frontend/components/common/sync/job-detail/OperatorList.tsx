@@ -24,6 +24,7 @@ import {useVirtualizer} from '@tanstack/react-virtual';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/table';
 import {TruncatedText} from '@/components/common/layout';
 import {cn} from '@/lib/utils';
+import {displayCount} from './source-tables';
 import {
   backpressureTone,
   formatBytes,
@@ -52,7 +53,7 @@ function sortValue(row: OperatorRow, key: SortKey): number {
     case 'vertexId':
       return row.vertex.vertexId;
     case 'tables':
-      return row.vertex.tablePaths.length;
+      return displayCount(row.vertex) ?? -1;
     case 'qps':
       return row.qps ?? -1;
     case 'busy':
@@ -186,7 +187,7 @@ export function OperatorList({
                   {row.vertex.type}
                 </span>
               </TableCell>
-              <TableCell className='px-2 py-1.5'>{row.vertex.tablePaths.length}</TableCell>
+              <TableCell className='px-2 py-1.5'>{displayCount(row.vertex) ?? '—'}</TableCell>
               {runtime ? (
                 <>
                   <TableCell className='px-2 py-1.5'>{formatCount(row.stats?.readCount)}</TableCell>

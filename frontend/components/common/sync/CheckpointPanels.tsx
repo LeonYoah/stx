@@ -21,6 +21,7 @@ import {MonacoEditor} from '@/components/common/monaco';
 import Link from 'next/link';
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
+import {SourceMetadataPanel} from './job-detail/SourceMetadataPanel';
 import {jobWorkbenchHref} from './job-table/job-table-format';
 import {
   CheckCheck,
@@ -1612,6 +1613,7 @@ export function CheckpointInspectSourceHighlightsSection({
                       )}
                     </div>
 
+                    {item.sourceMetadata ? <SourceMetadataPanel snapshot={item.sourceMetadata} /> : null}
                     <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
                       <div className='rounded-lg border border-border/60 bg-background/90 p-3 shadow-xs'>
                         <div className='flex items-center justify-between text-xs text-muted-foreground'>

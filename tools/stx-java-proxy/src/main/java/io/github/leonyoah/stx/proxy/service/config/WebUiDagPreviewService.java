@@ -138,7 +138,8 @@ public class WebUiDagPreviewService {
                             node.getTableColumns(),
                             node.getTableSchemas(),
                             saveModePreviewAttachment.previews,
-                            saveModePreviewAttachment.warnings));
+                            saveModePreviewAttachment.warnings,
+                            node.getSourceMetadata()));
         }
 
         List<WebUiDagEdge> edges = new ArrayList<>();

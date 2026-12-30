@@ -1144,6 +1144,7 @@ func Serve() {
 					syncJobRouter.GET("/:id/logs/download", syncHandler.DownloadJobLogs)
 					syncJobRouter.GET("/:id/realtime", syncHandler.GetJobRealtime)
 					syncJobRouter.GET("/:id/plan-dag", syncHandler.GetJobPlanDAG)
+					syncJobRouter.GET("/:id/source-metadata", syncHandler.GetJobSourceMetadata)
 					syncJobRouter.GET("/:id/timeseries", syncHandler.GetJobTimeseries)
 					syncJobRouter.GET("/:id/events", syncHandler.ListJobEvents)
 					syncJobRouter.GET("/:id/k8s-events", syncHandler.GetJobK8sEvents)
@@ -1585,7 +1586,11 @@ func (a *agentCommandSenderAdapter) SendCommand(ctx context.Context, agentID str
 		a.recordFailedCommandLog(ctx, commandID, agentID, commandType, params, startedAt, err)
 		return false, "", err
 	}
-	a.recordCommandLog(ctx, agentID, commandType, params, startedAt, resp)
+	if commandType == "stx_java_proxy_inspect_checkpoint_source_state" || commandType == "stx_java_proxy_inspect_checkpoint" {
+		a.recordCommandLog(ctx, agentID, commandType, params, startedAt, &pb.CommandResponse{CommandId: resp.CommandId, Status: resp.Status, Progress: resp.Progress})
+	} else {
+		a.recordCommandLog(ctx, agentID, commandType, params, startedAt, resp)
+	}
 
 	success := resp.Status == pb.CommandStatus_SUCCESS
 	message := resp.Output
@@ -1691,6 +1696,9 @@ func (a *agentCommandSenderAdapter) recordPendingCommandLog(ctx context.Context,
 }
 
 func sanitizeAgentCommandParameters(commandType string, params map[string]string) map[string]string {
+	if commandType == "stx_java_proxy_inspect_checkpoint_source_state" || commandType == "stx_java_proxy_inspect_checkpoint" {
+		return map[string]string{"sub_command": commandType}
+	}
 	safeParams := make(map[string]string, len(params)+1)
 	for key, value := range params {
 		if commandType == "transfer_plugin" && key == "chunk" {

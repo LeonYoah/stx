@@ -196,6 +196,21 @@ HOST_REAL_SUITES = [
 
 cases = [
     (
+        "runtime storage: job checkpoint lookup",
+        ["internal/apps/sync/source_metadata.go"],
+        {"run_runtime_storage_real": "true", "run_workbench_real": "true"},
+    ),
+    (
+        "runtime storage: backend object selection",
+        ["internal/apps/cluster/source_metadata.go"],
+        {"run_runtime_storage_real": "true"},
+    ),
+    (
+        "runtime storage: source table presentation",
+        ["frontend/components/common/sync/job-detail/source-tables.ts"],
+        {"run_runtime_storage_real": "true", "run_workbench_real": "true"},
+    ),
+    (
         "pure-host: agent installer",
         ["agent/internal/installer/manager.go"],
         {"run_k8s_engine_real": "false", "run_installer_real": "true"},

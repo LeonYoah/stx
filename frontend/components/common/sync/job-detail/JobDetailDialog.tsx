@@ -232,6 +232,8 @@ export function JobDetailDialog({
       (tab === 'topology' || tab === 'config') &&
       (!external || hasSubmittedContent),
   );
+  const planFailure = planDag.error ? 'inspect_failed' : planDag.data?.reason;
+  const retryPlan = planDag.delayed || Boolean(planFailure && !['no_submitted_content', 'local_mode'].includes(planFailure));
   const planFallbackDag =
     planDag.data?.available && planDag.data.webui_job?.jobDag
       ? planDag.data.webui_job.jobDag
@@ -633,13 +635,16 @@ export function JobDetailDialog({
                     delay: job.cdc_delay,
                     errorMessage,
                   } : undefined}
+                  key={`${job.id}:${engineJobId}:${job.execution_id}`}
                   jobId={job.id}
+                  engineJobId={open && tab === 'topology' ? engineJobId : undefined}
+                  executionId={job.execution_id}
                   planDagEnabled={!external || hasSubmittedContent}
                   realtimeEnabled={tab === 'topology' && realtimeEntry.supported && realtimeEntry.running}
                   running={showFlow ? statusLower === 'running' : realtimeEntry.running}
                   k8sAppTerminalSnapshot={isK8sAppJob && isTerminalJobStatus}
                 />
-              ) : planDag.loading ? (
+              ) : planDag.loading && !planDag.delayed ? (
                 <Skeleton className='h-full w-full rounded-lg' data-testid='job-detail-plan-dag-loading' />
               ) : hasPlanFallbackDag ? (
                 <div className='flex h-full min-h-0 flex-col gap-2'>
@@ -655,14 +660,38 @@ export function JobDetailDialog({
                     <JobTopology
                       mode='plan'
                       jobDag={planFallbackDag}
+                      key={`${job.id}:${engineJobId}:${job.execution_id}`}
                       jobId={job.id}
+                      engineJobId={open && tab === 'topology' && !isK8sAppJob ? engineJobId : undefined}
+                      executionId={job.execution_id}
                       planDagEnabled={!external || hasSubmittedContent}
                       warnings={planDag.data?.warnings}
                     />
                   </div>
                 </div>
               ) : (
-                <div className='flex h-full items-center justify-center text-sm text-muted-foreground'>{t('noRuntimeDag')}</div>
+                <div className='flex h-full flex-col items-center justify-center gap-2 overflow-auto text-center text-sm text-muted-foreground'>
+                  <div role='status'>
+                    <p>{t('noRuntimeDag')}</p>
+                    {planDag.delayed ? (
+                      <p>{t('planLoading')}</p>
+                    ) : planFailure && t.has(`planReason.${planFailure}`) ? (
+                      <p>{t(`planReason.${planFailure}`)}</p>
+                    ) : null}
+                  </div>
+                  {retryPlan ? (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='secondary'
+                      onClick={planDag.refresh}
+                      data-testid='job-detail-plan-dag-retry'
+                    >
+                      <RefreshCw className='size-3.5' aria-hidden />
+                      {tCommon('retry')}
+                    </Button>
+                  ) : null}
+                </div>
               )}
             </TabsContent>
             <TabsContent value='metrics' className='mt-0! flex h-full min-h-0 flex-col overflow-hidden'>

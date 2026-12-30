@@ -47,6 +47,7 @@ import type {
   SyncJobSparklines,
   SyncJobLogsResult,
   SyncJobPlanDag,
+  SyncJobSourceMetadata,
   SyncJobRealtime,
   SyncJobTimeseries,
   SyncJobEventList,
@@ -644,6 +645,26 @@ export class SyncService extends BaseService {
       series: data?.series ?? [],
       annotations: data?.annotations ?? [],
     };
+  }
+
+  static async getJobSourceMetadata(
+    jobId: number,
+    params: {pipelineId?: number; sourceIndex?: number; checkpointId?: string; signal: AbortSignal},
+  ): Promise<SyncJobSourceMetadata> {
+    const response = await apiClient.get<ApiResponse<SyncJobSourceMetadata>>(
+      `${this.basePath}/jobs/${jobId}/source-metadata`,
+      {
+        params: {pipeline_id: params.pipelineId, source_index: params.sourceIndex, checkpoint_id: params.checkpointId},
+        signal: params.signal,
+        timeout: 5500,
+        validateStatus: (status) => status === 200 || status === 401 || status === 403 || status === 404,
+      },
+    );
+    if (response.status !== 200) {
+      return {jobId: String(jobId), engineJobId: '', executionId: '', pipelines: [], reason: 'forbidden'};
+    }
+    const data = response.data.data;
+    return {...data, pipelines: (data.pipelines ?? []).map((group) => ({...group, sources: group.sources ?? []}))};
   }
 
   static async getJobPlanDag(

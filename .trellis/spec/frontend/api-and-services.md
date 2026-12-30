@@ -114,6 +114,7 @@ type JobDetailTab = 'topology' | 'metrics' | 'checkpoint' | 'logs' | 'events' | 
 getJobActionState(job, {isAdmin, isOwner, canRun, currentUserId, disableRecover})
   // → {showRecover, canRecover, showStop, canStop}，作业行与详情头部唯一的判断来源
 <JobTopology mode='runtime' | 'plan' jobDag metrics? jobId? realtimeEnabled? running? warnings? />
+services.sync.getJobSourceMetadata(jobId, {signal})
 services.sync.getJobPlanDag(jobId)                                   // GET /sync/jobs/:id/plan-dag，warnings 兜底 []
 ```
 
@@ -151,6 +152,8 @@ services.sync.getJobPlanDag(jobId)                                   // GET /syn
   只有作业运行中、有正吞吐、页面可见且用户未要求减少动效时才持续绘制。终态展示状态和已知耗时。无事件时展示算子指标，无集群的旧作业省略配置提示。事件原文的操作与 JSON 分行显示。
 - **抽屉状态**：作业列表轮询会换掉 `tablePaths` 数组引用，抽屉的选中表 / 搜索词 / 分页只能按 `vertexId + tablePaths 内容` 重置，
   不能按数组引用（回归测试 `DagNodeDrawer.test.tsx`）。
+- **运行时计划请求**：只缓存成功返回的计划图。没有引擎图时，骨架最多显示 2.5 秒，之后显示暂无运行图和重试入口，慢查询可继续。35 秒仍无响应则取消并按 `planReason.timeout` 提示。切换作业或离开相关页签取消旧请求，迟到的结果不写缓存。
+- **源信息**：仅按唯一的 `Source[配置序号]-插件名` 关联 `sourceMetadata`，运行管道来自引擎节点。运行时流程图打开后按作业独立读取检查点，校验作业、运行、管道和检查点编号，关闭或换作业时取消并丢弃迟到响应。草稿预览只用计划。图、算子排序与节点抽屉共用一份清单，未能读取时沿用计划。部分清单只报已识别数，不能把不同时间的清单拼成全集。按完整路径回退到当前结构时注明来源。逻辑输出有差异才在高级信息中显示，不覆盖 `tablePaths`、逻辑结构或指标。指定文件检查直接使用本次检查结果。
 - **语义文案**：表结构与建表计划都由提交时配置对照数据库**当前**状态推导，界面必须写明；目标表已存在时建表计划显示无需建表，
   不代表作业启动时没有建表。
 - **指标页**：引擎原始扩展指标里全为 0 的（如 `FlushSignal*`、`IntermediateQueueSize`，相关能力未触发或没有积压）用

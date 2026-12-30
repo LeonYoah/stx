@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import type {SyncSourceMetadata} from '../sync/types';
 import type {K8sTolerationSpec} from '../host/types';
 
 export enum DeploymentMode {
@@ -362,6 +363,7 @@ export interface NormalizedProgress {
 }
 
 export interface CheckpointInspectSourceItem {
+  sourceMetadata?: SyncSourceMetadata;
   actionName?: string;
   pluginName?: string;
   configIndex?: number;

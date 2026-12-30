@@ -34,6 +34,12 @@ public class ProxyNode {
     private final Map<String, List<String>> tableColumns;
     private final Map<String, Map<String, Object>> tableSchemas;
 
+    private final Map<String, Object> sourceMetadata;
+
+    public Map<String, Object> getSourceMetadata() {
+        return sourceMetadata;
+    }
+
     public ProxyNode(
             String nodeId,
             NodeKind kind,
@@ -44,6 +50,31 @@ public class ProxyNode {
             List<String> tablePaths,
             Map<String, List<String>> tableColumns,
             Map<String, Map<String, Object>> tableSchemas) {
+        this(
+                nodeId,
+                kind,
+                pluginName,
+                configIndex,
+                inputDatasets,
+                outputDataset,
+                tablePaths,
+                tableColumns,
+                tableSchemas,
+                null);
+    }
+
+    public ProxyNode(
+            String nodeId,
+            NodeKind kind,
+            String pluginName,
+            int configIndex,
+            List<String> inputDatasets,
+            String outputDataset,
+            List<String> tablePaths,
+            Map<String, List<String>> tableColumns,
+            Map<String, Map<String, Object>> tableSchemas,
+            Map<String, Object> sourceMetadata) {
+        this.sourceMetadata = sourceMetadata;
         this.nodeId = nodeId;
         this.kind = kind;
         this.pluginName = pluginName;

@@ -98,10 +98,13 @@ export function useJobRealtime(jobId: number | null, enabled: boolean, running: 
   return state;
 }
 
+const PLAN_DAG_PLACEHOLDER_MS = 2500;
+const PLAN_DAG_REQUEST_MS = 35000;
 const planDagCache = new Map<number, SyncJobPlanDag>();
 
 export interface JobPlanDagState {
   data: SyncJobPlanDag | null;
+  delayed: boolean;
   loading: boolean;
   error: string | null;
   refresh: () => void;
@@ -110,51 +113,62 @@ export interface JobPlanDagState {
 export function useJobPlanDag(jobId: number | null, enabled: boolean): JobPlanDagState {
   const [data, setData] = useState<SyncJobPlanDag | null>(() => (jobId ? planDagCache.get(jobId) ?? null : null));
   const [loading, setLoading] = useState(false);
+  const [delayed, setDelayed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
-    if (!jobId || !enabled) {
-      return;
-    }
-    const cached = planDagCache.get(jobId);
-    if (cached && nonce === 0) {
-      setData(cached);
-      setError(null);
-      return;
-    }
-    if (typeof services.sync?.getJobPlanDag !== 'function') {
+    const cached = jobId ? planDagCache.get(jobId) : undefined;
+    setData((previous) => cached ?? (previous?.job_id === jobId && previous.available ? previous : null));
+    setDelayed(false);
+    setError(null);
+    if (!jobId || !enabled || cached || typeof services.sync?.getJobPlanDag !== 'function') {
+      setLoading(false);
       return;
     }
     const controller = new AbortController();
     setLoading(true);
-    setError(null);
+    const placeholder = window.setTimeout(() => setDelayed(true), PLAN_DAG_PLACEHOLDER_MS);
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      setData({job_id: jobId, available: false, reason: 'timeout', warnings: []});
+      setLoading(false);
+    }, PLAN_DAG_REQUEST_MS);
+    const clearTimers = () => {
+      window.clearTimeout(placeholder);
+      window.clearTimeout(deadline);
+    };
     services.sync
       .getJobPlanDag(jobId, {signal: controller.signal})
       .then((result) => {
-        planDagCache.set(jobId, result);
+        if (controller.signal.aborted || result.job_id !== jobId) {
+          return;
+        }
+        if (result.available && result.webui_job?.jobDag) {
+          planDagCache.set(jobId, result);
+        }
         setData(result);
       })
       .catch((err) => {
-        if (!(err instanceof DOMException && err.name === 'AbortError') && !controller.signal.aborted) {
+        if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : String(err));
         }
       })
       .finally(() => {
+        clearTimers();
         if (!controller.signal.aborted) {
           setLoading(false);
         }
       });
-    return () => controller.abort();
+    return () => {
+      clearTimers();
+      controller.abort();
+    };
   }, [jobId, enabled, nonce]);
 
-  useEffect(() => {
-    setData(jobId ? planDagCache.get(jobId) ?? null : null);
-    setNonce(0);
-  }, [jobId]);
-
   return {
-    data,
+    data: data?.job_id === jobId ? data : null,
+    delayed: loading && delayed,
     loading,
     error,
     refresh: () => {

@@ -26,6 +26,7 @@ import {
   buildStreamingFakeTaskContent,
   cleanupWorkbenchRealMySQLFixture,
   createSyncTask,
+  expectSourceTableView,
   getJobCheckpointSnapshot,
   getSyncDAG,
   getSyncJob,
@@ -183,6 +184,12 @@ test.describe.serial('workbench real flows', () => {
     const hundredDagText = JSON.stringify(hundredDag);
     expect(hundredDagText).toContain('seatunnel_demo.bulk_001');
     expect(hundredDagText).toContain('seatunnel_demo.bulk_100');
+    const source = Object.values(hundredDag.webui_job?.jobDag?.vertexInfoMap ?? {}).find(
+      (node) => (node as {type?: string}).type === 'source',
+    );
+    expect(source).toMatchObject({
+      sourceMetadata: {origin: 'catalog', scope: 'selected', knownCount: 100},
+    });
 
     const multiSourceDag = await getSyncDAG(request, multiSourceTask.taskId);
     expect((multiSourceDag.nodes ?? []).length).toBeGreaterThanOrEqual(6);
@@ -228,6 +235,12 @@ test.describe.serial('workbench real flows', () => {
       300000,
     );
     expect((finishedHundredJob.status ?? '').toLowerCase()).toBe('success');
+    await page.setViewportSize({width: 1600, height: 960});
+    await page.goto(`/workbench?task=${hundredTask.taskId}`);
+    await page.getByRole('button', {name: 'DAG', exact: true}).click({timeout: 60000});
+    await expectSourceTableView(page, 100, 'seatunnel_demo.bulk_100', 'id');
+    await page.goto(`/dashboard?tab=list&job=${hundredJob.id}`);
+    await expectSourceTableView(page, 100, 'seatunnel_demo.bulk_100', 'id');
   });
 
   test('covers streaming savepoint, recover, checkpoint details and schedule trigger', async ({page}) => {
@@ -261,6 +274,12 @@ test.describe.serial('workbench real flows', () => {
     const checkpointSnapshot = await getJobCheckpointSnapshot(request, streamingJob.id);
     expect(JSON.stringify(checkpointSnapshot)).toContain('COMPLETED');
 
+    const base = process.env.E2E_BACKEND_BASE_URL ?? 'http://127.0.0.1:18000';
+    const metadata = await request.get(`${base}/api/v1/sync/jobs/${streamingJob.id}/source-metadata`, {timeout: 10000});
+    expect(metadata.status()).toBe(200);
+    const body = await metadata.json();
+    expect(body.data.jobId).toBe(String(streamingJob.id));
+    expect(JSON.stringify(body.data)).not.toContain('submitted_content');
     await cancelSyncJob(request, streamingJob.id, true);
     const stoppedJob = await waitForJobStatus(
       request,

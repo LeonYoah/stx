@@ -240,7 +240,7 @@ for clusterID, items := range grouped {
 
 ### 2. 签名
 
-- `GET /api/v1/sync/jobs` 支持 `status_group`（`running|failed|pending|stopping|canceled|finished`，逗号分隔）、`status`（原始状态）、`mode`、`cluster_id`、`keyword`、`exclude_run_type`、`sort`（`attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate|rate`）、`order`、`with_counts=1`、`with_live=1`。页码同时认 `current/size`（网页）与 `page/page_size`（CLI）。
+- `GET /api/v1/sync/jobs` 支持 `status_group`（`running|failed|pending|stopping|canceled|finished`，逗号分隔）、`status`（原始状态）、`mode`、`cluster_id`、`keyword`、`source_table`、`sink_table`、`exclude_run_type`、`sort`（`attention|started_at|created_at|finished_at|duration|read_total|write_total|read_rate|write_rate|rate`）、`order`、`with_counts=1`、`with_live=1`。页码同时认 `current/size`（网页）与 `page/page_size`（CLI）。
 - `GET /api/v1/sync/jobs/sparklines?ids=1,2&range=1h&metric=write`：`ids` ≤ 100。
 - `GET /api/v1/dashboard/home/summary?cluster_id=`。
 
@@ -260,6 +260,16 @@ for clusterID, items := range grouped {
 - **首页作业大盘**（`GET /dashboard/home/jobs`，`internal/apps/dashboard/jobs.go`）：Top N / Checkpoint / 热点按整个窗口聚合（`increase(...[span])/span`、`max_over_time`），不用终点瞬时值，历史窗口与已结束作业也能出数；数据流向按 `job_dag.vertexInfoMap` 顶点名（`[Source[0]-MySQL-CDC]`）解析插件，多目标平均分摊；运行日历从 DB 按显示时区分天（列为周一到周日，最后一列含 `end_date`），监控不可用时也返回；标注取窗口内失败（按 `finished_at`）、恢复运行、`SCHEMA_CHANGE*` 事件。注意：引擎时区配置错位时 `finished_at` 偏移，失败标注会落到窗口外。
 - **大盘查询缓存**（`internal/apps/dashboard/prom_cache.go`）：集群 / 作业大盘的 `promquery` 调用经 `dashboardPromCache` 包装，键 `kind|expr|start|end|step`，成功缓存 15 秒、错误 5 秒（调用方取消不缓存），singleflight 合并同键并发，最多 256 键。预设窗口的终点先按 15 秒向下取整（`alignPresetNow`）再解析窗口。只缓存时序结果，返回切片顶层是副本（调用方会就地排序）；作业名、`viewable`、卡片、日历等逐请求计算。新增大盘查询必须经由服务上的 `rangeQuery` / `instantQuery` 字段，不要直接调 `promquery`。
 - **活跃告警口径**：集群健康的 `active_alerts / critical_alerts` 只算「未恢复且未在告警中心关闭」的远程告警（`activeRemoteAlertStats`），与告警中心「触发中」一致；只看 `monitoring_remote_alerts.status` 会把已关闭的告警继续算作活跃。
+
+#### 按真实源表搜索
+
+`keyword`、`source_table` 及 CLI 的 `--keyword`、`--source-table` 沿用本地 `sync_job_tables` 查询。短名与完整路径都能匹配，长路径走 `long_table_path`。命中后仍按作业可见范围筛选并计数。新增行只写 `side=source`，不能让 `sink_table` 匹配。列表、详情、提交和控制作业都不等待建索引。
+
+- 提交成功落库后只尝试将作业 ID 放入容量 128 的内存队列。随作业对账器启动的独立协程每 5 秒处理至多 4 个新作业、4 个运行中作业和 1 个最近 24 小时内结束的作业，串行执行。队列满时跳过通知，按 ID 翻页补查检查点；关闭对账器也会关闭此协程。不会在启动迁移中连接源库。
+- 只处理有提交人及提交脚本的 STX 集群作业。兼容格式或受支持的源节点缺少有效输出表时，优先复用[运行时源对象校验](./job-plan-dag.md#源对象与逻辑输出)，检查点查询最多 5 秒。仅新提交的运行中作业在开始后 1 分钟内、未取得表名时可额外执行一次计划解析，使用已提交脚本和所属集群的代理，最多 5 秒。任务草稿、手动重算计划和指定文件检查均不写索引。
+- `discovery_source=plan` 只代表本次计划解析选中的表，管道号为 0。`checkpoint` 表示该次运行中检查点记录过的表，保存实际管道号。仅采纳已解码的 `kind=table` 标识；配置原文、字段、历史额外表、占位名和 Topic 不能用作表名。命中不证明该表已读写。增量分配或快照范围完整时淘汰该 Source 的计划项；部分结果只补已知项，不清空此前的运行证据。
+- 使用同一个作业行锁串行处理整作业刷新、源表合并与级联删除。写入前复核运行身份及时间范围，索引不跨实例继承。按来源去重，同一作业仍最多 2,000 行，优先保留引擎原有路径，再依次收录检查点和计划的新路径。相同结果不反复写入。超过限额、标识无法安全识别或代理未提供元数据时，搜索可能不全。
+- 运行中缺少完整检查点时按 15 秒到 5 分钟退避，完整后间隔 15 分钟；已结束作业未取全时按 5 到 15 分钟退避。排队及外部响应可能增加延迟。重启后不重放旧计划，存量作业仅按上述窗口补可核实的检查点。未保留检查点的旧作业仍可查已有索引，不能按今天的库表反推历史清单。
 
 ### 4. 校验与错误对应表
 
@@ -281,6 +291,7 @@ for clusterID, items := range grouped {
 ### 6. 必须有的测试
 
 - 维度列派生与回填（含幂等、孤儿行保持不变）。
+- `source_table_index_test.go` 覆盖短名和路径、权限、读写端隔离、后台补查与超时恢复、跨运行拒绝、重复及部分写入、删除后迟到的结果、长路径和 2,000 行上限。
 - 各筛选、attention 顺序、读写指标排序分页。验证 `sort=cdc_delay` 被拒绝，正常查询在 `with_live=1` 且样本有效时返回 `cdc_delay` 和 `live.cdc_delay_seconds`。
 - 非管理员看不到私有任务的作业，`ListJobsForActor` 与新接口范围一致。
 - sparklines 只用可见 ID 拼查询；监控不可用分支。

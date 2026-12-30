@@ -50,8 +50,9 @@ type ConfigToolClient interface {
 }
 
 type ConfigToolEndpoint struct {
-	BaseURL   string
-	Transport http.RoundTripper
+	proxyUnhealthy bool
+	BaseURL        string
+	Transport      http.RoundTripper
 }
 
 type ConfigToolResolver interface {
@@ -232,14 +233,14 @@ type ConfigToolDAGResponse struct {
 }
 
 type ConfigToolPreviewResponse struct {
-	OK             bool                   `json:"ok"`
-	Message        string                 `json:"message,omitempty"`
-	Mode           string                 `json:"mode,omitempty"`
-	SelectedNodeID string                 `json:"selectedNodeId,omitempty"`
-	SelectedIndex  int                    `json:"selectedIndex,omitempty"`
-	Warnings       []string               `json:"warnings"`
-	Content        string                 `json:"content,omitempty"`
-	ContentFormat  string                 `json:"contentFormat,omitempty"`
+	OK              bool                   `json:"ok"`
+	Message         string                 `json:"message,omitempty"`
+	Mode            string                 `json:"mode,omitempty"`
+	SelectedNodeID  string                 `json:"selectedNodeId,omitempty"`
+	SelectedIndex   int                    `json:"selectedIndex,omitempty"`
+	Warnings        []string               `json:"warnings"`
+	Content         string                 `json:"content,omitempty"`
+	ContentFormat   string                 `json:"contentFormat,omitempty"`
 	Config          map[string]interface{} `json:"config,omitempty"`
 	Graph           ConfigToolGraph        `json:"graph"`
 	SimpleGraph     bool                   `json:"simpleGraph"`
@@ -247,6 +248,7 @@ type ConfigToolPreviewResponse struct {
 }
 
 type ConfigToolWebUIDAGVertexInfo struct {
+	SourceMetadata   *SourceMetadata                               `json:"sourceMetadata,omitempty"`
 	VertexID         int                                           `json:"vertexId"`
 	Type             string                                        `json:"type"`
 	ConnectorType    string                                        `json:"connectorType"`
@@ -671,7 +673,7 @@ func (r *DefaultConfigToolResolver) ResolveConfigToolEndpoint(ctx context.Contex
 	if status == nil || strings.TrimSpace(status.Endpoint) == "" {
 		return nil, fmt.Errorf("sync: stx-java-proxy endpoint is empty for cluster %d", clusterID)
 	}
-	return &ConfigToolEndpoint{BaseURL: strings.TrimSpace(status.Endpoint)}, nil
+	return &ConfigToolEndpoint{BaseURL: strings.TrimSpace(status.Endpoint), proxyUnhealthy: !status.Healthy}, nil
 }
 
 func (r *DefaultConfigToolResolver) SetK8sManager(mgr *k8s.ClientManager) {

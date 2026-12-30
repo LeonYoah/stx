@@ -33,6 +33,12 @@ public class WebUiDagVertexInfo {
     private final Map<String, Map<String, Object>> saveModePreviews;
     private final List<String> saveModeWarnings;
 
+    private final Map<String, Object> sourceMetadata;
+
+    public Map<String, Object> getSourceMetadata() {
+        return sourceMetadata;
+    }
+
     public WebUiDagVertexInfo(
             Integer vertexId,
             String type,
@@ -42,6 +48,29 @@ public class WebUiDagVertexInfo {
             Map<String, Map<String, Object>> tableSchemas,
             Map<String, Map<String, Object>> saveModePreviews,
             List<String> saveModeWarnings) {
+        this(
+                vertexId,
+                type,
+                connectorType,
+                tablePaths,
+                tableColumns,
+                tableSchemas,
+                saveModePreviews,
+                saveModeWarnings,
+                null);
+    }
+
+    public WebUiDagVertexInfo(
+            Integer vertexId,
+            String type,
+            String connectorType,
+            List<String> tablePaths,
+            Map<String, List<String>> tableColumns,
+            Map<String, Map<String, Object>> tableSchemas,
+            Map<String, Map<String, Object>> saveModePreviews,
+            List<String> saveModeWarnings,
+            Map<String, Object> sourceMetadata) {
+        this.sourceMetadata = sourceMetadata;
         this.vertexId = vertexId;
         this.type = type;
         this.connectorType = connectorType;

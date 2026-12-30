@@ -453,6 +453,9 @@ cd "${FRONTEND_DIR}"
 offline_runner_args=(--require-netns)
 if [[ "${E2E_OFFLINE_NETNS:-0}" == "1" ]]; then
   forwarded_ports=()
+  if [[ -n "${E2E_STORAGE_MYSQL_PORT:-}" ]]; then
+    forwarded_ports+=("${E2E_STORAGE_MYSQL_PORT}")
+  fi
   if [[ "${MINIO_API_PORT}" != "0" && -n "${MINIO_API_PORT}" ]]; then
     forwarded_ports+=("${MINIO_API_PORT}")
   fi

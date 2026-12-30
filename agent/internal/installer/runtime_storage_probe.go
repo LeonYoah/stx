@@ -43,17 +43,15 @@ import (
 )
 
 const (
-	stxJavaProxyHomeEnvVar        = "STX_JAVA_PROXY_HOME"
-	stxJavaProxyJarEnvVar         = "STX_JAVA_PROXY_JAR"
-	stxJavaProxyScriptEnvVar      = "STX_JAVA_PROXY_SCRIPT"
-	stxJavaProxyLaunchEnvVar      = "STX_JAVA_PROXY_LAUNCH"
-	stxJavaProxyEndpointEnvVar    = "STX_JAVA_PROXY_ENDPOINT"
-	stxJavaProxyPortEnvVar        = "STX_JAVA_PROXY_PORT"
-	stxJavaProxyVersionEnvVar     = "STX_JAVA_PROXY_VERSION"
-	stxJavaProxyJvmOptsEnvVar     = "STX_JAVA_PROXY_JVM_OPTS"
-	stxJavaProxyDefaultSupportDir = "/usr/local/lib/stx-agent"
-	// stxJavaProxyUserSupportDirName is the relative Agent home under $HOME for non-root installs.
-	// stxJavaProxyUserSupportDirName 是非 root 安装时位于 $HOME 下的 Agent 主目录相对路径。
+	stxJavaProxyHomeEnvVar         = "STX_JAVA_PROXY_HOME"
+	stxJavaProxyJarEnvVar          = "STX_JAVA_PROXY_JAR"
+	stxJavaProxyScriptEnvVar       = "STX_JAVA_PROXY_SCRIPT"
+	stxJavaProxyLaunchEnvVar       = "STX_JAVA_PROXY_LAUNCH"
+	stxJavaProxyEndpointEnvVar     = "STX_JAVA_PROXY_ENDPOINT"
+	stxJavaProxyPortEnvVar         = "STX_JAVA_PROXY_PORT"
+	stxJavaProxyVersionEnvVar      = "STX_JAVA_PROXY_VERSION"
+	stxJavaProxyJvmOptsEnvVar      = "STX_JAVA_PROXY_JVM_OPTS"
+	stxJavaProxyDefaultSupportDir  = "/usr/local/lib/stx-agent"
 	stxJavaProxyUserSupportDirName = ".stx/agent"
 	runtimeProbeTimeout            = 20 * time.Second
 	runtimeProbeBusinessName       = "imap-probe"
@@ -65,8 +63,6 @@ const (
 	stxJavaProxyStartupWait        = 12 * time.Second
 )
 
-// stxJavaProxyHTTPClient 为与本地 stx-java-proxy 通信的共享 HTTP 客户端，复用长连接以提升探测吞吐。
-// stxJavaProxyHTTPClient is the shared HTTP client with connection pooling for local stx-java-proxy calls.
 var stxJavaProxyHTTPClient = &http.Client{
 	Transport: &http.Transport{
 		MaxIdleConns:        20,
@@ -84,7 +80,6 @@ type runtimeStorageProbeResponse struct {
 	Readable   bool   `json:"readable,omitempty"`
 }
 
-// RuntimeStorageProbeResult is the exported read/write probe result.
 type RuntimeStorageProbeResult struct {
 	OK         bool   `json:"ok"`
 	StatusCode int    `json:"statusCode,omitempty"`
@@ -93,7 +88,6 @@ type RuntimeStorageProbeResult struct {
 	Readable   bool   `json:"readable,omitempty"`
 }
 
-// RuntimeStorageStatResult is the exported runtime storage stat result.
 type RuntimeStorageStatResult struct {
 	OK             bool   `json:"ok"`
 	StatusCode     int    `json:"statusCode,omitempty"`
@@ -105,7 +99,6 @@ type RuntimeStorageStatResult struct {
 	FileCount      int64  `json:"fileCount,omitempty"`
 }
 
-// RuntimeStorageListItem describes one runtime storage entry.
 type RuntimeStorageListItem struct {
 	Path       string `json:"path,omitempty"`
 	Name       string `json:"name,omitempty"`
@@ -114,7 +107,6 @@ type RuntimeStorageListItem struct {
 	ModifiedAt string `json:"modifiedAt,omitempty"`
 }
 
-// RuntimeStorageListResult is the exported runtime storage listing result.
 type RuntimeStorageListResult struct {
 	OK          bool                     `json:"ok"`
 	StatusCode  int                      `json:"statusCode,omitempty"`
@@ -124,7 +116,6 @@ type RuntimeStorageListResult struct {
 	Items       []RuntimeStorageListItem `json:"items,omitempty"`
 }
 
-// RuntimeStoragePreviewResult is the exported runtime storage preview result.
 type RuntimeStoragePreviewResult struct {
 	OK          bool   `json:"ok"`
 	StatusCode  int    `json:"statusCode,omitempty"`
@@ -140,7 +131,6 @@ type RuntimeStoragePreviewResult struct {
 	HexPreview  string `json:"hexPreview,omitempty"`
 }
 
-// RuntimeStorageCheckpointInspectResult is the exported checkpoint deserialize result.
 type RuntimeStorageCheckpointInspectResult struct {
 	OK                  bool                     `json:"ok"`
 	StatusCode          int                      `json:"statusCode,omitempty"`
@@ -160,7 +150,6 @@ type RuntimeStorageCheckpointInspectResult struct {
 	TaskStatistics      []map[string]interface{} `json:"taskStatistics,omitempty"`
 }
 
-// RuntimeStorageCheckpointSourceStateInspectResult is the exported checkpoint source state inspect result.
 type RuntimeStorageCheckpointSourceStateInspectResult struct {
 	OK                  bool                     `json:"ok"`
 	StatusCode          int                      `json:"statusCode,omitempty"`
@@ -173,7 +162,6 @@ type RuntimeStorageCheckpointSourceStateInspectResult struct {
 	Warnings            []string                 `json:"warnings,omitempty"`
 }
 
-// RuntimeStorageIMAPInspectResult is the exported IMAP WAL inspect result.
 type RuntimeStorageIMAPInspectResult struct {
 	OK          bool                     `json:"ok"`
 	StatusCode  int                      `json:"statusCode,omitempty"`
@@ -230,8 +218,6 @@ func buildCheckpointPluginConfig(cfg *CheckpointConfig) (map[string]string, erro
 		} else if strings.TrimSpace(cfg.HDFSNameNodeHost) != "" && cfg.HDFSNameNodePort > 0 {
 			pluginConfig["fs.defaultFS"] = fmt.Sprintf("hdfs://%s:%d", cfg.HDFSNameNodeHost, cfg.HDFSNameNodePort)
 		} else if endpoint := strings.TrimSpace(cfg.StorageEndpoint); strings.HasPrefix(endpoint, "hdfs://") {
-			// 通过 hdfs_site_path 提供 HA 拓扑时，保留原始 fs.defaultFS（如 hdfs://<nameservice>）。
-			// Preserve raw fs.defaultFS (e.g. hdfs://<nameservice>) when HA topology is supplied via hdfs_site_path.
 			pluginConfig["fs.defaultFS"] = endpoint
 		}
 		if cfg.KerberosPrincipal != "" {
@@ -453,8 +439,6 @@ func (m *InstallerManager) executeRuntimeStorageProbeViaManagedService(
 	javaProxyPort int,
 	request map[string]interface{},
 ) (*runtimeStorageProbeResponse, error) {
-	// 安装参数里的 java_proxy_port 必须传进来，否则会落到默认 18080。
-	// Pass the install-configured java_proxy_port; otherwise startup falls back to default 18080.
 	baseURL, err := ensureSTXJavaProxyService(ctx, installDir, seatunnelVersion, javaProxyPort)
 	if err != nil {
 		return nil, err
@@ -589,8 +573,6 @@ func stxJavaProxyPortFromContext(ctx context.Context) int {
 
 type stxJavaProxyPortContextKey struct{}
 
-// ContextWithSTXJavaProxyPort 把集群配置的 java-proxy 端口放进上下文，供后续托管启动读取。
-// ContextWithSTXJavaProxyPort stores the configured java-proxy port for later managed startup.
 func ContextWithSTXJavaProxyPort(ctx context.Context, port int) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -608,8 +590,6 @@ func ensureSTXJavaProxyService(
 	preferredPort int,
 	optionalJvmOpts ...string,
 ) (string, error) {
-	// 命令上下文里的端口优先于默认值，安装参数显式传入时仍然最高。
-	// A port carried on the command context overrides the default. An explicit argument still wins.
 	if preferredPort <= 0 {
 		preferredPort = stxJavaProxyPortFromContext(ctx)
 	}
@@ -625,8 +605,6 @@ func ensureSTXJavaProxyService(
 		return "", fmt.Errorf("seatunnel runtime is unavailable under %s; managed stx-java-proxy service requires extracted runtime", installDir)
 	}
 
-	// 探测/启动前尽量补齐脚本与 jar（同机 CP 目录或资产 API）。
-	// Best-effort materialize script/jar before probe/start (co-located CP dirs or asset API).
 	if err := EnsureSTXJavaProxySupportAssets(ctx, installDir, seatunnelVersion, ""); err != nil {
 		logger.WarnF(ctx, "[stx-java-proxy] ensure support assets before resolve failed: %v", err)
 	}
@@ -649,7 +627,6 @@ func ensureSTXJavaProxyService(
 		return "", fmt.Errorf("create stx-java-proxy state dir: %w", err)
 	}
 
-	// Persist preferred jvm_opts if provided
 	var jvmOpts string
 	if len(optionalJvmOpts) > 0 && strings.TrimSpace(optionalJvmOpts[0]) != "" {
 		jvmOpts = strings.TrimSpace(optionalJvmOpts[0])
@@ -658,33 +635,19 @@ func ensureSTXJavaProxyService(
 		jvmOpts = readSTXJavaProxyPersistedJvmOpts(stateDir)
 	}
 
-	// 用户/集群指定端口优先写入，后续候选与启动都会认这个端口。
-	// Persist the preferred port first so later candidates / startup honor it.
 	if preferredPort > 0 {
 		_ = os.WriteFile(filepath.Join(stateDir, "service.port"), []byte(strconv.Itoa(preferredPort)+"\n"), 0o644)
 	}
 
-	// 指定端口时只认该端口是否已健康，避免误复用旧端口上的实例。
-	// When a preferred port is set, only accept that port as already healthy.
 	checkPorts := stxJavaProxyPortCandidates(stateDir, preferredPort)
 	if preferredPort > 0 {
 		checkPorts = []int{preferredPort}
 	}
-	// foreignOwned 记录探测中确认被他集群占用的候选端口，启动选段时必须避开，
-	// 否则启动探测会把别人的健康端点误当成自己刚拉起的服务。
-	// foreignOwned tracks candidate ports proven to be held by another cluster; the start
-	// port must avoid them or the post-start health check would mistake the foreign
-	// endpoint for the service it just launched.
 	foreignOwned := make(map[int]bool)
 	for _, port := range checkPorts {
 		if port <= 0 {
 			continue
 		}
-		// 归属预检：监听者可确认属于其他 installDir 时绝不重启/误杀——
-		// 显式端口直接返回端口冲突错误，自动分配场景跳过该候选端口去申请空闲端口。
-		// Ownership pre-check: a listener provably owned by another installDir is never
-		// restarted or killed — an explicit preferred port fails with a clear conflict
-		// error, while auto-assignment simply skips the candidate and picks a free port.
 		listenerPID := stxJavaProxyPIDByPort(ctx, port)
 		if listenerPID > 0 && stxJavaProxyPIDForeignForInstallDir(listenerPID, installDir) {
 			if preferredPort > 0 && port == preferredPort {
@@ -698,10 +661,6 @@ func ensureSTXJavaProxyService(
 		if err := waitForSTXJavaProxyHealthy(ctx, baseURL, 1500*time.Millisecond); err != nil {
 			continue
 		}
-		// 健康端点仍可能是旧安装目录 / 旧代际 jar 上的残留进程，必须校验后再复用。
-		// 优先复用 stateDir 下已记录且处于活跃匹配状态的 PID，避免每次调用重复触发端口进程查找（消减数百毫秒空耗）。
-		// A healthy endpoint may still be a leftover on the old installDir / epoch jar; verify before reuse.
-		// Prefer cached and alive PID from stateDir to eliminate repetitive port lookup overhead (hundreds of ms).
 		var pid int
 		if bytes, readErr := os.ReadFile(filepath.Join(stateDir, "service.pid")); readErr == nil {
 			if cached, convErr := strconv.Atoi(strings.TrimSpace(string(bytes))); convErr == nil && cached > 0 {
@@ -714,8 +673,6 @@ func ensureSTXJavaProxyService(
 			pid = listenerPID
 		}
 		if pid > 0 && stxJavaProxyPIDForeignForInstallDir(pid, installDir) {
-			// 缓存 PID 复用到他集群进程上同样不认错。
-			// A cached PID reused by another cluster's process is never claimed either.
 			if preferredPort > 0 && port == preferredPort {
 				return "", fmt.Errorf("stx-java-proxy port %d is already used by another install dir's proxy (pid %d); refusing to disturb it", port, pid)
 			}
@@ -724,8 +681,6 @@ func ensureSTXJavaProxyService(
 		if pid > 0 && (!stxJavaProxyArgvMatchesDesired(stxJavaProxyProcessArgv(pid), installDir, seatunnelVersion) ||
 			!stxJavaProxyJavaMatchesDesired(pid, javaenv.HomeFromContext(ctx))) {
 			logger.WarnF(ctx, "[stx-java-proxy] healthy listener mismatches desired runtime, restarting: port=%d, pid=%d, installDir=%s, version=%s", port, pid, installDir, seatunnelVersion)
-			// 已验证归属本 installDir 的 pid/port 先落盘，确保 Stop 只在本集群 stateDir 内定位目标进程。
-			// Persist the verified-own pid/port first so Stop resolves the target inside this cluster's stateDir only.
 			_ = os.WriteFile(filepath.Join(stateDir, "service.port"), []byte(strconv.Itoa(port)+"\n"), 0o644)
 			_ = os.WriteFile(filepath.Join(stateDir, "service.pid"), []byte(strconv.Itoa(pid)+"\n"), 0o644)
 			if _, stopErr := StopManagedSTXJavaProxyService(ctx, installDir); stopErr != nil {
@@ -742,9 +697,6 @@ func ensureSTXJavaProxyService(
 
 	port := stxJavaProxyPreferredPort(stateDir, preferredPort)
 	if foreignOwned[port] {
-		// 首选候选端口落在他集群手里：直接申请空闲端口，不做注定串台的启动尝试。
-		// The preferred candidate is held by another cluster: request a free port instead
-		// of a bind attempt that would wrongly claim the foreign endpoint.
 		openPort, portErr := findOpenSTXJavaProxyPort()
 		if portErr != nil {
 			return "", fmt.Errorf("stx-java-proxy candidate port %d is used by another install dir's proxy and no free port is available: %w", port, portErr)
@@ -843,11 +795,6 @@ func startSTXJavaProxyService(
 	return baseURL, nil
 }
 
-// appendSTXJavaProxyJavaEnv 让 stx-java-proxy 与同节点 SeaTunnel 使用同一个 JDK：通过 STX_JAVA_BIN 传入 java 可执行文件，
-// 避免 bash -lc 读取 profile 后换成别的 java。配置了 java_home 时同时设置 JAVA_HOME；无法解析时不设置，脚本回退到 PATH 上的 java。
-// appendSTXJavaProxyJavaEnv makes stx-java-proxy use the same JDK as SeaTunnel on the node: the java executable
-// is passed through STX_JAVA_BIN so bash -lc profiles cannot swap in another java. A configured java_home also sets
-// JAVA_HOME; when nothing resolves, nothing is set and the script falls back to java on PATH.
 func appendSTXJavaProxyJavaEnv(ctx context.Context, env []string) []string {
 	javaHome := javaenv.HomeFromContext(ctx)
 	rt, err := javaenv.Resolve(javaHome)
@@ -916,12 +863,6 @@ func waitForSTXJavaProxyHealthy(ctx context.Context, baseURL string, timeout tim
 }
 
 func stxJavaProxyServiceStateDir(installDir string) string {
-	// 状态与日志统一落在 Agent 主目录下，不再挂到 SeaTunnel installDir/.stx；
-	// 同机多集群按 installDir 的短哈希分实例目录，service.pid/service.port/service.jvm_opts/service.log
-	// 彻底隔离，绝不跨集群共享。installDir 为空时保持旧目录兼容。
-	// Persist state/logs under Agent home instead of SeaTunnel installDir/.stx; on the same host each
-	// cluster gets an instance dir keyed by a short hash of installDir so service.pid/service.port/
-	// service.jvm_opts/service.log never collide across clusters. An empty installDir keeps the legacy dir.
 	base := filepath.Join(resolveSTXJavaProxyHome(installDir), "logs", stxJavaProxyServiceDirName)
 	cleanInstallDir := filepath.Clean(strings.TrimSpace(installDir))
 	if cleanInstallDir == "" || cleanInstallDir == "." {
@@ -930,28 +871,15 @@ func stxJavaProxyServiceStateDir(installDir string) string {
 	return filepath.Join(base, "instances", stxJavaProxyInstallDirInstanceID(cleanInstallDir))
 }
 
-// stxJavaProxyServiceLegacyStateDir 返回引入实例分目录之前的状态目录（base 层）。
-// installDir 为空时与新目录相同（旧路径本身就是共享目录）。
-// stxJavaProxyServiceLegacyStateDir returns the state dir used before per-instance
-// dirs existed (the base layer). With an empty installDir it equals the new dir,
-// which kept the legacy shared path.
 func stxJavaProxyServiceLegacyStateDir(installDir string) string {
 	return filepath.Join(resolveSTXJavaProxyHome(installDir), "logs", stxJavaProxyServiceDirName)
 }
 
-// stxJavaProxyInstallDirInstanceID 返回 installDir 的稳定短实例 ID（sha256 前 12 位十六进制），
-// 仅做状态目录隔离用途，不承载安全语义。
-// stxJavaProxyInstallDirInstanceID returns the stable short instance ID of installDir
-// (first 12 hex chars of sha256); it only namespaces the state dir and carries no security meaning.
 func stxJavaProxyInstallDirInstanceID(installDir string) string {
 	sum := sha256.Sum256([]byte(installDir))
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// resolveSTXJavaProxyHome 解析 Agent 主目录（jar/scripts/logs 的统一根）。
-// 优先 STX_JAVA_PROXY_HOME，其次脚本所在 Agent 布局，再回退 ~/.stx/agent 与系统默认目录。
-// resolveSTXJavaProxyHome resolves the Agent home used for jar/scripts/logs.
-// Prefer STX_JAVA_PROXY_HOME, then the Agent layout that owns the script, then ~/.stx/agent / system default.
 func resolveSTXJavaProxyHome(seatunnelInstallDir string) string {
 	if home := strings.TrimSpace(os.Getenv(stxJavaProxyHomeEnvVar)); home != "" {
 		return filepath.Clean(home)
@@ -988,8 +916,6 @@ func stxJavaProxyServiceBaseURL(port int) string {
 
 func stxJavaProxyPortCandidates(stateDir string, preferredPort int) []int {
 	candidates := make([]int, 0, 4)
-	// 用户/集群显式端口优先于环境变量与落盘记录。
-	// Explicit user/cluster port takes precedence over env and persisted state.
 	if preferredPort > 0 {
 		candidates = append(candidates, preferredPort)
 	}
@@ -1400,8 +1326,6 @@ func stxJavaProxyScriptCandidates(installDir string) []string {
 	}
 	candidates = append(candidates,
 		filepath.Join(stxJavaProxyDefaultSupportDir, "scripts", seatunnelmeta.STXJavaProxyScriptFileName),
-		// 同机控制面安装目录（离线包装后的 /opt/stx），避免 Agent 主目录未下发时误报 unavailable。
-		// Co-located Control Plane install (/opt/stx after offline install) so missing Agent-home assets are not false unavailable.
 		filepath.Join(stxJavaProxyControlPlaneScriptsDir, seatunnelmeta.STXJavaProxyScriptFileName),
 		filepath.Join(installDir, "scripts", "stx-java-proxy.sh"),
 		filepath.Join(installDir, "bin", "stx-java-proxy.sh"),
@@ -1487,18 +1411,8 @@ func stxJavaProxyDevelopmentJarDirs() []string {
 	return dedupeStrings(candidates)
 }
 
-// stxJavaProxyVersionCandidates 根据 SeaTunnel 集群版本号返回要查找的 jar 代际标签列表。
-// 代际标签（如 "v2"、"v3"）是 jar 命名的唯一依据，同一主版本下所有小版本共享同一 jar；
-// 仅在真正出现 breaking API 变更时才引入新代际。
-//
-// stxJavaProxyVersionCandidates returns the proxy epoch labels to search for,
-// derived from the SeaTunnel cluster version. Epoch labels (e.g. "v2", "v3")
-// are the sole basis for jar naming; all patch/minor versions within the same
-// major share the same jar. A new epoch is added only on genuine breaking change.
 func stxJavaProxyVersionCandidates(seatunnelVersion string) []string {
 	epoch := seatunnelmeta.ProxyEpochForVersion(seatunnelVersion)
-	// 3.x 优先使用 v3 jar；若尚未发布/同步则回退 v2，便于滚动升级。
-	// Prefer v3 for 3.x clusters; fall back to v2 when the v3 jar is not yet shipped.
 	if epoch == seatunnelmeta.STXJavaProxyEpochV3 {
 		return []string{seatunnelmeta.STXJavaProxyEpochV3, seatunnelmeta.STXJavaProxyEpochV2}
 	}
@@ -1671,9 +1585,47 @@ func executeCheckpointRuntimeStorageInspectSourceStateViaManagedService(
 	seatunnelVersion string,
 	request map[string]interface{},
 ) (*RuntimeStorageCheckpointSourceStateInspectResult, error) {
-	baseURL, err := ensureSTXJavaProxyService(ctx, installDir, seatunnelVersion, 0)
-	if err != nil {
-		return nil, err
+	config, _ := request["jobConfig"].(map[string]interface{})
+	target, _ := config["metadataTarget"].(map[string]interface{})
+	var baseURL string
+	var err error
+	if target != nil {
+		deadline, _ := target["deadline"].(float64)
+		remaining := min(time.Until(time.UnixMilli(int64(deadline))), 5*time.Second)
+		if remaining < 500*time.Millisecond {
+			return nil, fmt.Errorf("timeout")
+		}
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, remaining)
+		defer stop()
+		request["metadataTarget"] = target
+
+		delete(config, "metadataTarget")
+		baseURL = strings.TrimSpace(os.Getenv(stxJavaProxyEndpointEnvVar))
+		if baseURL == "" {
+			port := stxJavaProxyPreferredPort(stxJavaProxyServiceStateDir(installDir), stxJavaProxyPortFromContext(ctx))
+			pid := stxJavaProxyPIDByPort(ctx, port)
+			if pid <= 0 || !stxJavaProxyArgvMatchesDesired(stxJavaProxyProcessArgv(pid), installDir, seatunnelVersion) {
+				return nil, fmt.Errorf("unsupported")
+			}
+			baseURL = stxJavaProxyServiceBaseURL(port)
+		}
+	} else {
+		baseURL, err = ensureSTXJavaProxyService(ctx, installDir, seatunnelVersion, 0)
+		if err != nil {
+			return nil, err
+		}
+		if format, ok := config["content_format"]; ok {
+			config["contentFormat"] = format
+		}
+	}
+	if target != nil {
+		until, _ := ctx.Deadline()
+		available := time.Until(until).Milliseconds()
+		if available < 500 {
+			return nil, fmt.Errorf("timeout")
+		}
+		request["probeTimeoutMs"] = available
 	}
 	payload, err := json.Marshal(request)
 	if err != nil {
@@ -1692,12 +1644,20 @@ func executeCheckpointRuntimeStorageInspectSourceStateViaManagedService(
 		return nil, fmt.Errorf("call managed stx-java-proxy source state inspect service %s: %w", url, err)
 	}
 	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
 	if readErr != nil {
-		return nil, fmt.Errorf("read managed stx-java-proxy source state inspect response: %w", readErr)
+		return nil, fmt.Errorf("inspect_failed")
 	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("managed stx-java-proxy source state inspect returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if len(body) > 2<<20 {
+		return nil, fmt.Errorf("budget")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		for _, reason := range []string{"file_missing", "ambiguous_file", "identity_mismatch", "busy", "timeout", "budget"} {
+			if strings.Contains(string(body), reason) {
+				return nil, fmt.Errorf("%s", reason)
+			}
+		}
+		return nil, fmt.Errorf("inspect_failed")
 	}
 	if len(body) == 0 {
 		return nil, fmt.Errorf("managed stx-java-proxy source state inspect returned an empty response")
@@ -1947,8 +1907,6 @@ func EncodeRuntimeStorageContentBase64(content []byte) string {
 	return base64.StdEncoding.EncodeToString(content)
 }
 
-// STXJavaProxyLibDirs 返回本机查找 stx-java-proxy jar 的候选目录（按优先级）。
-// STXJavaProxyLibDirs returns the candidate directories (by priority) where this host looks for stx-java-proxy jars.
 func STXJavaProxyLibDirs() []string {
 	return stxJavaProxyLibDirCandidates("")
 }

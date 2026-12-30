@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, renderHook, screen} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
@@ -27,6 +27,7 @@ import {
 import type {SyncJobInstance, SyncJobSummary} from '@/lib/services/sync';
 import {useJobCheckpoint} from '../job-table/use-job-checkpoint';
 import {JobDetailDialog} from '../job-detail/JobDetailDialog';
+import {useJobPlanDag} from '../job-detail/use-job-realtime';
 import {CheckpointWorkspacePanel} from '../CheckpointPanels';
 import {SettingsSidebarPanel} from '../SettingsSidebarPanel';
 import {ConsolePanel} from '../ConsolePanel';
@@ -227,7 +228,7 @@ describe('K8s Application Sync Studio fixes', () => {
     expect(listRuntimeStorageSafe).not.toHaveBeenCalled();
   });
 
-  it('hides SeaTunnelObserveMenu in JobDetailDialog for kubernetes_application jobs and keeps it for session jobs', () => {
+  it('hides SeaTunnelObserveMenu in JobDetailDialog for kubernetes_application jobs and keeps it for session jobs', async () => {
     const appJob = makeJob({
       id: 50,
       submit_spec: {
@@ -287,6 +288,7 @@ describe('K8s Application Sync Studio fixes', () => {
         />
       </NextIntlClientProvider>,
     );
+    await act(async () => {await Promise.resolve();});
     expect(screen.getByTestId('seatunnel-observe-trigger')).toBeInTheDocument();
   });
 
@@ -359,6 +361,93 @@ describe('K8s Application Sync Studio fixes', () => {
       'value',
       expect.stringContaining(zh.cluster.k8s.deployModeShortApp),
     );
+  });
+
+  it('accepts a slow successful plan but never caches a response from a canceled job', async () => {
+    vi.useFakeTimers();
+    getJobPlanDag.mockImplementation((jobId: number) => new Promise((resolve) => {
+      window.setTimeout(() => resolve({
+        job_id: jobId,
+        available: true,
+        webui_job: {jobDag: {jobId: String(jobId)}},
+        warnings: [],
+      }), jobId === 62 ? 5000 : 3000);
+    }));
+    const {result, rerender} = renderHook((id) => useJobPlanDag(id, true), {initialProps: 62});
+    rerender(63);
+    expect(getJobPlanDag.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(2600));
+    expect(result.current.delayed).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(result.current.data?.job_id).toBe(63);
+    expect(result.current.loading).toBe(false);
+    rerender(62);
+    expect(result.current.data).toBeNull();
+    expect(getJobPlanDag).toHaveBeenCalledTimes(3);
+  });
+
+  it('bounds the plan placeholder without blocking actions or metrics and retries after recovery', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const job = makeJob({id: 61});
+    const detail = (tab: 'topology' | 'metrics') => (
+      <NextIntlClientProvider locale='zh' messages={zh}>
+        <JobDetailDialog
+          job={job}
+          open
+          onOpenChange={vi.fn()}
+          tab={tab}
+          onTabChange={vi.fn()}
+          actionContext={{isAdmin: true, isOwner: true, canRun: true, disableRecover: false}}
+          onRecover={vi.fn()}
+          onCancel={cancel}
+          onSavepointStop={vi.fn()}
+          logsSlot={null}
+          checkpointSlot={null}
+          monacoTheme='vs'
+        />
+      </NextIntlClientProvider>
+    );
+    const success = {
+      job_id: 61,
+      available: true,
+      warnings: [],
+      reason: '',
+      webui_job: {jobDag: {vertexInfoMap: {1: {vertexId: 1, type: 'source', connectorType: 'FakeSource'}}}},
+    };
+    let resolveLate!: (value: typeof success) => void;
+    getJobPlanDag
+      .mockReturnValueOnce(new Promise((resolve) => {resolveLate = resolve;}))
+      .mockResolvedValueOnce({job_id: 61, available: false, reason: 'config_tool_unavailable', warnings: []})
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce(success);
+    const {rerender} = render(detail('topology'));
+    const first = getJobPlanDag.mock.calls[0][1].signal;
+    fireEvent.click(screen.getByRole('button', {name: zh.workbenchStudio.stop}));
+    expect(cancel).toHaveBeenCalledWith(61);
+    await act(async () => vi.advanceTimersByTimeAsync(2600));
+    expect(screen.queryByTestId('job-detail-plan-dag-loading')).not.toBeInTheDocument();
+    expect(screen.getByText(zh.workbenchStudio.jobDetail.noRuntimeDag)).toBeInTheDocument();
+    expect(first.aborted).toBe(false);
+    rerender(detail('metrics'));
+    expect(first.aborted).toBe(true);
+    expect(screen.getByTestId('job-metrics-stub')).toBeInTheDocument();
+    await act(async () => {rerender(detail('topology'));});
+    await act(async () => {resolveLate(success);});
+    expect(screen.getByText(zh.workbenchStudio.jobDetail.planReason.config_tool_unavailable)).toBeInTheDocument();
+    expect(screen.queryByTestId('job-detail-plan-dag-badge')).not.toBeInTheDocument();
+    rerender(detail('metrics'));
+    rerender(detail('topology'));
+    expect(getJobPlanDag).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(35000));
+    expect(getJobPlanDag.mock.calls[2][1].signal.aborted).toBe(true);
+    expect(screen.getByText(zh.workbenchStudio.jobDetail.planReason.timeout)).toBeInTheDocument();
+    await act(async () => {fireEvent.click(screen.getByTestId('job-detail-plan-dag-retry'));});
+    expect(screen.getByTestId('job-detail-plan-dag-badge')).toBeInTheDocument();
+    rerender(detail('metrics'));
+    rerender(detail('topology'));
+    expect(getJobPlanDag).toHaveBeenCalledTimes(4);
+    expect(getJobCheckpoint).not.toHaveBeenCalled();
   });
 
   it('falls back to /plan-dag in JobDetailDialog when runtime job_dag is absent and displays archived k8s events', async () => {

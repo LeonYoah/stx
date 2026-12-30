@@ -21,12 +21,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
-// newPlanDAGJob 构造一个已提交的集群作业，submitted_content 与线上作业 #26 同形。
-// newPlanDAGJob builds a submitted cluster job whose submitted_content mirrors production job #26.
 func newPlanDAGJob() *JobInstance {
 	return &JobInstance{
 		ID:     26,
@@ -65,8 +67,7 @@ func TestGetJobPlanDAG_success(t *testing.T) {
 	if !result.Available || result.Reason != "" || result.JobID != 26 {
 		t.Fatalf("expected available result, got %+v", result)
 	}
-	// 用提交时的内容与格式请求 config tool，而不是任务当前草稿。
-	// The config tool receives the submitted content and format, not the task's current draft.
+
 	if client.lastWebUIReq == nil || !strings.Contains(client.lastWebUIReq.Content, "Postgres-CDC") || client.lastWebUIReq.ContentFormat != "hocon" {
 		t.Fatalf("unexpected config tool request: %+v", client.lastWebUIReq)
 	}
@@ -145,5 +146,103 @@ func TestTruncatePlanDAGMessage(t *testing.T) {
 	}
 	if truncatePlanDAGMessage("short") != "short" {
 		t.Fatalf("short messages must stay unchanged")
+	}
+}
+
+type planProbeFunc func(context.Context) *ConfigToolEndpoint
+
+func (f planProbeFunc) ResolveConfigToolEndpoint(ctx context.Context, _ uint, _ JSONMap) (*ConfigToolEndpoint, error) {
+	return f(ctx), nil
+}
+
+func TestGetJobPlanDAGBoundedProbeAndRecovery(t *testing.T) {
+	client := &stubConfigToolClient{webuiResp: newPlanDAGWebUIResponse()}
+	blocked := make(chan struct{})
+	defer close(blocked)
+	probe := make(chan context.Context, 1)
+	svc := &Service{configToolClient: client, configToolResolver: planProbeFunc(func(ctx context.Context) *ConfigToolEndpoint {
+		probe <- ctx
+		<-blocked
+		return &ConfigToolEndpoint{BaseURL: "http://late"}
+	})}
+	start := time.Now()
+	result, err := svc.getJobPlanDAG(context.Background(), newPlanDAGJob())
+	if err != nil || result.Reason != PlanDAGReasonConfigToolUnavailable || client.lastWebUIReq != nil || time.Since(start) > 3*time.Second {
+		t.Fatalf("hung status did not degrade: %+v, %v", result, err)
+	}
+	if !errors.Is((<-probe).Err(), context.DeadlineExceeded) {
+		t.Fatal("probe did not receive deadline")
+	}
+	svc.configToolResolver = planProbeFunc(func(context.Context) *ConfigToolEndpoint {
+		return &ConfigToolEndpoint{BaseURL: "http://proxy", proxyUnhealthy: true}
+	})
+	result, err = svc.getJobPlanDAG(context.Background(), newPlanDAGJob())
+	if err != nil || result.Reason != PlanDAGReasonConfigToolUnavailable || client.lastWebUIReq != nil {
+		t.Fatal("unhealthy endpoint must not start inspection")
+	}
+	svc.configToolResolver = planProbeFunc(func(context.Context) *ConfigToolEndpoint {
+		panic("sensitive upstream error")
+	})
+	result, err = svc.getJobPlanDAG(context.Background(), newPlanDAGJob())
+	if err != nil || result.Reason != PlanDAGReasonConfigToolUnavailable || result.Message != "" || client.lastWebUIReq != nil {
+		t.Fatal("probe failure must not propagate upstream details")
+	}
+	svc.configToolResolver = &stubConfigToolResolver{endpoint: "http://proxy"}
+	result, err = svc.getJobPlanDAG(context.Background(), newPlanDAGJob())
+	if err != nil || !result.Available || client.lastWebUIReq == nil {
+		t.Fatal("healthy retry should inspect")
+	}
+}
+
+func TestGetJobPlanDAGCancelsProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan error, 1)
+	client := &stubConfigToolClient{webuiResp: newPlanDAGWebUIResponse()}
+	svc := &Service{configToolClient: client, configToolResolver: planProbeFunc(func(probe context.Context) *ConfigToolEndpoint {
+		cancel()
+		<-probe.Done()
+		ended <- probe.Err()
+		return &ConfigToolEndpoint{BaseURL: "http://late"}
+	})}
+	result, err := svc.getJobPlanDAG(ctx, newPlanDAGJob())
+	if err != nil || result.Available || client.lastWebUIReq != nil || !errors.Is(<-ended, context.Canceled) {
+		t.Fatalf("probe cancellation failed: %+v, %v", result, err)
+	}
+}
+
+func TestGetJobPlanDAGInspectionOutlivesProbeAndCancelsHTTP(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path != "/api/v1/config/webui-dag" {
+			t.Errorf("unexpected call: %s", r.URL.Path)
+		}
+		select {
+		case <-r.Context().Done():
+			t.Error("inspection inherited short probe deadline")
+			return
+		case <-time.After(planDAGProbeTimeout + 100*time.Millisecond):
+		}
+		cancel()
+		select {
+		case <-r.Context().Done():
+			close(ended)
+		case <-time.After(time.Second):
+			t.Error("HTTP request was not canceled")
+		}
+	}))
+	defer server.Close()
+	svc := &Service{configToolClient: NewDefaultConfigToolClient(), configToolResolver: &stubConfigToolResolver{endpoint: server.URL}}
+	result, err := svc.getJobPlanDAG(ctx, newPlanDAGJob())
+	if err != nil || result.Reason != PlanDAGReasonInspectFailed {
+		t.Fatalf("expected inspect failure, got %+v, %v", result, err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation did not reach proxy")
 	}
 }

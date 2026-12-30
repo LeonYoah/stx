@@ -246,9 +246,10 @@ export function JobFlowView({
   const sources = vertices.filter((v) => v.type === 'source');
   const transforms = vertices.filter((v) => v.type === 'transform');
   const sinks = vertices.filter((v) => v.type === 'sink');
-  const allTablePaths = [...sources, ...sinks].flatMap((v) =>
-    flowTables(v, metricIndex),
-  );
+  const visiblePaths = (vertex: DagVertex) => vertex.sourceTables?.objects.size
+    ? vertex.sourceTables.paths
+    : flowTables(vertex, metricIndex);
+  const allTablePaths = [...sources, ...sinks].flatMap(visiblePaths);
   const root = toObject(metrics);
   const sourceRate =
     metric(root.SourceReceivedQPS) ??
@@ -324,14 +325,16 @@ export function JobFlowView({
     const stacked = group.length > 1 && type !== 'transform';
     const tables =
       group.length === 1 && type !== 'transform'
-        ? flowTables(first, metricIndex)
+        ? visiblePaths(first)
         : [];
     const tableLabel =
-      tables.length > 1
-        ? t('jobDetail.flow.tables', {count: tables.length})
-        : tables[0]
-          ? displayTableLabel(tables[0], allTablePaths)
-          : undefined;
+      first.sourceTables?.objects.size && tables[0]
+        ? `${displayTableLabel(tables[0], allTablePaths)}${(first.sourceTables.count ?? 0) > 1 ? ` +${tables.length - 1}` : ''}`
+        : tables.length > 1
+          ? t('jobDetail.flow.tables', {count: tables.length})
+          : tables[0]
+            ? displayTableLabel(tables[0], allTablePaths)
+            : undefined;
     const connector = multiple
       ? first.connector.replace(/-?MultiTable(?:Sink|Source)$/i, '') ||
         first.connector

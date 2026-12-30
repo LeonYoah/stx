@@ -7189,6 +7189,70 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sync/jobs/{id}/source-metadata": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sync"
+                ],
+                "summary": "查询已完成检查点记录的源元数据",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "作业 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "运行管道 ID",
+                        "name": "pipeline_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "检查点 ID，须同时指定管道",
+                        "name": "checkpoint_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "提交时的 Source 序号，从 0 开始",
+                        "name": "source_index",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobSourceMetadataResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobSourceMetadataResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobSourceMetadataResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/sync.JobSourceMetadataResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sync/jobs/{id}/timeseries": {
             "get": {
                 "produces": [
@@ -16341,6 +16405,40 @@ const docTemplate = `{
                 "JobSourceExternal"
             ]
         },
+        "sync.JobSourceMetadata": {
+            "type": "object",
+            "properties": {
+                "engineJobId": {
+                    "type": "string"
+                },
+                "executionId": {
+                    "type": "string"
+                },
+                "jobId": {
+                    "type": "string"
+                },
+                "pipelines": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SourceMetadataPipeline"
+                    }
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.JobSourceMetadataResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/sync.JobSourceMetadata"
+                },
+                "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
         "sync.JobSparklinesResponse": {
             "type": "object",
             "properties": {
@@ -16722,6 +16820,256 @@ const docTemplate = `{
                     "$ref": "#/definitions/sync.SchedulerConnection"
                 },
                 "error_msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.SourceColumn": {
+            "type": "object",
+            "properties": {
+                "length": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "nativeType": {
+                    "type": "string"
+                },
+                "nullable": {
+                    "type": "boolean"
+                },
+                "position": {
+                    "type": "integer"
+                },
+                "precision": {
+                    "type": "integer"
+                },
+                "scale": {
+                    "type": "integer"
+                },
+                "seaTunnelType": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.SourceConfiguration": {
+            "type": "object",
+            "properties": {
+                "database-pattern": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "table-names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "table-pattern": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "sync.SourceIdentity": {
+            "type": "object",
+            "properties": {
+                "actionName": {
+                    "type": "string"
+                },
+                "configIndex": {
+                    "type": "integer"
+                },
+                "plugin": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.SourceMetadata": {
+            "type": "object",
+            "properties": {
+                "checkpointId": {
+                    "type": "string"
+                },
+                "completedAt": {
+                    "type": "string"
+                },
+                "configured": {
+                    "$ref": "#/definitions/sync.SourceConfiguration"
+                },
+                "coverage": {
+                    "type": "string"
+                },
+                "engineJobId": {
+                    "type": "string"
+                },
+                "knownCount": {
+                    "type": "integer"
+                },
+                "objects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SourceObject"
+                    }
+                },
+                "observedAt": {
+                    "type": "string"
+                },
+                "origin": {
+                    "type": "string"
+                },
+                "pipelineId": {
+                    "type": "integer"
+                },
+                "positions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SourcePosition"
+                    }
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "relatedScopes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SourceMetadata"
+                    }
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "source": {
+                    "$ref": "#/definitions/sync.SourceIdentity"
+                },
+                "totalCount": {
+                    "type": "integer"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "sync.SourceMetadataPipeline": {
+            "type": "object",
+            "properties": {
+                "checkpointId": {
+                    "type": "string"
+                },
+                "completedAt": {
+                    "type": "string"
+                },
+                "pipelineId": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SourceMetadata"
+                    }
+                }
+            }
+        },
+        "sync.SourceObject": {
+            "type": "object",
+            "properties": {
+                "catalog": {
+                    "type": "string"
+                },
+                "database": {
+                    "type": "string"
+                },
+                "fullName": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "schema": {
+                    "$ref": "#/definitions/sync.SourceObjectSchema"
+                },
+                "schemaName": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.SourceObjectSchema": {
+            "type": "object",
+            "properties": {
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sync.SourceColumn"
+                    }
+                },
+                "coverage": {
+                    "type": "string"
+                },
+                "keyOrigin": {
+                    "type": "string"
+                },
+                "primaryKey": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "sync.SourcePosition": {
+            "type": "object",
+            "properties": {
+                "endOffset": {
+                    "type": "string"
+                },
+                "object": {
+                    "type": "string"
+                },
+                "objects": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "offset": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "partition": {
+                    "type": "integer"
+                },
+                "recordOffset": {
+                    "type": "string"
+                },
+                "snapshotId": {
+                    "type": "string"
+                },
+                "splitId": {
+                    "type": "string"
+                },
+                "startOffset": {
+                    "type": "string"
+                },
+                "subtask": {
+                    "type": "integer"
+                },
+                "timestampMs": {
                     "type": "string"
                 }
             }

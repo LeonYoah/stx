@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	stdsync "sync"
@@ -77,7 +78,7 @@ func (s *Service) acceptEngineRun(ctx context.Context, job *JobInstance, info *E
 	if job.Source != JobSourceExternal {
 		return true
 	}
-	if job.ExternalNextID != nil || job.Status == JobStatusEndedUnknown {
+	if job.ExternalNextID != nil || job.ExternalRunPending || job.Status == JobStatusEndedUnknown {
 		return false
 	}
 	if !sameExternalRun(ctx, job, info) {
@@ -94,10 +95,14 @@ func (s *Service) acceptEngineRun(ctx context.Context, job *JobInstance, info *E
 }
 
 func (s *Service) verifyExternalRun(ctx context.Context, job *JobInstance) error {
+	return s.verifyExternalObservation(ctx, job, false)
+}
+
+func (s *Service) verifyExternalObservation(ctx context.Context, job *JobInstance, allowTerminal bool) error {
 	if job.Source != JobSourceExternal {
 		return nil
 	}
-	if job.ExternalNextID != nil || job.ExternalRunPending || isFinalNormalizedJobStatus(job.Status) {
+	if job.ExternalNextID != nil || job.ExternalRunPending || job.Status == JobStatusEndedUnknown || (!allowTerminal && isFinalNormalizedJobStatus(job.Status)) {
 		return ErrJobStatusChanged
 	}
 	ep := s.resolveJobEngineEndpoint(ctx, job)
@@ -109,8 +114,12 @@ func (s *Service) verifyExternalRun(ctx context.Context, job *JobInstance) error
 		s.recordJobSyncFailure(ctx, job)
 		return ErrJobStatusChanged
 	}
-	if !sameExternalRun(ctx, job, info) || isFinalEngineJobStatus(info.JobStatus) {
+	if !sameExternalRun(ctx, job, info) || (isFinalEngineJobStatus(info.JobStatus) || isFinalNormalizedJobStatus(job.Status)) && (!allowTerminal || job.Status != normalizeJobStatus(info.JobStatus)) {
 		s.requestExternalDiscovery(job.ClusterID)
+		return ErrJobStatusChanged
+	}
+	var current JobInstance
+	if err := s.repo.db.WithContext(ctx).Select("id,external_revision").Where("id = ? AND external_next_id IS NULL AND external_run_pending = ?", job.ID, false).Take(&current).Error; err != nil || current.ExternalRevision != job.ExternalRevision {
 		return ErrJobStatusChanged
 	}
 	return nil
@@ -121,7 +130,7 @@ func (r *Repository) discoveryHeads(ctx context.Context, clusterID uint, ids []s
 	for begin := 0; begin < len(ids); begin += 500 {
 		batch := ids[begin:min(begin+500, len(ids))]
 		var jobs []*JobInstance
-		if err := r.db.WithContext(ctx).Select("id,source,task_id,cluster_id,engine_job_id,status,started_at,finished_at,external_run_pending,external_run_key").Where("cluster_id IN ? AND engine_job_id IN ? AND external_next_id IS NULL", []uint{0, clusterID}, batch).Order("id DESC").Find(&jobs).Error; err != nil {
+		if err := r.db.WithContext(ctx).Select("id,source,task_id,cluster_id,engine_job_id,status,started_at,finished_at,external_revision,external_run_pending,external_run_key").Where("cluster_id IN ? AND engine_job_id IN ? AND external_next_id IS NULL", []uint{0, clusterID}, batch).Order("id DESC").Find(&jobs).Error; err != nil {
 			return nil, err
 		}
 		for _, job := range jobs {
@@ -210,13 +219,21 @@ func (s *Service) discoverExternalObservations(ctx context.Context, clusterID ui
 	if state.firstSeen == nil {
 		state.firstSeen = map[uint]map[string]time.Time{}
 	}
+	if state.probeCursor == nil {
+		state.probeCursor = map[uint]string{}
+	}
+	cursor := state.probeCursor[clusterID]
 	previous := state.firstSeen[clusterID]
 	next := map[string]time.Time{}
-	state.firstSeen[clusterID] = next
 	state.mu.Unlock()
 	pass := externalPass{clusterID: clusterID, endpoint: ep, previous: previous, next: next, now: time.Now(), remaining: externalDiscoveryMaxPerPass()}
-	for _, id := range ids {
+	offset := max(0, slices.Index(ids, cursor))
+	for i := range ids {
+		id := ids[(offset+i)%len(ids)]
 		head, exists := heads[id]
+		if head != nil {
+			state.missing.Delete(head.ID)
+		}
 		state.mu.Lock()
 		busy := state.inflight[id] > 0
 		state.mu.Unlock()
@@ -227,6 +244,10 @@ func (s *Service) discoverExternalObservations(ctx context.Context, clusterID ui
 			logger.WarnF(ctx, "[Sync] external run observation failed: cluster=%d engine_job_id=%s err=%v", clusterID, id, err)
 		}
 	}
+	state.mu.Lock()
+	state.firstSeen[clusterID] = next
+	state.probeCursor[clusterID] = pass.deferredProbe
+	state.mu.Unlock()
 	return nil
 }
 
@@ -236,6 +257,7 @@ type externalPass struct {
 	previous, next    map[string]time.Time
 	now               time.Time
 	remaining, probes int
+	deferredProbe     string
 }
 
 func (p *externalPass) confirmed(id string, start int64) bool {
@@ -251,7 +273,13 @@ func observationFromDetail(ctx context.Context, clusterID uint, id string, detai
 }
 
 func (s *Service) probeExternalRun(ctx context.Context, p *externalPass, id string) *EngineJobInfo {
-	if p.probes >= reconcileDetailWorkerLimit || s.engineClient == nil || p.endpoint == nil {
+	if p.probes >= reconcileDetailWorkerLimit {
+		if p.deferredProbe == "" {
+			p.deferredProbe = id
+		}
+		return nil
+	}
+	if s.engineClient == nil || p.endpoint == nil {
 		return nil
 	}
 	p.probes++
@@ -267,27 +295,36 @@ func (s *Service) resolveExternalConflict(ctx context.Context, p *externalPass, 
 	if err != nil {
 		return externalObservation{}, err
 	}
-	if stored.ExternalNextID != nil {
+	if stored.ExternalNextID != nil || head.ExternalRevision != stored.ExternalRevision {
 		return externalObservation{}, nil
 	}
 	info := engineListItemToInfo(row.item)
 	if externalForceStopUnconfirmed(stored) && !row.conflict && sameExternalRun(ctx, stored, info) {
 		if isFinalEngineJobStatus(info.JobStatus) || p.confirmed(id, row.start) {
-			_, err = s.applyEngineJobInfoUpdate(ctx, stored, info)
+			_, err = s.applyConfirmedExternalRun(ctx, stored, info)
 		}
 		return externalObservation{}, err
 	}
 	detail := s.probeExternalRun(ctx, p, id)
 	if detail != nil {
 		start := engineStart(ctx, p.clusterID, detail.CreateTime)
-		if runStart(head) > 0 && start > runStart(head) && (row.start == 0 || row.start == start && !row.conflict) && isFinalEngineJobStatus(detail.JobStatus) == isFinalEngineJobStatus(info.JobStatus) {
+		compatible := !isFinalNormalizedJobStatus(stored.Status) || stored.Status == normalizeJobStatus(detail.JobStatus)
+		if runStart(stored) == 0 && start > 0 && !row.conflict && row.start == start && start <= stored.CreatedAt.Unix() && normalizeJobStatus(info.JobStatus) == normalizeJobStatus(detail.JobStatus) && compatible {
+			stored.StartedAt = parseEngineJobTime(ctx, detail.CreateTime, p.clusterID)
+			if stored.ResultPreview == nil {
+				stored.ResultPreview = JSONMap{}
+			}
+			stored.ResultPreview["create_time"] = detail.CreateTime
+			_, err = s.applyConfirmedExternalRun(ctx, stored, detail)
+			return externalObservation{}, err
+		}
+		consistent := !row.conflict && (row.start == 0 || row.start == start) && isFinalEngineJobStatus(info.JobStatus) == isFinalEngineJobStatus(detail.JobStatus)
+		if consistent && runStart(head) > 0 && start > runStart(head) {
 			return observationFromDetail(ctx, p.clusterID, id, detail), nil
 		}
-		if !row.conflict && sameExternalRun(ctx, stored, detail) && isFinalEngineJobStatus(info.JobStatus) == isFinalEngineJobStatus(detail.JobStatus) && (!isFinalNormalizedJobStatus(stored.Status) || stored.Status == normalizeJobStatus(detail.JobStatus)) {
-			if _, err = s.applyEngineJobInfoUpdate(ctx, stored, detail); err != nil {
-				return externalObservation{}, err
-			}
-			return externalObservation{}, s.setRunPending(ctx, head, false)
+		if consistent && compatible && sameExternalRun(ctx, stored, detail) {
+			_, err = s.applyConfirmedExternalRun(ctx, stored, detail)
+			return externalObservation{}, err
 		}
 	}
 	return externalObservation{}, s.setRunPending(ctx, head, true)
@@ -319,7 +356,7 @@ func (s *Service) observeExternalID(ctx context.Context, p *externalPass, id str
 			terminal := isFinalEngineJobStatus(row.item.JobStatus)
 			same := row.start == start
 			conflict := row.conflict || start == 0 || row.start == 0 || (same && isFinalNormalizedJobStatus(head.Status) && !terminal)
-			if conflict || (same && head.Status == JobStatusCanceled && head.ExternalRunPending && terminal) {
+			if conflict || (same && head.ExternalRunPending && i == len(rows)-1) {
 				resolved, err := s.resolveExternalConflict(ctx, p, id, head, row)
 				if err != nil {
 					return err
@@ -366,8 +403,11 @@ func (s *Service) setRunPending(ctx context.Context, job *JobInstance, pending b
 	if job.ExternalRunPending == pending {
 		return nil
 	}
+	if err := s.repo.updateObservedJob(ctx, job, []JobStatus{job.Status}, map[string]any{"external_run_pending": pending}); err != nil {
+		return err
+	}
 	job.ExternalRunPending = pending
-	return s.repo.UpdateJobStatus(ctx, job.ID, []JobStatus{job.Status}, map[string]any{"external_run_pending": pending})
+	return nil
 }
 
 func (s *Service) insertExternalRun(ctx context.Context, clusterID uint, ep *EngineEndpoint, item *EngineJobListItem, head *JobInstance, oldEnd *EngineJobListItem) (*JobInstance, error) {
@@ -392,7 +432,7 @@ func (s *Service) insertExternalRun(ctx context.Context, clusterID uint, ep *Eng
 			if err != nil {
 				return err
 			}
-			if runStart(job) <= runStart(old) || !trustedRunStart(ctx, old) {
+			if head.ExternalRevision != old.ExternalRevision || runStart(job) <= runStart(old) || !trustedRunStart(ctx, old) {
 				return ErrJobStatusChanged
 			}
 			if end := engineStart(ctx, clusterID, stringValue(old.ResultPreview, "finished_time")); end > runStart(job) && !externalForceStopUnconfirmed(old) {
@@ -418,7 +458,7 @@ func (s *Service) insertExternalRun(ctx context.Context, clusterID uint, ep *Eng
 		}
 		updates["external_next_id"] = job.ID
 		updates["external_run_pending"] = false
-		return tx.UpdateJobStatus(ctx, old.ID, []JobStatus{before}, updates)
+		return tx.updateObservedJob(ctx, old, []JobStatus{before}, updates)
 	})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return nil, ErrJobStatusChanged
@@ -427,7 +467,9 @@ func (s *Service) insertExternalRun(ctx context.Context, clusterID uint, ep *Eng
 		return nil, err
 	}
 	if old != nil {
-		if err := s.repo.reconcileExternalEvents(ctx, old, job); err != nil {
+		old.ExternalRunPending = false
+		old.ExternalNextID = &job.ID
+		if err := s.reconcileExternalEvents(ctx, old, job); err != nil {
 			logger.WarnF(ctx, "[Sync] external event reassignment failed: job=%d err=%v", job.ID, err)
 		}
 	}
@@ -437,8 +479,25 @@ func (s *Service) insertExternalRun(ctx context.Context, clusterID uint, ep *Eng
 	}
 	s.reportJobTransition(ctx, job, JobStatusPending)
 	getJobPrometheusExporter().observeJobMetrics(job, item.Metrics)
-	if err := s.repo.assignExternalEvents(ctx, job); err != nil {
+	if err := s.assignExternalEvents(ctx, job, false); err != nil {
 		logger.WarnF(ctx, "[Sync] external events: job=%d err=%v", job.ID, err)
 	}
 	return job, nil
+}
+
+func (s *Service) endMissingExternalRun(ctx context.Context, job *JobInstance) error {
+	if job.ExternalNextID != nil || isFinalNormalizedJobStatus(job.Status) || job.Source != JobSourceExternal {
+		return nil
+	}
+	before := job.Status
+	updates := applyJobDerivedUpdates(job, map[string]any{"status": JobStatusEndedUnknown, "finished_at": nil, "external_run_pending": false, "sync_fail_count": 0, "sync_state": JobSyncStateOK})
+	if err := s.repo.updateObservedJob(ctx, job, []JobStatus{before}, updates); err != nil {
+		return err
+	}
+	job.Status = JobStatusEndedUnknown
+	job.FinishedAt = nil
+	job.ExternalRunPending = false
+	s.reportJobTransition(ctx, job, before)
+	getJobPrometheusExporter().observeJobMetrics(job, mapValue(job.ResultPreview, "metrics"))
+	return nil
 }

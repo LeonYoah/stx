@@ -111,6 +111,7 @@ func (s *Service) GetHomeJobSummary(ctx context.Context, actor executionapp.Acto
 		}
 	}
 
+	base.includeExternalHistory = true
 	failedStatuses, _ := ResolveJobStatusGroups(JobStatusGroupFailed)
 	countFailed := func(from, to time.Time) (int64, error) {
 		f := base

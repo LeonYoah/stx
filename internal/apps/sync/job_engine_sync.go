@@ -54,6 +54,12 @@ func (s *Service) recordJobSyncFailure(ctx context.Context, instance *JobInstanc
 		state = JobSyncStateStale
 	}
 	instance.SyncState = state
+	if instance.Source == JobSourceExternal {
+		if !instance.ExternalRunPending && instance.ExternalNextID == nil {
+			_ = s.repo.updateObservedJob(ctx, instance, []JobStatus{instance.Status}, map[string]any{"sync_state": state, "sync_fail_count": instance.SyncFailCount})
+		}
+		return
+	}
 	_ = s.repo.UpdateJobSyncMetadata(ctx, instance.ID, map[string]any{
 		"sync_state":      state,
 		"sync_fail_count": instance.SyncFailCount,
@@ -61,6 +67,15 @@ func (s *Service) recordJobSyncFailure(ctx context.Context, instance *JobInstanc
 }
 
 func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobInstance, info *EngineJobInfo) (*JobInstance, error) {
+	return s.applyObservedInfo(ctx, instance, info, false)
+}
+
+func (s *Service) applyConfirmedExternalRun(ctx context.Context, instance *JobInstance, info *EngineJobInfo) (*JobInstance, error) {
+	instance.ExternalRunPending = false
+	return s.applyObservedInfo(ctx, instance, info, true)
+}
+
+func (s *Service) applyObservedInfo(ctx context.Context, instance *JobInstance, info *EngineJobInfo, confirmed bool) (*JobInstance, error) {
 	if instance == nil {
 		return nil, nil
 	}
@@ -84,14 +99,18 @@ func (s *Service) applyEngineJobInfoUpdate(ctx context.Context, instance *JobIns
 	}
 	previousStatus := instance.Status
 	updates := prepareEngineUpdate(ctx, instance, info, submitConfirmed)
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{previousStatus}, updates); err != nil {
+	if confirmed {
+		updates["external_run_pending"] = false
+		updates["started_at"] = instance.StartedAt
+	}
+	if err := s.repo.updateObservedJob(ctx, instance, []JobStatus{previousStatus}, updates); err != nil {
 		if errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, instance.ID)
 		}
 		return nil, err
 	}
 	if instance.Source == JobSourceExternal {
-		if err := s.repo.assignExternalEvents(ctx, instance); err != nil {
+		if err := s.assignExternalEvents(ctx, instance, confirmed); err != nil {
 			logger.WarnF(ctx, "[Sync] external event assignment failed: job=%d err=%v", instance.ID, err)
 		}
 	}

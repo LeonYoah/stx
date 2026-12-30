@@ -29,7 +29,6 @@ import type {
 } from '@/lib/services/sync';
 import {useJobDetail} from '../use-job-detail';
 
-// 只 mock sync.getJob，其余服务不进本测试。/ Only sync.getJob is mocked; other services stay out.
 const getJob = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/services', () => ({default: {sync: {getJob}}}));
 
@@ -37,7 +36,6 @@ const T0 = '2026-01-01T00:00:00Z';
 const T1 = '2026-01-01T00:00:01Z';
 const T2 = '2026-01-01T00:00:02Z';
 
-/** /sync/jobs 摘要行：result_preview 只留白名单键、submit_spec 无 submitted_content。/ A /sync/jobs summary row: allow-listed result_preview keys only, no submitted_content. */
 function summary(partial: Partial<SyncJobSummary>): SyncJobSummary {
   return {
     id: 1,
@@ -54,7 +52,6 @@ function summary(partial: Partial<SyncJobSummary>): SyncJobSummary {
   } as SyncJobSummary;
 }
 
-/** getJob 完整记录：带 job_dag / metrics / submitted_content 重字段。/ A getJob full record with job_dag / metrics / submitted_content heavy fields. */
 function full(partial: Partial<SyncJobInstance>): SyncJobInstance {
   return {
     ...summary({}),
@@ -79,6 +76,33 @@ describe('useJobDetail', () => {
     vi.useRealTimers();
   });
 
+  it('外部终态低频刷新运行历史并解除待确认提示', async () => {
+    vi.useFakeTimers();
+    const first = full({
+      source: 'external',
+      status: 'savepoint_done',
+      external_run_pending: true,
+      result_preview: {job_status: 'SAVEPOINT_DONE'},
+      updated_at: T1,
+    });
+    getJob.mockResolvedValueOnce(first).mockResolvedValue({
+      ...first,
+      updated_at: T2,
+      external_run_pending: false,
+      external_runs: [{id: 2, status: 'running'}, {id: 1, status: 'savepoint_done'}],
+    });
+    const {result, unmount} = renderHook(() =>
+      useJobDetail({enabled: true, job: first, activePollMs: 3000}),
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(29000); });
+    expect(getJob).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(result.current?.external_run_pending).toBe(false);
+    expect(result.current?.external_runs?.map(run => run.id)).toEqual([2, 1]);
+    expect(result.current?.id).toBe(1);
+    unmount();
+  });
+
   it('全量未落地前先用摘要行渲染，落地后补齐重字段', async () => {
     let resolveGet!: (job: SyncJobInstance) => void;
     getJob.mockReturnValueOnce(
@@ -91,8 +115,6 @@ describe('useJobDetail', () => {
       {initialProps: {job: summary({status: 'running'})}},
     );
 
-    // 全量未到：返回的是摘要视图，状态可见、重字段为空。/ Before the full record lands the summary
-    // view is returned — status visible, heavy fields empty.
     expect(result.current?.status).toBe('running');
     expect(result.current?.result_preview?.job_dag).toBeUndefined();
 
@@ -120,9 +142,6 @@ describe('useJobDetail', () => {
       expect(result.current?.result_preview?.job_dag).toBeTruthy(),
     );
 
-    // 列表轮询给了一个新对象（同 updated_at）：轻字段取摘要值，重字段不能被清空。
-    // The list poll hands a fresh object (same updated_at): light fields take the summary value while
-    // heavy fields must not be wiped.
     rerender({
       job: summary({
         status: 'canceled',
@@ -141,7 +160,6 @@ describe('useJobDetail', () => {
       'env { parallel = 1 }',
     );
     expect(result.current?.live).toEqual({read_total: 42});
-    // 同 updated_at 不触发重取。/ Same updated_at must not refetch.
     expect(getJob).toHaveBeenCalledTimes(1);
   });
 
@@ -161,9 +179,6 @@ describe('useJobDetail', () => {
     );
     await waitFor(() => expect(result.current?.updated_at).toBe(T1));
 
-    // 终态切换：列表行 updated_at 变新，全量需要重取以免拓扑 / 指标停在旧值。
-    // Terminal switch: the list row's updated_at advances, so the full record must be refetched to
-    // keep topology / metrics from sticking at stale values.
     rerender({
       job: summary({
         status: 'success',
@@ -171,9 +186,6 @@ describe('useJobDetail', () => {
         result_preview: {job_status: 'FINISHED'},
       }),
     });
-    // 除重取外，终态的 active 翻转还会做最后一次取数——只断言「确实重取了」与字段已更新。
-    // Beyond the refetch, the terminal active flip issues one last fetch — only assert the refetch
-    // happened and the fields updated.
     await waitFor(() =>
       expect(getJob.mock.calls.length).toBeGreaterThanOrEqual(2),
     );
@@ -190,8 +202,6 @@ describe('useJobDetail', () => {
       ({job}) => useJobDetail({...baseProps, job}),
       {initialProps: {job: full({updated_at: T1})}},
     );
-    // 打开时的一次 getJob 之外，全量行不再触发补充拉取。
-    // Beyond the initial getJob on open, a full row triggers no extra fetch.
     await waitFor(() => expect(getJob).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(result.current?.submit_spec?.submitted_content).toBe(
@@ -224,7 +234,6 @@ describe('useJobDetail', () => {
       {initialProps: {job: summary({})}},
     );
 
-    // 打开即取一次。/ One fetch on open.
     await act(async () => {
       await Promise.resolve();
     });
@@ -236,9 +245,6 @@ describe('useJobDetail', () => {
     });
     expect(getJob).toHaveBeenCalledTimes(2);
 
-    // 第二次轮询得到终态：active 翻转会做最后一次取数，此后定时器停止、不再请求。
-    // The second poll returns a terminal record: the active flip issues one last fetch, then the
-    // timer stops and no further requests fire.
     await act(async () => {
       vi.advanceTimersByTime(5000);
       await Promise.resolve();

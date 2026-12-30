@@ -42,12 +42,15 @@ func (s *Service) SetClusterDiscoveryProvider(provider ClusterDiscoveryProvider)
 }
 
 type externalDiscoveryState struct {
-	passes    stdsync.Map
-	mu        stdsync.Mutex
-	lastRun   map[uint]time.Time
-	wake      map[uint]bool
-	firstSeen map[uint]map[string]time.Time
-	inflight  map[string]int
+	passes      stdsync.Map
+	eventLocks  stdsync.Map
+	probeCursor map[uint]string
+	missing     stdsync.Map
+	mu          stdsync.Mutex
+	lastRun     map[uint]time.Time
+	wake        map[uint]bool
+	firstSeen   map[uint]map[string]time.Time
+	inflight    map[string]int
 }
 
 func externalDiscoveryGloballyEnabled() bool {

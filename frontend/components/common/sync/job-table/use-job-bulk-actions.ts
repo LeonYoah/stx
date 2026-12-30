@@ -63,7 +63,7 @@ export interface JobBulkSelectionSummary {
   reasons: Partial<Record<JobBulkSkipReason, number>>;
 }
 
-const STOPPABLE: SyncJobStatus[] = ['pending', 'running', 'doing_savepoint'];
+const STOPPABLE: SyncJobStatus[] = ['pending', 'running', 'failing', 'doing_savepoint'];
 const DELETABLE: SyncJobStatus[] = [
   'success',
   'savepoint_done',

@@ -42,6 +42,10 @@ const job = (
   }) as SyncJobSummary;
 
 describe('job bulk action eligibility', () => {
+  it('allows a normal stop while an external job is failing', () => {
+    expect(canApplyJobBulkAction('stop', job('failing', {source: 'external', can_stop: true}))).toBe(true);
+  });
+
   it('accepts every unfinished force stop status and rejects terminal statuses', () => {
     for (const status of [
       'pending',

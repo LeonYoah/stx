@@ -498,7 +498,7 @@ func jobListSubmitSpecSelect(dialect string) string {
 func jobListSelectColumns(dialect string) []string {
 	return []string{
 		"id", "execution_id", "task_id", "task_version", "run_type", "platform_job_id", "engine_job_id",
-		"external_run_pending", "recovered_from_instance_id", "status", "cluster_id", "job_mode", "source", "task_deleted_at",
+		"external_run_pending", "external_run_key", "external_next_id", "external_revision", "recovered_from_instance_id", "status", "cluster_id", "job_mode", "source", "task_deleted_at",
 		"last_synced_at", "sync_state", "sync_fail_count", "result_preview", "error_message", "started_at",
 		"finished_at", "created_by", "created_at", "updated_at", "external_ref", "attach_generation",
 		jobListSubmitSpecSelect(dialect) + " AS submit_spec",
@@ -811,7 +811,7 @@ func (r *Repository) CountJobInstancesByStatus(ctx context.Context, filter *JobF
 }
 
 func (r *Repository) applyJobFilter(ctx context.Context, query *gorm.DB, filter *JobFilter, withStatus bool) *gorm.DB {
-	if filter == nil || filter.JobID == 0 {
+	if filter == nil || (filter.JobID == 0 && !filter.includeExternalHistory) {
 		query = query.Where("external_next_id IS NULL")
 	}
 	if filter == nil {
@@ -1332,6 +1332,14 @@ func (r *Repository) FindJobInstancesBySubmitSpecSubstring(ctx context.Context, 
 }
 
 func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []JobStatus, updates map[string]any) error {
+	return r.updateJobStatus(ctx, id, expected, updates, nil)
+}
+
+func (r *Repository) updateObservedJob(ctx context.Context, job *JobInstance, expected []JobStatus, updates map[string]any) error {
+	return r.updateJobStatus(ctx, job.ID, expected, updates, job)
+}
+
+func (r *Repository) updateJobStatus(ctx context.Context, id uint, expected []JobStatus, updates map[string]any, observed *JobInstance) error {
 	if len(expected) == 0 {
 		return ErrJobStatusChanged
 	}
@@ -1339,9 +1347,17 @@ func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []Jo
 	if err != nil {
 		return err
 	}
-	result := r.db.WithContext(ctx).Model(&JobInstance{}).
-		Where("id = ? AND status IN ? AND external_next_id IS NULL", id, expected).
-		Updates(updates)
+	query := r.db.WithContext(ctx).Model(&JobInstance{}).
+		Where("id = ? AND status IN ? AND external_next_id IS NULL", id, expected)
+	external := observed != nil && observed.Source == JobSourceExternal
+	if external {
+		query = query.Where("external_revision = ?", observed.ExternalRevision)
+		if _, changesPending := updates["external_run_pending"]; !changesPending {
+			query = query.Where("external_run_pending = ?", false)
+		}
+		updates["external_revision"] = gorm.Expr("external_revision + 1")
+	}
+	result := query.Updates(updates)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -1350,6 +1366,9 @@ func (r *Repository) UpdateJobStatus(ctx context.Context, id uint, expected []Jo
 			return err
 		}
 		return ErrJobStatusChanged
+	}
+	if external {
+		observed.ExternalRevision++
 	}
 	if err := r.syncJobTablesFromUpdates(ctx, id, loaded, updates); err != nil {
 		return err

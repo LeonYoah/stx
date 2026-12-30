@@ -1885,10 +1885,23 @@ func (s *Service) GetJobCheckpointSnapshot(
 		Available:     false,
 		History:       []*EngineCheckpointRecord{},
 	}
-	if instance.Source == JobSourceExternal && s.verifyExternalRun(ctx, instance) != nil {
-		snapshot.EmptyReason = "checkpoint_run_unavailable"
-		snapshot.Message = locale.Pick(ctx, "无法确认引擎当前运行的是本次作业。", "The current engine run could not be verified.")
-		return snapshot, nil
+	if instance.Source == JobSourceExternal {
+		unavailable := func() {
+			snapshot.Available = false
+			snapshot.History = []*EngineCheckpointRecord{}
+			snapshot.Overview = nil
+			snapshot.EmptyReason = "checkpoint_run_unavailable"
+			snapshot.Message = locale.Pick(ctx, "引擎按作业 ID 汇总检查点，无法确认哪些记录属于本次运行。", "The engine aggregates checkpoints by job ID. The records for this run cannot be verified.")
+		}
+		if instance.ExternalNextID != nil || instance.ExternalRunPending || externalHasPrevious(instance) || !trustedRunStart(ctx, instance) || instance.Status == JobStatusEndedUnknown {
+			unavailable()
+			return snapshot, nil
+		}
+		defer func() {
+			if (snapshot.Overview != nil || len(snapshot.History) > 0) && (!checkpointInRun(instance, snapshot.Overview, snapshot.History) || s.verifyExternalObservation(ctx, instance, true) != nil) {
+				unavailable()
+			}
+		}()
 	}
 	if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		snapshot.EmptyReason = "checkpoint_not_supported_local"
@@ -2521,9 +2534,10 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 	if stopWithSavepoint && submitSpecExecutionMode(instance.SubmitSpec) == "local" {
 		return nil, ErrLocalSavepointUnsupported
 	}
-	if instance.Status == JobStatusCancelRequested || instance.Status == JobStatusCancelling || instance.Status == JobStatusDoingSavepoint {
-
-		isDoingSavepoint := instance.Status == JobStatusDoingSavepoint || strings.EqualFold(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")), "DOING_SAVEPOINT")
+	isDoingSavepoint := instance.Status == JobStatusDoingSavepoint || strings.EqualFold(strings.TrimSpace(stringValue(instance.ResultPreview, "job_status")), "DOING_SAVEPOINT")
+	stopping := instance.Status == JobStatusCancelRequested || instance.Status == JobStatusCancelling || instance.Status == JobStatusDoingSavepoint
+	override := stopping && instance.Source == JobSourceExternal && !stopWithSavepoint && isDoingSavepoint
+	if stopping && !override {
 		if !stopWithSavepoint && isDoingSavepoint {
 			now := time.Now().UTC()
 			if submitSpecExecutionMode(instance.SubmitSpec) == "local" {
@@ -2564,12 +2578,16 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 	}
 	previousStatus := instance.Status
 	s.applyCancelDeadline(ctx, instance, time.Now().UTC())
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusPending, JobStatusRunning}, applyJobDerivedUpdates(instance, map[string]any{
+	allowed := []JobStatus{JobStatusPending, JobStatusRunning, JobStatusFailing}
+	if override {
+		allowed = []JobStatus{previousStatus}
+	}
+	if err := s.repo.updateObservedJob(ctx, instance, allowed, applyJobDerivedUpdates(instance, map[string]any{
 		"status":         JobStatusCancelRequested,
 		"error_message":  "",
 		"result_preview": instance.ResultPreview,
 	})); err != nil {
-		if errors.Is(err, ErrJobStatusChanged) {
+		if instance.Source != JobSourceExternal && errors.Is(err, ErrJobStatusChanged) {
 			return s.repo.GetJobInstanceByID(ctx, id)
 		}
 		return nil, err
@@ -2655,7 +2673,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 		instance.ResultPreview[cancelOutcomeKey] = cancelOutcomeUnknown
 		instance.ResultPreview[cancelErrorKey] = audit.RedactText(stopUnknownErr.Error())
 	}
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested}, applyJobDerivedUpdates(instance, map[string]any{
+	if err := s.repo.updateObservedJob(ctx, instance, []JobStatus{JobStatusCancelRequested}, applyJobDerivedUpdates(instance, map[string]any{
 		"status":         instance.Status,
 		"finished_at":    instance.FinishedAt,
 		"result_preview": instance.ResultPreview,
@@ -2677,7 +2695,7 @@ func (s *Service) restoreJobAfterCancelFailure(ctx context.Context, instance *Jo
 	if instance == nil {
 		return
 	}
-	_ = s.repo.UpdateJobStatus(ctx, instance.ID, []JobStatus{JobStatusCancelRequested}, applyJobDerivedUpdates(instance, map[string]any{
+	_ = s.repo.updateObservedJob(ctx, instance, []JobStatus{JobStatusCancelRequested}, applyJobDerivedUpdates(instance, map[string]any{
 		"status":        previousStatus,
 		"error_message": "cancel request failed",
 		"finished_at":   nil,
@@ -3726,7 +3744,7 @@ func (s *Service) refreshJobInstance(ctx context.Context, instance *JobInstance)
 	if s.engineClient == nil || strings.TrimSpace(instance.EngineJobID) == "" {
 		return instance, nil
 	}
-	if instance.ExternalNextID != nil || instance.Status == JobStatusEndedUnknown {
+	if instance.ExternalNextID != nil || instance.ExternalRunPending || instance.Status == JobStatusEndedUnknown {
 		return instance, nil
 	}
 	if isFinalNormalizedJobStatus(instance.Status) {

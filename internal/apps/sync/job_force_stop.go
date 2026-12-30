@@ -68,7 +68,7 @@ func (s *Service) ForceStopJob(ctx context.Context, id uint) (*JobInstance, erro
 	}
 	instance.ResultPreview[forceStoppedAtKey] = now.Format(time.RFC3339)
 	s.archiveApplicationTerminalSnapshots(ctx, instance, "")
-	if err := s.repo.UpdateJobStatus(ctx, instance.ID, forceStopActiveStatuses, applyJobDerivedUpdates(instance, map[string]any{
+	if err := s.repo.updateObservedJob(ctx, instance, forceStopActiveStatuses, applyJobDerivedUpdates(instance, map[string]any{
 		"external_run_pending": instance.ExternalRunPending,
 		"status":               instance.Status,
 		"finished_at":          instance.FinishedAt,

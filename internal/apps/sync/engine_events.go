@@ -153,6 +153,7 @@ type eventExpectation struct {
 }
 
 type cdcDelayState struct {
+	sampleMs    int64
 	latestMs    int64
 	maxMs       int64
 	windowStart time.Time
@@ -620,6 +621,8 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 		return result, nil
 	}
 
+	unlock := s.lockExternalEvents(clusterID)
+	defer unlock()
 	jobCache := map[string][]*JobInstance{}
 	events := make([]*EngineEvent, 0, len(raw))
 	seen := map[string]*EngineEvent{}
@@ -630,13 +633,19 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 		delay int64
 	}
 	var delaySamples []delaySample
+	externalSamples := map[uint][]EngineEvent{}
 	for _, item := range raw {
 		event, job, keep := s.sanitizeEngineEvent(ctx, clusterID, item, jobCache, now)
 		if !keep {
 			result.Dropped++
 			continue
 		}
-		if event.EventType == EngineEventTypeMessageDelayed && job != nil {
+		if event.EventType == EngineEventTypeMessageDelayed && job != nil && job.Source == JobSourceExternal && !isFinalNormalizedJobStatus(job.Status) {
+			sample := *event
+			sample.Payload = JSONMap{"delay_ms": event.Payload["delay_ms"]}
+			externalSamples[job.ID] = append(externalSamples[job.ID], sample)
+		}
+		if event.EventType == EngineEventTypeMessageDelayed && job != nil && job.Source != JobSourceExternal {
 			delaySamples = append(delaySamples, delaySample{jobID: job.ID, atMs: int64Field(item, "createdTime"), delay: int64Field(event.Payload, "delay_ms")})
 		}
 		if kept, ok := seen[event.DedupeKey]; ok {
@@ -685,9 +694,35 @@ func (s *Service) IngestEngineEvents(ctx context.Context, clusterID uint, author
 		return nil, err
 	}
 	result.Accepted = len(fresh)
+	boundaries := map[uint]bool{}
+	for _, event := range events {
+		jobs := jobCache[event.EngineJobID]
+		if len(jobs) == 0 || jobs[0].Source != JobSourceExternal {
+			continue
+		}
+		if event.JobInstanceID != nil {
+			continue
+		}
+		for i := 0; i+1 < len(jobs); i++ {
+			job := jobs[i]
+			if runStart(job) != event.EventTimeMs/1000 || boundaries[job.ID] {
+				continue
+			}
+			boundaries[job.ID] = true
+			if err := s.repairEventBoundary(ctx, jobs[i+1], job); err != nil {
+				return nil, err
+			}
+		}
+	}
 
+	for jobID, samples := range externalSamples {
+		s.recordExternalDelayBatch(jobID, samples)
+	}
 	freshStatus := map[string]bool{}
 	for _, event := range fresh {
+		if event.EventType == EngineEventTypeMessageDelayed && event.JobInstanceID == nil && len(jobCache[event.EngineJobID]) > 0 {
+			s.requestExternalDiscovery(clusterID)
+		}
 		if event.EventType == EngineEventTypeJobStatus {
 			freshStatus[event.EngineJobID] = true
 		}
@@ -765,6 +800,7 @@ func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item 
 	}
 
 	var job *JobInstance
+	pendingDelay := false
 	if engineJobID != "" {
 		cached, ok := jobCache[engineJobID]
 		if !ok {
@@ -778,10 +814,11 @@ func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item 
 			if originalTime <= 0 {
 				dedupeTime = 0
 			} else if eventType == EngineEventTypeMessageDelayed {
-				if job == nil {
-					dedupeTime = originalTime
-				} else {
+				if job != nil {
 					dedupeTime = max(dedupeTime, runStart(job)*1000)
+				} else {
+					dedupeTime = originalTime
+					pendingDelay = true
 				}
 			}
 		}
@@ -800,6 +837,9 @@ func (s *Service) sanitizeEngineEvent(ctx context.Context, clusterID uint, item 
 		event.JobInstanceID = &id
 	}
 	event.DedupeKey = engineEventDedupeKey(clusterID, engineJobID, eventType, jobStatus, dedupeTime, payload)
+	if pendingDelay {
+		event.DedupeKey = pendingDelayPrefix + event.DedupeKey[len(pendingDelayPrefix):]
+	}
 	return event, job, true
 }
 
@@ -976,6 +1016,7 @@ func (s *Service) recordCDCDelay(jobID uint, delayMs int64, sampleMs int64) {
 	if delayMs > current.maxMs {
 		current.maxMs = delayMs
 	}
+	current.sampleMs = sampleMs
 	current.latestMs = delayMs
 	current.at = now
 }

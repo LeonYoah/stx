@@ -54,6 +54,11 @@ func (s *Service) StartJobReconciler(ctx context.Context) {
 			intervalSeconds = config.Config.Sync.JobReconcilerIntervalSeconds
 		}
 	}
+	go func() {
+		if err := s.repairExternalEventHistory(ctx); err != nil && ctx.Err() == nil {
+			logger.WarnF(ctx, "[Sync] repairing external event history failed: %v", err)
+		}
+	}()
 	interval := time.Duration(intervalSeconds) * time.Second
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -392,7 +397,7 @@ func (s *Service) reconcileClusterJobsLight(ctx context.Context, clusterID uint,
 	now := s.events.clock()
 	var due []*JobInstance
 	for _, job := range jobs {
-		if job == nil || job.Status != JobStatusRunning || strings.TrimSpace(job.EngineJobID) == "" {
+		if job == nil || job.ExternalRunPending || job.Status != JobStatusRunning || strings.TrimSpace(job.EngineJobID) == "" {
 			continue
 		}
 		stale := job.LastSyncedAt == nil || now.Sub(*job.LastSyncedAt) >= eventModeUnwatchedRefreshInterval
@@ -466,6 +471,14 @@ func (s *Service) reconcileClusterJobs(ctx context.Context, clusterID uint, jobs
 }
 
 func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs []*JobInstance, discover bool) error {
+	previousMissing := map[uint]uint64{}
+	for _, job := range jobs {
+		if job != nil && job.Source == JobSourceExternal {
+			if rev, ok := s.external.missing.LoadAndDelete(job.ID); ok {
+				previousMissing[job.ID] = rev.(uint64)
+			}
+		}
+	}
 	discover = discover && clusterID > 0
 	if len(jobs) == 0 && !discover {
 		return nil
@@ -510,7 +523,7 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 		runningMap[strings.TrimSpace(item.JobID)] = item
 	}
 
-	finished, finErr := s.listFinishedJobsOnce(ctx, endpoint)
+	finished, complete, finErr := s.listFinishedJobsOnce(ctx, endpoint)
 	if finErr != nil {
 		s.recordRemainingSyncFailures(ctx, jobs)
 		return finErr
@@ -569,6 +582,9 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 		}
 		active, end := runningMap[engineJobID], finishedMap[engineJobID]
 		if job.Source == JobSourceExternal && (active != nil || end != nil) {
+			if job.ExternalRunPending {
+				continue
+			}
 			if observations == nil {
 				_, observations = externalObservations(ctx, clusterID, running, finished)
 			}
@@ -577,6 +593,10 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 				continue
 			}
 			latest := rows[len(rows)-1]
+			if latest.conflict || latest.start == 0 || runStart(job) == 0 {
+				_ = s.setRunPending(ctx, job, true)
+				continue
+			}
 			if latest.start > runStart(job) {
 				for _, previous := range rows[:len(rows)-1] {
 					if previous.start != runStart(job) || previous.conflict || !isFinalEngineJobStatus(previous.item.JobStatus) || engineStart(ctx, clusterID, previous.item.FinishedTime) > latest.start {
@@ -589,7 +609,7 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 				}
 				continue
 			}
-			if latest.conflict || !sameExternalRun(ctx, job, engineListItemToInfo(latest.item)) {
+			if !sameExternalRun(ctx, job, engineListItemToInfo(latest.item)) {
 				continue
 			}
 			active, end = latest.item, nil
@@ -715,7 +735,18 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 				}
 				if task.kind == reconcileDetailOrphanCheck && engineJobInfoLooksOrphaned(detail) {
 					if task.job.Source == JobSourceExternal {
-						s.recordJobSyncFailure(ctx, task.job)
+						if complete && detail != nil && detail.JobID == task.engineJobID && detail.JobName == "" && detail.ErrorMsg == nil && poolCtx.Err() == nil {
+							rev, seen := previousMissing[task.job.ID]
+							if seen && rev == task.job.ExternalRevision {
+								if err := s.endMissingExternalRun(ctx, task.job); err != nil && !errors.Is(err, ErrJobStatusChanged) {
+									s.recordJobSyncFailure(ctx, task.job)
+								}
+							} else {
+								s.external.missing.Store(task.job.ID, task.job.ExternalRevision)
+							}
+						} else {
+							s.recordJobSyncFailure(ctx, task.job)
+						}
 						continue
 					}
 					if submitOutcomeIsUnknown(task.job) {
@@ -749,26 +780,26 @@ func (s *Service) reconcileClusterPass(ctx context.Context, clusterID uint, jobs
 	return transportErr
 }
 
-func (s *Service) listFinishedJobsOnce(ctx context.Context, endpoint *EngineEndpoint) ([]*EngineJobListItem, error) {
+func (s *Service) listFinishedJobsOnce(ctx context.Context, endpoint *EngineEndpoint) ([]*EngineJobListItem, bool, error) {
 	items, err := s.engineClient.ListFinishedJobs(ctx, endpoint, "")
 	if err == nil {
-		return items, nil
+		return items, true, nil
 	}
 	if isEngineTransportError(err) {
-		return nil, err
+		return nil, false, err
 	}
 	var out []*EngineJobListItem
 	for _, state := range []string{"FINISHED", "FAILED", "CANCELED", "CANCELLED", "SAVEPOINT_DONE"} {
 		stateItems, stateErr := s.engineClient.ListFinishedJobs(ctx, endpoint, state)
 		if stateErr != nil {
 			if isEngineTransportError(stateErr) {
-				return nil, stateErr
+				return nil, false, stateErr
 			}
 			continue
 		}
 		out = append(out, stateItems...)
 	}
-	return out, nil
+	return out, false, nil
 }
 
 func (s *Service) expireUnknownSubmit(ctx context.Context, job *JobInstance, engineJobID string) {
@@ -797,11 +828,11 @@ func (s *Service) expireUnknownSubmit(ctx context.Context, job *JobInstance, eng
 }
 
 func (s *Service) markCancelOverdue(ctx context.Context, job *JobInstance, now time.Time) {
-	if !isCancelOverdue(job, now) || strings.TrimSpace(stringValue(job.ResultPreview, cancelOverdueAtKey)) != "" {
+	if job.ExternalRunPending || !isCancelOverdue(job, now) || strings.TrimSpace(stringValue(job.ResultPreview, cancelOverdueAtKey)) != "" {
 		return
 	}
 	job.ResultPreview[cancelOverdueAtKey] = now.UTC().Format(time.RFC3339)
-	if err := s.repo.UpdateJobStatus(ctx, job.ID, []JobStatus{job.Status}, applyJobDerivedUpdates(job, map[string]any{"result_preview": job.ResultPreview})); err != nil {
+	if err := s.repo.updateObservedJob(ctx, job, []JobStatus{job.Status}, applyJobDerivedUpdates(job, map[string]any{"result_preview": job.ResultPreview})); err != nil {
 		return
 	}
 	logger.WarnF(ctx, "[Sync] job did not stop before its stop deadline: job=%d task=%d engine_job_id=%s deadline=%s",

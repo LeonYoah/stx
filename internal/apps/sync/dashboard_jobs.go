@@ -226,7 +226,7 @@ func (s *Service) JobAnnotationsBetween(ctx context.Context, actor executionapp.
 	viewable := jobViewableFunc(actor, scope)
 	failedStatuses, _ := ResolveJobStatusGroups(JobStatusGroupFailed)
 	failed, _, err := s.ListJobs(ctx, &JobFilter{
-		IncludeAll: true, ClusterID: clusterID, Statuses: failedStatuses, FinishedAfter: &start, FinishedBefore: &end,
+		includeExternalHistory: true, IncludeAll: true, ClusterID: clusterID, Statuses: failedStatuses, FinishedAfter: &start, FinishedBefore: &end,
 		ExcludeRunTypes: []RunType{RunTypePreview}, Size: dashboardAnnotationLimit, Sort: jobListSortStartedAt,
 	})
 	if err != nil {

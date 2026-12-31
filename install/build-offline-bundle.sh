@@ -14,24 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 组装 STX 完整离线包（CI 发版与本地通用）。
-# Assemble complete STX offline bundles (shared by release CI and local builds).
-#
-# 输入 / Inputs:
-#   --from-dir <dir>      本地构建产物（install/package-release.sh --layout split 的 dist/releases）
-#                         Local build outputs (dist/releases from package-release.sh --layout split)
-#   --from-release <tag>  或从已发布 Release 下载 stx / agent / frontend / java-proxy
-#                         Or download stx / agent / frontend / java-proxy from a published release
-#   Node 来自 --deps-dir 或 Release tag `deps`（自动下载并校验 sha256）。监控已内置在 stx 二进制中。
-#   Node comes from --deps-dir or the `deps` release tag (sha256 verified). Monitoring is built into the stx binary.
-#
-# 输出 / Output (per variant):
-#   <output>/stx-<ver>-linux-amd64-offline.tar.gz          + .sha256
-#   <output>/stx-<ver>-linux-arm64-offline.tar.gz          + .sha256
-#   <output>/stx-<ver>-linux-amd64-centos7-offline.tar.gz  + .sha256
-#   --alias 时额外输出 latest 固定别名 stx-offline-linux-<...>.tar.gz（+ .sha256）。
-#   With --alias also the stable latest aliases stx-offline-linux-<...>.tar.gz (+ .sha256).
-
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -88,7 +71,7 @@ while [[ $# -gt 0 ]]; do
     --deps-tag) DEPS_TAG="${2:-}"; shift 2 ;;
     --cache-dir) CACHE_DIR="${2:-}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:-}"; shift 2 ;;
-    --without-observability) shift ;; # 已无外部监控组件可打包，保留以兼容旧命令 / nothing to bundle any more; kept for old commands
+    --without-observability) shift ;;
     --alias) WITH_ALIAS=true; shift ;;
     --keep-dir) KEEP_DIR=true; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -115,11 +98,6 @@ GIT_COMMIT="${STX_GIT_COMMIT:-${GITHUB_SHA:-$(git -C "$ROOT_DIR" rev-parse HEAD 
 mkdir -p "$OUTPUT_DIR" "$CACHE_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi
-}
-
-# 从 Release 拉取一个资产（带 sha256 校验，缓存）。/ Fetch one release asset (sha256 verified, cached).
 fetch_release_asset() {
   local tag="$1" asset="$2" dest="$3" required="${4:-true}"
   if [[ -f "$dest" && -f "${dest}.sha256" ]] && stx_verify_sha256 "$dest" "${dest}.sha256" 2>/dev/null; then
@@ -140,7 +118,6 @@ fetch_release_asset() {
   fi
 }
 
-# 找到 STX 自身产物（本地目录或 Release）。/ Locate STX's own artifacts (local dir or release).
 SRC_DIR=""
 if [[ -n "$FROM_RELEASE" ]]; then
   SRC_DIR="$CACHE_DIR/release-$FROM_RELEASE"
@@ -156,15 +133,23 @@ if [[ -n "$FROM_RELEASE" ]]; then
       || fetch_release_asset "$FROM_RELEASE" "frontend-standalone-linux-$a.tar.gz" "$SRC_DIR/frontend-standalone-linux-$a.tar.gz"
     touch "$SRC_DIR/.done-$a"
   done
-  for epoch in v2 v3; do
-    fetch_release_asset "$FROM_RELEASE" "stx-java-proxy-${epoch}.jar" "$SRC_DIR/stx-java-proxy-${epoch}.jar"
-  done
-  fetch_release_asset "$FROM_RELEASE" "stx-preview-sink.jar" "$SRC_DIR/stx-preview-sink.jar" false || true
+  stx_download_release_asset "$FROM_RELEASE" SHA256SUMS "$SRC_DIR/SHA256SUMS"
   fetch_release_asset "$FROM_RELEASE" "stx-java-proxy.sh" "$SRC_DIR/stx-java-proxy.sh" false || true
 else
   [[ -d "$FROM_DIR" ]] || { echo "[ERROR] --from-dir $FROM_DIR not found (run install/package-release.sh first)" >&2; exit 1; }
   SRC_DIR="$(cd "$FROM_DIR" && pwd)"
 fi
+
+read -r -a required_jars <<<"$(stx_required_jar_names "$FROM_RELEASE" "$SRC_DIR/SHA256SUMS")"
+for jar in "${required_jars[@]}"; do
+  if [[ -n "$FROM_RELEASE" ]]; then
+    expected="$(stx_release_checksum "$SRC_DIR/SHA256SUMS" "$jar")"
+    if ! stx_verify_sha256 "$SRC_DIR/$jar" "$expected" 2>/dev/null; then
+      stx_download_release_asset "$FROM_RELEASE" "$jar" "$SRC_DIR/$jar"
+    fi
+  fi
+  stx_jar_checksum "$SRC_DIR/$jar" "$SRC_DIR/SHA256SUMS" >/dev/null
+done
 
 find_frontend() {
   local a="$1" f
@@ -176,7 +161,6 @@ find_frontend() {
   return 1
 }
 
-# 依赖：Node 运行时。/ Dependency: Node runtime.
 node_asset_for() {
   case "$1" in
     amd64) echo "node-22-official-linux-amd64.tar.gz" ;;
@@ -203,7 +187,6 @@ dep_file() {
   echo "$CACHE_DIR/$asset"
 }
 
-# Go 二进制必须静态链接（CentOS 7 glibc 2.17）。/ Go binaries must be static (CentOS 7 glibc 2.17).
 assert_static() {
   local bin="$1"
   if command -v readelf >/dev/null 2>&1; then
@@ -234,9 +217,6 @@ build_variant() {
   [[ -f "$stx_bin" ]] || { echo "[ERROR] missing $stx_bin" >&2; return 1; }
   [[ -f "$agent_bin" ]] || { echo "[ERROR] missing $agent_bin" >&2; return 1; }
   fe="$(find_frontend "$arch")" || { echo "[ERROR] missing frontend-standalone-*-linux-$arch.tar.gz in $SRC_DIR" >&2; return 1; }
-  for epoch in v2 v3; do
-    [[ -f "$SRC_DIR/stx-java-proxy-${epoch}.jar" ]] || { echo "[ERROR] missing $SRC_DIR/stx-java-proxy-${epoch}.jar" >&2; return 1; }
-  done
   assert_static "$stx_bin"
   assert_static "$agent_bin"
 
@@ -250,12 +230,16 @@ build_variant() {
   copy_or_link "$stx_bin" "$dir/packages/stx-linux-$arch"
   copy_or_link "$agent_bin" "$dir/packages/stx-agent-linux-$arch"
   copy_or_link "$fe" "$dir/packages/frontend-standalone-${VERSION}-linux-$arch.tar.gz"
-  copy_or_link "$SRC_DIR/stx-java-proxy-v2.jar" "$dir/packages/stx-java-proxy-v2.jar"
-  copy_or_link "$SRC_DIR/stx-java-proxy-v3.jar" "$dir/packages/stx-java-proxy-v3.jar"
-  for preview_jar in "$SRC_DIR"/stx-preview-sink*.jar; do
-    [[ -f "$preview_jar" ]] || continue
-    copy_or_link "$preview_jar" "$dir/packages/$(basename "$preview_jar")"
+  local jar
+  for jar in "${required_jars[@]}"; do
+    copy_or_link "$SRC_DIR/$jar" "$dir/packages/$jar"
   done
+  if [[ -z "$FROM_RELEASE" ]]; then
+    for jar in "$SRC_DIR"/stx-preview-sink-*.jar; do
+      [[ -f "$jar" ]] || continue
+      copy_or_link "$jar" "$dir/packages/$(basename "$jar")"
+    done
+  fi
   copy_or_link "$node_tar" "$dir/packages/$node_asset"
   chmod +x "$dir/packages/stx-linux-$arch" "$dir/packages/stx-agent-linux-$arch" 2>/dev/null || true
 
@@ -288,13 +272,19 @@ build_variant() {
 }
 JSON
 
-  (cd "$dir/packages" && for f in *; do echo "$(sha256_of "$f")  $f"; done >"../SHA256SUMS")
+  (
+    cd "$dir/packages"
+    for f in *; do
+      digest="$(stx_sha256_of "$f")"
+      echo "$digest  $f"
+    done >"../SHA256SUMS"
+  )
 
   cat >"$dir/README-OFFLINE.md" <<MD
 # STX 离线安装包 / Offline Bundle
 
 - 版本 / version: \`$VERSION\` (commit \`$GIT_COMMIT\`)
-- 平台 / platform: \`$plat\`（glibc ≥ $min_glibc）
+- 平台 / platform: \`$plat\`（glibc ≥ ${min_glibc}）
 - Node: \`${node_ver:-unknown}\` ($node_variant)，已内置 / bundled
 - 监控 / monitoring: 内置在 STX 中，无需额外组件 / built into STX, nothing else to install
 
@@ -322,7 +312,7 @@ MD
     return 1
   fi
   local sum
-  sum="$(sha256_of "$tarball")"
+  sum="$(stx_sha256_of "$tarball")"
   echo "$sum  ${name}.tar.gz" >"${tarball}.sha256"
   if [[ "$WITH_ALIAS" == "true" ]]; then
     local alias

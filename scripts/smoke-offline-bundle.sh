@@ -32,12 +32,32 @@ trap cleanup EXIT
 
 echo "[smoke] bundle=$(basename "$bundle") image=$image"
 
-inner='
+inner="$(cat <<'INNER'
 set -uo pipefail
 fail=0
 check() { if eval "$2"; then echo "[smoke] OK   $1"; else echo "[smoke] FAIL $1"; fail=1; fi; }
 code() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{redirect:\"manual\",signal:AbortSignal.timeout(5000)}).then((response)=>{process.stdout.write(String(response.status))}).catch(()=>process.exit(1))" "$1" 2>/dev/null || true; }
 request() { /opt/stx/runtime/node/bin/node -e "fetch(process.argv[1],{method:process.argv[2],signal:AbortSignal.timeout(10000),headers:{\"Content-Type\":\"application/json\"},body:process.argv[3]}).then(async (response)=>{process.stdout.write(await response.text())}).catch(()=>process.exit(1))" "$1" "$2" "$3" 2>/dev/null || true; }
+verify_jars() {
+  /opt/stx/runtime/node/bin/node --input-type=module <<'NODE'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+
+const sha256 = data => createHash('sha256').update(data).digest('hex')
+for (const jar of ['stx-java-proxy-v2.jar', 'stx-java-proxy-v3.jar', 'stx-preview-sink.jar']) {
+  const source = readFileSync(`packages/${jar}`)
+  if (!source.length) throw new Error(`Empty packages/${jar}`)
+  const expected = sha256(source)
+  if (sha256(readFileSync(`/opt/stx/lib/${jar}`)) !== expected) throw new Error(`Installed ${jar} differs from bundle`)
+  const response = await fetch(`http://127.0.0.1:18000/api/v1/agent/assets/${jar}`, {
+    redirect: 'manual', signal: AbortSignal.timeout(15000)
+  })
+  if (response.status !== 200) throw new Error(`${jar} returned HTTP ${response.status}`)
+  if (sha256(Buffer.from(await response.arrayBuffer())) !== expected) throw new Error(`Downloaded ${jar} differs from bundle`)
+  console.log(`[smoke] ${jar} installed and served SHA-256 ${expected}`)
+}
+NODE
+}
 mkdir -p /work && cd /work
 tar -xzf /bundle/b.tar.gz
 cd stx-*-offline
@@ -66,6 +86,7 @@ check "summary URL uses external ip" "grep -q \"http://10.1.2.3:18080\" /tmp/ins
 check "stx.env has no legacy monitoring ports" "! grep -q STX_PROMETHEUS_PORT /opt/stx/stx.env"
 check "summary shows built-in monitoring" "grep -q \"内置监控\" /tmp/install1.log"
 check "GET /api/v1/health -> 200" "[[ \$(code http://127.0.0.1:18000/api/v1/health) == 200 ]]"
+check "first install: JAR files and asset downloads match packages" verify_jars
 c="$(code http://127.0.0.1:18080/)"
 check "GET web / -> $c" "[[ $c =~ ^[23] ]]"
 login="$(request http://127.0.0.1:18000/api/v1/auth/login POST "{\"username\":\"admin\",\"password\":\"S3cret-pw!\"}")"
@@ -88,6 +109,7 @@ grep -n "^database:" -A12 /opt/stx-mysql/config.yaml | grep -E "type|host|port|u
 ./install.sh -y --no-systemd >/tmp/install2.log 2>&1; rc=$?
 tail -n 40 /tmp/install2.log
 check "reinstall exit 0 (rc=$rc)" "[[ $rc -eq 0 ]]"
+check "reinstall: JAR files and asset downloads match packages" verify_jars
 check "reinstall keeps web port 18080" "grep -q \"http://.*:18080\" /tmp/install2.log"
 check "reinstall keeps api port 18000" "grep -q \"api=18000\" /tmp/install2.log"
 check "reinstall: admin password unchanged notice" "grep -q 沿用已有数据库中的密码 /tmp/install2.log"
@@ -95,6 +117,7 @@ check "reinstall: summary/log never contains the custom password" "! grep -qF \"
 check "first install log never contains the custom password" "! grep -qF \"S3cret-pw!\" /tmp/install1.log"
 /opt/stx/bin/stop.sh >/dev/null 2>&1 || true
 exit $fail
-'
+INNER
+)"
 
 $DOCKER run --rm --name "$name" --network=none -v "$bundle:/bundle/b.tar.gz:ro" "$image" bash -c "$inner"

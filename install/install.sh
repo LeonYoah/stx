@@ -14,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 
 usage() {
@@ -239,9 +240,11 @@ if [[ "$OFFLINE" == "true" ]]; then
   fi
 fi
 
+bundle_version=""
 bundle_variant=""
 bundle_min_glibc=""
 if [[ -f "$SOURCE_DIR/MANIFEST.json" ]]; then
+  bundle_version="$(tr -d '\r\n' <"$SOURCE_DIR/MANIFEST.json" | grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' || true)"
   bundle_variant="$(tr -d '\r\n' <"$SOURCE_DIR/MANIFEST.json" | grep -o '"variant"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' || true)"
   bundle_min_glibc="$(tr -d '\r\n' <"$SOURCE_DIR/MANIFEST.json" | grep -o '"min_glibc"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' || true)"
   stx_info "离线包 / bundle: variant=${bundle_variant:-unknown} min_glibc=${bundle_min_glibc:-unknown}"
@@ -497,8 +500,9 @@ fi
 
 stx_step_ok "web=$STX_FRONTEND_PORT api=$STX_HTTP_PORT grpc=$STX_GRPC_PORT ip=$STX_EXTERNAL_HOST db=$DB_TYPE admin=${ADMIN_STATE}"
 
-
 stx_step "解压安装包 / unpacking packages"
+jar_sums="$SOURCE_DIR/SHA256SUMS"
+read -r -a required_jars <<<"$(stx_required_jar_names "$bundle_version" "$jar_sums")"
 if [[ -n "$PACKAGES_DIR" ]]; then
   stx_info "从 $PACKAGES_DIR 组装安装文件"
   STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stx-install.XXXXXX")"
@@ -512,7 +516,9 @@ if [[ -n "$PACKAGES_DIR" ]]; then
   chmod +x "$STAGE_DIR/stx"
   stx_info "✔ stx 后端 / backend"
 
-  frontend_tar="$(ls "$PACKAGES_DIR"/frontend-standalone-*-linux-"${arch}".tar.gz 2>/dev/null | head -n1 || true)"
+  frontend_archives=("$PACKAGES_DIR"/frontend-standalone-*-linux-"${arch}".tar.gz)
+  frontend_tar="${frontend_archives[0]:-}"
+  [[ -f "$frontend_tar" ]] || frontend_tar=""
   if [[ -z "$frontend_tar" ]]; then
     stx_err "missing frontend-standalone-*-linux-${arch}.tar.gz in packages/"
     exit 1
@@ -557,7 +563,9 @@ if [[ -n "$PACKAGES_DIR" ]]; then
     cp "$SCRIPT_DIR/../config.example.yaml" "$STAGE_DIR/config.example.yaml"
   fi
 
-  node_tar="$(ls "$PACKAGES_DIR"/node-*-linux-"${arch}".tar.gz 2>/dev/null | head -n1 || true)"
+  node_archives=("$PACKAGES_DIR"/node-*-linux-"${arch}".tar.gz)
+  node_tar="${node_archives[0]:-}"
+  [[ -f "$node_tar" ]] || node_tar=""
   if [[ "$WITHOUT_NODE" == "true" ]]; then
     node_tar=""
     stx_info "--without-node：不使用包内 Node"
@@ -601,7 +609,7 @@ if [[ -n "$PACKAGES_DIR" ]]; then
     stx_info "✔ stx-agent"
   fi
 
-  stx_stage_java_proxy_jars_into_lib "$PACKAGES_DIR" "$SOURCE_DIR" "$STAGE_DIR/lib" || exit 1
+  stx_stage_java_proxy_jars_into_lib "$PACKAGES_DIR" "$SOURCE_DIR" "$STAGE_DIR/lib" "$bundle_version" || exit 1
   stx_info "✔ stx-java-proxy (v2/v3)"
   if [[ -f "$SOURCE_DIR/scripts/stx-java-proxy.sh" ]]; then
     cp "$SOURCE_DIR/scripts/stx-java-proxy.sh" "$STAGE_DIR/scripts/"
@@ -621,10 +629,7 @@ else
       exit 1
     fi
   done
-  if ! compgen -G "$SOURCE_DIR/lib/stx-java-proxy-*.jar" >/dev/null; then
-    stx_err "missing lib/stx-java-proxy-*.jar (Agent capability proxy epochs v2/v3)"
-    exit 1
-  elif [[ ! -e "$SOURCE_DIR/lib/stx-java-proxy-${CAPABILITY_PROXY_DEFAULT_VERSION}.jar" ]]; then
+  if [[ ! -e "$SOURCE_DIR/lib/stx-java-proxy-${CAPABILITY_PROXY_DEFAULT_VERSION}.jar" ]]; then
     stx_err "missing default lib/stx-java-proxy-${CAPABILITY_PROXY_DEFAULT_VERSION}.jar (Agent capability proxy)"
     exit 1
   fi
@@ -633,6 +638,11 @@ else
     exit 1
   fi
 fi
+jar_hashes=()
+for jar in "${required_jars[@]}"; do
+  expected="$(stx_jar_checksum "$SOURCE_DIR/lib/$jar" "$jar_sums")"
+  jar_hashes+=("$expected")
+done
 stx_step_ok
 
 stx_step "复制文件到 $INSTALL_DIR / copying files"
@@ -685,13 +695,9 @@ if [[ ! -f "$INSTALL_DIR/scripts/stx-java-proxy.sh" ]]; then
   stx_err "install incomplete: $INSTALL_DIR/scripts/stx-java-proxy.sh missing"
   exit 1
 fi
-for _epoch in v2 v3; do
-  if [[ ! -f "$INSTALL_DIR/lib/stx-java-proxy-${_epoch}.jar" ]]; then
-    stx_err "install incomplete: $INSTALL_DIR/lib/stx-java-proxy-${_epoch}.jar missing"
-    exit 1
-  fi
+for i in "${!required_jars[@]}"; do
+  stx_verify_sha256 "$INSTALL_DIR/lib/${required_jars[i]}" "${jar_hashes[i]}"
 done
-unset _epoch
 mkdir -p "$INSTALL_DIR/run" "$INSTALL_DIR/logs" "$INSTALL_DIR/data"
 stx_step_ok "$(du -sh "$INSTALL_DIR" 2>/dev/null | awk '{print $1}')"
 

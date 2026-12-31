@@ -14,24 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# 离线 bundle 与安装 / 启停脚本的无网回归测试（桩掉 Release 下载）。
-# Network-free regression tests for the offline bundle and the install / start-stop scripts (release downloads stubbed).
-#   1. build-offline-bundle.sh 组装 amd64 / arm64 / centos7 三个离线包（布局、sha256、latest 别名、Node 变体）；
-#      缺 Node 包、sha256 不符、动态链接二进制时失败。
-#      build-offline-bundle.sh assembles the amd64 / arm64 / centos7 bundles (layout, sha256, latest alias, Node
-#      variant); missing Node, bad sha256 or dynamically linked binaries are fatal.
-#   2. install.sh 优先使用包内 Node；--without-node 时只接受本机 Node ≥ 18.18；glibc < 2.28 拒绝官方 Node 包；
-#      install-online.sh --bundle-file 与 download-bundle.sh --print-urls。
-#      install.sh prefers the bundled Node; --without-node only accepts a host Node >= 18.18; glibc < 2.28 refuses
-#      the official-Node bundle; install-online.sh --bundle-file and download-bundle.sh --print-urls.
-#   3. 监控已内置：离线包不含外部监控组件；安装脚本不再接受旧监控参数（三件套端口、--with-observability）；
-#      bin/start.sh、bin/stop.sh 为兼容旧 systemd 单元仍接受 --observability；
-#      升级时旧监控目录保留并给出说明；stop.sh 会停掉升级前残留的旧监控进程。
-#      Monitoring is built in: bundles carry no external monitoring stack; the installers reject legacy
-#      monitoring flags (stack ports, --with-observability); bin/start.sh and bin/stop.sh still accept
-#      --observability for old systemd units; upgrades keep the legacy monitoring directory with a note;
-#      stop.sh stops leftover legacy monitoring processes.
-
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,29 +28,26 @@ assert_no_file() { if [[ ! -e "$2" ]]; then ok "$1"; else bad "$1: unexpected $2
 assert_grep() { if grep -qF -- "$2" "$3" 2>/dev/null; then ok "$1"; else bad "$1: [$2] not in $3"; sed 's/^/    | /' "$3" 2>/dev/null || true; fi; }
 assert_no_grep() { if ! grep -qF -- "$2" "$3" 2>/dev/null; then ok "$1"; else bad "$1: [$2] unexpectedly in $3"; sed 's/^/    | /' "$3" 2>/dev/null || true; fi; }
 
-# 一个不含 node 的 PATH：把现有 PATH 中除 node 以外的可执行文件软链到 $T/nonode。
-# A PATH without node: symlink every executable from the current PATH except node into $T/nonode.
 NONODE="$T/nonode"
 mkdir -p "$NONODE"
 IFS=: read -r -a _path_dirs <<<"$PATH"
 for d in "${_path_dirs[@]}"; do
   [[ -d "$d" ]] || continue
   for f in "$d"/*; do
-    n="$(basename "$f")"
+    n="${f##*/}"
     [[ "$n" == node || "$n" == nodejs || -e "$NONODE/$n" || ! -x "$f" || -d "$f" ]] && continue
     ln -s "$f" "$NONODE/$n"
   done
 done
 
-# 伪 node：打印给定版本。/ Fake node printing the given version.
 make_fake_node() {
   local dir="$1" ver="$2"
   mkdir -p "$dir"
+  # shellcheck disable=SC2016
   printf '#!/bin/sh\nif [ "$1" = "-v" ]; then echo %s; exit 0; fi\nexit 0\n' "$ver" >"$dir/node"
   chmod +x "$dir/node"
 }
 
-# ---------- fake build outputs + deps / 伪构建产物与 deps ----------
 REL="$T/releases"
 DEPS="$T/deps"
 VER=v9.9.9
@@ -80,8 +59,8 @@ cp "$REL/stx-linux-amd64" "$REL/stx-linux-arm64"
 cp "$REL/stx-linux-amd64" "$REL/stx-agent-linux-amd64"
 cp "$REL/stx-linux-amd64" "$REL/stx-agent-linux-arm64"
 cp "$REL/frontend-standalone-${VER}-linux-amd64.tar.gz" "$REL/frontend-standalone-${VER}-linux-arm64.tar.gz"
-echo jar >"$REL/stx-java-proxy-v2.jar"
-echo jar >"$REL/stx-java-proxy-v3.jar"
+echo proxy-v2 >"$REL/stx-java-proxy-v2.jar"
+echo proxy-v3 >"$REL/stx-java-proxy-v3.jar"
 make_fake_node "$T/build/node-v22.0.0-linux-x64/bin" v22.0.0
 make_fake_node "$T/build/node-v18.20.8-linux-x64-glibc217/bin" v18.20.8
 tar -C "$T/build" -czf "$DEPS/node-22-official-linux-amd64.tar.gz" node-v22.0.0-linux-x64
@@ -93,7 +72,24 @@ run_build() {
     --without-observability --output-dir "$T/out" --cache-dir "$T/cache" --keep-dir "$@"
 }
 
-# ---------- 1a. build all three variants from local outputs ----------
+assert_jar_hashes() {
+  local jar expected
+  for jar in stx-java-proxy-v2.jar stx-java-proxy-v3.jar stx-preview-sink.jar; do
+    expected="$(sha256sum <"$REL/$jar")"
+    if [[ -s "$2/$jar" && "$(sha256sum <"$2/$jar")" == "$expected" ]]; then
+      ok "$1 $jar matches release"
+    else
+      bad "$1 missing or incorrect $jar"
+    fi
+  done
+}
+
+if run_build --variant amd64 >"$T/no-preview.log" 2>&1; then
+  bad "build must fail when stx-preview-sink.jar is missing"
+fi
+assert_grep "missing preview error names the asset" "stx-preview-sink.jar" "$T/no-preview.log"
+echo preview >"$REL/stx-preview-sink.jar"
+
 if run_build --variant all --alias >"$T/build.log" 2>&1; then
   ok "build-offline-bundle all variants exits 0"
 else
@@ -104,14 +100,20 @@ for plat in linux-amd64 linux-arm64 linux-amd64-centos7; do
   assert_file "bundle $plat sha256" "$T/out/stx-${VER}-${plat}-offline.tar.gz.sha256"
   assert_file "bundle $plat latest alias" "$T/out/stx-offline-${plat}.tar.gz"
   assert_grep "alias $plat sha256 names the alias file" "stx-offline-${plat}.tar.gz" "$T/out/stx-offline-${plat}.tar.gz.sha256"
-  (cd "$T/out" && sha256sum -c "stx-${VER}-${plat}-offline.tar.gz.sha256" >/dev/null 2>&1) \
-    && ok "bundle $plat sha256 verifies" || bad "bundle $plat sha256 does not verify"
+  if (cd "$T/out" && sha256sum -c "stx-${VER}-${plat}-offline.tar.gz.sha256" >/dev/null 2>&1); then
+    ok "bundle $plat sha256 verifies"
+  else
+    bad "bundle $plat sha256 does not verify"
+  fi
   d="$T/out/stx-${VER}-${plat}-offline"
   for f in install.sh install-core.sh download-lib.sh config.example.yaml MANIFEST.json README-OFFLINE.md SHA256SUMS \
     bin/start.sh bin/stop.sh bin/status.sh scripts/stx-java-proxy.sh \
-    packages/stx-java-proxy-v2.jar packages/stx-java-proxy-v3.jar; do
+    packages/stx-java-proxy-v2.jar packages/stx-java-proxy-v3.jar packages/stx-preview-sink.jar; do
     assert_file "bundle $plat has $f" "$d/$f"
   done
+  mkdir -p "$T/$plat"
+  tar -xzf "$d.tar.gz" -C "$T/$plat"
+  assert_jar_hashes "bundle $plat" "$T/$plat/$(basename "$d")/packages"
 done
 C7="$T/out/stx-${VER}-linux-amd64-centos7-offline"
 A64="$T/out/stx-${VER}-linux-amd64-offline"
@@ -123,7 +125,6 @@ assert_grep "amd64 MANIFEST min_glibc 2.28" '"min_glibc": "2.28"' "$A64/MANIFEST
 assert_file "arm64 bundle uses node-22-official arm64" \
   "$T/out/stx-${VER}-linux-arm64-offline/packages/node-22-official-linux-arm64.tar.gz"
 
-# ---------- 1b. missing node package is fatal ----------
 mv "$DEPS/node-18-glibc217-linux-amd64.tar.gz" "$T/node18.bak"
 if run_build --variant centos7 >"$T/build-missing.log" 2>&1; then
   bad "build must fail when the node package is missing"
@@ -133,7 +134,6 @@ fi
 assert_grep "missing node error names the asset" "node-18-glibc217-linux-amd64.tar.gz" "$T/build-missing.log"
 mv "$T/node18.bak" "$DEPS/node-18-glibc217-linux-amd64.tar.gz"
 
-# ---------- 1c. node sha256 mismatch in deps dir is fatal ----------
 echo "0000000000000000000000000000000000000000000000000000000000000000  node-22-official-linux-amd64.tar.gz" \
   >"$DEPS/node-22-official-linux-amd64.tar.gz.sha256"
 if run_build --variant amd64 >"$T/build-badsha.log" 2>&1; then
@@ -143,7 +143,6 @@ else
 fi
 rm -f "$DEPS/node-22-official-linux-amd64.tar.gz.sha256"
 
-# ---------- 1d. dynamically linked binary is rejected ----------
 cp "$REL/stx-linux-amd64" "$T/stx.bak"
 printf '#!/bin/sh\n# /lib64/ld-linux-x86-64.so.2\n' >"$REL/stx-linux-amd64"
 if PATH="$NONODE" bash -c 'command -v readelf >/dev/null' 2>/dev/null; then
@@ -157,11 +156,9 @@ else
 fi
 cp "$T/stx.bak" "$REL/stx-linux-amd64"
 
-# ---------- 1e. help documents variants ----------
 bash "$ROOT_DIR/install/build-offline-bundle.sh" --help >"$T/help.log" 2>&1 || true
 assert_grep "--help documents centos7" "centos7" "$T/help.log"
 
-# ---------- 2a. install bundled node on a host WITHOUT node ----------
 inst="$T/inst-bundled"
 if PATH="$NONODE" bash "$A64/install.sh" -y --install-dir "$inst" \
   --no-start --no-systemd --without-observability >"$T/install-bundled.log" 2>&1; then
@@ -181,10 +178,73 @@ assert_grep "install prints default password" "admin123" "$T/install-bundled.log
 assert_grep "install prints next steps" "后续步骤" "$T/install-bundled.log"
 assert_file "install writes stx.env" "$inst/stx.env"
 assert_file "install stages stx-java-proxy.sh" "$inst/scripts/stx-java-proxy.sh"
-assert_file "install stages stx-java-proxy-v2.jar" "$inst/lib/stx-java-proxy-v2.jar"
-assert_file "install stages stx-java-proxy-v3.jar" "$inst/lib/stx-java-proxy-v3.jar"
+assert_jar_hashes "installed" "$inst/lib"
 
-# ---------- 2a1. sibling stx directory does not change the offline bundle root ----------
+cp -a "$A64" "$T/damaged"
+try_install() {
+  PATH="$NONODE" bash "$1/install.sh" -y --install-dir "$2" --no-start --no-systemd --without-observability
+}
+echo broken >"$T/damaged/packages/stx-preview-sink.jar"
+if try_install "$T/damaged" "$inst" >"$T/bad-preview.log" 2>&1; then
+  bad "reinstall accepted corrupted preview"
+fi
+assert_grep "damaged preview rejected" "sha256 mismatch" "$T/bad-preview.log"
+mv "$T/damaged/packages/stx-preview-sink.jar" "$T/corrupt.jar"
+if try_install "$T/damaged" "$inst" >"$T/missing-preview.log" 2>&1; then
+  bad "installed preview masked missing preview in bundle"
+fi
+assert_grep "missing preview rejected" "missing or empty stx-preview-sink.jar" "$T/missing-preview.log"
+assert_jar_hashes "failed reinstall preserves" "$inst/lib"
+
+mkdir -p "$T/corrupt-copy"
+cat >"$T/corrupt-copy/tar" <<'TAR'
+#!/usr/bin/env bash
+"$REAL_TAR" "$@" || exit 1
+if [[ "$1" == -C && "$2" == "$CORRUPT_DEST" && "$3" == -xf ]]; then
+  echo corrupt >"$CORRUPT_DEST/lib/stx-preview-sink.jar"
+fi
+TAR
+chmod +x "$T/corrupt-copy/tar"
+if REAL_TAR="$(command -v tar)" CORRUPT_DEST="$T/bad-copy" PATH="$T/corrupt-copy:$NONODE" \
+  bash "$A64/install.sh" -y --install-dir "$T/bad-copy" --no-start --no-systemd --without-observability >"$T/bad-copy.log" 2>&1; then
+  bad "installation accepted corrupted file on disk"
+fi
+assert_grep "installed preview hash checked" "sha256 mismatch for $T/bad-copy/lib/stx-preview-sink.jar" "$T/bad-copy.log"
+
+mkdir -p "$T/release-bin" "$T/old-release"
+cat >"$T/release-bin/curl" <<'CURL'
+#!/usr/bin/env bash
+while [[ $# -gt 0 ]]; do
+  case "$1" in -o) out="$2"; shift 2 ;; http*) url="$1"; shift ;; *) shift ;; esac
+done
+cp "$TEST_RELEASE/${url##*/}" "$out"
+CURL
+chmod +x "$T/release-bin/curl"
+cp "$REL"/stx*-linux-amd64 "$REL"/stx-java-proxy-*.jar "$T/old-release/"
+cp "$REL/frontend-standalone-${VER}-linux-amd64.tar.gz" "$T/old-release/frontend-standalone-linux-amd64.tar.gz"
+(cd "$T/old-release" && sha256sum stx-java-proxy-*.jar >SHA256SUMS)
+build_release() {
+  TEST_RELEASE="$T/old-release" PATH="$T/release-bin:$PATH" bash "$ROOT_DIR/install/build-offline-bundle.sh" \
+    --variant amd64 --from-release "$1" --deps-dir "$DEPS" --output-dir "$T/from-release" --cache-dir "$T/cache" --keep-dir
+}
+if build_release v1.6.0 >"$T/legacy.log" 2>&1 && try_install "$T/from-release/stx-v1.6.0-linux-amd64-offline" "$T/legacy" >>"$T/legacy.log" 2>&1; then
+  assert_file "legacy release installs proxy" "$T/legacy/lib/stx-java-proxy-v3.jar"
+  assert_no_file "legacy release does not require preview" "$T/legacy/lib/stx-preview-sink.jar"
+else
+  bad "legacy release failed"; cat "$T/legacy.log"
+fi
+if build_release v1.7.0 >"$T/missing-sum.log" 2>&1; then bad "modern release without preview checksum accepted"; fi
+assert_grep "modern release needs preview checksum" "invalid checksum for stx-preview-sink.jar" "$T/missing-sum.log"
+(cd "$REL" && sha256sum stx-preview-sink.jar) >>"$T/old-release/SHA256SUMS"
+if build_release v1.7.0 >"$T/missing-asset.log" 2>&1; then bad "missing listed preview accepted"; fi
+assert_grep "modern release must download listed preview" "stx-preview-sink.jar" "$T/missing-asset.log"
+
+if build_release v1.6.0 >"$T/legacy-listed.log" 2>&1; then bad "legacy tag ignored a listed preview"; fi
+assert_grep "legacy tag respects listed preview" "stx-preview-sink.jar" "$T/legacy-listed.log"
+cp "$T/corrupt.jar" "$T/old-release/stx-preview-sink.jar"
+if build_release v1.7.0 >"$T/release-mismatch.log" 2>&1; then bad "corrupt release asset accepted"; fi
+assert_grep "downloaded preview hash checked" "sha256 mismatch" "$T/release-mismatch.log"
+
 mkdir -p "$T/sibling-parent/stx" "$T/sibling-parent/bundle"
 cp -a "$A64"/. "$T/sibling-parent/bundle/"
 if PATH="$NONODE" bash "$T/sibling-parent/bundle/install.sh" -y --install-dir "$T/inst-sibling" \
@@ -196,7 +256,6 @@ fi
 assert_grep "sibling install prints bundle variant" "离线包 / bundle: variant=" "$T/install-sibling.log"
 assert_no_grep "sibling install does not report missing payload" "package payload missing: bin/start.sh" "$T/install-sibling.log"
 
-# ---------- 2b. bundled node is preferred even if host has node ----------
 make_fake_node "$T/hostnode" v20.11.1
 inst="$T/inst-prefer"
 PATH="$T/hostnode:$NONODE" bash "$A64/install.sh" -y --install-dir "$inst" \
@@ -207,7 +266,6 @@ else
   bad "install did not prefer bundled node"; sed 's/^/    | /' "$T/install-prefer.log"
 fi
 
-# ---------- 2c. --without-node + host without node => clear error ----------
 if PATH="$NONODE" bash "$A64/install.sh" -y --install-dir "$T/inst-nonode" --without-node \
   --no-start --no-systemd --without-observability >"$T/install-nonode.log" 2>&1; then
   bad "install --without-node on node-less host must fail"
@@ -217,7 +275,6 @@ fi
 assert_grep "install --without-node error explains Node >= 18.18" "need >= 18.18" "$T/install-nonode.log"
 assert_grep "failure names the failed step" "安装失败：第 3/7 步" "$T/install-nonode.log"
 
-# ---------- 2d. --without-node + host node too old => clear error ----------
 make_fake_node "$T/oldnode" v16.20.2
 if PATH="$T/oldnode:$NONODE" bash "$A64/install.sh" -y --install-dir "$T/inst-old" --without-node \
   --no-start --no-systemd --without-observability >"$T/install-old.log" 2>&1; then
@@ -227,7 +284,6 @@ else
 fi
 assert_grep "install error shows found version" "found: v16.20.2" "$T/install-old.log"
 
-# ---------- 2e. --without-node + host node >= 18.18 => symlinked ----------
 inst="$T/inst-host"
 if PATH="$T/hostnode:$NONODE" bash "$A64/install.sh" -y --install-dir "$inst" --without-node \
   --no-start --no-systemd --without-observability >"$T/install-host.log" 2>&1; then
@@ -241,7 +297,6 @@ else
   bad "install did not link host node"
 fi
 
-# ---------- 2f. glibc < 2.28 host refuses the official-Node bundle ----------
 mkdir -p "$T/oldglibc"
 printf '#!/bin/sh\necho "ldd (GNU libc) 2.17"\n' >"$T/oldglibc/ldd"; chmod +x "$T/oldglibc/ldd"
 if PATH="$T/oldglibc:$NONODE" bash "$A64/install.sh" -y --install-dir "$T/inst-glibc" \
@@ -258,7 +313,6 @@ else
   bad "centos7 bundle failed on glibc 2.17"; sed 's/^/    | /' "$T/install-c7.log"
 fi
 
-# ---------- 2g. install-online.sh --bundle-file (no network) ----------
 if PATH="$NONODE" bash "$ROOT_DIR/install/install-online.sh" -y --bundle-file "$T/out/stx-${VER}-linux-amd64-offline.tar.gz" \
   --install-dir "$T/online-inst" --no-start --no-systemd --without-observability --work-dir "$T" >"$T/online.log" 2>&1; then
   ok "install-online --bundle-file exits 0"
@@ -268,7 +322,6 @@ fi
 assert_file "install-online installed stx" "$T/online-inst/stx"
 assert_grep "install-online logs download steps" "下载 [1/2]" "$T/online.log"
 
-# ---------- 2h. download-bundle.sh --print-urls lists 6 lines with latest alias ----------
 bash "$ROOT_DIR/install/download-bundle.sh" --variant centos7 --print-urls >"$T/urls.log" 2>&1 || true
 assert_grep "print-urls v4 line" 'wget "https://v4.gh-proxy.org/https://github.com/LeonYoah/stx/releases/latest/download/stx-offline-linux-amd64-centos7.tar.gz"' "$T/urls.log"
 assert_grep "print-urls direct line" 'wget "https://github.com/LeonYoah/stx/releases/latest/download/stx-offline-linux-amd64-centos7.tar.gz"' "$T/urls.log"
@@ -276,8 +329,6 @@ if [[ "$(grep -c '^wget ' "$T/urls.log")" -eq 6 ]]; then ok "print-urls prints 6
 bash "$ROOT_DIR/install/download-bundle.sh" --variant arm64 --version v1.3.0 --print-urls >"$T/urls2.log" 2>&1 || true
 assert_grep "print-urls versioned name" "releases/download/v1.3.0/stx-v1.3.0-linux-arm64-offline.tar.gz" "$T/urls2.log"
 
-# ---------- 2i. curl | bash：不信任当前目录，按版本拉取 download-lib.sh ----------
-# curl | bash: never trust cwd; fetch download-lib.sh matching --version, then the baked release tag, then main.
 mkdir -p "$T/pipe/bin" "$T/pipe/cwd"
 printf 'echo EVIL-CWD-LIB; exit 9\n' >"$T/pipe/cwd/download-lib.sh"
 cat >"$T/pipe/bin/curl" <<CURL
@@ -304,7 +355,6 @@ else
   bad "lib fetch order wrong"; sed 's/^/    | /' "$T/pipe/calls"
 fi
 assert_grep "fallback warns about the version mismatch" "using v7.7.7" "$T/pipe/out.log"
-# 写入 tag 的发版脚本在该 tag 也没有 lib 时直接失败，不回退 main。/ A baked script never falls back to main.
 : >"$T/pipe/calls"
 sed 's/^STX_SCRIPT_RELEASE_TAG=""$/STX_SCRIPT_RELEASE_TAG="v5.5.5"/' "$ROOT_DIR/install/install-online.sh" >"$T/pipe/baked2.sh"
 if (cd "$T/pipe/cwd" && PATH="$T/pipe/bin:$PATH" bash -s -- --help <"$T/pipe/baked2.sh" >"$T/pipe/out2.log" 2>&1); then
@@ -315,13 +365,13 @@ fi
 if grep -q '/main/' "$T/pipe/calls"; then bad "baked script must not fetch from main"; else ok "baked script never fetches from main"; fi
 : >"$T/pipe/calls"
 (cd "$T/pipe/cwd" && PATH="$T/pipe/bin:$PATH" bash -s -- --help <"$ROOT_DIR/install/install-online.sh" >/dev/null 2>&1) || true
-grep -q '/main/install/download-lib.sh' "$T/pipe/calls" && ok "repo (unbaked) script falls back to main" || bad "unbaked script should try main"
-grep -q 'STX_SCRIPT_RELEASE_TAG=""' "$ROOT_DIR/install/install-online.sh" && grep -q 'STX_SCRIPT_RELEASE_TAG=""' "$ROOT_DIR/install/download-bundle.sh" \
-  && ok "release-tag placeholder present for package-release.sh" || bad "release-tag placeholder missing"
+assert_grep "repo (unbaked) script falls back to main" '/main/install/download-lib.sh' "$T/pipe/calls"
+for entry in install-online.sh download-bundle.sh; do
+  assert_grep "release-tag placeholder present in $entry" 'STX_SCRIPT_RELEASE_TAG=""' "$ROOT_DIR/install/$entry"
+done
 
-# ---------- 2j. 非 root：在任何检查 / 提问之前要求 sudo ----------
-# Non-root: ask for sudo before any pre-flight check or prompt. A fake `id` forces uid 1000 even when run as root.
 mkdir -p "$T/fakeid"
+# shellcheck disable=SC2016
 printf '#!/bin/sh\nif [ "$1" = "-u" ]; then echo 1000; exit 0; fi\nexec %s "$@"\n' "$(command -v id)" >"$T/fakeid/id"
 chmod +x "$T/fakeid/id"
 if PATH="$T/fakeid:$NONODE" bash "$A64/install.sh" -y --db-type pg --db-password 'S3cr et!' --admin-password Adm-Pw-9 \
@@ -357,19 +407,15 @@ fi
 assert_grep "install-online asks for sudo" "请用 sudo 执行：sudo bash $ROOT_DIR/install/install-online.sh -y --bundle-file" "$T/nonroot-online.log"
 assert_no_grep "install-online fails before any download step" "下载 [1/" "$T/nonroot-online.log"
 
-# ---------- 2k. 交互菜单：伪终端里选 3) PostgreSQL ----------
-# Interactive menu in a pseudo-terminal (util-linux script): invalid choice, then 3) PostgreSQL.
-# 老版 util-linux（如 CentOS 7 的 2.23）在 stdin 读到 EOF 时立即退出，无法灌入按键：探测后跳过。
-# Old util-linux (e.g. 2.23 on CentOS 7) exits on stdin EOF before the child reads; probe and skip there.
 pty_ok=false
 if command -v script >/dev/null 2>&1; then
   printf 'k\n' >"$T/pty-probe.in"
+  # shellcheck disable=SC2016
   timeout 20 script -qec 'sleep 1; read -r a </dev/tty; echo "pty-probe=$a"' /dev/null <"$T/pty-probe.in" >"$T/pty-probe.log" 2>&1 || true
   grep -q 'pty-probe=k' "$T/pty-probe.log" && pty_ok=true
 fi
 if [[ "$pty_ok" == true ]]; then
   inst="$T/inst-pg-menu"
-  # 提问顺序：数据库 → 地址 → 端口 → 用户 → 密码 → 库名 → 管理员密码。/ Prompt order of this run.
   printf '9\n3\n\n\nstxuser\nPg-Secret-77\n\n\n' >"$T/pg-menu.in"
   (
     unset CI STX_ASSUME_YES STX_NONINTERACTIVE
@@ -382,7 +428,6 @@ if [[ "$pty_ok" == true ]]; then
   assert_grep "menu choice 3 asks the postgres port with default 5432" "postgres 端口 / port [默认 5432]" "$T/pg-menu.log"
   assert_grep "postgres create-database hint (no utf8mb4)" "CREATE DATABASE stx OWNER stxuser;" "$T/pg-menu.log"
   assert_no_grep "postgres hint has no MySQL charset" "utf8mb4" "$T/pg-menu.log"
-  # 伪终端转录里有预先灌入的按键回显，所以只检查安装日志。/ The pty transcript echoes the typed-ahead keys; check the log.
   assert_file "interactive run wrote logs/install.log" "$inst/logs/install.log"
   assert_grep "install log records the chosen database" "db=postgres" "$inst/logs/install.log"
   assert_no_grep "install log never contains the db password" "Pg-Secret-77" "$inst/logs/install.log"
@@ -395,7 +440,6 @@ else
   echo "SKIP interactive menu test (no util-linux script that can feed a pseudo-terminal)"
 fi
 
-# --db-type 别名与建库提示（非交互）。/ --db-type aliases and the create-database hint (non-interactive).
 for alias in postgresql PG; do
   inst="$T/inst-pg-$alias"
   if PATH="$NONODE" STX_DB_PASSWORD=env-pw-1 bash "$A64/install.sh" -y --install-dir "$inst" --no-start --no-systemd \
@@ -421,7 +465,6 @@ else
 fi
 assert_grep "--db-type oracle error lists the types" "sqlite|mysql|postgres" "$T/bad-db.log"
 
-# ---------- 3. built-in monitoring: no external stack, legacy flags accepted ----------
 for d in "$A64" "$C7"; do
   if compgen -G "$d/packages/observability-*" >/dev/null || [[ -e "$d/bin/lib/observability.sh" ]]; then
     bad "bundle $(basename "$d") still ships the external monitoring stack"
@@ -431,9 +474,6 @@ for d in "$A64" "$C7"; do
   assert_no_grep "bundle $(basename "$d") MANIFEST has no with_observability" "with_observability" "$d/MANIFEST.json"
 done
 
-# 升级：旧监控目录保留并提示；旧的三件套端口参数与 --with-observability 现在被明确拒绝。
-# Upgrade: the legacy monitoring dir is kept with a note; legacy stack port flags and
-# --with-observability are now rejected with a clear error.
 inst="$T/inst-upgrade"
 mkdir -p "$inst/observability/prometheus/data"
 echo keep >"$inst/observability/prometheus/data/marker"
@@ -453,8 +493,6 @@ assert_file "legacy monitoring data is kept" "$inst/observability/prometheus/dat
 assert_no_grep "stx.env drops legacy stack ports" "STX_PROMETHEUS_PORT" "$inst/stx.env"
 assert_grep "summary shows built-in monitoring" "内置监控" "$T/install-upgrade.log"
 
-# start.sh / stop.sh 接受旧的 --observability 参数（旧 systemd 单元可能还带着）。
-# start.sh / stop.sh accept the legacy --observability flag (old systemd units may still pass it).
 for script in start.sh stop.sh; do
   if bash "$ROOT_DIR/install/bin/$script" --observability auto --help >"$T/$script.help" 2>&1; then
     ok "$script accepts legacy --observability"
@@ -463,8 +501,6 @@ for script in start.sh stop.sh; do
   fi
 done
 
-# stop.sh 停掉升级前残留的旧监控进程（有 pid 文件时），数据目录保留。
-# stop.sh stops leftover legacy monitoring processes (when pid files exist) and keeps their data.
 LEGACY="$T/legacy stop"
 mkdir -p "$LEGACY/bin" "$LEGACY/run" "$LEGACY/observability/prometheus/data"
 cp "$ROOT_DIR/install/bin/stop.sh" "$LEGACY/bin/stop.sh"

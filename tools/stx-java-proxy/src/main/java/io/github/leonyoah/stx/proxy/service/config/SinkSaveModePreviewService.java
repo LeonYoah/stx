@@ -36,13 +36,11 @@ import org.apache.seatunnel.plugin.discovery.seatunnel.SeaTunnelSinkPluginDiscov
 
 import io.github.leonyoah.stx.proxy.model.JobConfigContext;
 import io.github.leonyoah.stx.proxy.model.NodeKind;
-import io.github.leonyoah.stx.proxy.service.plugin.PluginClassLoaderUtils;
+import io.github.leonyoah.stx.proxy.service.plugin.ConnectorScope;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
 import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
-import java.io.IOException;
-import java.net.URLClassLoader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -108,17 +106,12 @@ public class SinkSaveModePreviewService {
         List<String> warnings = new ArrayList<>(context.getWarnings());
 
         ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
-        URLClassLoader pluginClassLoader = null;
-        try {
-            pluginClassLoader = buildPreviewClassLoader(request, originalClassLoader);
-            ClassLoader effectiveClassLoader =
-                    pluginClassLoader != null ? pluginClassLoader : originalClassLoader;
-            if (pluginClassLoader != null) {
-                Thread.currentThread().setContextClassLoader(pluginClassLoader);
-            }
-
-            Map<String, List<CatalogTable>> datasetCatalogTables =
-                    resolveDatasetCatalogTables(context, effectiveClassLoader);
+        List<String> pluginJars = ProxyRequestUtils.getStringList(request, "pluginJars");
+        Map<String, List<CatalogTable>> datasetCatalogTables =
+                resolveDatasetCatalogTables(context, originalClassLoader, pluginJars);
+        try (ConnectorScope scope =
+                new ConnectorScope(originalClassLoader, "sink", connector, pluginJars)) {
+            ClassLoader effectiveClassLoader = scope.classLoader();
             List<CatalogTable> inputCatalogTables =
                     jobConfigSupportService.collectInputCatalogTables(
                             sinkReadonlyConfig, datasetCatalogTables);
@@ -189,9 +182,6 @@ public class SinkSaveModePreviewService {
             }
             result.put("warnings", warnings);
             return result;
-        } finally {
-            Thread.currentThread().setContextClassLoader(originalClassLoader);
-            PluginClassLoaderUtils.closeQuietly(pluginClassLoader);
         }
     }
 
@@ -303,22 +293,8 @@ public class SinkSaveModePreviewService {
         return sinkIndex;
     }
 
-    private URLClassLoader buildPreviewClassLoader(
-            Map<String, Object> request, ClassLoader parent) {
-        List<String> pluginJars = ProxyRequestUtils.getStringList(request, "pluginJars");
-        try {
-            if (!pluginJars.isEmpty()) {
-                return PluginClassLoaderUtils.createClassLoader(pluginJars, parent);
-            }
-            return PluginClassLoaderUtils.createClassLoaderFromSeatunnelHome(parent);
-        } catch (IOException e) {
-            throw new ProxyException(
-                    500, "Failed to build preview classloader: " + e.getMessage(), e);
-        }
-    }
-
     private Map<String, List<CatalogTable>> resolveDatasetCatalogTables(
-            JobConfigContext context, ClassLoader classLoader) {
+            JobConfigContext context, ClassLoader classLoader, List<String> pluginJars) {
         if (!context.getDatasetCatalogTables().isEmpty()) {
             return context.getDatasetCatalogTables();
         }
@@ -326,10 +302,14 @@ public class SinkSaveModePreviewService {
         for (Config sourceConfig : context.getSources()) {
             ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(sourceConfig);
             String output = jobConfigSupportService.getOutputDataset(readonlyConfig);
-            datasetCatalogTables.put(
-                    output,
-                    jobConfigSupportService.resolveSourceCatalogTables(
-                            readonlyConfig, classLoader));
+            try (ConnectorScope scope =
+                    new ConnectorScope(
+                            classLoader, "source", readonlyConfig.get(PLUGIN_NAME), pluginJars)) {
+                datasetCatalogTables.put(
+                        output,
+                        jobConfigSupportService.resolveSourceCatalogTables(
+                                readonlyConfig, scope.classLoader()));
+            }
         }
         for (Config transformConfig : context.getTransforms()) {
             ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(transformConfig);
@@ -337,10 +317,17 @@ public class SinkSaveModePreviewService {
             List<CatalogTable> inputCatalogTables =
                     jobConfigSupportService.collectInputCatalogTables(
                             readonlyConfig, datasetCatalogTables);
-            datasetCatalogTables.put(
-                    output,
-                    jobConfigSupportService.resolveTransformCatalogTables(
-                            readonlyConfig, inputCatalogTables, classLoader));
+            try (ConnectorScope scope =
+                    new ConnectorScope(
+                            classLoader,
+                            "transform",
+                            readonlyConfig.get(PLUGIN_NAME),
+                            pluginJars)) {
+                datasetCatalogTables.put(
+                        output,
+                        jobConfigSupportService.resolveTransformCatalogTables(
+                                readonlyConfig, inputCatalogTables, scope.classLoader()));
+            }
         }
         return datasetCatalogTables;
     }
@@ -357,7 +344,8 @@ public class SinkSaveModePreviewService {
         Function<org.apache.seatunnel.api.common.PluginIdentifier, SeaTunnelSink>
                 fallbackCreateSink =
                         pluginIdentifier ->
-                                new SeaTunnelSinkPluginDiscovery()
+                                new SeaTunnelSinkPluginDiscovery(
+                                                ConnectorScope.keepClasspathFixed())
                                         .createPluginInstance(pluginIdentifier);
         SeaTunnelSink<?, ?, ?, ?> sink =
                 FactoryUtil.createAndPrepareSink(

@@ -20,17 +20,23 @@ package io.github.leonyoah.stx.proxy.service.config;
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigFactory;
 
+import org.apache.seatunnel.api.table.factory.Factory;
+
 import org.junit.jupiter.api.Test;
 
+import io.github.leonyoah.stx.proxy.service.plugin.ConnectorScope;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 
+import java.net.URLClassLoader;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -117,6 +123,61 @@ class CatalogTableBatchResolverTest {
                                             return Collections.emptyList();
                                         }));
         assertTrue(CatalogTableBatchResolver.isCancellation(error));
+    }
+
+    @Test
+    void cancelledBatchRetainsExplicitLoaderUntilWorkerExits() throws Exception {
+        String jdbc =
+                "target/it-plugins/connector-jdbc-"
+                        + Factory.class.getPackage().getImplementationVersion()
+                        + ".jar";
+        AtomicBoolean cancelled = new AtomicBoolean();
+        CompletableFuture<Void> resume = new CompletableFuture<>();
+        CompletableFuture<Boolean> worker = new CompletableFuture<>();
+        ProgressListener listener =
+                new ProgressListener() {
+                    @Override
+                    public boolean isCancelled() {
+                        return cancelled.get();
+                    }
+                };
+        try (ConnectorScope scope =
+                new ConnectorScope(
+                        getClass().getClassLoader(),
+                        "source",
+                        "Jdbc",
+                        Collections.singletonList(jdbc))) {
+            URLClassLoader loader = (URLClassLoader) scope.classLoader();
+            ProxyException error =
+                    assertThrows(
+                            ProxyException.class,
+                            () ->
+                                    CatalogTableBatchResolver.mapOrdered(
+                                            Arrays.asList(1, 2),
+                                            loader,
+                                            listener,
+                                            item -> {
+                                                cancelled.set(true);
+                                                resume.join();
+                                                worker.complete(
+                                                        Thread.currentThread()
+                                                                                .getContextClassLoader()
+                                                                        == loader
+                                                                && loader.findResource(
+                                                                                "META-INF/services/"
+                                                                                        + Factory
+                                                                                                .class
+                                                                                                .getName())
+                                                                        != null);
+                                                return item;
+                                            },
+                                            (index, result) -> {},
+                                            1));
+            assertTrue(CatalogTableBatchResolver.isCancellation(error));
+        } finally {
+            resume.complete(null);
+        }
+        assertTrue(worker.get(5, TimeUnit.SECONDS));
     }
 
     @Test

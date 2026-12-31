@@ -27,12 +27,11 @@ import org.apache.seatunnel.api.table.catalog.TablePath;
 import org.apache.seatunnel.api.table.catalog.TableSchema;
 import org.apache.seatunnel.api.table.factory.FactoryUtil;
 
-import io.github.leonyoah.stx.proxy.service.plugin.PluginClassLoaderUtils;
+import io.github.leonyoah.stx.proxy.service.plugin.ConnectorScope;
 import io.github.leonyoah.stx.proxy.service.support.ProbeExecutionUtils;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.ProxyRequestUtils;
 
-import java.net.URLClassLoader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,62 +62,41 @@ public class CatalogProbeService {
         Object rawTablePath = request.get("tablePath");
 
         ClassLoader parent = Thread.currentThread().getContextClassLoader();
-        ClassLoader probeClassLoader = parent;
-        URLClassLoader urlClassLoader = null;
-
-        try {
-            if (!pluginJars.isEmpty()) {
-                urlClassLoader = PluginClassLoaderUtils.createClassLoader(pluginJars, parent);
-                probeClassLoader = urlClassLoader;
-            } else {
-                urlClassLoader = PluginClassLoaderUtils.createClassLoaderFromSeatunnelHome(parent);
-                if (urlClassLoader != null) {
-                    probeClassLoader = urlClassLoader;
-                }
+        try (ConnectorScope scope =
+                new ConnectorScope(parent, "catalog", factoryIdentifier, pluginJars)) {
+            Optional<Catalog> optionalCatalog =
+                    FactoryUtil.createOptionalCatalog(
+                            catalogName,
+                            ReadonlyConfig.fromMap(options),
+                            scope.classLoader(),
+                            factoryIdentifier);
+            if (!optionalCatalog.isPresent()) {
+                throw new ProxyException(
+                        400, "Catalog factory not found for identifier: " + factoryIdentifier);
             }
-
-            Thread currentThread = Thread.currentThread();
-            ClassLoader originalClassLoader = currentThread.getContextClassLoader();
-            currentThread.setContextClassLoader(probeClassLoader);
-            try {
-                Optional<Catalog> optionalCatalog =
-                        FactoryUtil.createOptionalCatalog(
-                                catalogName,
-                                ReadonlyConfig.fromMap(options),
-                                probeClassLoader,
-                                factoryIdentifier);
-                if (!optionalCatalog.isPresent()) {
-                    throw new ProxyException(
-                            400, "Catalog factory not found for identifier: " + factoryIdentifier);
+            try (Catalog catalog = optionalCatalog.get()) {
+                catalog.open();
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("ok", true);
+                response.put("factoryIdentifier", factoryIdentifier);
+                response.put("catalogName", catalog.name());
+                response.put("defaultDatabase", catalog.getDefaultDatabase());
+                if (includeDatabases) {
+                    response.put("databases", catalog.listDatabases());
                 }
-                try (Catalog catalog = optionalCatalog.get()) {
-                    catalog.open();
-                    Map<String, Object> response = new LinkedHashMap<>();
-                    response.put("ok", true);
-                    response.put("factoryIdentifier", factoryIdentifier);
-                    response.put("catalogName", catalog.name());
-                    response.put("defaultDatabase", catalog.getDefaultDatabase());
-                    if (includeDatabases) {
-                        response.put("databases", catalog.listDatabases());
-                    }
-                    if (databaseName != null) {
-                        response.put("tables", catalog.listTables(databaseName));
-                    }
-                    TablePath tablePath = resolveTablePath(rawTablePath);
-                    if (tablePath != null) {
-                        response.put("table", serializeCatalogTable(catalog.getTable(tablePath)));
-                    }
-                    return response;
+                if (databaseName != null) {
+                    response.put("tables", catalog.listTables(databaseName));
                 }
-            } finally {
-                currentThread.setContextClassLoader(originalClassLoader);
+                TablePath tablePath = resolveTablePath(rawTablePath);
+                if (tablePath != null) {
+                    response.put("table", serializeCatalogTable(catalog.getTable(tablePath)));
+                }
+                return response;
             }
         } catch (ProxyException e) {
             throw e;
         } catch (Exception e) {
             throw new ProxyException(500, "Catalog probe failed: " + e.getMessage(), e);
-        } finally {
-            PluginClassLoaderUtils.closeQuietly(urlClassLoader);
         }
     }
 

@@ -63,3 +63,33 @@ func TestResolvedSeedProfileBaselineVersion_PrefersSeedReviewedVersionOverLegacy
 		t.Fatalf("expected profile baseline 2.3.13 for exact reviewed version, got %q", baseline)
 	}
 }
+
+func TestOpenGaussDriverIsOnlyInstalledForJdbcDialect(t *testing.T) {
+	for _, version := range []string{"2.3.13", "3.1.0"} {
+		t.Run(version, func(t *testing.T) {
+			seed, err := loadOfficialDependencySeed(version)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cdcFound bool
+			var drivers int
+			for _, profile := range seed.Profiles {
+				if profile.PluginName == "cdc-opengauss" {
+					cdcFound = true
+				}
+				for _, item := range profile.Items {
+					if item.ArtifactID != "opengauss-jdbc" {
+						continue
+					}
+					drivers++
+					if profile.PluginName != "jdbc" || profile.ProfileKey != "opengauss" || item.Version != "5.1.0-og" || item.TargetDir != "plugins/connector-jdbc" {
+						t.Fatalf("unexpected openGauss driver in %s/%s: %+v", profile.PluginName, profile.ProfileKey, item)
+					}
+				}
+			}
+			if !cdcFound || drivers != 1 {
+				t.Fatalf("expected CDC profile and one JDBC driver, got CDC=%v drivers=%d", cdcFound, drivers)
+			}
+		})
+	}
+}

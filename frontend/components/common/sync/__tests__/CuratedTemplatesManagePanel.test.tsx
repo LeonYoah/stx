@@ -36,8 +36,16 @@ vi.mock('next-intl', () => ({
       curatedManage: '模板管理',
       templateLibraryCurated: '精选',
       templateLibraryPlugins: '插件默认',
-      curatedSectionFilter: '筛选分区',
+      curatedSectionFilter: '筛选模板类型',
+      curatedEnv: '环境',
+      curatedSource: '读取',
+      curatedTransform: '转换',
+      curatedSink: '写入',
+      curatedMultiSection: '多段脚本',
+      curatedMultiSectionHint: '插入多段脚本会替换编辑器中的全部内容',
       searchCurated: '搜索精选…',
+      search: '搜索',
+      newCreate: '新建',
       clearSearch: '清除搜索',
       all: '全部',
       rawDefaultParamHint: '按集群已装插件生成全部参数清单',
@@ -71,11 +79,11 @@ vi.mock('next-intl', () => ({
       curatedBuiltinReadonly: '系统只读',
       curatedOriginBuiltin: '系统',
       curatedOriginUser: '我的',
-      curatedSectionAll: '全部分区',
+      curatedSectionAll: '全部类型',
       curatedOriginAll: '全部来源',
       curatedSaveName: '模板名称',
       curatedSaveDescription: '描述',
-      curatedSaveSection: '分区',
+      curatedSaveSection: '模板类型',
       save: '保存',
       cancel: '取消',
       close: '关闭',
@@ -182,6 +190,46 @@ describe('CuratedTemplatesManagePanel', () => {
     const menu = within(await screen.findByRole('menu'));
     expect(menu.getAllByRole('menuitem')).toHaveLength(1);
     expect(menu.getByRole('menuitem', {name: '创建副本'})).toBeEnabled();
+  });
+
+  it('filters multiple template types and labels multi-section scripts consistently', async () => {
+    const script = {
+      ...mockTemplates[0],
+      builtin_id: 'example',
+      name: 'Example',
+      section: 'combo' as const,
+      content: 'source {}\nsink {}',
+    };
+    vi.mocked(services.sync.listCuratedTemplates).mockResolvedValue({
+      items: [...mockTemplates, script],
+      total: 3,
+    });
+    const onInsert = vi.fn();
+    render(<CuratedTemplatesManagePanel onInsert={onInsert} />);
+    await screen.findByText(script.name);
+    const filter = within(screen.getByRole('group', {name: '筛选模板类型'}));
+    const multi = filter.getByRole('button', {name: '多段脚本'});
+    const read = filter.getByRole('button', {name: '读取'});
+    fireEvent.click(multi);
+    expect(multi).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(mockTemplates[0].name)).toBeNull();
+    fireEvent.click(read);
+    expect(screen.getByText(mockTemplates[0].name)).toBeInTheDocument();
+    expect(screen.getByText(script.name)).toBeInTheDocument();
+    expect(screen.queryByText(mockTemplates[1].name)).toBeNull();
+    fireEvent.click(read);
+    fireEvent.click(screen.getByRole('button', {name: '插入'}));
+    expect(onInsert).toHaveBeenCalledWith(script);
+    fireEvent.click(screen.getByRole('button', {name: '展开脚本'}));
+    expect(screen.getByText('HOCON · 多段脚本')).toBeInTheDocument();
+    expect(screen.queryByText(/combo/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: '预览'}));
+    const preview = within(await screen.findByRole('dialog'));
+    expect(preview.getByText('多段脚本')).toBeInTheDocument();
+    fireEvent.click(preview.getByRole('button', {name: '创建副本'}));
+    await waitFor(() =>
+      expect(screen.getByLabelText('模板类型')).toHaveTextContent('多段脚本'),
+    );
   });
 
   it('keeps editing and deletion available for owned templates only', async () => {
@@ -400,7 +448,7 @@ describe('CuratedTemplatesManagePanel', () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText('模板名称')).toBeInTheDocument();
-      expect(screen.getByLabelText('分区')).toBeInTheDocument();
+      expect(screen.getByLabelText('模板类型')).toBeInTheDocument();
       expect(screen.getByLabelText('描述')).toBeInTheDocument();
       expect(screen.getByText('模板内容')).toBeInTheDocument();
       const monacoEditors = screen.getAllByTestId('monaco-editor');

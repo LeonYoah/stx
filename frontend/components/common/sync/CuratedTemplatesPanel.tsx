@@ -38,20 +38,14 @@ import {
 } from '@/components/ui/select';
 import {cn} from '@/lib/utils';
 import {CopyButton} from '@/components/arc/copy-button/copy-button';
-import type {
-  SyncCuratedSection,
-  SyncCuratedTemplateView,
-} from '@/lib/services/sync';
+import type {SyncCuratedTemplateView} from '@/lib/services/sync';
 import services from '@/lib/services';
 import {curatedTemplateKey, curatedTemplateRef} from './sync-studio-utils';
-
-const SECTION_ORDER: SyncCuratedSection[] = [
-  'env',
-  'source',
-  'transform',
-  'sink',
-  'combo',
-];
+import {
+  CURATED_SECTIONS,
+  CuratedSectionOptions,
+  useCuratedSectionLabels,
+} from './CuratedSections';
 
 export function CuratedTemplatesPanel({
   onInsert,
@@ -64,6 +58,7 @@ export function CuratedTemplatesPanel({
   refreshToken?: number;
 }) {
   const t = useTranslations('workbenchStudio');
+  const sectionLabels = useCuratedSectionLabels();
 
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<SyncCuratedTemplateView[]>([]);
@@ -103,7 +98,7 @@ export function CuratedTemplatesPanel({
       list.push(item);
       map.set(key, list);
     }
-    return SECTION_ORDER.filter((key) => map.has(key)).map((key) => ({
+    return CURATED_SECTIONS.filter((key) => map.has(key)).map((key) => ({
       section: key,
       items: map.get(key) || [],
     }));
@@ -169,16 +164,15 @@ export function CuratedTemplatesPanel({
 
       <div className='flex gap-2'>
         <Select value={section} onValueChange={setSection}>
-          <SelectTrigger className='h-8 text-xs'>
+          <SelectTrigger
+            aria-label={t('curatedSectionFilter')}
+            className='h-8 text-xs'
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value='all'>{t('curatedSectionAll')}</SelectItem>
-            <SelectItem value='env'>env</SelectItem>
-            <SelectItem value='source'>source</SelectItem>
-            <SelectItem value='transform'>transform</SelectItem>
-            <SelectItem value='sink'>sink</SelectItem>
-            <SelectItem value='combo'>combo</SelectItem>
+            <CuratedSectionOptions />
           </SelectContent>
         </Select>
         <Input
@@ -208,7 +202,7 @@ export function CuratedTemplatesPanel({
           {grouped.map((group) => (
             <div key={group.section} className='space-y-1'>
               <div className='text-[10px] uppercase tracking-wide text-muted-foreground sticky top-0 bg-muted/10 py-0.5'>
-                {group.section}
+                {sectionLabels[group.section]}
               </div>
               {group.items.map((item) => {
                 const key = curatedTemplateKey(item);

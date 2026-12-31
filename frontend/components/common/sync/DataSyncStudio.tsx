@@ -134,7 +134,6 @@ import {ScrollArea} from '@/components/ui/scroll-area';
 import {
   Select,
   SelectContent,
-  SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -194,6 +193,7 @@ import {DraftSaveStatusBadge} from './DraftSaveStatusBadge';
 import {StudioFileTabs} from './StudioFileTabs';
 import {WorkbenchLeaveDialog} from './WorkbenchLeaveDialog';
 import {SettingsSidebarPanel} from './SettingsSidebarPanel';
+import {CuratedSectionOptions} from './CuratedSections';
 import {CuratedTemplatesManagePanel} from './CuratedTemplatesManagePanel';
 import {
   VersionSidebarPanel,
@@ -2337,7 +2337,7 @@ export function DataSyncStudio() {
         setCuratedSaveName(
           baseName
             ? `${baseName} · curated`
-            : `curated-${section}-${Date.now().toString(36)}`,
+            : `curated-${section === 'combo' ? 'script' : section}-${Date.now().toString(36)}`,
         );
         setCuratedSaveDescription('');
         setCuratedSaveDialogOpen(true);
@@ -6750,7 +6750,9 @@ export function DataSyncStudio() {
               />
             </div>
             <div className='grid gap-2'>
-              <Label>{t('curatedSaveSection')}</Label>
+              <Label htmlFor='curated-save-section'>
+                {t('curatedSaveSection')}
+              </Label>
               <Select
                 value={curatedSaveSection}
                 onValueChange={(value) =>
@@ -6758,15 +6760,14 @@ export function DataSyncStudio() {
                 }
                 disabled={curatedSaving}
               >
-                <SelectTrigger className='h-9 w-full text-sm'>
+                <SelectTrigger
+                  id='curated-save-section'
+                  className='h-9 w-full text-sm'
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value='env'>env</SelectItem>
-                  <SelectItem value='source'>source</SelectItem>
-                  <SelectItem value='transform'>transform</SelectItem>
-                  <SelectItem value='sink'>sink</SelectItem>
-                  <SelectItem value='combo'>combo</SelectItem>
+                  <CuratedSectionOptions />
                 </SelectContent>
               </Select>
             </div>

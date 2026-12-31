@@ -46,7 +46,6 @@ import {Button as ArcButton} from '@/components/arc/button/button';
 import {
   Select,
   SelectContent,
-  SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -59,9 +58,13 @@ import type {
 } from '@/lib/services/sync';
 import services from '@/lib/services';
 import {DropdownMenu} from '@/components/arc/dropdown-menu/dropdown-menu';
-import {ChipGroup} from '@/components/arc/chip-group/chip-group';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import {
+  CuratedSectionFilter,
+  CuratedSectionOptions,
+  useCuratedSectionLabels,
+} from './CuratedSections';
 import {TemplatePluginSelect} from './TemplatePluginSelect';
 import {
   curatedTemplateKey,
@@ -120,6 +123,7 @@ export function CuratedTemplatesManagePanel({
   };
 }) {
   const t = useTranslations('workbenchStudio');
+  const sectionLabels = useCuratedSectionLabels();
   const {resolvedTheme} = useTheme();
   const monacoTheme = resolvedTheme === 'light' ? 'vs' : 'vs-dark';
 
@@ -444,7 +448,7 @@ export function CuratedTemplatesManagePanel({
               label={t('searchCurated')}
               value={query}
               onValueChange={setQuery}
-              placeholder={t('searchCurated')}
+              placeholder={t('search')}
               clearLabel={t('clearSearch')}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
@@ -456,26 +460,15 @@ export function CuratedTemplatesManagePanel({
           <Button
             type='button'
             size='sm'
-            className='h-9 shrink-0 px-2 text-[11px]'
+            aria-label={t('curatedCreate')}
+            className='h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs'
             onClick={() => openEditor('create')}
           >
-            <Plus className='mr-1 size-3.5' />
-            {t('curatedCreate')}
+            <Plus className='size-3.5' />
+            {t('newCreate')}
           </Button>
         </div>
-        <ChipGroup
-          label={t('curatedSectionFilter')}
-          multiple
-          value={sections}
-          onValueChange={setSections}
-          options={[
-            {value: 'env', label: 'env'},
-            {value: 'source', label: 'source'},
-            {value: 'transform', label: 'transform'},
-            {value: 'sink', label: 'sink'},
-            {value: 'combo', label: 'combo'},
-          ]}
-        />
+        <CuratedSectionFilter value={sections} onValueChange={setSections} />
         <SegmentedControl
           className='w-full'
           label={t('curatedOriginAll')}
@@ -553,9 +546,9 @@ export function CuratedTemplatesManagePanel({
                   )}
                   <Badge
                     variant='outline'
-                    className='text-[9px] px-1 py-0 shrink-0 font-mono'
+                    className='shrink-0 whitespace-nowrap px-1 py-0 text-[10px]'
                   >
-                    {item.section}
+                    {sectionLabels[item.section]}
                   </Badge>
                 </div>
                 {description ? (
@@ -642,7 +635,10 @@ export function CuratedTemplatesManagePanel({
                   <div className='mt-2 min-w-0 overflow-hidden rounded-md border border-border/60 bg-muted/20'>
                     <div className='flex min-w-0 items-center whitespace-nowrap border-b border-border/40 bg-muted/30 py-0.5 pl-1.5 pr-0.5 text-[11px] text-muted-foreground @[210px]:gap-1 @[210px]:pl-2.5 @[210px]:pr-1 @[210px]:text-xs'>
                       <span className='mr-auto whitespace-nowrap font-mono font-medium'>
-                        HOCON · {item.section}
+                        HOCON ·{' '}
+                        {item.section === 'combo'
+                          ? sectionLabels.combo
+                          : item.section}
                       </span>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -714,8 +710,8 @@ export function CuratedTemplatesManagePanel({
                   <Badge variant='secondary' className='text-xs'>
                     {getOriginLabel(previewItem.origin)}
                   </Badge>
-                  <Badge variant='outline' className='text-xs font-mono'>
-                    {previewItem.section}
+                  <Badge variant='outline' className='whitespace-nowrap text-xs'>
+                    {sectionLabels[previewItem.section]}
                   </Badge>
                 </span>
               ) : null}
@@ -842,11 +838,7 @@ export function CuratedTemplatesManagePanel({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value='env'>env</SelectItem>
-                    <SelectItem value='source'>source</SelectItem>
-                    <SelectItem value='transform'>transform</SelectItem>
-                    <SelectItem value='sink'>sink</SelectItem>
-                    <SelectItem value='combo'>combo</SelectItem>
+                    <CuratedSectionOptions />
                   </SelectContent>
                 </Select>
               </div>

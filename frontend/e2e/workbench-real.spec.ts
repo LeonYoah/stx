@@ -120,10 +120,40 @@ test('copies curated templates and inserts the selected script independently', a
   await expect(origins.getByRole('button')).toHaveCount(3);
   const system = origins.getByRole('button', {name: /^(系统|System)$/});
   const search = library.getByRole('searchbox');
+  const types = library.getByRole('group', {name: /筛选模板类型|Filter template types/i});
+  const handle = page.getByRole('separator', {name: /调整右侧栏宽度|Resize sidebar/i});
+  await handle.press('Home');
+  await expect(handle).toHaveAttribute('aria-valuenow', '280');
+  const typeLayout = () => types.evaluate((group) => {
+    const rect = group.getBoundingClientRect();
+    return Array.from(group.querySelectorAll('button'), (button) => {
+      const box = button.getBoundingClientRect();
+      return {x: box.left - rect.left, y: box.top - rect.top, width: box.width};
+    });
+  });
+  const write = types.getByRole('button', {name: /^(写入|Write)$/});
+  const multi = types.getByRole('button', {name: /^(多段脚本|Multi-part)$/});
+  await system.click();
+  await expect(types.getByRole('button')).toHaveCount(5);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const layout = await typeLayout();
+  expect(new Set(layout.map((item) => item.y)).size).toBe(1);
+  expect(await types.evaluate((group) => group.scrollWidth <= group.clientWidth)).toBe(true);
+  await multi.click();
+  await write.click();
+  expect(await typeLayout()).toEqual(layout);
+  await write.click();
+  await expect(multi).toHaveAttribute('aria-pressed', 'true');
+  await library.getByRole('button', {name: /^(插入|Insert)$/i}).first().click();
+  const replace = page.getByRole('alertdialog');
+  await expect(replace).toContainText(/多段脚本|multi-part script/i);
+  await replace.getByRole('button', {name: /^(取消|Cancel)$/i}).click();
+  await expect(editor).toContainText('parallelism');
+  await multi.click();
   const selectConsole = async () => {
     await system.click();
     await search.fill('Console');
-    await library.getByRole('button', {name: 'sink', exact: true}).click();
+    await write.click();
     await expect(library.getByText('Console', {exact: true})).toBeVisible();
   };
   await selectConsole();
@@ -143,6 +173,7 @@ test('copies curated templates and inserts the selected script independently', a
   await expect(dialog).toBeHidden();
   const mine = origins.getByRole('button', {name: /^(我的|Mine)$/});
   await expect(mine).toHaveAttribute('aria-pressed', 'true');
+  await expect(write).toHaveAttribute('aria-pressed', 'false');
   await search.fill(marker);
   await expect(library.getByText(marker, {exact: true})).toBeVisible();
   await more.click();

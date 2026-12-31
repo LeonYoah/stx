@@ -33,14 +33,17 @@ const externalRefCancelPoll = 2 * time.Second
 
 // attachExternalRef 在同一外部引用仍有作业时接管或等到停止完成。
 // attachExternalRef attaches to a still-running job on the same ref, or waits out cancellation.
-func (s *Service) attachExternalRef(ctx context.Context, ref string) (*JobInstance, error) {
-	ref = strings.TrimSpace(ref)
+func (s *Service) attachExternalRef(ctx context.Context, taskID uint, opts *SubmitOptions) (*JobInstance, error) {
+	ref := opts.externalRef()
 	if ref == "" {
 		return nil, nil
 	}
 	existing, err := s.repo.GetActiveJobByExternalRef(ctx, ref)
 	if err != nil || existing == nil {
 		return nil, err
+	}
+	if existing.TaskID != taskID {
+		return nil, ErrAttachGenerationMismatch
 	}
 	if isCancellingJobStatus(existing.Status) {
 		deadline := time.Now().Add(externalRefCancelWait)
@@ -76,37 +79,34 @@ func (s *Service) attachExternalRef(ctx context.Context, ref string) (*JobInstan
 	if !isActiveJobStatus(existing.Status) {
 		return nil, nil
 	}
-	existing.AttachGeneration++
-	if existing.AttachGeneration < 1 {
-		existing.AttachGeneration = 1
-	}
-	if err := s.repo.UpdateJobInstance(ctx, existing); err != nil {
-		return nil, err
-	}
-	return existing, nil
+	return s.repo.attachJobGuard(ctx, existing, opts.GuardID)
 }
 
-// CancelJobByRef 按外部引用停止作业；generation 为 0 时使用当前代次。
-// CancelJobByRef stops the job for an external ref; generation 0 means "use the current generation".
 func (s *Service) CancelJobByRef(ctx context.Context, actor executionapp.Actor, ref string, generation int) (*JobInstance, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return nil, nil
+	return s.cancelJobByRef(ctx, actor, CancelByRefRequest{ExternalRef: ref, AttachGeneration: generation})
+}
+
+func (s *Service) cancelJobByRef(ctx context.Context, actor executionapp.Actor, req CancelByRefRequest) (*JobInstance, error) {
+	var existing *JobInstance
+	var err error
+	if req.GuardID != "" {
+		existing, err = s.repo.activeJobForGuard(ctx, req.TaskID, req.GuardID)
+	} else {
+		existing, err = s.repo.GetActiveJobByExternalRef(ctx, strings.TrimSpace(req.ExternalRef))
 	}
-	existing, err := s.repo.GetActiveJobByExternalRef(ctx, ref)
-	if err != nil {
+	if err != nil || existing == nil {
 		return nil, err
 	}
-	if existing == nil {
-		return nil, nil
-	}
-	if generation > 0 && existing.AttachGeneration != generation {
+	if req.GuardID != "" && req.ExternalRef != "" && existing.ExternalRef != req.ExternalRef {
 		return nil, ErrAttachGenerationMismatch
 	}
-	if isFinalNormalizedJobStatus(existing.Status) {
-		return existing, nil
+	if req.AttachGeneration > 0 && existing.AttachGeneration != req.AttachGeneration {
+		return nil, ErrAttachGenerationMismatch
 	}
-	return s.CancelJobForActor(ctx, actor, existing.ID, false)
+	if req.GuardID != "" && (isCancellingJobStatus(existing.Status) || (req.BatchOnly && !jobIsBatch(existing))) {
+		return nil, nil
+	}
+	return s.cancelJobForActor(ctx, actor, existing.ID, false, existing)
 }
 
 func (s *Service) enforceSchedulerScope(context.Context, uint, uint) error {

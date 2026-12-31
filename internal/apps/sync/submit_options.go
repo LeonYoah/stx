@@ -34,6 +34,7 @@ const (
 )
 
 type SubmitOptions struct {
+	GuardID              string
 	Draft                *TaskDraftPayload
 	Variables            map[string]string
 	ExternalRef          string
@@ -49,6 +50,9 @@ type SubmitOptions struct {
 // CancelByRefRequest 按外部引用停止作业。
 // CancelByRefRequest stops a job by its external scheduler reference.
 type CancelByRefRequest struct {
+	GuardID          string `json:"guard_id,omitempty" binding:"omitempty,uuid4"`
+	TaskID           uint   `json:"task_id,omitempty" binding:"required_with=GuardID"`
+	BatchOnly        bool   `json:"batch_only,omitempty"`
 	ExternalRef      string `json:"external_ref"`
 	AttachGeneration int    `json:"attach_generation"`
 }
@@ -57,6 +61,7 @@ type CancelByRefRequest struct {
 // parseSubmitOptions converts an HTTP request into submit options and rejects leftover ${...} values.
 func parseSubmitOptions(req TaskActionRequest) (*SubmitOptions, error) {
 	opts := &SubmitOptions{
+		GuardID:              req.GuardID,
 		Draft:                req.Draft,
 		ExternalRef:          strings.TrimSpace(req.ExternalRef),
 		CloseJob:             req.CloseJob,
@@ -179,6 +184,7 @@ func applySubmitOptionsToInstance(instance *JobInstance, opts *SubmitOptions) {
 	if instance == nil || opts == nil {
 		return
 	}
+	instance.GuardID = opts.GuardID
 	if ref := opts.externalRef(); ref != "" {
 		instance.ExternalRef = ref
 		if instance.AttachGeneration <= 0 {

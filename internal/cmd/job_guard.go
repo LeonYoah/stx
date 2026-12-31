@@ -20,9 +20,11 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"strconv"
@@ -32,6 +34,7 @@ import (
 	cliClient "github.com/LeonYoah/stx/internal/cli/client"
 	cliConfig "github.com/LeonYoah/stx/internal/cli/config"
 	clioutput "github.com/LeonYoah/stx/internal/cli/output"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
@@ -45,34 +48,48 @@ const (
 // jobGuardRetryLimit is how long the guard retries cancel-by-ref after EOF without done; tests may shorten it.
 var jobGuardRetryLimit = 30 * time.Minute
 
+type jobGuardTarget struct {
+	TaskID           uint   `json:"task_id"`
+	GuardID          string `json:"guard_id"`
+	ExternalRef      string `json:"external_ref,omitempty"`
+	AttachGeneration int    `json:"attach_generation,omitempty"`
+	BatchOnly        bool   `json:"batch_only,omitempty"`
+}
+
 func newJobGuardCommand() *cobra.Command {
+	var launch bool
 	command := &cobra.Command{
 		Use:    jobGuardCommandName,
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			return runJobGuard(os.NewFile(3, "guard-pipe"))
+			pipe, notify := os.NewFile(3, "guard-pipe"), os.NewFile(4, "guard-ready")
+			defer pipe.Close()
+			defer notify.Close()
+			if launch {
+				return launchJobGuard(pipe, notify)
+			}
+			var target jobGuardTarget
+			if err := json.Unmarshal([]byte(os.Getenv("STX_GUARD_TARGET")), &target); err != nil {
+				return err
+			}
+			if target.TaskID == 0 || target.GuardID == "" {
+				return fmt.Errorf("invalid guard target")
+			}
+			if _, err := notify.Write([]byte{1}); err != nil {
+				return err
+			}
+			_ = notify.Close()
+			generation, done, err := readGuardPipe(pipe)
+			if err != nil || done {
+				return err
+			}
+			target.AttachGeneration = generation
+			return retryCancelByRef(os.Getenv("STX_SERVER"), os.Getenv("STX_TOKEN"), target)
 		},
 	}
+	command.Flags().BoolVar(&launch, "launch", false, "Start a detached job guard")
 	return command
-}
-
-func runJobGuard(pipe *os.File) error {
-	if pipe == nil {
-		return nil
-	}
-	defer pipe.Close()
-	ref := strings.TrimSpace(os.Getenv("STX_GUARD_REF"))
-	server := strings.TrimSpace(os.Getenv("STX_SERVER"))
-	token := strings.TrimSpace(os.Getenv("STX_TOKEN"))
-	generation, done, err := readGuardPipe(pipe)
-	if err != nil && !isEOF(err) {
-		return err
-	}
-	if done || strings.TrimSpace(ref) == "" {
-		return nil
-	}
-	return retryCancelByRef(server, token, ref, generation)
 }
 
 func readGuardPipe(reader io.Reader) (generation int, done bool, err error) {
@@ -92,7 +109,17 @@ func readGuardPipe(reader io.Reader) (generation int, done bool, err error) {
 	return generation, false, scanner.Err()
 }
 
-func retryCancelByRef(server, token, ref string, generation int) error {
+func (target jobGuardTarget) cancel(ctx context.Context, client *cliClient.Client) error {
+	if target.AttachGeneration <= 0 {
+		target.ExternalRef = ""
+	}
+	headers := map[string]string{"Idempotency-Key": "guard-" + uuid.NewString(), "X-STX-Confirm": "true"}
+	var data any
+	_, err := client.RequestWithHeaders(ctx, http.MethodPost, "/api/v1/sync/jobs/cancel-by-ref", target, headers, &data)
+	return err
+}
+
+func retryCancelByRef(server, token string, target jobGuardTarget) error {
 	if strings.TrimSpace(server) == "" || strings.TrimSpace(token) == "" {
 		return nil
 	}
@@ -100,25 +127,25 @@ func retryCancelByRef(server, token, ref string, generation int) error {
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(jobGuardRetryLimit)
-	backoff := 2 * time.Second
-	for time.Now().Before(deadline) {
-		headers := map[string]string{
-			"Idempotency-Key": fmt.Sprintf("guard-%s-%d-%d", ref, generation, time.Now().UnixNano()),
-			"X-STX-Confirm":   "true",
-		}
-		body := map[string]any{"external_ref": ref, "attach_generation": generation}
-		var data any
-		_, reqErr := client.RequestWithHeaders(context.Background(), "POST", "/api/v1/sync/jobs/cancel-by-ref", body, headers, &data)
-		if reqErr == nil || isIgnorableGuardCancelError(reqErr) {
+	ctx, cancel := context.WithTimeout(context.Background(), jobGuardRetryLimit)
+	defer cancel()
+	pendingUntil := time.Now().Add(2 * time.Minute)
+	for backoff := time.Second; ; backoff = min(2*backoff, 30*time.Second) {
+		reqErr := target.cancel(ctx, client)
+		if reqErr == nil {
 			return nil
 		}
-		time.Sleep(backoff)
-		if backoff < 30*time.Second {
-			backoff *= 2
+		var apiErr *cliClient.APIError
+		pending := target.AttachGeneration == 0 && time.Now().Before(pendingUntil) && errors.As(reqErr, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+		if !pending && isIgnorableGuardCancelError(reqErr) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(applyJitter(backoff, 0.25, rand.Float64())):
 		}
 	}
-	return nil
 }
 
 func writeGuardGeneration(pipe *os.File, generation int) {
@@ -136,10 +163,6 @@ func writeGuardDone(pipe *os.File) {
 	_ = pipe.Close()
 }
 
-func isEOF(err error) bool {
-	return err == io.EOF
-}
-
 func isIgnorableGuardCancelError(err error) bool {
 	if err == nil {
 		return true
@@ -147,7 +170,7 @@ func isIgnorableGuardCancelError(err error) bool {
 	var apiErr *cliClient.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.StatusCode {
-		case http.StatusConflict, http.StatusNotFound:
+		case http.StatusConflict, http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden, http.StatusBadRequest:
 			return true
 		}
 	}

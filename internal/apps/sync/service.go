@@ -2157,7 +2157,7 @@ func (s *Service) SubmitTaskWithOptions(ctx context.Context, id uint, createdBy 
 	if err := s.enforceSchedulerScope(ctx, id, 0); err != nil {
 		return nil, err
 	}
-	if attached, err := s.attachExternalRef(ctx, opts.externalRef()); err != nil {
+	if attached, err := s.attachExternalRef(ctx, id, opts); err != nil {
 		return nil, err
 	} else if attached != nil {
 		return attached, nil
@@ -2532,6 +2532,11 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 	if err != nil {
 		return nil, err
 	}
+	return s.cancelJobInstance(ctx, instance, stopWithSavepoint)
+}
+
+func (s *Service) cancelJobInstance(ctx context.Context, instance *JobInstance, stopWithSavepoint bool) (*JobInstance, error) {
+	id := instance.ID
 	if isFinalNormalizedJobStatus(instance.Status) {
 		return nil, ErrJobAlreadyFinished
 	}
@@ -2657,7 +2662,7 @@ func (s *Service) CancelJob(ctx context.Context, id uint, stopWithSavepoint bool
 	}
 
 	now := time.Now().UTC()
-	err = s.saveStopResult(ctx, instance, []JobStatus{JobStatusCancelRequested}, func(instance *JobInstance) map[string]any {
+	err := s.saveStopResult(ctx, instance, []JobStatus{JobStatusCancelRequested}, func(instance *JobInstance) map[string]any {
 		instance.Status = targetStatus
 		instance.ErrorMessage = ""
 		if !isFinalNormalizedJobStatus(targetStatus) {

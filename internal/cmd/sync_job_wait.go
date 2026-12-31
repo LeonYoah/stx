@@ -46,7 +46,7 @@ var jobWaitPollDelayFn func(elapsed time.Duration) time.Duration
 
 var jobWaitReconnectDelayFn func(attempt int) time.Duration
 
-var jobWaitUnreachableWindow = 5 * time.Minute
+const defaultJobUnreachableTimeout = 15 * time.Minute
 
 var submitRateLimitDelayFn func(base time.Duration, attempt int) time.Duration
 
@@ -62,7 +62,7 @@ const jobLogFollowChunkBytes = 64 * 1024
 
 var jobMetricsLogInterval = 30 * time.Second
 
-const defaultJobObservationTimeout = 3 * time.Minute
+const jobObservationWarningDelay = 3 * time.Minute
 
 const maxDrainJobLogAttempts = 8
 
@@ -130,16 +130,36 @@ func emitWriteOutcomeWarning(command *cobra.Command, operationID, requestID stri
 	})
 }
 
-type syncJobWaitConfig struct {
-	Mode               string
-	Timeout            time.Duration
+type jobWaitLimits struct {
 	ObservationTimeout time.Duration
-	UnreachableWindow  time.Duration
-	CloseJob           bool
-	FollowLogs         bool
-	LogMode            string
-	EventsJSON         bool
-	Pipe               *os.File
+	UnreachableTimeout time.Duration
+}
+
+func (limits *jobWaitLimits) addFlags(command *cobra.Command) {
+	command.Flags().DurationVar(&limits.ObservationTimeout, "observation-timeout", 0, "Exit without cancelling after this much stale engine status. By default (0), warn after 3m and keep waiting")
+	command.Flags().DurationVar(&limits.UnreachableTimeout, "unreachable-timeout", defaultJobUnreachableTimeout, "Exit without cancelling after this much continuous STX unavailability during --wait")
+}
+
+func (limits jobWaitLimits) validate() error {
+	if limits.ObservationTimeout < 0 {
+		return clioutput.NewError(clioutput.CodeUsage, "--observation-timeout must be zero or positive", clioutput.ExitUsage, false)
+	}
+	if limits.UnreachableTimeout <= 0 {
+		return clioutput.NewError(clioutput.CodeUsage, "--unreachable-timeout must be positive", clioutput.ExitUsage, false)
+	}
+	return nil
+}
+
+type syncJobWaitConfig struct {
+	jobWaitLimits
+	Mode       string
+	Timeout    time.Duration
+	CloseJob   bool
+	FollowLogs bool
+	LogMode    string
+	EventsJSON bool
+	Pipe       *os.File
+	Guard      jobGuardTarget
 }
 
 func parseRetryAfterDuration(raw string) time.Duration {
@@ -148,7 +168,7 @@ func parseRetryAfterDuration(raw string) time.Duration {
 		return time.Second
 	}
 	if seconds, err := strconv.Atoi(trimmed); err == nil {
-		if seconds <= 0 {
+		if seconds <= 0 || int64(seconds) > (1<<63-1)/int64(time.Second) {
 			return time.Second
 		}
 		return time.Duration(seconds) * time.Second
@@ -168,11 +188,8 @@ func nextSubmitRateLimitDelay(retryAfter string, attempt int) time.Duration {
 	if submitRateLimitDelayFn != nil {
 		return submitRateLimitDelayFn(base, attempt)
 	}
-	jitter := time.Duration(rand.Float64() * 0.25 * float64(base))
-	if jitter < 50*time.Millisecond {
-		jitter = time.Duration(50+rand.IntN(200)) * time.Millisecond
-	}
-	return base + jitter
+	window := min(time.Second<<min(max(attempt-1, 0), 3), time.Duration(1<<63-1)-base)
+	return base + time.Duration(rand.Float64()*float64(window))
 }
 
 func submitTaskWithRateLimitRetry(
@@ -254,7 +271,9 @@ func isTransientControlPlaneError(err error) bool {
 	var apiErr *cliClient.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.StatusCode {
-		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+			520, 521, 522, 523, 524, 598, 599:
 			return true
 		default:
 			return false
@@ -278,9 +297,9 @@ func waitLongPollTimeoutSeconds(logMode string) int {
 		if jobLogFollowInterval > 0 && jobLogFollowInterval < time.Second {
 			return 1
 		}
-		return streamLongPollTimeoutSeconds
+		return streamLongPollTimeoutSeconds - rand.IntN(2)
 	}
-	return defaultLongPollTimeoutSeconds
+	return defaultLongPollTimeoutSeconds - rand.IntN(6)
 }
 
 func resolveCLILogMode(command *cobra.Command, rawMode string, noFollowLogs bool) (string, error) {
@@ -416,18 +435,26 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 	logMode := effectiveWaitLogMode(cfg)
 	logState := newJobLogFollowState()
 	var staleSince time.Time
+	observationWarned := false
+	observationLimit := cfg.ObservationTimeout
+	if observationLimit == 0 {
+		observationLimit = jobObservationWarningDelay
+	}
 	var lastMetricsAt time.Time
 	var lastMetricsBlock string
 	var unreachableSince time.Time
 	transientAttempts := 0
-	unreachableWindow := cfg.UnreachableWindow
+	unreachableWindow := cfg.UnreachableTimeout
 	if unreachableWindow <= 0 {
-		unreachableWindow = jobWaitUnreachableWindow
+		unreachableWindow = defaultJobUnreachableTimeout
 	}
 	waitStartedAt := time.Now()
 	useLongPoll := true
-	longPollSeconds := waitLongPollTimeoutSeconds(logMode)
-	waitClient := client.WithTimeout(time.Duration(longPollSeconds+15) * time.Second)
+	maxPollSeconds := defaultLongPollTimeoutSeconds
+	if logMode == cliLogModeStream {
+		maxPollSeconds = streamLongPollTimeoutSeconds
+	}
+	waitClient := client.WithTimeout(time.Duration(maxPollSeconds+15) * time.Second)
 	writeGuardGeneration(cfg.Pipe, job.AttachGeneration)
 
 	if logMode == cliLogModeOnFailure {
@@ -446,20 +473,28 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 			requestID string
 			err       error
 		)
+		pollCtx := signalCtx
+		var stopPoll context.CancelFunc
+		if !unreachableSince.IsZero() {
+			pollCtx, stopPoll = context.WithDeadline(signalCtx, unreachableSince.Add(unreachableWindow))
+		}
 		if useLongPoll {
-			waitPath := jobWaitLongPollPath(job.ID, longPollSeconds, job.Status, job.UpdatedAt)
-			requestID, err = waitClient.Request(signalCtx, http.MethodGet, waitPath, nil, &latest)
-			if err != nil && isLongPollUnsupportedError(err) {
-				useLongPoll = false
-				continue
-			}
+			waitPath := jobWaitLongPollPath(job.ID, waitLongPollTimeoutSeconds(logMode), job.Status, job.UpdatedAt)
+			requestID, err = waitClient.Request(pollCtx, http.MethodGet, waitPath, nil, &latest)
 		} else {
-			requestID, err = client.Request(signalCtx, http.MethodGet, jobPollPath(job.ID), nil, &latest)
+			requestID, err = client.Request(pollCtx, http.MethodGet, jobPollPath(job.ID), nil, &latest)
+		}
+		if stopPoll != nil {
+			stopPoll()
+		}
+		if useLongPoll && isLongPollUnsupportedError(err) {
+			useLongPoll = false
+			continue
 		}
 		if err != nil {
 			if isWaitTimeout(signalCtx, cfg.Timeout) {
 				if cfg.CloseJob {
-					_ = cancelSyncJob(command.Context(), client, job.ID)
+					cfg.cancelOnExit(command.Context(), client, job.ID)
 				}
 				writeGuardDone(cfg.Pipe)
 				_ = renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON)
@@ -467,7 +502,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 			}
 			if signalCtx.Err() != nil {
 				if cfg.CloseJob {
-					_ = cancelSyncJob(command.Context(), client, job.ID)
+					cfg.cancelOnExit(command.Context(), client, job.ID)
 				}
 				writeGuardDone(cfg.Pipe)
 				_ = renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON)
@@ -480,7 +515,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 				}
 				transientAttempts++
 				elapsedUnreachable := now.Sub(unreachableSince)
-				if unreachableWindow > 0 && elapsedUnreachable >= unreachableWindow {
+				if elapsedUnreachable >= unreachableWindow {
 					message := fmt.Sprintf("STX control plane unreachable for %s; exiting without cancelling engine job %d: %v", formatCLIDuration(elapsedUnreachable.Round(time.Second)), job.ID, err)
 					_ = events.Emit(clioutput.Event{
 						Event:       "warning",
@@ -495,15 +530,11 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 					return clioutput.WrapError(err, clioutput.CodeNetwork, message, clioutput.ExitNetwork, true)
 				}
 				delay := nextControlPlaneReconnectDelay(transientAttempts)
-				if unreachableWindow > 0 {
-					remaining := unreachableWindow - elapsedUnreachable
-					if remaining < delay {
-						delay = remaining
-					}
-					if delay <= 0 {
-						delay = time.Millisecond
-					}
+				var apiErr *cliClient.APIError
+				if errors.As(err, &apiErr) && apiErr.RetryAfter != "" {
+					delay = max(delay, parseRetryAfterDuration(apiErr.RetryAfter)+time.Duration(rand.IntN(1000))*time.Millisecond)
 				}
+				delay = min(delay, unreachableWindow-elapsedUnreachable)
 				_ = events.Emit(clioutput.Event{
 					Event:       "warning",
 					Code:        "control_plane_unreachable",
@@ -518,7 +549,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 				case <-signalCtx.Done():
 					timer.Stop()
 					if cfg.CloseJob {
-						_ = cancelSyncJob(command.Context(), client, job.ID)
+						cfg.cancelOnExit(command.Context(), client, job.ID)
 					}
 					writeGuardDone(cfg.Pipe)
 					_ = renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON)
@@ -540,7 +571,6 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 		}
 		emitJobStatusEvent(events, operationID, requestID, job, latest)
 		job = latest
-		writeGuardGeneration(cfg.Pipe, job.AttachGeneration)
 
 		if logMode == cliLogModeStream {
 			_ = followJobLogsOnce(signalCtx, client, events, operationID, job.ID, logState)
@@ -548,27 +578,35 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 		lastMetricsAt, lastMetricsBlock = maybeEmitJobMetricsLog(events, operationID, requestID, job, lastMetricsAt, lastMetricsBlock, false)
 
 		status := strings.ToLower(strings.TrimSpace(job.Status))
-		if !isSyncJobTerminal(status) && staleObservationExceeded(job, cfg.ObservationTimeout, &staleSince) {
-			message := fmt.Sprintf("engine observation stale for at least %s while job status is %s", formatCLIDuration(cfg.ObservationTimeout), status)
+		stale := strings.EqualFold(strings.TrimSpace(job.SyncState), "stale")
+		if !stale {
+			observationWarned = false
+		}
+		if !isSyncJobTerminal(status) && staleObservationExceeded(job, observationLimit, &staleSince) && !observationWarned {
+			level, action := "warning", "continuing to wait"
+			if cfg.ObservationTimeout > 0 {
+				level, action = "error", "exiting without cancelling the job"
+			}
+			message := fmt.Sprintf("engine observation stale for at least %s while job %d status is %s, %s", formatCLIDuration(observationLimit), job.ID, status, action)
 			_ = events.Emit(clioutput.Event{
 				Event:       "job_observation_lost",
 				OperationID: operationID,
 				RequestID:   requestID,
-				Level:       "error",
+				Level:       level,
 				JobID:       job.ID,
 				Status:      status,
 				SyncState:   strings.TrimSpace(job.SyncState),
 				SyncLagMs:   job.SyncLagMs,
 				Message:     message,
 			})
-			if cfg.CloseJob {
-				_ = cancelSyncJob(command.Context(), client, job.ID)
+			if cfg.ObservationTimeout > 0 {
+				writeGuardDone(cfg.Pipe)
+				_ = renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON)
+				return clioutput.NewError(clioutput.CodeTimeout, message, clioutput.ExitTimeout, true)
 			}
-			writeGuardDone(cfg.Pipe)
-			_ = renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON)
-			return clioutput.NewError(clioutput.CodeTimeout, message, clioutput.ExitTimeout, true)
+			observationWarned = true
 		}
-		if streaming && status == "running" {
+		if streaming && status == "running" && !stale {
 			if logMode == cliLogModeStream {
 				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, maxDrainJobLogAttempts)
 			}
@@ -580,6 +618,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 			return nil
 		}
 		if isSyncJobTerminal(status) {
+			writeGuardDone(cfg.Pipe)
 			switch logMode {
 			case cliLogModeStream:
 				drainJobLogs(signalCtx, client, events, operationID, job.ID, logState, maxDrainJobLogAttempts)
@@ -589,7 +628,6 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 				}
 			}
 			_, lastMetricsBlock = maybeEmitJobMetricsLog(events, operationID, requestID, job, lastMetricsAt, lastMetricsBlock, true)
-			writeGuardDone(cfg.Pipe)
 			if err := renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON); err != nil {
 				return err
 			}
@@ -612,7 +650,7 @@ func waitSyncJob(command *cobra.Command, client *cliClient.Client, operationID s
 		case <-signalCtx.Done():
 			timer.Stop()
 			if cfg.CloseJob {
-				_ = cancelSyncJob(command.Context(), client, job.ID)
+				cfg.cancelOnExit(command.Context(), client, job.ID)
 			}
 			writeGuardDone(cfg.Pipe)
 			_ = renderWaitJobResult(command, operationID, requestID, job, cfg.EventsJSON)
@@ -645,6 +683,18 @@ func emitJobStatusEvent(writer *clioutput.EventWriter, operationID, requestID st
 		SyncLagMs:   latest.SyncLagMs,
 		Message:     status,
 	})
+}
+
+func (cfg syncJobWaitConfig) cancelOnExit(ctx context.Context, client *cliClient.Client, jobID uint) {
+	var err error
+	if cfg.Pipe != nil && cfg.Guard.ExternalRef != "" && cfg.Guard.AttachGeneration > 0 {
+		err = cfg.Guard.cancel(ctx, client)
+	} else {
+		err = cancelSyncJob(ctx, client, jobID)
+	}
+	if err != nil && cfg.Pipe != nil && !isIgnorableGuardCancelError(err) {
+		_ = cfg.Pipe.Close()
+	}
 }
 
 func cancelSyncJob(ctx context.Context, client *cliClient.Client, jobID uint) error {

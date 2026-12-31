@@ -183,6 +183,9 @@ func (w *EventWriter) emitTextLocked(event Event) error {
 		return writePlainLine(w.writer, "[stx] error: "+msg)
 	case "job_observation_lost":
 		msg := strings.TrimSpace(event.Message)
+		if event.Level == "warning" {
+			return writePlainLine(w.writer, "[stx] warn: "+msg)
+		}
 		if msg == "" {
 			msg = "engine observation lost"
 		}

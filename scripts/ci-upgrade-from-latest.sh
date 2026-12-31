@@ -722,12 +722,53 @@ systemd_active() {
   return 1
 }
 
+upgrade_jar_checksums() {
+  python3 - "$UPGRADE_PKG" <<'PYTHON'
+import hashlib
+import sys
+import tarfile
+
+names = ("stx-java-proxy-v2.jar", "stx-java-proxy-v3.jar", "stx-preview-sink.jar")
+paths = {"lib/" + name for name in names}
+found = {}
+with tarfile.open(sys.argv[1], "r|gz") as archive:
+    for item in archive:
+        path = item.name[2:] if item.name.startswith("./") else item.name
+        if path not in paths:
+            continue
+        if not item.isfile() or item.size == 0 or path in found:
+            sys.exit("invalid or duplicate upgrade JAR: " + path)
+        digest = hashlib.sha256()
+        with archive.extractfile(item) as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        found[path] = digest.hexdigest()
+for name in names:
+    if "lib/" + name not in found:
+        sys.exit("missing upgrade JAR: " + name)
+    print(found["lib/" + name], name)
+PYTHON
+}
+
+assert_upgrade_jars() {
+  local expected name actual
+  while read -r expected name; do
+    actual="$(sudo -n sha256sum "$INSTALL_DIR/lib/$name" | awk '{print $1}')" || actual=""
+    assert_true "installed $name matches upgrade bundle SHA-256" [ "$actual" = "$expected" ]
+    if [[ -z "$UPGRADE_BUNDLE" && -n "$RELEASES_DIR" && -f "$RELEASES_DIR/$name" ]]; then
+      assert_true "bundled $name matches dist/releases SHA-256" \
+        [ "$(sha256sum "$RELEASES_DIR/$name" | awk '{print $1}')" = "$expected" ]
+    fi
+  done <<<"$UPGRADE_JAR_CHECKSUMS"
+}
+
 assert_generic() {
   log "assertions: generic"
 
   assert_true "systemd active" systemd_active
   wait_for_frontend "$FRONTEND_URL" 60 || true
   assert_common_post_upgrade "$TARGET" "$FRONTEND_URL"
+  assert_upgrade_jars
 
   local post_build
   post_build="$(sudo -n cat "$INSTALL_DIR/frontend/.next/BUILD_ID" 2>/dev/null || true)"
@@ -898,6 +939,7 @@ main() {
     exit 0
   fi
   build_upgrade_package
+  UPGRADE_JAR_CHECKSUMS="$(upgrade_jar_checksums)" || die "invalid runtime JARs in $UPGRADE_PKG"
   if [[ "$OFFLINE_EXEC" == true || "$ONLINE_STAGE" == true ]]; then
     prepare_from_assets
   fi

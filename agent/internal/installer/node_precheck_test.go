@@ -132,3 +132,36 @@ func TestStatPathExpandsHomeDir(t *testing.T) {
 	}
 }
 
+func TestStatPathUsesAgentProxyHomeForPreviewJarsOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("STX_JAVA_PROXY_HOME", home)
+	t.Setenv("UNRELATED_HOME", home)
+	lib := filepath.Join(home, "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const name = "stx-preview-sink-v3.jar"
+	path := filepath.Join(lib, name)
+	if err := os.WriteFile(path, []byte("preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "other.jar"), []byte("other"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dirs := STXJavaProxyLibDirs("/opt/seatunnel"); dirs[0] != lib || dirs[1] != "/usr/local/lib/stx-agent/lib" || dirs[4] != "/opt/seatunnel/lib" {
+		t.Fatalf("dirs = %v", dirs)
+	}
+	const candidate = "$STX_JAVA_PROXY_HOME/lib/" + name
+	if got, err := StatPath(candidate); err != nil || !got.Exists || got.Path != path {
+		t.Fatalf("proxy home path = %+v, %v", got, err)
+	}
+	for _, input := range []string{"$UNRELATED_HOME/lib/" + name, "$STX_JAVA_PROXY_HOME/lib/other.jar", "$STX_JAVA_PROXY_HOME/lib/../lib/" + name} {
+		if got, err := StatPath(input); err != nil || got.Exists || got.Path != input {
+			t.Fatalf("unexpected expansion %q: %+v, %v", input, got, err)
+		}
+	}
+	t.Setenv("STX_JAVA_PROXY_HOME", "")
+	if got, err := StatPath(candidate); err != nil || got.Exists {
+		t.Fatalf("unset proxy home resolved: %+v, %v", got, err)
+	}
+}

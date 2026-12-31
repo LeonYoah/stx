@@ -241,8 +241,9 @@ func (s *Service) resolvePreviewSinkJarPathForTarget(
 			}
 			primary := uniqueTargets[0]
 			foundOnPrimary := false
-			for _, fileName := range fileNames {
-				for _, candidate := range previewSinkRemotePathCandidates(primary.InstallDir, fileName) {
+			for _, dir := range seatunnel.SupportJarLibDirs("$"+seatunnel.STXJavaProxyHome, "~", primary.InstallDir) {
+				for _, fileName := range fileNames {
+					candidate := filepath.Join(dir, fileName)
 					resolved, ok := s.statRemoteFile(ctx, primary.AgentID, candidate)
 					if !ok {
 						continue
@@ -250,7 +251,7 @@ func (s *Service) resolvePreviewSinkJarPathForTarget(
 					foundOnPrimary = true
 					allMatch := true
 					for _, peer := range uniqueTargets[1:] {
-						if _, peerOK := s.statRemoteFile(ctx, peer.AgentID, resolved); !peerOK {
+						if peerPath, peerOK := s.statRemoteFile(ctx, peer.AgentID, resolved); !peerOK || peerPath != resolved {
 							allMatch = false
 							break
 						}
@@ -265,8 +266,8 @@ func (s *Service) resolvePreviewSinkJarPathForTarget(
 		return "", false
 	}
 	if isLocal {
-		for _, fileName := range fileNames {
-			for _, dir := range localPreviewSinkLibDirs() {
+		for _, dir := range localPreviewSinkLibDirs() {
+			for _, fileName := range fileNames {
 				candidate := filepath.Join(dir, fileName)
 				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 					if absPath, absErr := filepath.Abs(candidate); absErr == nil {
@@ -278,18 +279,6 @@ func (s *Service) resolvePreviewSinkJarPathForTarget(
 		}
 	}
 	return "", false
-}
-
-func previewSinkRemotePathCandidates(installDir, fileName string) []string {
-	candidates := []string{
-		"~/.stx/agent/lib/" + fileName,
-		"/usr/local/lib/stx-agent/lib/" + fileName,
-		"/opt/stx/lib/" + fileName,
-	}
-	if trimmed := strings.TrimSpace(installDir); trimmed != "" {
-		candidates = append(candidates, filepath.Join(trimmed, "lib", fileName))
-	}
-	return candidates
 }
 
 func (s *Service) statRemoteFile(ctx context.Context, agentID, path string) (string, bool) {
@@ -323,7 +312,7 @@ func (s *Service) statRemoteFile(ctx context.Context, agentID, path string) (str
 	if resolved == "" {
 		resolved = path
 	}
-	if resolved == "~" || strings.HasPrefix(resolved, "~/") {
+	if !filepath.IsAbs(resolved) || filepath.Base(resolved) != filepath.Base(path) {
 		return "", false
 	}
 	return resolved, true
@@ -337,8 +326,9 @@ func readLocalPreviewSinkManifest(clusterVersion, explicitJar string) *seatunnel
 			}
 		}
 	}
-	for _, fileName := range seatunnel.PreviewSinkJarCandidates(clusterVersion) {
-		for _, dir := range localPreviewSinkLibDirs() {
+	fileNames := seatunnel.PreviewSinkJarCandidates(clusterVersion)
+	for _, dir := range localPreviewSinkLibDirs() {
+		for _, fileName := range fileNames {
 			candidate := filepath.Join(dir, fileName)
 			if info, err := os.Stat(candidate); err != nil || info.IsDir() {
 				continue
@@ -352,23 +342,12 @@ func readLocalPreviewSinkManifest(clusterVersion, explicitJar string) *seatunnel
 }
 
 func localPreviewSinkLibDirs() []string {
-	dirs := make([]string, 0, 10)
+	home, _ := os.UserHomeDir()
+	dirs := seatunnel.SupportJarLibDirs(os.Getenv(seatunnel.STXJavaProxyHome), home)
 	if exePath, err := os.Executable(); err == nil {
 		dirs = append(dirs, filepath.Join(filepath.Dir(exePath), "lib"))
 	}
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		dirs = append(dirs, filepath.Join(home, ".stx", "agent", "lib"))
-	}
-	dirs = append(dirs,
-		"/opt/stx/lib",
-		"/opt/stx/default-lib",
-		"/usr/local/lib/stx-agent/lib",
-		"./lib",
-		"./default-lib",
-		"../lib",
-		"../../lib",
-		"../../../lib",
-	)
+	dirs = append(dirs, "./default-lib", "../lib", "../../lib", "../../../lib")
 	return dirs
 }
 

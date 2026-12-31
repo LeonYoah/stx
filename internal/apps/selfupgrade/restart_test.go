@@ -37,11 +37,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// resolvedTempDir 返回解析过符号链接的临时目录：macOS 上 /var→/private/var，os.Chdir 后
-// os.Getwd 返回的是物理路径，拿未解析的 t.TempDir() 比较绝对路径会差一层。
-// resolvedTempDir returns the symlink-resolved temp dir: on macOS /var→/private/var, and
-// os.Getwd after os.Chdir reports the physical path, so comparing an unresolved t.TempDir()
-// against absolute paths the code under test produces mismatches by one level.
 func resolvedTempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -91,13 +86,6 @@ func waitTaskDone(t *testing.T, s *Service, id string) *TaskState {
 	for {
 		got, err := s.GetTask(id)
 		if err == nil && got.Status != StatusUpgrading {
-			// 终态可读后还有收尾 goroutine 在写任务/历史文件（回滚代理、catch-up、
-			// 任务主循环尾写）；等它们停了再返回，否则写盘会撞上测试结束的
-			// t.TempDir RemoveAll，造成 directory not empty 的偶发失败。
-			// After the terminal state is readable, tail writers may still touch
-			// task/history files (rollback agents, catch-up, task-loop tail writes);
-			// wait for them or their writes race the test's final t.TempDir RemoveAll
-			// into intermittent "directory not empty" failures.
 			s.taskWg.Wait()
 			return got
 		}
@@ -125,7 +113,6 @@ func TestExecuteRejectsInvalidModeAsBadRequest(t *testing.T) {
 			t.Fatalf("Execute(%+v) err = %v (status %d)", req, err, statusFor(err))
 		}
 	}
-	// 被拒绝的请求不能留下任务 / rejected requests must not leave a task behind
 	if st := s.Status(); (st.ActiveTask != nil && st.ActiveTask.Kind == "execute") || st.OverallStatus != StatusStaged {
 		t.Fatalf("status after rejected execute = %s %+v", st.OverallStatus, st.ActiveTask)
 	}
@@ -163,8 +150,6 @@ func TestHandlerExecuteMapsModeField(t *testing.T) {
 	}
 }
 
-// 演练不改变任何状态：仍是已预置、仍可升级，历史记录标记为 dry_run，重启只是计划。
-// A dry run changes nothing: still staged, update still available, history marked dry_run, restarts only planned.
 func TestDryRunChangesNothingAndCanBeFollowedByApply(t *testing.T) {
 	s := stagedTestService(t)
 	before := s.Status()
@@ -253,8 +238,6 @@ func TestDetectRestartStrategy(t *testing.T) {
 	}
 }
 
-// ---- watchdog ----
-
 type procs struct {
 	mu   sync.Mutex
 	pids []int
@@ -281,14 +264,11 @@ func writeScript(t *testing.T, path, body string) {
 	}
 }
 
-// fakeControlPlane 写就绪标记（与真实控制面在 NewService 中的行为一致）后常驻。
-// fakeControlPlane writes the ready marker (like the real control plane in NewService) and stays up.
 func fakeControlPlane(version string) string {
 	return fmt.Sprintf(`printf '{"pid":%%d,"version":"%s"}' $$ > "$STX_TEST_READY"
 exec sleep 300`, version)
 }
 
-// startProcess 启动一个后台进程并在测试结束时清理。/ startProcess starts a background process cleaned up after the test.
 func startProcess(t *testing.T, p *procs, name string, args ...string) int {
 	t.Helper()
 	cmd := exec.Command(name, args...)
@@ -300,8 +280,6 @@ func startProcess(t *testing.T, p *procs, name string, args ...string) int {
 	return cmd.Process.Pid
 }
 
-// fakeSeaTunnel 启动一个命令行形如 SeaTunnel 引擎的进程，用来断言重启流程从不触碰它。
-// fakeSeaTunnel starts a process whose command line looks like the SeaTunnel engine, to assert restarts never touch it.
 func fakeSeaTunnel(t *testing.T, p *procs) int {
 	t.Helper()
 	return startProcess(t, p, "/bin/sh", "-c", "while :; do sleep 1; done", "org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer")
@@ -335,7 +313,6 @@ func newWatchdogFixture(t *testing.T, newBody string) *watchdogFixture {
 	t.Cleanup(f.procs.killAll)
 	writeScript(t, f.exe, newBody)
 	writeScript(t, f.exe+".bak", fakeControlPlane("1.0.0"))
-	// 旧控制面：很快退出（模拟交棒后 os.Exit）。/ old control plane: exits shortly (the handover os.Exit).
 	oldPID := startProcess(t, f.procs, "sleep", "0.2")
 	f.plan = &restartPlan{
 		TaskID: "task-1", TargetVersion: "1.0.1", FromVersion: "1.0.0",
@@ -429,9 +406,6 @@ func TestWatchdogManagerThatNeverRestartsReportsFailure(t *testing.T) {
 	}
 }
 
-// 前端：换入新目录并以相同命令行重启；新前端起不来时恢复旧目录。只会对 node server.js 发信号。
-// Frontend: swap the new dir in and restart with the same command line; restore the old dir when the new one fails.
-// Only `node server.js` processes are ever signalled.
 func TestWatchdogRestartsBundledFrontend(t *testing.T) {
 	for _, bad := range []bool{false, true} {
 		t.Run(fmt.Sprintf("new_frontend_bad=%v", bad), func(t *testing.T) {
@@ -486,9 +460,6 @@ func TestWatchdogRestartsBundledFrontend(t *testing.T) {
 	}
 }
 
-// 前端进程识别不到时仍要换文件：plan.FrontendSwap 交棒前已换入，watchdog 成功时报 files-only 结果，
-// 控制面回滚时换回旧目录。/ With no detectable frontend process the files still get replaced: the swap
-// lands at handover, the watchdog reports a files-only result on success, and restores the old dir on rollback.
 func TestWatchdogReportsFilesOnlyFrontendSwap(t *testing.T) {
 	f := newWatchdogFixture(t, fakeControlPlane("1.0.1"))
 	app := filepath.Join(f.dir, "frontend")
@@ -589,8 +560,22 @@ func TestApplySwapsFrontendFilesWhenNoProcessDetected(t *testing.T) {
 	}
 }
 
+func stubManagerHandover(t *testing.T, s *Service) {
+	t.Helper()
+	old := runManagerCommandFn
+	t.Cleanup(func() { runManagerCommandFn = old })
+	runManagerCommandFn = func([]string, []string, string) error {
+		var plan restartPlan
+		if err := readJSONFile(s.restartPlanPath(), &plan); err != nil {
+			return err
+		}
+		return writeJSONFile(plan.ResultPath, restartResult{Status: restartOutcomeSucceeded})
+	}
+}
+
 func TestApplySwapsFrontendFilesUnderSystemdWithoutProcess(t *testing.T) {
 	h := newApplyHarness(t)
+	stubManagerHandover(t, h.s)
 	oldRead := restartReadFile
 	t.Cleanup(func() { restartReadFile = oldRead })
 	restartGetenv = func(k string) string {
@@ -627,10 +612,7 @@ func TestApplySwapsFrontendFilesUnderSystemdWithoutProcess(t *testing.T) {
 	if _, err := h.s.Execute(context.Background(), ExecuteRequest{Mode: ExecModeApply}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for h.plan == nil && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
+	h.s.taskWg.Wait()
 	if h.plan == nil || h.plan.Strategy.Kind != RestartStrategySystemd {
 		t.Fatalf("plan = %+v", h.plan)
 	}
@@ -653,8 +635,6 @@ func TestStopFrontendRefusesNonFrontendProcesses(t *testing.T) {
 		t.Fatal("stopFrontend must only signal node server.js processes")
 	}
 }
-
-// ---- 端到端：真实应用交棒与重启后收尾 / end to end: apply handover and post-restart finish ----
 
 type applyHarness struct {
 	s       *Service
@@ -722,8 +702,6 @@ func (h *applyHarness) runApply(t *testing.T) *TaskState {
 	return task
 }
 
-// 允许下发给 Agent 的子命令：只涉及 Agent 自身与 stx-java-proxy，从不包含 SeaTunnel 进程/作业操作。
-// Sub-commands allowed to reach Agents: only the Agent itself and stx-java-proxy, never SeaTunnel processes or jobs.
 var seaTunnelSafeSubCommands = map[string]bool{
 	subCommandAgentSelfUpdate:        true,
 	subCommandAgentSelfRollback:      true,
@@ -791,8 +769,6 @@ func TestApplyReplacesBinaryRestartsProxiesAndHandsOverRestart(t *testing.T) {
 	}
 	assertSeaTunnelSafe(t, h.fleet)
 
-	// 新进程（1.0.1）启动：写就绪标记，watchdog 报告成功后收尾。
-	// The new process (1.0.1) starts: writes the ready marker and finishes once the watchdog reports success.
 	stxversion.Version = "1.0.1"
 	s2 := NewService(h.dataDir)
 	s2.SetAgentFleet(h.fleet)
@@ -806,9 +782,6 @@ func TestApplyReplacesBinaryRestartsProxiesAndHandsOverRestart(t *testing.T) {
 	_ = writeJSONFile(h.plan.ResultPath, restartResult{Status: restartOutcomeSucceeded,
 		ControlPlane: ProcessRestart{Component: "control_plane", Strategy: RestartStrategyStandalone, Status: RestartSucceeded, OldPID: h.plan.OldPID, NewPID: 4242}})
 	done := waitTaskDone(t, s2, task.ID)
-	// h.s 也可能在任务文件被删前抢到收尾并起回滚写盘 goroutine，一并等掉。
-	// h.s can also win the finish race and spawn rollback writers before the task
-	// file is removed — drain them too.
 	h.s.taskWg.Wait()
 	if done.Status != StatusSucceeded || stepByCode(done.Steps, StepVerify).Status != StepSucceeded || stepByCode(done.Steps, StepRestart).Status != StepSucceeded {
 		t.Fatalf("finished task = %+v", done)
@@ -825,7 +798,6 @@ func TestApplyReplacesBinaryRestartsProxiesAndHandsOverRestart(t *testing.T) {
 			t.Errorf("%s should be cleaned up", f)
 		}
 	}
-	// 收尾只发生一次 / finishing happens once
 	if s3 := NewService(h.dataDir); s3.Status().ActiveTask != nil {
 		t.Fatal("a later start must not resume a finished task")
 	}
@@ -835,7 +807,6 @@ func TestApplyRollbackAfterFailedRestartRestoresAgentsAndProxies(t *testing.T) {
 	h := newApplyHarness(t)
 	task := h.runApply(t)
 
-	// watchdog 回滚后旧版本（1.0.0）重新启动。/ after the watchdog rollback the old version (1.0.0) starts again.
 	stxversion.Version = "1.0.0"
 	s2 := NewService(h.dataDir)
 	s2.SetAgentFleet(h.fleet)
@@ -843,9 +814,6 @@ func TestApplyRollbackAfterFailedRestartRestoresAgentsAndProxies(t *testing.T) {
 	_ = writeJSONFile(h.plan.ResultPath, restartResult{Status: restartOutcomeRolledBack, Reason: "new control plane exited",
 		ControlPlane: ProcessRestart{Component: "control_plane", Status: RestartRolledBack}})
 	done := waitTaskDone(t, s2, task.ID)
-	// h.s 也可能在任务文件被删前抢到收尾并起回滚写盘 goroutine，一并等掉。
-	// h.s can also win the finish race and spawn rollback writers before the task
-	// file is removed — drain them too.
 	h.s.taskWg.Wait()
 	if done.Status != StatusFailed || done.FailureStep != StepRestart || !strings.Contains(done.FailureReason, "exited") {
 		t.Fatalf("task = %+v", done)
@@ -856,8 +824,6 @@ func TestApplyRollbackAfterFailedRestartRestoresAgentsAndProxies(t *testing.T) {
 	if hist := s2.ListHistory(); len(hist) == 0 || hist[0].Status != "rolled_back" || hist[0].ExecutionMode != ExecModeApply {
 		t.Fatalf("history = %+v", hist)
 	}
-	// Agent 与 proxy 随控制面回滚：先回滚 proxy jar（新 Agent 才认识），再回滚 Agent。
-	// Agents and proxies follow the control plane: proxy jars first (only the new Agent knows it), then the Agent.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		n := nodeByHost(s2.taskAgentNodes(task.ID), 1)
@@ -889,13 +855,9 @@ func TestApplyRollbackAfterFailedRestartRestoresAgentsAndProxies(t *testing.T) {
 	}
 }
 
-// watchdog 已恢复备份并以其启动本进程时，收尾不得再替换正在运行的二进制。
-// When the watchdog already restored the backup and started this process from it, finishing must not replace the
-// running binary again.
 func TestApplyRollbackKeepsBinaryRestoredByWatchdog(t *testing.T) {
 	h := newApplyHarness(t)
 	task := h.runApply(t)
-	// 模拟 watchdog 的 restoreBinary：新文件写回旧内容。/ simulate the watchdog's restoreBinary.
 	_ = os.Rename(h.exe, h.exe+".failed")
 	if err := os.WriteFile(h.exe, []byte("old-binary-1.0.0"), 0o755); err != nil {
 		t.Fatal(err)
@@ -939,18 +901,16 @@ func TestResumeMarksTaskWithoutPlanAsInterrupted(t *testing.T) {
 	_ = writeJSONFile(filepath.Join(staging, activeTaskFile), TaskState{ID: "x", Status: StatusUpgrading, TargetVersion: "1.0.1", ExecutionMode: ExecModeApply,
 		Steps: []StepState{{Code: StepRestart, Status: StepRunning}}})
 	s := NewService(dir)
+	s.SetAgentFleet(newFakeFleet())
+	s.taskWg.Wait()
 	got, err := s.GetTask("x")
 	if err != nil || got.Status != StatusFailed || !strings.Contains(got.FailureReason, "interrupted") && !strings.Contains(got.FailureReason, "stopped") {
 		t.Fatalf("task = %+v %v", got, err)
 	}
 }
 
-// TestNewServiceAbsolutizesDataDir 验证 staging 根目录为绝对路径，避免 systemd watchdog cwd=/ 读错文件（DEF-UPG-1）。
-// TestNewServiceAbsolutizesDataDir verifies the staging root is absolute so a systemd watchdog with cwd=/ cannot miss files (DEF-UPG-1).
 func TestNewServiceAbsolutizesDataDir(t *testing.T) {
 	parent := resolvedTempDir(t)
-	// 用相对 data 路径模拟 router 里的 NewService("./data")。
-	// Simulate NewService("./data") from the router with a relative data path.
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -969,13 +929,9 @@ func TestNewServiceAbsolutizesDataDir(t *testing.T) {
 	}
 }
 
-// TestBuildWatchdogArgvSystemdPinsWorkingDirectoryAndAbsolutePlan 覆盖 DEF-UPG-1：systemd-run 必须带工作目录与绝对 --plan。
-// TestBuildWatchdogArgvSystemdPinsWorkingDirectoryAndAbsolutePlan covers DEF-UPG-1: systemd-run must pin cwd and absolute --plan.
 func TestBuildWatchdogArgvSystemdPinsWorkingDirectoryAndAbsolutePlan(t *testing.T) {
 	dir := resolvedTempDir(t)
 	planPath := filepath.Join(".", filepath.Base(dir), "restart-plan.json")
-	// 相对 plan 路径 + 相对 Dir/Backup，模拟升级前未绝对化的交棒信息。
-	// Relative plan path + relative Dir/Backup simulate a pre-absolutized handover.
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -1015,7 +971,6 @@ func TestBuildWatchdogArgvSystemdPinsWorkingDirectoryAndAbsolutePlan(t *testing.
 	if !strings.Contains(joined, "--unit\x00stx-self-upgrade-0841ad8a") && !strings.Contains(joined, "stx-self-upgrade-0841ad8a") {
 		t.Fatalf("missing unit name in %#v", argv)
 	}
-	// --plan 与 backup 必须是绝对路径 / --plan and backup must be absolute
 	planFlag := ""
 	backup := ""
 	for i, a := range argv {
@@ -1037,8 +992,6 @@ func TestBuildWatchdogArgvSystemdPinsWorkingDirectoryAndAbsolutePlan(t *testing.
 	}
 }
 
-// TestRunRestartWatchdogWritesResultWithAbsolutePathsUnderRootCwd 模拟 systemd 单元 cwd=/：绝对 plan 仍能写出 result。
-// TestRunRestartWatchdogWritesResultWithAbsolutePathsUnderRootCwd simulates a systemd unit cwd=/: an absolute plan still writes the result.
 func TestRunRestartWatchdogWritesResultWithAbsolutePathsUnderRootCwd(t *testing.T) {
 	installWatchdogHooks(t)
 	dir := t.TempDir()
@@ -1078,12 +1031,8 @@ func TestRunRestartWatchdogWritesResultWithAbsolutePathsUnderRootCwd(t *testing.
 	}
 }
 
-// TestBeginControlPlaneRestartPersistsAbsolutePlanPaths 确保交棒计划落盘路径均为绝对路径（systemd watchdog 可读）。
-// TestBeginControlPlaneRestartPersistsAbsolutePlanPaths ensures the persisted handover plan uses absolute paths (readable by a systemd watchdog).
 func TestBeginControlPlaneRestartPersistsAbsolutePlanPaths(t *testing.T) {
 	h := newApplyHarness(t)
-	// beginControlPlaneRestart 要求已有 .bak（真实 apply 在替换二进制时写入）。
-	// beginControlPlaneRestart requires an existing .bak (a real apply writes it when replacing the binary).
 	if err := os.WriteFile(h.exe+".bak", []byte("old-binary-1.0.0"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1096,9 +1045,8 @@ func TestBeginControlPlaneRestartPersistsAbsolutePlanPaths(t *testing.T) {
 	t.Cleanup(func() {
 		spawnWatchdogFn, restartExit, restartHandoverDelay, restartGetenv, restartReadFile = oldSpawn, oldExit, oldDelay, oldGetenv, oldRead
 	})
-	restartHandoverDelay = time.Hour // 避免测试结束前发出重启命令 / avoid issuing the restart command before the test ends
+	stubManagerHandover(t, h.s)
 	restartExit = func() {}
-	// 强制 systemd 策略，覆盖独立部署默认值。/ force the systemd strategy over the standalone default.
 	restartGetenv = func(k string) string {
 		if k == "INVOCATION_ID" {
 			return "test-invocation"
@@ -1121,6 +1069,7 @@ func TestBeginControlPlaneRestartPersistsAbsolutePlanPaths(t *testing.T) {
 	if err := h.s.beginControlPlaneRestart("abs-plan", "1.0.1"); err != nil {
 		t.Fatal(err)
 	}
+	h.s.taskWg.Wait()
 	if !filepath.IsAbs(gotPath) {
 		t.Fatalf("spawn plan path = %q", gotPath)
 	}
@@ -1142,6 +1091,9 @@ func TestBeginControlPlaneRestartPersistsAbsolutePlanPaths(t *testing.T) {
 }
 
 func TestDetectFrontendFallsBackToProcScan(t *testing.T) {
+	if _, err := os.Stat("/proc/self/cmdline"); os.IsNotExist(err) {
+		t.Skip("requires Linux procfs")
+	}
 	dir := t.TempDir()
 	node := filepath.Join(dir, "node")
 	sh, _ := exec.LookPath("sh")

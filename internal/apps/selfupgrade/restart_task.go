@@ -131,8 +131,8 @@ func (s *Service) beginControlPlaneRestart(taskID, target string) error {
 		}()
 		return nil
 	}
-	go s.awaitRestartOutcome(taskID, plan, true)
-	go func() {
+	s.taskWg.Go(func() { s.awaitRestartOutcome(taskID, plan, true) })
+	s.taskWg.Go(func() {
 		time.Sleep(restartHandoverDelay)
 		if err := runManagerCommandFn(plan.Strategy.Command, plan.Env, plan.Dir); err != nil {
 			logger.Error(context.Background(), "self-upgrade manager restart command failed",
@@ -141,7 +141,7 @@ func (s *Service) beginControlPlaneRestart(taskID, target string) error {
 				zap.Error(err),
 			)
 		}
-	}()
+	})
 	return nil
 }
 
@@ -308,7 +308,7 @@ func (s *Service) finishRestart(taskID string, plan *restartPlan, res *restartRe
 				zap.String("target_version", plan.TargetVersion),
 				zap.Strings("synced_preview_sink_jars", syncedJars),
 			)
-			go s.postRestartBackfillPreviewSink(plan.TargetVersion, syncedJars)
+			go s.postRestartBackfillPreviewSink(taskID, plan.TargetVersion, syncedJars)
 		}
 		return
 	}

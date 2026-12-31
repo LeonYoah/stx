@@ -98,7 +98,9 @@ type Agent struct {
 	registeredCh   chan struct{}
 	registeredOnce sync.Once
 
-	selfUpdateMu sync.Mutex
+	selfUpdateMu   sync.Mutex
+	proxyJarMu     sync.Mutex
+	proxyJarUpdate proxyJarUpdate
 
 	heartbeatIntervalNs atomic.Int64
 

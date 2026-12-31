@@ -1122,6 +1122,33 @@ func copyFile(src, dst string) error {
 	return out.Sync()
 }
 
+func installRuntimeFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+"-*.new")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.Copy(tmp, in)
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
 func copyDir(src, dst string) error {
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -1993,23 +2020,14 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 			}
 			for _, src := range sources {
 				dst := filepath.Join(agentDstDir, filepath.Base(src))
-				if err := copyFile(src, dst+".new"); err != nil {
-					_ = os.Remove(dst + ".new")
-					return fmt.Errorf("%w: copy %s: %v", ErrStepFailAgent, filepath.Base(src), err)
-				}
-				if err := os.Chmod(dst+".new", 0o755); err != nil {
-					_ = os.Remove(dst + ".new")
-					return fmt.Errorf("%w: chmod %s: %v", ErrStepFailAgent, filepath.Base(src), err)
-				}
-				if err := os.Rename(dst+".new", dst); err != nil {
-					_ = os.Remove(dst + ".new")
+				if err := installRuntimeFile(src, dst, 0o755); err != nil {
 					return fmt.Errorf("%w: install %s: %v", ErrStepFailAgent, filepath.Base(src), err)
 				}
 			}
 		}
 	case StepProxy:
 		if apply && !s.mockMode {
-			proxyDstDir := "./lib"
+			proxyDstDir := s.cpLibDir()
 			if err := os.MkdirAll(proxyDstDir, 0o755); err != nil {
 				return fmt.Errorf("%w: create proxy directory: %v", ErrStepFailProxy, err)
 			}
@@ -2021,7 +2039,7 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 			}
 			for _, src := range proxySources {
 				dst := filepath.Join(proxyDstDir, filepath.Base(src))
-				if err := copyFile(src, dst); err != nil {
+				if err := installRuntimeFile(src, dst, 0o644); err != nil {
 					return fmt.Errorf("%w: copy %s: %v", ErrStepFailProxy, filepath.Base(src), err)
 				}
 			}
@@ -2033,11 +2051,8 @@ func (s *Service) applyStep(target, code string, apply bool) error {
 				if err := os.MkdirAll("./scripts", 0o755); err != nil {
 					return fmt.Errorf("%w: create scripts directory: %v", ErrStepFailProxy, err)
 				}
-				if err := copyFile(proxySh, "./scripts/stx-java-proxy.sh"); err != nil {
-					return fmt.Errorf("%w: copy proxy script: %v", ErrStepFailProxy, err)
-				}
-				if err := os.Chmod("./scripts/stx-java-proxy.sh", 0o755); err != nil {
-					return fmt.Errorf("%w: chmod proxy script: %v", ErrStepFailProxy, err)
+				if err := installRuntimeFile(proxySh, "./scripts/stx-java-proxy.sh", 0o755); err != nil {
+					return fmt.Errorf("%w: install proxy script: %v", ErrStepFailProxy, err)
 				}
 			}
 		}

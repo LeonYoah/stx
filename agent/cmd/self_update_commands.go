@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,6 +34,7 @@ import (
 	"github.com/LeonYoah/stx/agent/internal/installer"
 	"github.com/LeonYoah/stx/agent/internal/logger"
 	"github.com/LeonYoah/stx/agent/internal/selfupdate"
+	"github.com/LeonYoah/stx/internal/seatunnel"
 	stxversion "github.com/LeonYoah/stx/internal/version"
 )
 
@@ -145,34 +147,34 @@ type proxyJarUpdateResult struct {
 	Restarts  []installer.ProxyRestartResult `json:"restarts,omitempty"`
 }
 
-func resolveProxyJarDir() string {
-	for _, dir := range proxyLibDirs() {
-		matches, _ := filepath.Glob(filepath.Join(dir, "stx-java-proxy-*.jar"))
-		if len(matches) > 0 {
-			if abs, err := filepath.Abs(dir); err == nil {
-				return abs
+func resolveProxyJarDir(installDirs ...string) string {
+	return firstJarDir(proxyLibDirs(installDirs...), func(name string) bool {
+		return name == "stx-java-proxy.jar" || strings.HasPrefix(name, "stx-java-proxy-") && strings.HasSuffix(name, ".jar")
+	})
+}
+
+func firstJarDir(dirs []string, matches func(string) bool) string {
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !matches(entry.Name()) {
+				continue
 			}
-			return dir
+			if info, err := os.Stat(filepath.Join(dir, entry.Name())); err == nil && info.Mode().IsRegular() {
+				if abs, err := filepath.Abs(dir); err == nil {
+					return abs
+				}
+			}
 		}
 	}
 	return ""
 }
 
-func resolveExistingPreviewSinkDir() string {
-	for _, dir := range proxyLibDirs() {
-		matches, _ := filepath.Glob(filepath.Join(dir, "stx-preview-sink*.jar"))
-		if len(matches) > 0 {
-			if abs, err := filepath.Abs(dir); err == nil {
-				return abs
-			}
-			return dir
-		}
-	}
-	return ""
-}
-
-func resolvePreviewSinkInstallDir() string {
-	if existing := resolveExistingPreviewSinkDir(); existing != "" {
+func resolvePreviewSinkInstallDir(dirs []string) string {
+	if existing := firstJarDir(dirs, seatunnel.IsPreviewSinkJarName); existing != "" {
 		return existing
 	}
 	dir := strings.TrimSpace(previewSinkDefaultLibDir())
@@ -193,7 +195,7 @@ func (a *Agent) proxyInstallDirs(cmd *pb.CommandRequest) []string {
 	return dirs
 }
 
-func proxyJarDestinations(targetDir, base string, running []string) []string {
+func proxyJarDestinations(targetDir, base string, dirs, running []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -208,15 +210,78 @@ func proxyJarDestinations(targetDir, base string, running []string) []string {
 	if targetDir != "" {
 		add(filepath.Join(targetDir, base))
 	}
+	for _, dir := range dirs {
+		dst := filepath.Join(dir, base)
+		info, err := os.Stat(dst)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().IsRegular() {
+			add(dst)
+		}
+	}
 	for _, jar := range running {
 		if filepath.Base(jar) == base {
 			add(jar)
 		}
 	}
-	return out
+	return out, nil
+}
+
+type proxyJarChange struct {
+	dst          string
+	backedUp     bool
+	backupSHA    string
+	installedSHA string
+}
+
+type proxyJarUpdate struct {
+	id      string
+	changes []proxyJarChange
+}
+
+func (u *proxyJarUpdate) restore(result *proxyJarUpdateResult) error {
+	var errs []error
+	for i := len(u.changes) - 1; i >= 0; i-- {
+		change := u.changes[i]
+		if err := change.restore(); err != nil {
+			errs = append(errs, fmt.Errorf("restore %s: %w", change.dst, err))
+			continue
+		}
+		result.Restored = append(result.Restored, change.dst)
+		u.changes = append(u.changes[:i], u.changes[i+1:]...)
+	}
+	return errors.Join(errs...)
+}
+
+func (c proxyJarChange) restore() error {
+	sum, err := sha256File(c.dst)
+	if err != nil {
+		return err
+	}
+	if sum != c.installedSHA {
+		return errors.New("support jar changed since update")
+	}
+	if !c.backedUp {
+		return os.Remove(c.dst)
+	}
+	backup := c.dst + ".bak"
+	sum, err = sha256File(backup)
+	if err != nil {
+		return err
+	}
+	if sum != c.backupSHA {
+		return errors.New("backup changed since update")
+	}
+	return selfupdate.OverwriteFile(backup, c.dst, 0o644)
 }
 
 func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandRequest) (*pb.CommandResponse, error) {
+	a.proxyJarMu.Lock()
+	defer a.proxyJarMu.Unlock()
 	jars := splitCSV(cmd.Parameters["jar_paths"])
 	if len(jars) == 0 {
 		err := fmt.Errorf("jar_paths is required")
@@ -224,12 +289,20 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 	}
 	installDirs := a.proxyInstallDirs(cmd)
 	running := proxyRunningJarsFn(ctx, installDirs)
-	result := proxyJarUpdateResult{TargetDir: resolveProxyJarDir()}
+	dirs := proxyLibDirs(installDirs...)
+	result := proxyJarUpdateResult{TargetDir: resolveProxyJarDir(installDirs...)}
+	if result.TargetDir == "" && len(running) > 0 {
+		result.TargetDir = filepath.Dir(running[0])
+	}
+	update := proxyJarUpdate{id: cmd.Parameters["jar_update_id"]}
+	if update.id == "" || update.id != a.proxyJarUpdate.id {
+		a.proxyJarUpdate = proxyJarUpdate{}
+	}
 	hasProxyInstallation := result.TargetDir != "" || len(running) > 0
 	if !hasProxyInstallation {
 		previewOnly := make([]string, 0, len(jars))
 		for _, src := range jars {
-			if isPreviewSinkJarName(filepath.Base(src)) {
+			if seatunnel.IsPreviewSinkJarName(filepath.Base(src)) {
 				previewOnly = append(previewOnly, src)
 			}
 		}
@@ -239,7 +312,7 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 			out, _ := json.Marshal(result)
 			return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil
 		}
-		fallbackDir := resolvePreviewSinkInstallDir()
+		fallbackDir := resolvePreviewSinkInstallDir(dirs)
 		if fallbackDir == "" {
 			result.Skipped = true
 			result.Reason = "no stx-java-proxy installation found on this node"
@@ -254,55 +327,52 @@ func (a *Agent) handleAgentUpdateProxyJars(ctx context.Context, cmd *pb.CommandR
 		jars = previewOnly
 	}
 
-	type change struct {
-		dst      string
-		backedUp bool
-	}
-	var changes []change
-	undo := func() error {
-		var firstErr error
-		for i := len(changes) - 1; i >= 0; i-- {
-			if err := restoreProxyJar(changes[i].dst, changes[i].backedUp); err != nil && firstErr == nil {
-				firstErr = err
-			}
+	undo := func() error { return update.restore(&result) }
+	defer func() {
+		if len(update.changes) > 0 {
+			a.proxyJarUpdate = update
 		}
-		return firstErr
+	}()
+	fail := func(err error) (*pb.CommandResponse, error) {
+		err = errors.Join(err, undo())
+		return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
 	}
+	seen := make(map[string]bool)
 	updatedProxy := false
 	for _, src := range jars {
 		base := filepath.Base(src)
-		if !isManagedSupportJarName(base) {
-			_ = undo()
-			err := fmt.Errorf("unexpected proxy jar name %q", base)
-			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
+		if !isManagedSupportJarName(base) || seen[base] {
+			return fail(fmt.Errorf("unexpected or duplicate support jar name %q", base))
 		}
-		if _, err := os.Stat(src); err != nil {
-			_ = undo()
-			err = fmt.Errorf("proxy jar not found: %s", src)
-			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
-		}
+		seen[base] = true
 		srcHash, err := sha256File(src)
 		if err != nil {
-			_ = undo()
-			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
+			return fail(err)
 		}
-		for _, dst := range proxyJarDestinations(result.TargetDir, base, running) {
-			if dstHash, hashErr := sha256File(dst); hashErr == nil && dstHash == srcHash {
+		destinations, err := proxyJarDestinations(result.TargetDir, base, dirs, running)
+		if err != nil {
+			return fail(err)
+		}
+		for _, dst := range destinations {
+			dstHash, hashErr := sha256File(dst)
+			if hashErr == nil && dstHash == srcHash {
 				continue
+			}
+			if hashErr != nil && !os.IsNotExist(hashErr) {
+				return fail(hashErr)
 			}
 			backedUp, err := selfupdate.ReplaceFileWithBackup(src, dst, 0o644)
 			if err != nil {
-				_ = undo()
-				err = fmt.Errorf("update %s: %v", dst, err)
-				return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
+				return fail(fmt.Errorf("update %s: %w", dst, err))
 			}
-			changes = append(changes, change{dst: dst, backedUp: backedUp})
+			change := proxyJarChange{dst: dst, backedUp: backedUp, backupSHA: dstHash, installedSHA: srcHash}
+			if backedUp {
+				result.BackedUp = append(result.BackedUp, dst+".bak")
+			}
+			update.changes = append(update.changes, change)
 			result.Updated = append(result.Updated, dst)
 			if strings.HasPrefix(base, "stx-java-proxy-") {
 				updatedProxy = true
-			}
-			if backedUp {
-				result.BackedUp = append(result.BackedUp, dst+".bak")
 			}
 		}
 	}
@@ -327,71 +397,34 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func isPreviewSinkJarName(base string) bool {
-	if !strings.HasSuffix(base, ".jar") {
-		return false
-	}
-	return base == "stx-preview-sink.jar" || strings.HasPrefix(base, "stx-preview-sink-")
-}
-
 func isManagedSupportJarName(base string) bool {
 	if !strings.HasSuffix(base, ".jar") {
 		return false
 	}
-	if isPreviewSinkJarName(base) {
+	if seatunnel.IsPreviewSinkJarName(base) {
 		return true
 	}
 	return strings.HasPrefix(base, "stx-java-proxy-")
 }
 
-func restoreProxyJar(dst string, backedUp bool) error {
-	if !backedUp {
-		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	return selfupdate.OverwriteFile(dst+".bak", dst, 0o644)
-}
-
 func (a *Agent) handleAgentRollbackProxyJars(ctx context.Context, cmd *pb.CommandRequest) (*pb.CommandResponse, error) {
-	installDirs := a.proxyInstallDirs(cmd)
-	running := proxyRunningJarsFn(ctx, installDirs)
-	proxyDir := resolveProxyJarDir()
-	hasProxyInstallation := proxyDir != "" || len(running) > 0
-	targetDir := proxyDir
-	if targetDir == "" {
-		targetDir = resolveExistingPreviewSinkDir()
-	}
-	result := proxyJarUpdateResult{TargetDir: targetDir}
-	var candidates []string
-	if result.TargetDir != "" {
-		for _, pattern := range []string{"stx-java-proxy-*.jar", "stx-preview-sink*.jar"} {
-			matches, _ := filepath.Glob(filepath.Join(result.TargetDir, pattern))
-			candidates = append(candidates, matches...)
-		}
-	}
-	candidates = append(candidates, running...)
-	seen := map[string]bool{}
-	for _, jar := range candidates {
-		if seen[jar] {
-			continue
-		}
-		seen[jar] = true
-		if fi, err := os.Stat(jar + ".bak"); err != nil || fi.Size() == 0 {
-			continue
-		}
-		if err := restoreProxyJar(jar, true); err != nil {
-			err = fmt.Errorf("restore %s: %v", jar, err)
+	a.proxyJarMu.Lock()
+	defer a.proxyJarMu.Unlock()
+	result := proxyJarUpdateResult{}
+	if a.proxyJarUpdate.id != cmd.Parameters["jar_update_id"] || len(a.proxyJarUpdate.changes) == 0 {
+		result.Skipped = true
+		result.Reason = "no matching support jar update to restore"
+	} else {
+		result.TargetDir = filepath.Dir(a.proxyJarUpdate.changes[0].dst)
+		if err := a.proxyJarUpdate.restore(&result); err != nil {
 			return executor.CreateErrorResponse(cmd.CommandId, err.Error()), err
 		}
-		result.Restored = append(result.Restored, jar)
-	}
-	if len(result.Restored) == 0 {
-		result.Skipped = true
-		result.Reason = "no proxy jar backup on this node"
-	} else if hasProxyInstallation {
-		result.Restarts = proxyRestartFn(ctx, installDirs, nil)
+		for _, dst := range result.Restored {
+			if !seatunnel.IsPreviewSinkJarName(filepath.Base(dst)) {
+				result.Restarts = proxyRestartFn(ctx, a.proxyInstallDirs(cmd), nil)
+				break
+			}
+		}
 	}
 	out, _ := json.Marshal(result)
 	return executor.CreateSuccessResponse(cmd.CommandId, string(out)), nil

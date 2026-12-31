@@ -139,6 +139,7 @@ FROM_FRONTEND_IMAGE=""
 TARGET_CHART_TGZ=""
 EXPECTED_PROXY_V2_SHA=""
 EXPECTED_PROXY_V3_SHA=""
+EXPECTED_PREVIEW_SINK_SHA=""
 EXPECTED_AGENT_SHA=""
 PRE_SESSION_SECRET_SHA=""
 PRE_ADMIN_PASSWORD_SHA=""
@@ -149,6 +150,7 @@ EXT_HOST_ID=""
 FAKE_JAVA_HOST_BIN=""
 PRE_VM_PROXY_V2_SHA=""
 PRE_VM_PROXY_V3_SHA=""
+PRE_VM_PREVIEW_SINK_SHA=""
 PRE_VM_PROXY_PID=""
 PRE_K8S_PROXY_JAR_SHA=""
 PRE_K8S_PROXY_TEMPLATE_SHA=""
@@ -440,13 +442,14 @@ prepare_cli_and_release_hashes() {
   chmod +x "$STX"
 
   local f
-  for f in stx-java-proxy-v2.jar stx-java-proxy-v3.jar stx-agent-linux-amd64; do
+  for f in stx-java-proxy-v2.jar stx-java-proxy-v3.jar stx-preview-sink.jar stx-agent-linux-amd64; do
     [[ -f "$RELEASES_DIR/$f" ]] || die "expected release artifact missing: $RELEASES_DIR/$f"
   done
   EXPECTED_PROXY_V2_SHA="$(sha256_file "$RELEASES_DIR/stx-java-proxy-v2.jar")"
   EXPECTED_PROXY_V3_SHA="$(sha256_file "$RELEASES_DIR/stx-java-proxy-v3.jar")"
+  EXPECTED_PREVIEW_SINK_SHA="$(sha256_file "$RELEASES_DIR/stx-preview-sink.jar")"
   EXPECTED_AGENT_SHA="$(sha256_file "$RELEASES_DIR/stx-agent-linux-amd64")"
-  log "expected release sha256: proxy-v2=${EXPECTED_PROXY_V2_SHA:0:12} proxy-v3=${EXPECTED_PROXY_V3_SHA:0:12} agent=${EXPECTED_AGENT_SHA:0:12}"
+  log "expected release sha256: proxy-v2=${EXPECTED_PROXY_V2_SHA:0:12} proxy-v3=${EXPECTED_PROXY_V3_SHA:0:12} preview-sink=${EXPECTED_PREVIEW_SINK_SHA:0:12} agent=${EXPECTED_AGENT_SHA:0:12}"
 }
 
 build_local_base_baseline() {
@@ -462,6 +465,7 @@ build_local_base_baseline() {
 
   printf 'stx-helm-smoke-sentinel-proxy-v2-%s\n' "$base_ver" >"$ctx/sentinel-v2.jar"
   printf 'stx-helm-smoke-sentinel-proxy-v3-%s\n' "$base_ver" >"$ctx/sentinel-v3.jar"
+  printf 'stx-helm-smoke-sentinel-preview-sink-%s\n' "$base_ver" >"$ctx/sentinel-preview.jar"
 
   cat >"$ctx/Dockerfile" <<EOF
 FROM ${TARGET_IMAGE_REGISTRY}/stx-backend:${TARGET_IMAGE_TAG}
@@ -471,7 +475,9 @@ COPY stx-agent-base /opt/stx/default-lib/agent/stx-agent-linux-amd64
 COPY sentinel-v2.jar /opt/stx/lib/stx-java-proxy-v2.jar
 COPY sentinel-v2.jar /opt/stx/default-lib/stx-java-proxy-v2.jar
 COPY sentinel-v3.jar /opt/stx/lib/stx-java-proxy-v3.jar
+COPY sentinel-preview.jar /opt/stx/lib/stx-preview-sink.jar
 COPY sentinel-v3.jar /opt/stx/default-lib/stx-java-proxy-v3.jar
+COPY sentinel-preview.jar /opt/stx/default-lib/stx-preview-sink.jar
 RUN chmod +x /opt/stx/stx /opt/stx/lib/agent/stx-agent-linux-amd64 /opt/stx/default-lib/agent/stx-agent-linux-amd64
 EOF
 
@@ -976,6 +982,12 @@ run_leg_a() {
   PRE_SESSION_SECRET_SHA="$(kubectl -n "$LEG_A_NS" get secret stx-auth -o jsonpath='{.data.session-secret}' | base64 -d | sha256_stdin)"
   PRE_ADMIN_PASSWORD_SHA="$(printf '%s' "$ADMIN_PASSWORD" | sha256_stdin)"
   PRE_AGENT_SHA="$(kubectl -n "$LEG_A_NS" exec deploy/stx-backend -- sha256sum /opt/stx/lib/agent/stx-agent-linux-amd64 | awk '{print $1}')"
+  if [[ "$FROM_MODE" == "local-base" ]]; then
+    local pre_preview_sha
+    pre_preview_sha="$(kubectl -n "$LEG_A_NS" exec deploy/stx-backend -- sha256sum /opt/stx/lib/stx-preview-sink.jar | awk '{print $1}')"
+    assert_true "local-base container preview sink sentinel installed" [ "$pre_preview_sha" = "$(sha256_file "$WORK_DIR/local-base/sentinel-preview.jar")" ]
+    assert_true "local-base preview sink differs from target" [ "$pre_preview_sha" != "$EXPECTED_PREVIEW_SINK_SHA" ]
+  fi
 
   cli_login "$ADMIN_PASSWORD"
 
@@ -1149,10 +1161,13 @@ run_leg_a() {
 
   printf 'stx-helm-smoke-vm-pre-proxy-v2-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-java-proxy-v2.jar"
   printf 'stx-helm-smoke-vm-pre-proxy-v3-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-java-proxy-v3.jar"
+  printf 'stx-helm-smoke-vm-pre-preview-sink-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-preview-sink.jar"
   PRE_VM_PROXY_V2_SHA="$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar")"
   PRE_VM_PROXY_V3_SHA="$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar")"
+  PRE_VM_PREVIEW_SINK_SHA="$(sha256_file "$agent_dir/lib/stx-preview-sink.jar")"
   assert_true "pre-upgrade VM proxy-v2.jar differs from target" [ "$PRE_VM_PROXY_V2_SHA" != "$EXPECTED_PROXY_V2_SHA" ]
   assert_true "pre-upgrade VM proxy-v3.jar differs from target" [ "$PRE_VM_PROXY_V3_SHA" != "$EXPECTED_PROXY_V3_SHA" ]
+  assert_true "pre-upgrade VM preview-sink.jar differs from target" [ "$PRE_VM_PREVIEW_SINK_SHA" != "$EXPECTED_PREVIEW_SINK_SHA" ]
 
   local vm_proxy_inst_id
   vm_proxy_inst_id="$(printf '%s' "${agent_dir}/seatunnel" | sha256_stdin | cut -c1-12)"
@@ -1246,12 +1261,14 @@ EOF
 
   assert_common_post_upgrade "$TARGET_VER" "$FRONTEND_URL"
 
-  local got_v2 got_v3 got_agent
+  local got_v2 got_v3 got_preview got_agent
   got_v2="$(kubectl -n "$LEG_A_NS" exec deploy/stx-backend -- sha256sum /opt/stx/lib/stx-java-proxy-v2.jar | awk '{print $1}')"
   got_v3="$(kubectl -n "$LEG_A_NS" exec deploy/stx-backend -- sha256sum /opt/stx/lib/stx-java-proxy-v3.jar | awk '{print $1}')"
+  got_preview="$(kubectl -n "$LEG_A_NS" exec deploy/stx-backend -- sha256sum /opt/stx/lib/stx-preview-sink.jar | awk '{print $1}')"
   got_agent="$(kubectl -n "$LEG_A_NS" exec deploy/stx-backend -- sha256sum /opt/stx/lib/agent/stx-agent-linux-amd64 | awk '{print $1}')"
   assert_true "container stx-java-proxy-v2.jar sha256 matches dist/releases" [ "$got_v2" = "$EXPECTED_PROXY_V2_SHA" ]
   assert_true "container stx-java-proxy-v3.jar sha256 matches dist/releases" [ "$got_v3" = "$EXPECTED_PROXY_V3_SHA" ]
+  assert_true "container stx-preview-sink.jar sha256 matches dist/releases" [ "$got_preview" = "$EXPECTED_PREVIEW_SINK_SHA" ]
   assert_true "container stx-agent-linux-amd64 sha256 matches dist/releases" [ "$got_agent" = "$EXPECTED_AGENT_SHA" ]
   assert_true "container stx-agent-linux-amd64 refreshed across upgrade" [ "$got_agent" != "$PRE_AGENT_SHA" ]
 
@@ -1325,18 +1342,23 @@ EOF
   upgraded_agent_sha="$(sha256_file "$agent_dir/bin/stx-agent")"
   assert_true "host stx-agent binary sha256 matches dist/releases after rollout" [ "$upgraded_agent_sha" = "$EXPECTED_AGENT_SHA" ]
 
-  local bak_vm_v2_sha bak_vm_v3_sha post_vm_v2_sha post_vm_v3_sha
+  local bak_vm_v2_sha bak_vm_v3_sha bak_vm_preview_sha post_vm_v2_sha post_vm_v3_sha post_vm_preview_sha
   assert_true "host stx-java-proxy-v2.jar.bak created" [ -f "$agent_dir/lib/stx-java-proxy-v2.jar.bak" ]
   assert_true "host stx-java-proxy-v3.jar.bak created" [ -f "$agent_dir/lib/stx-java-proxy-v3.jar.bak" ]
+  assert_true "host stx-preview-sink.jar.bak created" [ -f "$agent_dir/lib/stx-preview-sink.jar.bak" ]
   bak_vm_v2_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar.bak" 2>/dev/null || true)"
   bak_vm_v3_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar.bak" 2>/dev/null || true)"
+  bak_vm_preview_sha="$(sha256_file "$agent_dir/lib/stx-preview-sink.jar.bak" 2>/dev/null || true)"
   assert_true "host stx-java-proxy-v2.jar.bak preserves pre-upgrade content" [ "$bak_vm_v2_sha" = "$PRE_VM_PROXY_V2_SHA" ]
   assert_true "host stx-java-proxy-v3.jar.bak preserves pre-upgrade content" [ "$bak_vm_v3_sha" = "$PRE_VM_PROXY_V3_SHA" ]
+  assert_true "host stx-preview-sink.jar.bak preserves pre-upgrade content" [ "$bak_vm_preview_sha" = "$PRE_VM_PREVIEW_SINK_SHA" ]
 
   post_vm_v2_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar" 2>/dev/null || true)"
   post_vm_v3_sha="$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar" 2>/dev/null || true)"
+  post_vm_preview_sha="$(sha256_file "$agent_dir/lib/stx-preview-sink.jar" 2>/dev/null || true)"
   assert_true "host stx-java-proxy-v2.jar sha256 matches dist/releases after rollout" [ "$post_vm_v2_sha" = "$EXPECTED_PROXY_V2_SHA" ]
   assert_true "host stx-java-proxy-v3.jar sha256 matches dist/releases after rollout" [ "$post_vm_v3_sha" = "$EXPECTED_PROXY_V3_SHA" ]
+  assert_true "host stx-preview-sink.jar sha256 matches dist/releases after rollout" [ "$post_vm_preview_sha" = "$EXPECTED_PREVIEW_SINK_SHA" ]
 
   local post_vm_proxy_pid new_pid_json post_vm_proxy_health
   post_vm_proxy_pid="$(tr -d ' \r\n' <"${VM_PROXY_STATE_DIR}/service.pid" 2>/dev/null || true)"

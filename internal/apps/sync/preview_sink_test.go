@@ -608,3 +608,39 @@ func TestResolvePreviewSinkSpecK8sAutoMount(t *testing.T) {
 		}
 	})
 }
+
+func TestPreviewSinkUsesSharedAgentPathsInProxyOrder(t *testing.T) {
+	t.Setenv("STX_JAVA_PROXY_HOME", "/control-plane-only")
+	const jar = "stx-preview-sink.jar"
+	const env = "$STX_JAVA_PROXY_HOME/lib/" + jar
+	const custom = "/vm/stx/lib/" + jar
+	const system = "/usr/local/lib/stx-agent/lib/" + jar
+	const local = "~/.stx/agent/lib/" + jar
+	s := newTestSyncService(t)
+	s.SetExecutionTargetResolver(&stubExecutionTargetResolver{targets: []*ExecutionTarget{{AgentID: "one", InstallDir: "/engine"}, {AgentID: "two", InstallDir: "/engine"}}})
+	master := map[string]string{env: custom, system: system, local: "/user/lib/" + jar}
+	worker := map[string]string{custom: custom, system: system, "/user/lib/" + jar: "/user/lib/" + jar}
+	s.SetAgentCommandSender(&scriptedStatAgentSender{hitsByAgent: map[string]map[string]string{"one": master, "two": worker}})
+	check := func(want string) {
+		t.Helper()
+		got, partial := s.resolvePreviewSinkJarPathForTarget(context.Background(), nil, 1, "3.1.0", false)
+		if got != want || partial {
+			t.Fatalf("got path %q partial=%t, want %q", got, partial, want)
+		}
+	}
+	const stale = "/user/lib/stx-preview-sink-v3.jar"
+	master["~/.stx/agent/lib/stx-preview-sink-v3.jar"] = stale
+	worker[stale] = stale
+	check(custom)
+	worker[custom] = "/other/" + jar
+	check(system)
+	delete(master, env)
+	check(system)
+	delete(master, system)
+	check(stale)
+	delete(master, "~/.stx/agent/lib/stx-preview-sink-v3.jar")
+	check("/user/lib/" + jar)
+	if dirs := localPreviewSinkLibDirs(); dirs[0] != "/control-plane-only/lib" || dirs[1] != "/usr/local/lib/stx-agent/lib" {
+		t.Fatalf("unexpected local dirs %v", dirs)
+	}
+}

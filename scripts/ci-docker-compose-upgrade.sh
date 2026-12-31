@@ -58,10 +58,12 @@ EXT_HOST_ID=""
 EXT_AGENT_PID=""
 EXPECTED_PROXY_V2_SHA=""
 EXPECTED_PROXY_V3_SHA=""
+EXPECTED_PREVIEW_SINK_SHA=""
 EXPECTED_AGENT_SHA=""
 PRE_AGENT_SHA=""
 PRE_VM_PROXY_V2_SHA=""
 PRE_VM_PROXY_V3_SHA=""
+PRE_VM_PREVIEW_SINK_SHA=""
 PRE_PKG_SHA=""
 PRE_PLUGIN_SHA=""
 
@@ -197,7 +199,7 @@ resolve_target_version() {
 prepare_cli_and_release_hashes() {
   mkdir -p "$WORK_DIR/bin"
   local f
-  for f in stx-linux-amd64 stx-agent-linux-amd64 stx-agent-linux-arm64 stx-java-proxy-v2.jar stx-java-proxy-v3.jar frontend-standalone-linux-amd64.tar.gz; do
+  for f in stx-linux-amd64 stx-agent-linux-amd64 stx-agent-linux-arm64 stx-java-proxy-v2.jar stx-java-proxy-v3.jar stx-preview-sink.jar frontend-standalone-linux-amd64.tar.gz; do
     [[ -f "$RELEASES_DIR/$f" ]] || die "expected release artifact missing: $RELEASES_DIR/$f"
   done
   cp "$RELEASES_DIR/stx-linux-amd64" "$STX"
@@ -205,8 +207,9 @@ prepare_cli_and_release_hashes() {
 
   EXPECTED_PROXY_V2_SHA="$(sha256_file "$RELEASES_DIR/stx-java-proxy-v2.jar")"
   EXPECTED_PROXY_V3_SHA="$(sha256_file "$RELEASES_DIR/stx-java-proxy-v3.jar")"
+  EXPECTED_PREVIEW_SINK_SHA="$(sha256_file "$RELEASES_DIR/stx-preview-sink.jar")"
   EXPECTED_AGENT_SHA="$(sha256_file "$RELEASES_DIR/stx-agent-linux-amd64")"
-  log "expected release sha256: proxy-v2=${EXPECTED_PROXY_V2_SHA:0:12} proxy-v3=${EXPECTED_PROXY_V3_SHA:0:12} agent=${EXPECTED_AGENT_SHA:0:12}"
+  log "expected release sha256: proxy-v2=${EXPECTED_PROXY_V2_SHA:0:12} proxy-v3=${EXPECTED_PROXY_V3_SHA:0:12} preview-sink=${EXPECTED_PREVIEW_SINK_SHA:0:12} agent=${EXPECTED_AGENT_SHA:0:12}"
 }
 
 ensure_target_images() {
@@ -263,6 +266,7 @@ build_local_base_baseline() {
 
   printf 'stx-compose-smoke-sentinel-proxy-v2-%s\n' "$base_ver" >"$ctx/sentinel-v2.jar"
   printf 'stx-compose-smoke-sentinel-proxy-v3-%s\n' "$base_ver" >"$ctx/sentinel-v3.jar"
+  printf 'stx-compose-smoke-sentinel-preview-sink-%s\n' "$base_ver" >"$ctx/sentinel-preview.jar"
 
   cat >"$ctx/Dockerfile" <<EOF
 FROM ${TARGET_IMAGE_REGISTRY}/stx-backend:${TARGET_IMAGE_TAG}
@@ -272,7 +276,9 @@ COPY stx-agent-base /opt/stx/default-lib/agent/stx-agent-linux-amd64
 COPY sentinel-v2.jar /opt/stx/lib/stx-java-proxy-v2.jar
 COPY sentinel-v2.jar /opt/stx/default-lib/stx-java-proxy-v2.jar
 COPY sentinel-v3.jar /opt/stx/lib/stx-java-proxy-v3.jar
+COPY sentinel-preview.jar /opt/stx/lib/stx-preview-sink.jar
 COPY sentinel-v3.jar /opt/stx/default-lib/stx-java-proxy-v3.jar
+COPY sentinel-preview.jar /opt/stx/default-lib/stx-preview-sink.jar
 RUN chmod +x /opt/stx/stx /opt/stx/lib/agent/stx-agent-linux-amd64 /opt/stx/default-lib/agent/stx-agent-linux-amd64
 EOF
 
@@ -433,10 +439,13 @@ start_external_agent() {
 
   printf 'stx-compose-vm-pre-proxy-v2-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-java-proxy-v2.jar"
   printf 'stx-compose-vm-pre-proxy-v3-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-java-proxy-v3.jar"
+  printf 'stx-compose-vm-pre-preview-sink-%s\n' "$FROM_VER" >"$agent_dir/lib/stx-preview-sink.jar"
   PRE_VM_PROXY_V2_SHA="$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar")"
   PRE_VM_PROXY_V3_SHA="$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar")"
+  PRE_VM_PREVIEW_SINK_SHA="$(sha256_file "$agent_dir/lib/stx-preview-sink.jar")"
   assert_true "pre-upgrade VM proxy-v2.jar differs from target" [ "$PRE_VM_PROXY_V2_SHA" != "$EXPECTED_PROXY_V2_SHA" ]
   assert_true "pre-upgrade VM proxy-v3.jar differs from target" [ "$PRE_VM_PROXY_V3_SHA" != "$EXPECTED_PROXY_V3_SHA" ]
+  assert_true "pre-upgrade VM preview-sink.jar differs from target" [ "$PRE_VM_PREVIEW_SINK_SHA" != "$EXPECTED_PREVIEW_SINK_SHA" ]
 
   cat >"$agent_dir/conf/config.yaml" <<EOF
 agent:
@@ -473,12 +482,14 @@ EOF
 
 verify_container_assets() {
   local label="$1"
-  local got_v2 got_v3 got_agent
+  local got_v2 got_v3 got_preview got_agent
   got_v2="$(docker exec stx-backend sha256sum /opt/stx/lib/stx-java-proxy-v2.jar | awk '{print $1}')"
   got_v3="$(docker exec stx-backend sha256sum /opt/stx/lib/stx-java-proxy-v3.jar | awk '{print $1}')"
+  got_preview="$(docker exec stx-backend sha256sum /opt/stx/lib/stx-preview-sink.jar | awk '{print $1}')"
   got_agent="$(docker exec stx-backend sha256sum /opt/stx/lib/agent/stx-agent-linux-amd64 | awk '{print $1}')"
   assert_true "${label}: container stx-java-proxy-v2.jar matches dist/releases" [ "$got_v2" = "$EXPECTED_PROXY_V2_SHA" ]
   assert_true "${label}: container stx-java-proxy-v3.jar matches dist/releases" [ "$got_v3" = "$EXPECTED_PROXY_V3_SHA" ]
+  assert_true "${label}: container stx-preview-sink.jar matches dist/releases" [ "$got_preview" = "$EXPECTED_PREVIEW_SINK_SHA" ]
   assert_true "${label}: container stx-agent-linux-amd64 matches dist/releases" [ "$got_agent" = "$EXPECTED_AGENT_SHA" ]
   assert_true "${label}: container stx-agent-linux-amd64 refreshed from FROM" [ "$got_agent" != "$PRE_AGENT_SHA" ]
 
@@ -513,6 +524,10 @@ run_compose_upgrade_flow() {
   start_webhook_sink "$SINK_PORT" "$SINK_LOG"
   seed_common_data "http://127.0.0.1:${SINK_PORT}/notify"
   start_external_agent
+  printf 'stx-compose-bind-pre-preview-sink-%s\n' "$FROM_VER" | docker exec -i stx-backend sh -c 'cat > /opt/stx/lib/stx-preview-sink.jar'
+  local pre_preview_sha
+  pre_preview_sha="$(sha256_file "$COMPOSE_DIR/data/stx-lib/stx-preview-sink.jar")"
+  assert_true "legacy host bind mount contains stale preview sink" [ "$pre_preview_sha" != "$EXPECTED_PREVIEW_SINK_SHA" ]
 
   log "Phase 2: upgrading to TARGET ($TARGET_VER) under legacy bare /opt/stx/lib mount ..."
   (
@@ -568,6 +583,10 @@ run_compose_upgrade_flow() {
     [ "$(sha256_file "$agent_dir/lib/stx-java-proxy-v2.jar.bak")" = "$PRE_VM_PROXY_V2_SHA" ]
   assert_true "VM stx-java-proxy-v3.jar.bak preserves pre-upgrade jar" \
     [ "$(sha256_file "$agent_dir/lib/stx-java-proxy-v3.jar.bak")" = "$PRE_VM_PROXY_V3_SHA" ]
+  assert_true "VM stx-preview-sink.jar matches target" \
+    [ "$(sha256_file "$agent_dir/lib/stx-preview-sink.jar")" = "$EXPECTED_PREVIEW_SINK_SHA" ]
+  assert_true "VM stx-preview-sink.jar.bak preserves pre-upgrade jar" \
+    [ "$(sha256_file "$agent_dir/lib/stx-preview-sink.jar.bak")" = "$PRE_VM_PREVIEW_SINK_SHA" ]
 
   log "Phase 3: switching to current repo deploy/docker/docker-compose.sqlite.yml (subpath mounts) ..."
   cp "$ROOT_DIR/deploy/docker/compose.base.yml" "$COMPOSE_DIR/compose.base.yml"

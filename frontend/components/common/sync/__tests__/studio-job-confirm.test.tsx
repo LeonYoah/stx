@@ -170,7 +170,7 @@ describe('studio job confirmation', () => {
           'env {region="{{REGION}}" date="{{yyyyMMdd}}"}',
         );
         fireEvent.click(
-          screen.getByRole('button', {name: en.workbenchStudio.expandRightSidebar}),
+          screen.getByRole('button', {name: en.workbenchStudio.settings}),
         );
         fireEvent.click(screen.getByText(/Runtime Parameters/));
         expect(screen.queryByRole('checkbox', {name: 'yyyyMMdd'})).toBeNull();

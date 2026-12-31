@@ -26,11 +26,13 @@ import {cn} from '@/lib/utils';
 
 export function SidebarIconTab({
   active,
+  testId,
   icon,
   label,
   onClick,
 }: {
   active: boolean;
+  testId?: string;
   icon: ReactNode;
   label: string;
   onClick: () => void;
@@ -41,6 +43,7 @@ export function SidebarIconTab({
         <button
           type='button'
           data-icon-hover=''
+          data-testid={testId}
           aria-label={label}
           aria-pressed={active}
           className={cn(
@@ -62,6 +65,8 @@ export function SidebarIconTab({
 export function StudioSidebarShell({
   children,
   rail,
+  header,
+  collapsed,
   className,
   contentMode = 'scroll',
   flush = false,
@@ -71,12 +76,12 @@ export function StudioSidebarShell({
 }: {
   children: ReactNode;
   rail: ReactNode;
+  header?: ReactNode;
+  collapsed?: boolean;
   className?: string;
   contentMode?: 'scroll' | 'fill';
-  /** fill 时去掉外壳 padding，让设置页上下两段自己滚动 / Drop shell padding in fill mode so the settings panes scroll themselves */
   flush?: boolean;
   ariaHidden?: boolean;
-  /** 收起时设 inert，整棵侧栏移出键盘焦点序 / When collapsed, inert removes the sidebar from keyboard focus */
   inert?: boolean;
   'data-studio-right-sidebar'?: string;
 }) {
@@ -91,23 +96,28 @@ export function StudioSidebarShell({
       inert={inertProp ? true : undefined}
     >
       <CardContent className='grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)_40px] p-0'>
-        <div className='min-h-0 min-w-0 overflow-hidden'>
+        <div
+          className='flex min-h-0 min-w-0 flex-col overflow-hidden'
+          inert={collapsed || undefined}
+          aria-hidden={collapsed || undefined}
+        >
+          {header}
           {contentMode === 'fill' ? (
             <div
               className={cn(
-                'flex h-full min-h-0 min-w-0 flex-col overflow-hidden',
+                'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
                 flush ? '' : 'p-3',
               )}
             >
               {children}
             </div>
           ) : (
-            <ScrollArea constrainContent className='h-full'>
+            <ScrollArea constrainContent className='min-h-0 flex-1'>
               <div className='min-w-0 p-3'>{children}</div>
             </ScrollArea>
           )}
         </div>
-        <div className='flex min-h-0 w-10 shrink-0 flex-col items-center gap-2 border-l border-border/60 bg-muted/10 py-3'>
+        <div className='flex min-h-0 w-10 shrink-0 flex-col items-center gap-2 overflow-y-auto overflow-x-hidden border-l border-border/60 bg-muted/10 py-2'>
           {rail}
         </div>
       </CardContent>

@@ -167,7 +167,120 @@ describe('TaskBundleDialog', () => {
     vi.clearAllMocks();
   });
 
-  it('collapses options by default, renders file chip, and invalidates preflight when destination changes', async () => {
+  const skipped = {
+    created: 0,
+    overwritten: 0,
+    skipped: 1,
+    directory_count: 0,
+    directories: [],
+    new_tasks: [],
+    conflicts: ['etl/orders'],
+    missing: [],
+    missing_secrets: [],
+    preflight: 'skip',
+  };
+
+  it('blocks empty writes, resets overwrite on folder change and opens the first written task', async () => {
+    const view = vi.fn();
+    const created = {
+      ...skipped,
+      created: 1,
+      skipped: 0,
+      conflicts: [],
+      new_tasks: ['orders'],
+    };
+    sync.preflightBundle
+      .mockResolvedValueOnce(skipped)
+      .mockResolvedValueOnce(skipped)
+      .mockResolvedValueOnce({
+        ...skipped,
+        skipped: 0,
+        overwritten: 1,
+        overwrite_cluster_ids: [1],
+      })
+      .mockResolvedValueOnce(created);
+    sync.importBundle.mockResolvedValueOnce({...created, first_task_id: 104});
+    render(
+      <TaskBundleDialog
+        mode='import'
+        tree={sampleTree}
+        initialId={100}
+        clusters={[
+          {id: 1, name: 'Test', environment: 'test'},
+          {id: 2, name: 'Prod', environment: 'prod'},
+        ]}
+        onClose={vi.fn()}
+        onImported={vi.fn()}
+        onViewTask={view}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('bundleFile'), {
+      target: {files: [{size: 2, name: 'tasks.json', text: async () => '{}'}]},
+    });
+    expect(await screen.findByTestId('bundle-summary-line')).toHaveTextContent(
+      'bundleSummarySkip:1 · bundleSummaryNothing',
+    );
+    expect(screen.getByLabelText('bundleFolder')).toHaveValue('100');
+    expect(screen.getByText('bundleNoWritesHint')).toBeTruthy();
+    expect(
+      screen.getByRole('button', {name: 'bundleSummaryNothing'}),
+    ).toBeDisabled();
+    expect(screen.getAllByTestId('bundle-conflict-bar')).toHaveLength(1);
+    expect(screen.getByTestId('bundle-details-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    fireEvent.change(screen.getByLabelText('bundleCluster'), {
+      target: {value: '2'},
+    });
+    fireEvent.click(
+      await screen.findByRole('button', {name: 'bundle_overwrite'}),
+    );
+    expect(
+      await screen.findByTestId('bundle-prod-overwrite-warning'),
+    ).toHaveTextContent('Test → Prod');
+    fireEvent.change(screen.getByLabelText('bundleFolder'), {
+      target: {value: '200'},
+    });
+    fireEvent.click(
+      await screen.findByRole('button', {name: 'bundleConfirmCount:1'}),
+    );
+    expect(sync.preflightBundle).toHaveBeenLastCalledWith(
+      expect.objectContaining({parent_id: 200, conflict: 'skip'}),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', {name: 'bundleViewTasks'}),
+    );
+    expect(view).toHaveBeenCalledWith(104);
+    expect(screen.getByTestId('bundle-summary-line')).toHaveTextContent('ods/');
+    expect(screen.queryByTestId('bundle-conflict-bar')).toBeNull();
+  });
+
+  it('allows variable-only plans and reports a zero-write result without a view action', async () => {
+    sync.preflightBundle.mockResolvedValueOnce({
+      ...skipped,
+      planned_variables: [{key: 'HOST', env: 'test'}],
+    });
+    sync.importBundle.mockResolvedValueOnce(skipped);
+    render(
+      <TaskBundleDialog
+        mode='import'
+        tree={[]}
+        clusters={[]}
+        onClose={vi.fn()}
+        onImported={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('bundleFile'), {
+      target: {files: [{size: 2, name: 'tasks.json', text: async () => '{}'}]},
+    });
+    await screen.findByTestId('bundle-summary-line');
+    fireEvent.click(screen.getByRole('button', {name: 'bundleConfirm'}));
+    expect(await screen.findByText('bundleNoneImported')).toBeTruthy();
+    expect(screen.queryByText('bundleViewTasks')).toBeNull();
+  });
+
+  it('shows destination by default, renders file chip, and invalidates preflight when destination changes', async () => {
     const summary: TaskBundleSummary = {
       directory_count: 1,
       created: 1,
@@ -214,7 +327,9 @@ describe('TaskBundleDialog', () => {
     ).toBe(true);
 
     fireEvent.change(screen.getByLabelText('bundleFile'), {
-      target: {files: [{size: 2048, name: 'tasks.json', text: async () => '{}'}]},
+      target: {
+        files: [{size: 2048, name: 'tasks.json', text: async () => '{}'}],
+      },
     });
 
     await screen.findByTestId('bundle-summary-line');
@@ -222,7 +337,9 @@ describe('TaskBundleDialog', () => {
       'tasks.json',
     );
     expect(screen.getByTestId('bundle-file-chip')).toHaveTextContent('2.0 KB');
-    expect(screen.queryByLabelText('bundleCluster')).toBeNull();
+    expect(screen.getByLabelText('bundleCluster')).toHaveValue('0');
+    expect(screen.getByLabelText('bundleFolder')).toHaveValue('0');
+    expect(screen.queryByTestId('bundle-conflict-bar')).toBeNull();
     expect(screen.queryByText('bundle_missing_secrets')).toBeNull();
     expect(sync.preflightBundle).toHaveBeenCalledWith({
       bundle: {},
@@ -238,7 +355,6 @@ describe('TaskBundleDialog', () => {
       expect(screen.getByText(key)).toBeTruthy();
     }
 
-    fireEvent.click(screen.getByTestId('bundle-options-toggle'));
     const clusterSelect = screen.getByLabelText(
       'bundleCluster',
     ) as HTMLSelectElement;
@@ -392,7 +508,7 @@ describe('TaskBundleDialog', () => {
       },
     });
     await waitFor(() => {
-      expect(screen.getByTestId('bundle-options-toggle')).toBeTruthy();
+      expect(screen.getByLabelText('bundleFolder')).toBeTruthy();
       expect(
         (
           screen.getByRole('button', {
@@ -477,9 +593,7 @@ describe('TaskBundleDialog', () => {
       missing: [],
       missing_secrets: [],
       created_variables: [{key: 'DB_HOST', env: 'test'}],
-      filled_local_secrets: [
-        {task_path: 'etl/orders_1', key: 'LOCAL_API_KEY'},
-      ],
+      filled_local_secrets: [{task_path: 'etl/orders_1', key: 'LOCAL_API_KEY'}],
     });
 
     const onImported = vi.fn();
@@ -624,14 +738,13 @@ describe('TaskBundleDialog', () => {
       'bundle-prod-overwrite-warning',
     );
     expect(unboundWarning).toHaveTextContent(
-      'bundleProdOverwriteWarningUnbound:2',
+      'bundleProductionRisk · bundleOverwriteRisk:2',
     );
     const overwriteBtn = screen.getByRole('button', {
       name: 'bundleConfirmOverwriteCount:2',
     });
     expect(overwriteBtn.className).toMatch(/danger/);
 
-    fireEvent.click(screen.getByTestId('bundle-options-toggle'));
     fireEvent.change(screen.getByLabelText('bundleCluster'), {
       target: {value: '2'},
     });

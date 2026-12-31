@@ -26,6 +26,7 @@ const repoRoot = path.resolve(__dirname, '../../..');
 const defaultE2eDir = path.join(repoRoot, 'frontend', 'e2e');
 
 export const allSpecs = [
+  'e2e/workbench-sidebar-import.spec.ts',
   'e2e/login-ui.spec.ts',
   'e2e/runtime-version.spec.ts',
   'e2e/dashboard.spec.ts',
@@ -76,6 +77,17 @@ export const globalPatterns = [
 ];
 
 export const groups = [
+  {
+    name: 'workbench',
+    patterns: [
+      /^frontend\/components\/common\/sync\//,
+      /^frontend\/lib\/services\/sync\//,
+      /^frontend\/app\/\(main\)\/workbench\//,
+      /^frontend\/e2e\/workbench-sidebar-import\.spec\.ts$/,
+      /^internal\/apps\/sync\/bundle.*\.go$/,
+    ],
+    specs: ['e2e/workbench-sidebar-import.spec.ts'],
+  },
   {
     name: 'runtime-version',
     patterns: [

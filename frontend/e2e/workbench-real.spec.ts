@@ -128,32 +128,43 @@ test('copies curated templates and inserts the selected script independently', a
     const rect = group.getBoundingClientRect();
     return Array.from(group.querySelectorAll('button'), (button) => {
       const box = button.getBoundingClientRect();
-      return {x: box.left - rect.left, y: box.top - rect.top, width: box.width};
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const text = range.getBoundingClientRect();
+      return {
+        x: box.left - rect.left, y: box.top - rect.top, width: box.width,
+        fits: text.left >= box.left && text.right <= box.right && box.right <= rect.right + 0.1,
+      };
     });
   });
-  const write = types.getByRole('button', {name: /^(写入|Write)$/});
-  const multi = types.getByRole('button', {name: /^(多段脚本|Multi-part)$/});
+  const sink = types.getByRole('button', {name: 'sink', exact: true});
+  const job = types.getByRole('button', {name: 'job', exact: true});
   await system.click();
-  await expect(types.getByRole('button')).toHaveCount(5);
+  await expect(types.getByRole('button')).toHaveText(['env', 'source', 'transform', 'sink', 'job']);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const layout = await typeLayout();
   expect(new Set(layout.map((item) => item.y)).size).toBe(1);
+  expect(layout.every((item) => item.fits)).toBe(true);
   expect(await types.evaluate((group) => group.scrollWidth <= group.clientWidth)).toBe(true);
-  await multi.click();
-  await write.click();
+  await job.hover();
+  await expect(page.getByRole('tooltip', {name: /完整作业配置，插入将替换全部脚本|Full job config/})).toBeVisible();
+  await job.click();
+  await sink.click();
   expect(await typeLayout()).toEqual(layout);
-  await write.click();
-  await expect(multi).toHaveAttribute('aria-pressed', 'true');
+  await sink.click();
+  await expect(job).toHaveAttribute('aria-pressed', 'true');
+  const original = await editor.innerText();
   await library.getByRole('button', {name: /^(插入|Insert)$/i}).first().click();
   const replace = page.getByRole('alertdialog');
-  await expect(replace).toContainText(/多段脚本|multi-part script/i);
+  await expect(replace).toContainText(/完整作业（job）会替换编辑器中的全部内容|full job replaces all editor content/);
   await replace.getByRole('button', {name: /^(取消|Cancel)$/i}).click();
-  await expect(editor).toContainText('parallelism');
-  await multi.click();
+  await expect(replace).toBeHidden();
+  await expect(editor).toHaveText(original);
+  await job.click();
   const selectConsole = async () => {
     await system.click();
     await search.fill('Console');
-    await write.click();
+    await sink.click();
     await expect(library.getByText('Console', {exact: true})).toBeVisible();
   };
   await selectConsole();
@@ -162,6 +173,17 @@ test('copies curated templates and inserts the selected script independently', a
   await more.click();
   await createCopy.click();
   const dialog = page.getByRole('dialog', {name: /创建副本|Create copy/i});
+  const section = dialog.locator('#curated-mgmt-section');
+  await expect(section).toHaveText(/sink（目标写入）|sink \(Sink\)/);
+  await section.click();
+  await expect(page.getByRole('option')).toHaveText([
+    /env（环境配置）|env \(Environment\)/,
+    /source（数据源）|source \(Source\)/,
+    /transform（数据转换）|transform \(Transform\)/,
+    /sink（目标写入）|sink \(Sink\)/,
+    /job（完整作业 · 替换全文）|job \(Full job · replaces all\)/,
+  ]);
+  await page.keyboard.press('Escape');
   await dialog.locator('#curated-mgmt-name').fill(marker);
   const script = dialog.locator('.monaco-editor .view-lines');
   await expect(script).toContainText('Console');
@@ -173,7 +195,7 @@ test('copies curated templates and inserts the selected script independently', a
   await expect(dialog).toBeHidden();
   const mine = origins.getByRole('button', {name: /^(我的|Mine)$/});
   await expect(mine).toHaveAttribute('aria-pressed', 'true');
-  await expect(write).toHaveAttribute('aria-pressed', 'false');
+  await expect(sink).toHaveAttribute('aria-pressed', 'false');
   await search.fill(marker);
   await expect(library.getByText(marker, {exact: true})).toBeVisible();
   await more.click();

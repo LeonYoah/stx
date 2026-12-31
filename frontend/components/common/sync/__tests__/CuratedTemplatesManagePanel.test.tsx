@@ -17,7 +17,10 @@
 
 import React from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
-import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
+import {render as renderUI, screen, fireEvent, waitFor, within} from '@testing-library/react';
+import {NextIntlClientProvider} from 'next-intl';
+import zh from '@/lib/i18n/locales/zh.json';
+import en from '@/lib/i18n/locales/en.json';
 import {CuratedTemplatesManagePanel} from '../CuratedTemplatesManagePanel';
 import services from '@/lib/services';
 
@@ -29,69 +32,13 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   } as unknown as typeof ResizeObserver;
 }
 
-vi.mock('next-intl', () => ({
-  useTranslations: () => (key: string, values?: {name: string}) => {
-    if (key === 'curatedCopyName') {return `${values?.name} · 副本`;}
-    const messages: Record<string, string> = {
-      curatedManage: '模板管理',
-      templateLibraryCurated: '精选',
-      templateLibraryPlugins: '插件默认',
-      curatedSectionFilter: '筛选模板类型',
-      curatedEnv: '环境',
-      curatedSource: '读取',
-      curatedTransform: '转换',
-      curatedSink: '写入',
-      curatedMultiSection: '多段脚本',
-      curatedMultiSectionHint: '插入多段脚本会替换编辑器中的全部内容',
-      searchCurated: '搜索精选…',
-      search: '搜索',
-      newCreate: '新建',
-      clearSearch: '清除搜索',
-      all: '全部',
-      rawDefaultParamHint: '按集群已装插件生成全部参数清单',
-      rawDefaultNeedsCluster: '请先切换到集群模式并选择集群',
-      sourceTemplate: 'Source',
-      transformTemplate: 'Transform',
-      sinkTemplate: 'Sink',
-      selectSourcePlugin: '选择 Source 插件',
-      selectTransformPlugin: '选择 Transform 插件',
-      selectSinkPlugin: '选择 Sink 插件',
-      noMatchingPlugins: '暂无匹配插件',
-      curatedReadonlyEditHint: '系统模板只读，创建副本后可编辑',
-      curatedInsert: '插入',
-      curatedCreate: '新建精选',
-      curatedEdit: '编辑',
-      copy: '复制',
-      copied: '已复制',
-      moreActions: '更多',
-      curatedCopy: '复制',
-      curatedCreateCopy: '创建副本',
-      curatedCreateCopyHint: '基于此模板创建可编辑的副本',
-      curatedCopyScript: '复制脚本',
-      curatedScriptCopied: 'HOCON 脚本已复制到剪贴板',
-      curatedCopyScriptFailed: '复制脚本失败',
-      curatedPreview: '预览',
-      curatedPreviewTitle: '模板脚本预览',
-      curatedPreviewScriptHeading: 'HOCON 脚本内容',
-      curatedToggleInlinePreview: '展开脚本',
-      curatedHideInlinePreview: '收起脚本',
-      curatedEditContent: '模板内容',
-      curatedBuiltinReadonly: '系统只读',
-      curatedOriginBuiltin: '系统',
-      curatedOriginUser: '我的',
-      curatedSectionAll: '全部类型',
-      curatedOriginAll: '全部来源',
-      curatedSaveName: '模板名称',
-      curatedSaveDescription: '描述',
-      curatedSaveSection: '模板类型',
-      save: '保存',
-      cancel: '取消',
-      close: '关闭',
-      delete: '删除',
-    };
-    return messages[key] || key;
-  },
-}));
+function render(ui: React.ReactElement, locale: 'zh' | 'en' = 'zh') {
+  return renderUI(
+    <NextIntlClientProvider locale={locale} messages={locale === 'zh' ? zh : en}>
+      {ui}
+    </NextIntlClientProvider>,
+  );
+}
 
 vi.mock('next-themes', () => ({
   useTheme: () => ({resolvedTheme: 'dark'}),
@@ -192,7 +139,7 @@ describe('CuratedTemplatesManagePanel', () => {
     expect(menu.getByRole('menuitem', {name: '创建副本'})).toBeEnabled();
   });
 
-  it('filters multiple template types and labels multi-section scripts consistently', async () => {
+  it('labels combo as job while preserving its section when filtering, inserting and saving', async () => {
     const script = {
       ...mockTemplates[0],
       builtin_id: 'example',
@@ -208,27 +155,46 @@ describe('CuratedTemplatesManagePanel', () => {
     render(<CuratedTemplatesManagePanel onInsert={onInsert} />);
     await screen.findByText(script.name);
     const filter = within(screen.getByRole('group', {name: '筛选模板类型'}));
-    const multi = filter.getByRole('button', {name: '多段脚本'});
-    const read = filter.getByRole('button', {name: '读取'});
-    fireEvent.click(multi);
-    expect(multi).toHaveAttribute('aria-pressed', 'true');
+    const job = filter.getByRole('button', {name: 'job'});
+    const source = filter.getByRole('button', {name: 'source'});
+    fireEvent.click(job);
+    expect(job).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByText(mockTemplates[0].name)).toBeNull();
-    fireEvent.click(read);
+    fireEvent.click(source);
     expect(screen.getByText(mockTemplates[0].name)).toBeInTheDocument();
     expect(screen.getByText(script.name)).toBeInTheDocument();
     expect(screen.queryByText(mockTemplates[1].name)).toBeNull();
-    fireEvent.click(read);
+    fireEvent.click(source);
     fireEvent.click(screen.getByRole('button', {name: '插入'}));
     expect(onInsert).toHaveBeenCalledWith(script);
     fireEvent.click(screen.getByRole('button', {name: '展开脚本'}));
-    expect(screen.getByText('HOCON · 多段脚本')).toBeInTheDocument();
+    expect(screen.getByText('HOCON · job')).toBeInTheDocument();
     expect(screen.queryByText(/combo/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', {name: '预览'}));
     const preview = within(await screen.findByRole('dialog'));
-    expect(preview.getByText('多段脚本')).toBeInTheDocument();
+    expect(preview.getByText('job')).toBeInTheDocument();
     fireEvent.click(preview.getByRole('button', {name: '创建副本'}));
     await waitFor(() =>
-      expect(screen.getByLabelText('模板类型')).toHaveTextContent('多段脚本'),
+      expect(screen.getByLabelText('模板类型')).toHaveTextContent('job（完整作业 · 替换全文）'),
+    );
+    fireEvent.click(screen.getByRole('button', {name: '保存'}));
+    await waitFor(() => expect(services.sync.createCuratedTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({section: 'combo', content: script.content}),
+    ));
+  });
+
+  it.each(['zh', 'en'] as const)('keeps SeaTunnel terms in the %s filter and describes job', async (locale) => {
+    render(<CuratedTemplatesManagePanel />, locale);
+    await screen.findByText(mockTemplates[0].name);
+    const filter = within(screen.getByRole('group', {name: /筛选模板类型|Filter template types/}));
+    expect(filter.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'env', 'source', 'transform', 'sink', 'job',
+    ]);
+    fireEvent.focus(filter.getByRole('button', {name: 'job'}));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      locale === 'zh'
+        ? '完整作业配置，插入将替换全部脚本'
+        : 'Full job config — inserting replaces all editor content.',
     );
   });
 

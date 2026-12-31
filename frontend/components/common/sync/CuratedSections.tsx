@@ -33,22 +33,32 @@ export const CURATED_SECTIONS = [
   'combo',
 ] as const satisfies readonly SyncCuratedSection[];
 
-export function useCuratedSectionLabels() {
+export function curatedSectionLabel(section: SyncCuratedSection) {
+  return section === 'combo' ? 'job' : section;
+}
+
+function useCuratedSectionDescriptions() {
   const t = useTranslations('workbenchStudio');
   return {
     env: t('curatedEnv'),
     source: t('curatedSource'),
     transform: t('curatedTransform'),
     sink: t('curatedSink'),
-    combo: t('curatedMultiSection'),
+    combo: t('curatedJob'),
   } satisfies Record<SyncCuratedSection, string>;
 }
 
-export function CuratedSectionOptions() {
-  const labels = useCuratedSectionLabels();
+export function CuratedSectionOptions({compact = false}: {compact?: boolean}) {
+  const t = useTranslations('workbenchStudio');
+  const descriptions = useCuratedSectionDescriptions();
   return CURATED_SECTIONS.map((section) => (
     <SelectItem key={section} value={section}>
-      {labels[section]}
+      {compact
+        ? curatedSectionLabel(section)
+        : t('curatedSectionOption', {
+            term: curatedSectionLabel(section),
+            description: descriptions[section],
+          })}
     </SelectItem>
   ));
 }
@@ -61,7 +71,7 @@ export function CuratedSectionFilter({
   onValueChange: (value: string[]) => void;
 }) {
   const t = useTranslations('workbenchStudio');
-  const labels = useCuratedSectionLabels();
+  const descriptions = useCuratedSectionDescriptions();
   return (
     <ToggleGroup.Root
       type='multiple'
@@ -80,10 +90,11 @@ export function CuratedSectionFilter({
             />
           )}
           <Tooltip
+            side='bottom'
             content={
               section === 'combo'
-                ? t('curatedMultiSectionHint')
-                : `HOCON · ${section}`
+                ? t('curatedJobHint')
+                : `${section} · ${descriptions[section]}`
             }
           >
             <ToggleGroup.Item value={section} asChild>
@@ -93,7 +104,7 @@ export function CuratedSectionFilter({
                 variant='ghost'
                 className='flex-auto rounded-md! px-0! text-[11px]! text-muted-foreground! aria-pressed:border-border! aria-pressed:bg-muted! aria-pressed:text-foreground! @[250px]:text-xs!'
               >
-                {labels[section]}
+                {curatedSectionLabel(section)}
               </Button>
             </ToggleGroup.Item>
           </Tooltip>

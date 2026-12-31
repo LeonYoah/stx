@@ -44,7 +44,7 @@ import {curatedTemplateKey, curatedTemplateRef} from './sync-studio-utils';
 import {
   CURATED_SECTIONS,
   CuratedSectionOptions,
-  useCuratedSectionLabels,
+  curatedSectionLabel,
 } from './CuratedSections';
 
 export function CuratedTemplatesPanel({
@@ -58,7 +58,6 @@ export function CuratedTemplatesPanel({
   refreshToken?: number;
 }) {
   const t = useTranslations('workbenchStudio');
-  const sectionLabels = useCuratedSectionLabels();
 
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<SyncCuratedTemplateView[]>([]);
@@ -172,7 +171,7 @@ export function CuratedTemplatesPanel({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value='all'>{t('curatedSectionAll')}</SelectItem>
-            <CuratedSectionOptions />
+            <CuratedSectionOptions compact />
           </SelectContent>
         </Select>
         <Input
@@ -201,8 +200,8 @@ export function CuratedTemplatesPanel({
         <div className='space-y-1.5 max-h-44 overflow-y-auto pr-1'>
           {grouped.map((group) => (
             <div key={group.section} className='space-y-1'>
-              <div className='text-[10px] uppercase tracking-wide text-muted-foreground sticky top-0 bg-muted/10 py-0.5'>
-                {sectionLabels[group.section]}
+              <div className='text-[10px] tracking-wide text-muted-foreground sticky top-0 bg-muted/10 py-0.5'>
+                {curatedSectionLabel(group.section)}
               </div>
               {group.items.map((item) => {
                 const key = curatedTemplateKey(item);

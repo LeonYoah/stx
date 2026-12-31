@@ -63,7 +63,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import {
   CuratedSectionFilter,
   CuratedSectionOptions,
-  useCuratedSectionLabels,
+  curatedSectionLabel,
 } from './CuratedSections';
 import {TemplatePluginSelect} from './TemplatePluginSelect';
 import {
@@ -123,7 +123,6 @@ export function CuratedTemplatesManagePanel({
   };
 }) {
   const t = useTranslations('workbenchStudio');
-  const sectionLabels = useCuratedSectionLabels();
   const {resolvedTheme} = useTheme();
   const monacoTheme = resolvedTheme === 'light' ? 'vs' : 'vs-dark';
 
@@ -548,7 +547,7 @@ export function CuratedTemplatesManagePanel({
                     variant='outline'
                     className='shrink-0 whitespace-nowrap px-1 py-0 text-[10px]'
                   >
-                    {sectionLabels[item.section]}
+                    {curatedSectionLabel(item.section)}
                   </Badge>
                 </div>
                 {description ? (
@@ -635,10 +634,7 @@ export function CuratedTemplatesManagePanel({
                   <div className='mt-2 min-w-0 overflow-hidden rounded-md border border-border/60 bg-muted/20'>
                     <div className='flex min-w-0 items-center whitespace-nowrap border-b border-border/40 bg-muted/30 py-0.5 pl-1.5 pr-0.5 text-[11px] text-muted-foreground @[210px]:gap-1 @[210px]:pl-2.5 @[210px]:pr-1 @[210px]:text-xs'>
                       <span className='mr-auto whitespace-nowrap font-mono font-medium'>
-                        HOCON ·{' '}
-                        {item.section === 'combo'
-                          ? sectionLabels.combo
-                          : item.section}
+                        HOCON · {curatedSectionLabel(item.section)}
                       </span>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -711,7 +707,7 @@ export function CuratedTemplatesManagePanel({
                     {getOriginLabel(previewItem.origin)}
                   </Badge>
                   <Badge variant='outline' className='whitespace-nowrap text-xs'>
-                    {sectionLabels[previewItem.section]}
+                    {curatedSectionLabel(previewItem.section)}
                   </Badge>
                 </span>
               ) : null}

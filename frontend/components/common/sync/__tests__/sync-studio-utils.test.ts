@@ -42,6 +42,7 @@ import {
   getExecutionChannelLabel,
   getK8sAppProtocolLabel,
   EMPTY_EDITOR,
+  extractEditorStateFromTreeNode,
   filterTree,
   extractJobMetricSummary,
   countLogicalTables,
@@ -158,10 +159,10 @@ describe('studio layout prefs (#110)', () => {
 
   it('builds grid columns that free collapsed tracks with 0px (#110 AC11 topbar toggles)', () => {
     expect(buildStudioGridTemplateColumns(false, true)).toBe(
-      '240px minmax(0,1fr) 0px',
+      '240px minmax(0,1fr) 40px',
     );
     expect(buildStudioGridTemplateColumns(true, true)).toBe(
-      '0px minmax(0,1fr) 0px',
+      '0px minmax(0,1fr) 40px',
     );
     expect(buildStudioGridTemplateColumns(false, false, 300, 400)).toBe(
       '300px minmax(0,1fr) 400px',
@@ -543,6 +544,20 @@ describe('sync-studio-utils Monaco completion & assignment tests', () => {
         ],
       },
     ];
+
+    it('filters saved bindings independently of folder metadata and ownership', () => {
+      const tree = [{...sampleTree[0], children: [
+        {...sampleTree[0].children[0], cluster_id: 0},
+        {...sampleTree[0].children[1], cluster_id: 2},
+      ]}];
+      expect(extractEditorStateFromTreeNode(tree[0].children[0]).clusterId).toBe('');
+      expect(filterTree(tree, '', 'all', 4, '0')[0].children?.map(n => n.id)).toEqual([1]);
+      expect(filterTree(tree, '', 'all', 4, '2')[0].children?.map(n => n.id)).toEqual([2]);
+      expect(filterTree(tree, '', 'mine_and_public', 4, '2')).toEqual([]);
+      expect(filterTree(tree, 'private', 'all', 4, '2')).toEqual([]);
+      expect(filterTree(tree, '', 'all', 4, '1')).toEqual([]);
+      expect(filterTree(tree, '', 'all', 4)[0].children).toHaveLength(2);
+    });
 
     it('returns all tasks when scope is all', () => {
       const result = filterTree(sampleTree, '', 'all', 4);
@@ -1509,7 +1524,7 @@ describe('studio responsive layout engine', () => {
     expect(layout.viewportMode).toBe('medium');
     expect(layout.dockedLeftCollapsed).toBe(false);
     expect(layout.dockedRightCollapsed).toBe(true);
-    expect(layout.gridTemplateColumns).toBe('240px minmax(0,1fr) 0px');
+    expect(layout.gridTemplateColumns).toBe('240px minmax(0,1fr) 40px');
   });
 
   it('docks only the right sidebar when the left is collapsed in medium', () => {

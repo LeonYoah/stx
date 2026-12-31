@@ -13,6 +13,7 @@
 - **框内几何与小尺寸**：`PanelLeft*` / `PanelRight*` / `PanelBottomOpen` / `SquareTerminal` 等受边框约束的图标，悬停位移不得超过 1.5 SVG 单位；`<=12px` 的多笔画图标应升至 `size-3.5`（14px）或按语义改为 `size-1.5 rounded-full` 状态点，避免糊边。
 - **图标选型先确认，再改代码**：新增模块语义或没有既定语义的新图标前，先在已安装的 `lucide-react` 中检索（Arc 无图标集，HeroUI 文档用 Gravity UI），按实际显示尺寸列出至少 3 个候选及取舍原因，等开发者确认后再改；仅用单枚未装库图标时内联 SVG，不引整包。
 - **禁用状态光标**：点不了的按钮保持默认箭头，**禁止** `cursor: not-allowed`（避免系统红色禁止图标遮挡按钮）；禁用靠视觉变淡，原因放 `Tooltip` 或 `DisabledReasonTooltip`。
+- **侧栏收纳归属**：工作台侧栏展开时，收起按钮放在面板自身标题栏靠近分割线的内侧边缘，不挂在独立的顶部通栏卡片两端；收起后才在顶栏对应侧浮现展开入口（或宽屏保留贴边窄图标条、点击即开即合），避免触发按钮与被控区域空间割裂。
 
 ---
 
@@ -59,6 +60,7 @@
   - `DetailHost`（≥1080px 常驻栏 / <1080px 贴边 Arc `Drawer`）：管理列表行详情与长表单标准宿主（禁止新造宿主；`ui/sheet` 只留给审计 `AuditTraceSheet` 等临时覆盖层，主机 `/hosts/[id]` 走列表深链接打开常驻栏，不再用 Sheet-only 详情页；集群列表卡片网格与多 Tab 整页集群详情不硬套 `DetailHost`）。严禁用抽屉做确认弹窗。
   - 独立整页路由：多域重型工作台或需独立分享 URL 的主流程（如单集群深度控制台、三阶段升级流）。
 - **未保存脏态拦截**：所有含编辑态的 `Dialog`、`Drawer`、常驻详情栏及 Tab / 子视角切换，统一走 `components/common/layout/UnsavedChangesDialog` / `DirtyCloseDialog`（支持两/三动作、禁用遮罩误点、默认焦点落在安全留守按钮）；仅编辑脏态触发，新建取消直接退出，禁止底栏内联替换条或遮罩硬盖。
+- **零写入防呆与结果直达**：带预检的导入、迁移等提交弹窗在待写入项为 `0`（如全部同名跳过）时，必须禁用主提交按钮并在底栏原位说明原因与处理路径，禁止放行空提交导致假成功结果页；真正写入完成后，结果态底栏主动作应直达首个目标项（如「查看导入任务」）。
 - **shadcn 弹窗兜底要求**：存量未迁至 Arc 的 `ui/dialog` / `ui/alert-dialog` 底座自带 `sm:max-w-lg`，宽弹窗宽度一律写 `sm:max-w-*`（受 `components/ui/__tests__/dialog-width-classes.test.ts` 门禁保护）；重内容弹窗显式放宽至 `sm:max-w-4xl` 以上并采用 `flex flex-col overflow-hidden` + 内部 `overflow-auto min-h-0 flex-1`。
 - **只读长文本与日志**：错误堆栈、节点/升级日志、JSON 样本使用 `components/common/layout/ExpandableTextPanel`（原生双向 `overflow-auto`，放大走 `WorkbenchDialogContent`）或原生双向 `overflow-auto` 容器，**严禁**对长 mono 日志再包 Radix `ScrollArea`。
 

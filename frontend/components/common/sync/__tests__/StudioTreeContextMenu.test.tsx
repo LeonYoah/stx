@@ -136,6 +136,7 @@ describe('StudioTreeContextMenu', () => {
     };
     const onCreateFile = vi.fn();
     const onCreateFolder = vi.fn();
+    const onImport = vi.fn();
     const onExport = vi.fn();
 
     render(
@@ -154,6 +155,7 @@ describe('StudioTreeContextMenu', () => {
         onMove={vi.fn()}
         onCopyFile={vi.fn()}
         onDelete={vi.fn()}
+        onImport={onImport}
         onExport={onExport}
         onRefresh={vi.fn()}
       />,
@@ -161,6 +163,8 @@ describe('StudioTreeContextMenu', () => {
 
     expect(screen.getByText('newFolder')).toBeInTheDocument();
     expect(screen.getByText('newFile')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', {name: 'bundleImport'}));
+    expect(onImport).toHaveBeenCalledWith(2);
     const exportFolderBtn = screen.getByRole('menuitem', {
       name: 'exportFolderJson',
     });

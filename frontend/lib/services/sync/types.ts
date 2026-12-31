@@ -95,6 +95,8 @@ export interface TaskBundleLocalSecretItem {
 }
 
 export interface TaskBundleSummary {
+  first_task_id?: number;
+  overwrite_cluster_ids?: number[];
   environment?: string;
   target_environment?: string;
   prod_overwrite_warning?: boolean;

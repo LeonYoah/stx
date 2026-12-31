@@ -36,7 +36,7 @@ import {
 } from 'react';
 import {useTheme} from 'next-themes';
 import {toast} from '@/lib/toast';
-import {Check, ChevronRight, CircleHelp, Cpu, Download, FileCode2, Folder, Loader2, Upload} from 'lucide-react';
+import {Check, ChevronRight, CircleHelp, Download, FileCode2, Folder, Loader2, Upload} from 'lucide-react';
 import {
   AnimatedActivityIcon as Activity,
   AnimatedBracesIcon as CurlyBracketsIcon,
@@ -88,6 +88,8 @@ import {getClusterCapabilitiesFromCluster} from '@/lib/cluster-capabilities';
 import services from '@/lib/services';
 import {cn} from '@/lib/utils';
 import {useProductionConfirmation} from './use-production-confirmation';
+import {Select as ArcSelect} from '@/components/arc/select/select';
+import {environmentLabelKey} from '@/components/common/cluster/ClusterEnvironment';
 import {TaskBundleDialog} from './TaskBundleDialog';
 import {clusterEnvironment, isProduction} from './environment';
 import type {ClusterInfo} from '@/lib/services/cluster';
@@ -428,6 +430,7 @@ export function DataSyncStudio() {
   }>();
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
+  const [treeCluster, setTreeCluster] = useState('all');
   const [treeFilterScope, setTreeFilterScope] =
     useState<TreeFilterScope>('mine_and_public');
   useEffect(() => {
@@ -805,6 +808,9 @@ export function DataSyncStudio() {
     const next = !isLeftSidebarCollapsed;
     if (studioViewportMode !== 'compact') {
       persistedCollapsedRef.current.left = next;
+      if (!next && studioViewportMode === 'medium') {
+        persistedCollapsedRef.current.right = true;
+      }
     }
     setIsLeftSidebarCollapsed(next);
     if (!next && studioViewportMode !== 'wide') {
@@ -816,6 +822,9 @@ export function DataSyncStudio() {
     const next = !isRightSidebarCollapsed;
     if (studioViewportMode !== 'compact') {
       persistedCollapsedRef.current.right = next;
+      if (!next && studioViewportMode === 'medium') {
+        persistedCollapsedRef.current.left = true;
+      }
     }
     setIsRightSidebarCollapsed(next);
     if (!next && studioViewportMode !== 'wide') {
@@ -1050,8 +1059,8 @@ export function DataSyncStudio() {
   }
 
   const filteredTree = useMemo(
-    () => filterTree(tree, keyword, treeFilterScope, currentUser?.id),
-    [tree, keyword, treeFilterScope, currentUser?.id],
+    () => filterTree(tree, keyword, treeFilterScope, currentUser?.id, treeCluster),
+    [tree, keyword, treeFilterScope, currentUser?.id, treeCluster],
   );
   const detectedVariables = useMemo(
     () => detectVariables(editor.content),
@@ -1396,6 +1405,16 @@ export function DataSyncStudio() {
     () => clusters.find((c) => c.id === Number(editor.clusterId)) || null,
     [clusters, editor.clusterId],
   );
+  const clusterOptions = useMemo(
+    () => [
+      {value: '0', label: t('unassignedCluster')},
+      ...clusters.map((cluster) => ({
+        value: String(cluster.id),
+        label: `${cluster.name} · ${t(environmentLabelKey(cluster.environment))}`,
+      })),
+    ],
+    [clusters, t],
+  );
   const suggestionEnv = useRef('');
   useEffect(() => {
     suggestionEnv.current = clusterEnvironment(currentCluster);
@@ -1418,8 +1437,9 @@ export function DataSyncStudio() {
     Boolean(currentCluster) &&
     !currentClusterCaps.supportsPreview;
   const fileCount = useMemo(
-    () => flattenTree(tree).filter((node) => node.node_type === 'file').length,
-    [tree],
+    () =>
+      flattenTree(filteredTree).filter((node) => node.node_type === 'file').length,
+    [filteredTree],
   );
   const moveTargetOptions = useMemo(
     () => listMoveTargets(tree, treeDialog.targetNode, t('rootFolder')),
@@ -1447,19 +1467,6 @@ export function DataSyncStudio() {
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [draftSaveStatus]);
-
-  useEffect(() => {
-    if (clusters.length === 0) {
-      return;
-    }
-    setEditor((prev) => {
-      const nextClusterId = fillPreferredClusterId(prev.clusterId, clusters);
-      if (!nextClusterId || nextClusterId === prev.clusterId) {
-        return prev;
-      }
-      return {...prev, clusterId: nextClusterId};
-    });
-  }, [clusters]);
 
   const markEditorDraft = useCallback(
     (
@@ -1588,39 +1595,21 @@ export function DataSyncStudio() {
           const task = await services.sync.getTask(nextSelected);
           setTaskTimeoutDefaults(task.timeout_defaults ?? null);
           const loadedEditor = extractEditorState(task);
-          const preferredClusterId = fillPreferredClusterId(
-            loadedEditor.clusterId,
-            loadedClusters,
-          );
-          const editorWithPreferred =
-            preferredClusterId && preferredClusterId !== loadedEditor.clusterId
-              ? {...loadedEditor, clusterId: preferredClusterId}
-              : loadedEditor;
           const loadedRows = extractVariableRowsFromDefinition(
             task.definition || {},
           );
           const usedDraft = applyDraftOrLoadedState(
             nextSelected,
-            editorWithPreferred,
+            loadedEditor,
             loadedRows,
             'task',
           );
           if (!usedDraft) {
-            markEditorDraft(
-              nextSelected,
-              editorWithPreferred,
-              loadedRows,
-              false,
-            );
+            markEditorDraft(nextSelected, loadedEditor, loadedRows, false);
           }
           syncOpenTabs(task);
         } else {
-          const preferredClusterId = fillPreferredClusterId('', loadedClusters);
-          setEditor(
-            preferredClusterId
-              ? {...EMPTY_EDITOR, clusterId: preferredClusterId}
-              : EMPTY_EDITOR,
-          );
+          setEditor(EMPTY_EDITOR);
           setCustomVariableRows(extractVariableRowsFromDefinition({}));
         }
       } catch (error) {
@@ -1631,7 +1620,7 @@ export function DataSyncStudio() {
         setLoading(false);
       }
     },
-    [syncOpenTabs],
+    [applyDraftOrLoadedState, markEditorDraft, syncOpenTabs, t, tAlert],
   );
 
   const loadPluginPanelData = useCallback(
@@ -3336,7 +3325,7 @@ export function DataSyncStudio() {
           parent_id: parentId,
           node_type: 'file',
           name,
-          cluster_id: editor.clusterId ? Number(editor.clusterId) : 0,
+          cluster_id: Number(fillPreferredClusterId('', clusters)),
           content_format: 'hocon',
           content: '',
           definition: {},
@@ -3560,7 +3549,7 @@ export function DataSyncStudio() {
             parent_id: parentId || undefined,
             node_type: 'file',
             name: trimmed,
-            cluster_id: editor.clusterId ? Number(editor.clusterId) : 0,
+            cluster_id: Number(fillPreferredClusterId('', clusters)),
             content_format: 'hocon',
             content: '',
             definition: {},
@@ -3576,7 +3565,7 @@ export function DataSyncStudio() {
         );
       }
     },
-    [creatingNode, editor.clusterId, loadWorkspace, refreshTree, syncOpenTabs, t, tree],
+    [creatingNode, clusters, loadWorkspace, refreshTree, syncOpenTabs, t, tree],
   );
 
   const handleDragStart = useCallback((node: SyncTaskTreeNode) => {
@@ -4665,6 +4654,21 @@ export function DataSyncStudio() {
     });
   };
 
+  const handleClusterChange = (value: string) => {
+    if (editor.id && !editor.canEdit) {
+      return;
+    }
+    const next = value === '0' || value === '__empty__' ? '' : value;
+    if (next) {
+      rememberPreferredClusterId(next);
+    }
+    const target = clusters.find((cluster) => String(cluster.id) === next);
+    if (!getClusterCapabilitiesFromCluster(target).isK8sAppTemplate) {
+      handleAppOverridesChange(null);
+    }
+    updateEditor('clusterId', next);
+  };
+
   const handleJobCleanupChange = (value: SyncTaskJobCleanup | null) => {
     const next = {...editor.definition};
     if (value === null) {
@@ -5126,6 +5130,13 @@ export function DataSyncStudio() {
     }
   }, [editor.id, editor.definition, editor.accessLevel, editor.isPublic, t]);
 
+  const handleSidebarTab = (tab: RightSidebarTab) => {
+    if (isRightSidebarCollapsed || tab === rightSidebarTab) {
+      handleToggleRightSidebar();
+    }
+    setRightSidebarTab(tab);
+  };
+
   const handleTreeSelect = useStableCallback(handleSelectNode);
   const handleTreeContextMenu = useStableCallback(openTreeContextMenu);
   const handleTreeRenameStart = useStableCallback(handleRenameStart);
@@ -5153,38 +5164,20 @@ export function DataSyncStudio() {
     >
       <Card className='relative z-20 shrink-0 gap-0 border-border/60 bg-background/85 py-0 shadow-xs'>
         <CardContent className='studio-topbar relative flex min-h-12 min-w-0 flex-wrap items-center gap-2 overflow-visible px-2.5 py-1.5 sm:px-3'>
-          <div className='flex min-w-44 flex-1 items-center gap-1.5 text-xs sm:gap-2'>
-            <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
-              <TooltipTrigger asChild>
-                <Button
-                  size='sm'
-                  variant='ghost'
-                  aria-label={
-                    isLeftSidebarCollapsed
-                      ? t('expandLeftSidebar')
-                      : t('collapseLeftSidebar')
-                  }
-                  aria-pressed={!isLeftSidebarCollapsed}
-                  data-testid='studio-toggle-left-sidebar'
-                  className={cn(
-                    'size-9 shrink-0 rounded-[var(--radius-control)] px-0 text-muted-foreground hover:bg-muted hover:text-foreground',
-                    !isLeftSidebarCollapsed && 'bg-muted text-foreground',
-                  )}
-                  onClick={handleToggleLeftSidebar}
-                >
-                  {isLeftSidebarCollapsed ? (
-                    <PanelLeftOpen className='size-3.5' />
-                  ) : (
-                    <PanelLeftClose className='size-3.5' />
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {isLeftSidebarCollapsed
-                  ? t('expandLeftSidebar')
-                  : t('collapseLeftSidebar')}
-              </TooltipContent>
-            </Tooltip>
+          <div className='flex min-w-[min(100%,19rem)] flex-1 items-center gap-1.5 text-xs sm:gap-2'>
+            {isLeftSidebarCollapsed ? (
+              <Button
+                size='sm'
+                variant='ghost'
+                aria-label={t('expandLeftSidebar')}
+                data-testid='studio-toggle-left-sidebar'
+                className='shrink-0 gap-1 px-2'
+                onClick={handleToggleLeftSidebar}
+              >
+                <PanelLeftOpen className='size-3.5' />
+                {t('directory')}
+              </Button>
+            ) : null}
             {activeTaskBreadcrumbs.length > 0 ? (
               <div className='flex min-w-0 items-center gap-1.5'>
                 <TruncatedText
@@ -5193,7 +5186,7 @@ export function DataSyncStudio() {
                   alwaysTooltip={activeTaskBreadcrumbs.length > 1}
                   className='min-w-0 font-semibold text-foreground'
                 />
-                {isProduction(currentCluster) && (
+                {isProduction(currentCluster) && executionMode !== 'local' && (
                   <span className='shrink-0 whitespace-nowrap text-xs font-medium text-destructive'>
                     {productionBlocked ? t('productionDraft') : t('production')}
                   </span>
@@ -5274,40 +5267,32 @@ export function DataSyncStudio() {
             )}
           </div>
 
-          <div className='ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2'>
-            {studioTopbarTier === 'wide' ? (
-              <div
-                className='flex h-9 min-w-0 max-w-[10rem] items-center gap-1.5 px-1 text-xs text-muted-foreground'
-                title={
-                  executionMode === 'local'
-                    ? t('localMode')
-                    : currentCluster?.name || t('unassignedCluster')
-                }
-              >
-                {executionMode === 'local' ? (
-                  <>
-                    <Cpu className='size-3.5 shrink-0' />
-                    <span className='truncate font-medium'>{t('localMode')}</span>
-                  </>
-                ) : (
-                  <>
-                    <span
-                      aria-hidden='true'
-                      className={cn(
-                        'size-1.5 shrink-0 rounded-full',
-                        currentCluster
-                          ? 'bg-emerald-500'
-                          : 'bg-muted-foreground/45',
-                      )}
-                    />
-                    <span className='truncate font-medium'>
-                      {currentCluster?.name || t('unassignedCluster')}
-                    </span>
-                  </>
+          <div className='flex min-w-0 items-center gap-1.5 text-xs max-sm:w-full'>
+            <span className='shrink-0 text-muted-foreground'>{t('executionCluster')}</span>
+            <div className='w-48 min-w-0 max-sm:flex-1'>
+              <ArcSelect
+                aria-label={t('executionCluster')}
+                data-testid='studio-execution-cluster'
+                className={cn(
+                  executionMode !== 'local' && isProduction(currentCluster) &&
+                    'border-destructive/50! text-destructive!',
                 )}
-              </div>
-            ) : null}
-
+                disabled={!editor.id || !editor.canEdit || loading}
+                value={executionMode === 'local' ? 'local' : editor.clusterId || '0'}
+                displayValue={executionMode !== 'local' && editor.clusterId && !currentCluster ? `#${editor.clusterId}` : undefined}
+                options={executionMode === 'local' ? [{value: 'local', label: t('localMode')}, ...clusterOptions] : clusterOptions}
+                onValueChange={(value) => {
+                  if (value !== 'local') {
+                    if (executionMode === 'local') {
+                      handleExecutionModeChange('cluster');
+                    }
+                    handleClusterChange(value);
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <div className='ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
             {studioTopbarTier !== 'compact' ? (
               <div className='flex items-center gap-1.5'>
                 <ExpandingButtonGroup
@@ -5584,37 +5569,19 @@ export function DataSyncStudio() {
               </div>
             </div>
 
-            <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
-              <TooltipTrigger asChild>
-                <Button
-                  size='sm'
-                  variant='ghost'
-                  aria-label={
-                    isRightSidebarCollapsed
-                      ? t('expandRightSidebar')
-                      : t('collapseRightSidebar')
-                  }
-                  aria-pressed={!isRightSidebarCollapsed}
-                  data-testid='studio-toggle-right-sidebar'
-                  className={cn(
-                    'size-9 shrink-0 rounded-[var(--radius-control)] px-0 text-muted-foreground hover:bg-muted hover:text-foreground',
-                    !isRightSidebarCollapsed && 'bg-muted text-foreground',
-                  )}
-                  onClick={handleToggleRightSidebar}
-                >
-                  {isRightSidebarCollapsed ? (
-                    <PanelRightOpen className='size-3.5' />
-                  ) : (
-                    <PanelRightClose className='size-3.5' />
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {isRightSidebarCollapsed
-                  ? t('expandRightSidebar')
-                  : t('collapseRightSidebar')}
-              </TooltipContent>
-            </Tooltip>
+            {overlaySidebars && isRightSidebarCollapsed ? (
+              <Button
+                size='sm'
+                variant='ghost'
+                aria-label={t('expandRightSidebar')}
+                data-testid='studio-toggle-right-sidebar'
+                className='shrink-0 gap-1 px-2'
+                onClick={handleToggleRightSidebar}
+              >
+                <PanelRightOpen className='size-3.5' />
+                {t('properties')}
+              </Button>
+            ) : null}
           </div>
         </CardContent>
       </Card>
@@ -5692,93 +5659,117 @@ export function DataSyncStudio() {
                   {fileCount}
                 </span>
               </div>
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type='button'
-                    aria-label={t('explorerActions')}
-                    className='flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground'
-                  >
-                    <MoreHorizontal className='size-3.5' />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align='start'
-                  side='bottom'
-                  className='min-w-48'
-                  onCloseAutoFocus={(event) => {
-                    if (skipExplorerMenuFocusRestoreRef.current) {
-                      skipExplorerMenuFocusRestoreRef.current = false;
-                      event.preventDefault();
-                    }
-                  }}
-                >
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      skipExplorerMenuFocusRestoreRef.current = true;
-                      handleInlineCreateFolder(selectedFolder);
-                    }}
-                  >
-                    <FolderPlus className='size-3.5' />
-                    {t('newFolder')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      if (!selectedFolder) {
-                        toast.error(t('selectFolderBeforeCreateFile'));
-                        return;
+              <div className='flex shrink-0 items-center gap-0.5'>
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type='button'
+                      aria-label={t('explorerActions')}
+                      className='flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground'
+                    >
+                      <MoreHorizontal className='size-3.5' />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align='start'
+                    side='bottom'
+                    className='min-w-48'
+                    onCloseAutoFocus={(event) => {
+                      if (skipExplorerMenuFocusRestoreRef.current) {
+                        skipExplorerMenuFocusRestoreRef.current = false;
+                        event.preventDefault();
                       }
-                      skipExplorerMenuFocusRestoreRef.current = true;
-                      handleInlineCreateFile(selectedFolder);
                     }}
                   >
-                    <FilePlus2 className='size-3.5' />
-                    {t('newFile')}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={handleToggleCollapseAll}>
-                    <ChevronsUpDown className='size-3.5' />
-                    {expandedFolderIds.length > 0
-                      ? t('collapseAll')
-                      : t('expandAll')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      void loadWorkspace(selectedNodeId);
-                    }}
-                  >
-                    <RefreshCw
-                      className={cn('size-3.5', loading && 'animate-spin')}
-                    />
-                    {t('refresh')}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      skipExplorerMenuFocusRestoreRef.current = true;
-                      requestAnimationFrame(() =>
-                        setBundleDialog({mode: 'import'}),
-                      );
-                    }}
-                  >
-                    <Upload className='size-3.5' />
-                    {t('bundleImport')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      skipExplorerMenuFocusRestoreRef.current = true;
-                      requestAnimationFrame(() =>
-                        setBundleDialog({mode: 'export'}),
-                      );
-                    }}
-                  >
-                    <Download className='size-3.5' />
-                    {t('bundleExport')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        skipExplorerMenuFocusRestoreRef.current = true;
+                        handleInlineCreateFolder(selectedFolder);
+                      }}
+                    >
+                      <FolderPlus className='size-3.5' />
+                      {t('newFolder')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        if (!selectedFolder) {
+                          toast.error(t('selectFolderBeforeCreateFile'));
+                          return;
+                        }
+                        skipExplorerMenuFocusRestoreRef.current = true;
+                        handleInlineCreateFile(selectedFolder);
+                      }}
+                    >
+                      <FilePlus2 className='size-3.5' />
+                      {t('newFile')}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={handleToggleCollapseAll}>
+                      <ChevronsUpDown className='size-3.5' />
+                      {expandedFolderIds.length > 0
+                        ? t('collapseAll')
+                        : t('expandAll')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        void loadWorkspace(selectedNodeId);
+                      }}
+                    >
+                      <RefreshCw
+                        className={cn('size-3.5', loading && 'animate-spin')}
+                      />
+                      {t('refresh')}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        skipExplorerMenuFocusRestoreRef.current = true;
+                        requestAnimationFrame(() =>
+                          setBundleDialog({mode: 'import'}),
+                        );
+                      }}
+                    >
+                      <Upload className='size-3.5' />
+                      {t('bundleImport')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        skipExplorerMenuFocusRestoreRef.current = true;
+                        requestAnimationFrame(() =>
+                          setBundleDialog({mode: 'export'}),
+                        );
+                      }}
+                    >
+                      <Download className='size-3.5' />
+                      {t('bundleExport')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size='sm'
+                      variant='ghost'
+                      aria-label={t('collapseLeftSidebar')}
+                      data-testid={isLeftSidebarCollapsed ? undefined : 'studio-toggle-left-sidebar'}
+                      className='size-7 px-0 text-muted-foreground'
+                      onClick={handleToggleLeftSidebar}
+                    >
+                      <PanelLeftClose className='size-3.5' />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t('collapseLeftSidebar')}</TooltipContent>
+                </Tooltip>
+              </div>
             </div>
             <div className='studio-explorer-filter space-y-1.5 border-b border-border/60 bg-muted/10 px-2 py-1.5'>
+              <ArcSelect
+                aria-label={t('treeClusterFilter')}
+                data-testid='studio-tree-cluster'
+                value={treeCluster}
+                onValueChange={setTreeCluster}
+                options={[{value: 'all', label: t('allClusters')}, ...clusterOptions]}
+              />
               <div className='studio-search-field'>
                 <SearchField
                   label={t('filterFilesLabel')}
@@ -6049,14 +6040,32 @@ export function DataSyncStudio() {
               ?
                 'absolute inset-y-0 right-0 z-30 w-[min(380px,90vw)] bg-background/95 shadow-xl backdrop-blur-md transition-transform duration-200'
               : 'col-start-3 row-start-1 row-span-2',
-            isRightSidebarCollapsed
-              ? overlaySidebars
-                ? 'pointer-events-none translate-x-full border-transparent opacity-0'
-                : 'pointer-events-none border-transparent opacity-0'
-              : null,
+            overlaySidebars && isRightSidebarCollapsed &&
+              'pointer-events-none translate-x-full border-transparent opacity-0',
+            !overlaySidebars && isRightSidebarCollapsed && 'border-x-0',
           )}
-          ariaHidden={isRightSidebarCollapsed}
-          inert={isRightSidebarCollapsed}
+          ariaHidden={overlaySidebars && isRightSidebarCollapsed}
+          inert={overlaySidebars && isRightSidebarCollapsed}
+          collapsed={isRightSidebarCollapsed}
+          header={
+            <div className='flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/15 px-2.5'>
+              <span className='truncate text-xs font-medium'>{t('properties')}</span>
+              <Tooltip delayDuration={HELP_HINT_DELAY_MS}>
+                <TooltipTrigger asChild>
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    aria-label={t('collapseRightSidebar')}
+                    className='size-7 shrink-0 px-0 text-muted-foreground'
+                    onClick={handleToggleRightSidebar}
+                  >
+                    <PanelRightClose className='size-3.5' />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t('collapseRightSidebar')}</TooltipContent>
+              </Tooltip>
+            </div>
+          }
           contentMode={
             rightSidebarTab === 'templates' || rightSidebarTab === 'settings'
               ? 'fill'
@@ -6068,36 +6077,37 @@ export function DataSyncStudio() {
           rail={
             <>
               <SidebarIconTab
-                active={rightSidebarTab === 'settings'}
+                testId={overlaySidebars ? undefined : 'studio-toggle-right-sidebar'}
+                active={!isRightSidebarCollapsed && rightSidebarTab === 'settings'}
                 icon={<Settings className='size-4' />}
                 label={t('settings')}
-                onClick={() => setRightSidebarTab('settings')}
+                onClick={() => handleSidebarTab('settings')}
               />
               <SidebarIconTab
-                active={rightSidebarTab === 'templates'}
+                active={!isRightSidebarCollapsed && rightSidebarTab === 'templates'}
                 icon={<FileStack className='size-4' />}
                 label={t('curatedManage')}
-                onClick={() => setRightSidebarTab('templates')}
+                onClick={() => handleSidebarTab('templates')}
               />
               <SidebarIconTab
-                active={rightSidebarTab === 'schedule'}
+                active={!isRightSidebarCollapsed && rightSidebarTab === 'schedule'}
                 icon={<Clock3 className='size-4' />}
                 label={t('taskSchedule')}
-                onClick={() => setRightSidebarTab('schedule')}
+                onClick={() => handleSidebarTab('schedule')}
               />
               <SidebarIconTab
-                active={rightSidebarTab === 'versions'}
+                active={!isRightSidebarCollapsed && rightSidebarTab === 'versions'}
                 icon={<Tags className='size-4' />}
                 label={t('versionManagement')}
-                onClick={() => setRightSidebarTab('versions')}
+                onClick={() => handleSidebarTab('versions')}
               />
               <SidebarIconTab
-                active={rightSidebarTab === 'globals'}
+                active={!isRightSidebarCollapsed && rightSidebarTab === 'globals'}
                 icon={<CurlyBracketsIcon className='size-4' />}
                 label={t('globalVariables')}
                 onClick={() => {
                   setGlobalVariablesDefaultTab('all');
-                  setRightSidebarTab('globals');
+                  handleSidebarTab('globals');
                 }}
               />
             </>
@@ -6123,6 +6133,7 @@ export function DataSyncStudio() {
               alertTaskId={editor.id || null}
               alertTaskName={editor.name}
               alertCanEdit={editor.canEdit ?? true}
+              clusterDisabled={Boolean(editor.id && !editor.canEdit) || loading}
               alertUsers={workspaceUsers}
               clusterId={editor.clusterId}
               clusters={clusters}
@@ -6135,17 +6146,7 @@ export function DataSyncStudio() {
               setRuntimeParameters={setRuntimeParameters}
               customVariableRows={customVariableRows}
               onExecutionModeChange={handleExecutionModeChange}
-              onClusterChange={(value) => {
-                const next = value === '__empty__' ? '' : value;
-                if (next) {
-                  rememberPreferredClusterId(next);
-                }
-                const target = clusters.find((c) => String(c.id) === next);
-                if (!getClusterCapabilitiesFromCluster(target).isK8sAppTemplate) {
-                  handleAppOverridesChange(null);
-                }
-                updateEditor('clusterId', next);
-              }}
+              onClusterChange={handleClusterChange}
               onOpenCreateCustomVariable={handleOpenCreateCustomVariable}
               onOpenEditCustomVariable={handleOpenEditCustomVariable}
               onDeleteCustomVariable={handleDeleteCustomVariable}
@@ -7394,10 +7395,31 @@ export function DataSyncStudio() {
           tree={tree}
           clusterId={editor.clusterId}
           onImported={() => void loadWorkspace(selectedNodeId)}
+          refreshing={loading}
+          onViewTask={(id) => {
+            const node = findTreeNode(tree, id);
+            if (!node) {
+              toast.warning(tAlert('deepLinkTaskNotFound', {id}));
+              return;
+            }
+            if (!findTreeNode(filteredTree, id)) {
+              setKeyword('');
+              setTreeCluster('all');
+              if (!findTreeNode(filterTree(tree, '', treeFilterScope, currentUser?.id), id)) {
+                setTreeFilterScope('all');
+              }
+            }
+            if (!overlaySidebars && isLeftSidebarCollapsed) {
+              handleToggleLeftSidebar();
+            }
+            setBundleDialog(undefined);
+            void handleQuickOpenFile(node);
+          }}
           onClose={() => setBundleDialog(undefined)}
         />
       )}
       <StudioTreeContextMenu
+        onImport={(initialId) => setBundleDialog({mode: 'import', initialId})}
         onExport={(initialId) => setBundleDialog({mode: 'export', initialId})}
         menuState={treeMenu}
         onClose={() => setTreeMenu((prev) => ({ ...prev, open: false }))}

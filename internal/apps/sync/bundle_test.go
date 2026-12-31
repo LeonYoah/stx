@@ -158,6 +158,17 @@ func TestTaskBundlePermissionsRedactionAndConflicts(t *testing.T) {
 		req.Preflight = plan.Preflight
 		done, err := s.ImportBundle(ctx, actor, req, true)
 		require.NoError(t, err)
+		require.Zero(t, plan.FirstTaskID)
+		switch mode {
+		case "skip":
+			require.Zero(t, done.FirstTaskID)
+		case "rename":
+			created, err := s.repo.GetTaskByID(ctx, done.FirstTaskID)
+			require.NoError(t, err)
+			require.Equal(t, file.Name+"_1", created.Name)
+		case "overwrite":
+			require.Equal(t, file.ID, done.FirstTaskID)
+		}
 		require.Equal(t, 1, map[string]int{"skip": done.Skipped, "rename": done.Created, "overwrite": done.Overwritten}[mode])
 	}
 	updated, err := s.repo.GetTaskByID(ctx, file.ID)
@@ -685,7 +696,9 @@ func TestTaskBundleProdOverwriteWarningAndScheduleDraftSafety(t *testing.T) {
 	testOverwritePlan, err := s.ImportBundle(ctx, actor, BundleImport{Bundle: bundle, ClusterID: testCluster.ID, Conflict: "overwrite"}, false)
 	require.NoError(t, err)
 	require.Equal(t, "test", testOverwritePlan.TargetEnvironment)
-	require.False(t, testOverwritePlan.ProdOverwriteWarning)
+	require.True(t, testOverwritePlan.ProdOverwriteWarning)
+	require.Equal(t, []uint{prodCluster.ID}, testOverwritePlan.OverwriteClusterIDs)
+	require.Empty(t, prodRenamePlan.OverwriteClusterIDs)
 
 	_, err = s.ImportBundle(ctx, actor, BundleImport{
 		Bundle: bundle, ClusterID: prodCluster.ID, Conflict: "overwrite", Preflight: prodOverwritePlan.Preflight, Confirm: true,

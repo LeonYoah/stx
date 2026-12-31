@@ -24,7 +24,7 @@ import React, {
 } from 'react';
 import {createPortal} from 'react-dom';
 import {useTranslations} from 'next-intl';
-import {Download, FolderInput} from 'lucide-react';
+import {Download, FolderInput, Upload} from 'lucide-react';
 import {
   AnimatedChevronsUpDownIcon as ChevronsUpDown,
   AnimatedCopyIcon as Copy,
@@ -45,6 +45,7 @@ export interface StudioTreeContextMenuProps {
   onMove: (node: SyncTaskTreeNode) => void;
   onCopyFile: (node: SyncTaskTreeNode) => void;
   onDelete: (node: SyncTaskTreeNode) => void;
+  onImport?: (folderId: number) => void;
   onExport?: (id?: number) => void;
   onRefresh: () => void;
   onToggleCollapseAll?: () => void;
@@ -66,6 +67,7 @@ export function StudioTreeContextMenu({
   onMove,
   onCopyFile,
   onDelete,
+  onImport,
   onExport,
   onRefresh,
   onToggleCollapseAll,
@@ -302,6 +304,23 @@ export function StudioTreeContextMenu({
         >
           <Copy className={MENU_ICON_CLASS} />
           <span>{t('copyFile')}</span>
+        </button>
+      ) : null}
+
+      {isFolder && canEdit && menuState.node && onImport ? (
+        <button
+          type='button'
+          role='menuitem'
+          className={MENU_ITEM_CLASS}
+          onClick={() => {
+            if (menuState.node) {
+              onClose();
+              onImport(menuState.node.id);
+            }
+          }}
+        >
+          <Upload className={MENU_ICON_CLASS} />
+          <span>{t('bundleImport')}</span>
         </button>
       ) : null}
 

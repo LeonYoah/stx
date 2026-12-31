@@ -543,6 +543,7 @@ export function SettingsSidebarPanel({
   setRuntimeParameters,
   customVariableRows,
   onExecutionModeChange,
+  clusterDisabled,
   onClusterChange,
   onOpenCreateCustomVariable,
   onOpenEditCustomVariable,
@@ -575,6 +576,7 @@ export function SettingsSidebarPanel({
   setRuntimeParameters?: (values: Record<string, string>) => void;
   customVariableRows: VariableRow[];
   onExecutionModeChange: (value: ExecutionMode) => void;
+  clusterDisabled?: boolean;
   onClusterChange: (value: string) => void;
   onOpenCreateCustomVariable: () => void;
   onOpenEditCustomVariable: (item: VariableRow) => void;
@@ -670,7 +672,7 @@ export function SettingsSidebarPanel({
     () =>
       clustersInActiveMode.some((c) => String(c.id) === String(clusterId))
         ? String(clusterId)
-        : '',
+        : '__empty__',
     [clustersInActiveMode, clusterId],
   );
 
@@ -776,6 +778,7 @@ export function SettingsSidebarPanel({
           <div className='space-y-3'>
             <Select
               label={t('executionMode')}
+              disabled={clusterDisabled}
               value={activeMode}
               options={modeSelectOptions}
               onValueChange={handleSyncModeChange}
@@ -789,9 +792,13 @@ export function SettingsSidebarPanel({
                     label={t(activeModeMeta.targetLabelKey)}
                     placeholder={t(activeModeMeta.targetPlaceholderKey)}
                     emptyMessage={t('unselected')}
+                    disabled={clusterDisabled}
                     value={activeTargetValue}
                     onValueChange={onClusterChange}
-                    options={targetOptions}
+                    options={[
+                      {value: '__empty__', label: t('unassignedCluster')},
+                      ...targetOptions,
+                    ]}
                     data-testid='sync-target-cluster-combobox'
                   />
                 </div>

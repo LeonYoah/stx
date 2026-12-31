@@ -14,8 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# STX release download helpers: region detect, gh-proxy speed test, URL build, sha256.
-# STX 发布下载辅助：地区判定、gh-proxy 测速、URL 拼装、sha256 校验。
 # shellcheck shell=bash
 
 : "${STX_GITHUB_OWNER:=LeonYoah}"
@@ -31,7 +29,6 @@ STX_GH_PROXY_DEFAULT_NODES=(
   "https://axisnow.gh-proxy.org"
 )
 
-# 解析本机 CPU 架构为 amd64/arm64。/ Resolve host CPU arch to amd64/arm64.
 stx_detect_arch() {
   case "$(uname -m)" in
     x86_64|amd64) echo "amd64" ;;
@@ -43,7 +40,6 @@ stx_detect_arch() {
   esac
 }
 
-# 读取 glibc 主.次版本；无法判定时返回空。/ Read glibc major.minor; empty when unknown.
 stx_detect_glibc_version() {
   if command -v ldd >/dev/null 2>&1; then
     ldd --version 2>&1 | head -n1 | sed -n 's/.* \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p'
@@ -52,9 +48,6 @@ stx_detect_glibc_version() {
   echo ""
 }
 
-# 根据 glibc 选择 node variant：<2.27 用 glibc217；glibc217 只有 amd64 构建，arm64 总是 official。
-# Pick node variant from glibc (<2.27 => glibc217). glibc217 builds are amd64-only, so arm64 is always official.
-# 用法 / Usage: stx_recommend_node_variant [arch]
 stx_recommend_node_variant() {
   local arch="${1:-}" ver
   if [[ "$arch" == "arm64" ]]; then
@@ -77,14 +70,12 @@ stx_recommend_node_variant() {
   fi
 }
 
-# 判定下载地区 cn|global。/ Detect download region cn|global.
 stx_detect_download_region() {
   if [[ -n "${STX_DOWNLOAD_REGION:-}" ]]; then
     echo "$STX_DOWNLOAD_REGION"
     return 0
   fi
 
-  # Strong signal: GitHub HTTPS reachability. / 强信号：直连 GitHub 是否可达。
   if ! curl -fsI --connect-timeout "$STX_DOWNLOAD_CONNECT_TIMEOUT" --max-time "$STX_DOWNLOAD_MAX_TIME" \
     "https://github.com/" >/dev/null 2>&1; then
     echo "cn"
@@ -113,14 +104,11 @@ stx_detect_download_region() {
   echo "global"
 }
 
-# 组装 GitHub Release 资产下载 URL（可带镜像前缀）。/ Build GitHub release asset URL with optional mirror prefix.
 stx_build_github_release_url() {
   local tag="$1"
   local asset="$2"
   local prefix="${3:-}"
   local raw
-  # GitHub 的 latest 是特殊路径 releases/latest/download/<asset>；releases/download/latest/... 会 404。
-  # "latest" is a special GitHub path (releases/latest/download/<asset>); releases/download/latest/... 404s.
   if [[ "$tag" == "latest" ]]; then
     raw="https://github.com/${STX_GITHUB_OWNER}/${STX_GITHUB_REPO}/releases/latest/download/${asset}"
   else
@@ -134,7 +122,6 @@ stx_build_github_release_url() {
   fi
 }
 
-# 返回可用 gh-proxy 节点列表。/ Return gh-proxy node list.
 stx_gh_proxy_nodes() {
   if [[ -n "${STX_GH_PROXY_NODES:-}" ]]; then
     local IFS=','
@@ -146,8 +133,6 @@ stx_gh_proxy_nodes() {
   printf '%s\n' "${STX_GH_PROXY_DEFAULT_NODES[@]}"
 }
 
-# 当前毫秒时间戳；不支持 %N 的 date（如 busybox/BSD）退化为秒*1000，不依赖 python3。
-# Current epoch milliseconds; falls back to seconds*1000 when date lacks %N (busybox/BSD). No python3 needed.
 stx_now_ms() {
   local ms
   ms="$(date +%s%3N 2>/dev/null || true)"
@@ -158,18 +143,14 @@ stx_now_ms() {
   fi
 }
 
-# 从 GitHub releases API JSON（stdin）提取 tag_name，仅用 grep/sed，不依赖 python3。
-# Extract tag_name from GitHub releases API JSON on stdin using grep/sed only (no python3).
 stx_json_tag_name() {
   tr -d '\r\n' | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 \
     | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)"/\1/'
 }
 
-# 版本号 >= 18.18（node -v 形如 v20.11.1）。/ True when a node version string is >= 18.18.
 stx_node_version_ok() {
   local v="${1#v}" major minor
   major="${v%%.*}"
-  # 无小版本号（如 v18）按 minor=0 处理。/ No minor part (e.g. v18) => minor=0.
   if [[ "$v" == *.* ]]; then
     minor="${v#*.}"
     minor="${minor%%.*}"
@@ -184,8 +165,6 @@ stx_node_version_ok() {
   return 1
 }
 
-# 探测可用的系统 Node（>= 18.18）：设置 STX_SYSTEM_NODE / STX_SYSTEM_NODE_VER，不合格返回 1。
-# Probe a usable system Node (>= 18.18): sets STX_SYSTEM_NODE / STX_SYSTEM_NODE_VER; returns 1 when unusable.
 stx_probe_system_node() {
   STX_SYSTEM_NODE="$(command -v node 2>/dev/null || true)"
   STX_SYSTEM_NODE_VER=""
@@ -193,9 +172,6 @@ stx_probe_system_node() {
   [[ -n "$STX_SYSTEM_NODE" ]] && stx_node_version_ok "$STX_SYSTEM_NODE_VER"
 }
 
-# 系统 Node 缺失/过旧时的统一报错（install.sh 与 install-online.sh 共用）。
-# Shared error when the system Node is missing/too old (used by install.sh and install-online.sh).
-# 用法 / Usage: stx_system_node_error <context line> [hint line...]
 stx_system_node_error() {
   local context="$1" line
   shift
@@ -205,9 +181,6 @@ stx_system_node_error() {
   done
 }
 
-# Node deps 包缺失时的提示（glibc217 只有 amd64；非 official 时提示 --node-variant official）。
-# Hint when the Node deps package is missing (glibc217 is amd64-only; suggest --node-variant official).
-# 用法 / Usage: stx_node_package_missing_error <variant> <arch> <deps_tag> <without-node hint>
 stx_node_package_missing_error() {
   local variant="$1" arch="$2" tag="$3" hint="$4"
   echo "[ERROR] node package node-{22,18}-${variant}-linux-${arch}.tar.gz not found on deps tag=${tag}" >&2
@@ -217,7 +190,6 @@ stx_node_package_missing_error() {
   echo "        or check --deps-tag/--arch; ${hint}" >&2
 }
 
-# 检查必需命令是否存在，缺失时给出清晰错误。/ Fail with a clear message when required commands are missing.
 stx_require_cmds() {
   local missing=() c
   for c in "$@"; do
@@ -230,7 +202,6 @@ stx_require_cmds() {
   fi
 }
 
-# 对国内节点测速，回写最快前缀到 STX_SELECTED_MIRROR_PREFIX。/ Speed-test CN nodes; set STX_SELECTED_MIRROR_PREFIX.
 stx_select_mirror_prefix() {
   local region="$1"
   STX_SELECTED_MIRROR_PREFIX=""
@@ -279,7 +250,6 @@ stx_select_mirror_prefix() {
   fi
 }
 
-# 下载文件到目标路径。/ Download file to destination path.
 stx_download_file() {
   local url="$1"
   local dest="$2"
@@ -288,7 +258,43 @@ stx_download_file() {
   curl -fL --retry 3 --retry-delay 1 --connect-timeout 10 --max-time 600 -o "$dest" "$url"
 }
 
-# 校验文件 sha256；期望可为「纯哈希」或「sha256 文件路径」。/ Verify sha256; expect hex or checksum file path.
+stx_sha256_of() {
+  local result
+  if command -v sha256sum >/dev/null 2>&1; then
+    result="$(sha256sum <"$1")" || return 1
+  else
+    result="$(shasum -a 256 <"$1")" || return 1
+  fi
+  echo "${result%% *}"
+}
+
+stx_release_checksum() {
+  awk -v name="$2" '
+    $2 == name || $2 == "*" name {
+      count++
+      if (NF == 2 && length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/) hash = tolower($1)
+    }
+    END { if (count != 1 || length(hash) != 64) exit 1; print hash }
+  ' "$1" || { echo "[ERROR] missing or invalid checksum for $2 in $1" >&2; return 1; }
+}
+
+stx_legacy_without_preview_sink() {
+  local version="$1" sums="$2"
+  [[ "$version" =~ ^v?(0\.[0-9]+|1\.[0-6])\.[0-9]+(-[[:alnum:].-]+)?$ && -s "$sums" ]] &&
+    awk '/stx-preview-sink[.]jar/ { found=1 } END { exit found }' "$sums" &&
+    stx_release_checksum "$sums" stx-java-proxy-v2.jar >/dev/null &&
+    stx_release_checksum "$sums" stx-java-proxy-v3.jar >/dev/null
+}
+
+stx_required_jar_names() {
+  if stx_legacy_without_preview_sink "$1" "$2"; then
+    echo "[INFO] $1 predates stx-preview-sink.jar" >&2
+    echo 'stx-java-proxy-v2.jar stx-java-proxy-v3.jar'
+  else
+    echo 'stx-java-proxy-v2.jar stx-java-proxy-v3.jar stx-preview-sink.jar'
+  fi
+}
+
 stx_verify_sha256() {
   local file="$1"
   local expect="$2"
@@ -302,11 +308,7 @@ stx_verify_sha256() {
   else
     want="$(echo "$expect" | awk 'NF{print $1; exit}')"
   fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$file" | awk '{print $1}')"
-  else
-    actual="$(shasum -a 256 "$file" | awk '{print $1}')"
-  fi
+  actual="$(stx_sha256_of "$file")" || return 1
   if [[ "$actual" != "$want" ]]; then
     echo "[ERROR] sha256 mismatch for $file" >&2
     echo "        expected: $want" >&2
@@ -316,7 +318,6 @@ stx_verify_sha256() {
   echo "[OK] sha256 verified: $(basename "$file")" >&2
 }
 
-# 下载 GitHub Release 资产（自动加镜像前缀）。/ Download GitHub release asset with selected mirror.
 stx_download_release_asset() {
   local tag="$1"
   local asset="$2"
@@ -335,7 +336,6 @@ stx_download_release_asset() {
   fi
 }
 
-# 从仓库 raw 拉取单个文件（可带镜像前缀）。/ Fetch one repo file from GitHub raw (optional mirror prefix).
 stx_fetch_repo_file() {
   local ref="$1"
   local path="$2"
@@ -353,58 +353,39 @@ stx_fetch_repo_file() {
   }
 }
 
-stx_stage_java_proxy_jars_into_lib() {
-  local packages_dir="${1:-}"
-  local source_dir="${2:-}"
-  local dest_lib="${3:-}"
-  local epoch="" candidate="" staged_from="" preview_jar=""
-
-  if [[ -z "$dest_lib" ]]; then
-    echo "[ERROR] stx_stage_java_proxy_jars_into_lib: dest lib dir is required" >&2
-    return 1
+stx_jar_checksum() {
+  local jar_path="$1" sums="$2" hash
+  [[ -f "$jar_path" && -s "$jar_path" ]] || { echo "[ERROR] missing or empty $jar_path" >&2; return 1; }
+  if [[ -f "$sums" ]]; then
+    hash="$(stx_release_checksum "$sums" "${jar_path##*/}")" || return 1
+    stx_verify_sha256 "$jar_path" "$hash" || return 1
+    echo "$hash"
+  else
+    stx_sha256_of "$jar_path"
   fi
-  mkdir -p "$dest_lib"
-
-  for epoch in v2 v3; do
-    staged_from=""
-    for candidate in \
-      "${packages_dir:+${packages_dir%/}/stx-java-proxy-${epoch}.jar}" \
-      "${source_dir:+${source_dir%/}/stx-java-proxy-${epoch}.jar}" \
-      "${source_dir:+${source_dir%/}/lib/stx-java-proxy-${epoch}.jar}"
-    do
-      [[ -n "$candidate" && -f "$candidate" ]] || continue
-      cp "$candidate" "$dest_lib/stx-java-proxy-${epoch}.jar"
-      staged_from="$candidate"
-      break
-    done
-    if [[ -z "$staged_from" ]]; then
-      echo "[ERROR] missing stx-java-proxy-${epoch}.jar (looked in packages/, bundle root, and lib/)" >&2
-      return 1
-    fi
-  done
-
-  for preview_jar in stx-preview-sink.jar stx-preview-sink-v2.jar stx-preview-sink-v3.jar; do
-    for candidate in \
-      "${packages_dir:+${packages_dir%/}/${preview_jar}}" \
-      "${source_dir:+${source_dir%/}/${preview_jar}}" \
-      "${source_dir:+${source_dir%/}/lib/${preview_jar}}"
-    do
-      [[ -n "$candidate" && -f "$candidate" ]] || continue
-      cp "$candidate" "$dest_lib/${preview_jar}"
-      break
-    done
-  done
-
-  echo "[INFO] staged stx-java-proxy-v2.jar and stx-java-proxy-v3.jar into $dest_lib" >&2
-  return 0
 }
 
-# 准备 Agent 启动脚本 stx-java-proxy.sh：Release 资产 → 仓库同 tag 的 raw 文件 → 本地仓库/bootstrap 副本
-# （bootstrap 默认取 main，放最后，保证旧版本安装拿到与版本匹配的脚本）。
-# 保证安装目录 scripts/stx-java-proxy.sh 始终存在（控制面经 /api/v1/agent/assets/stx-java-proxy.sh 下发给 Agent）。
-# Stage the agent launcher stx-java-proxy.sh: release asset -> raw file at the same tag -> local repo/bootstrap copy
-# (bootstrap defaults to main, so it goes last to keep older-version installs on the matching script).
-# Keeps <install>/scripts/stx-java-proxy.sh populated (served to agents via /api/v1/agent/assets/stx-java-proxy.sh).
+stx_stage_java_proxy_jars_into_lib() {
+  local packages_dir="$1" source_dir="$2" dest_lib="$3" jar candidate src expected
+  local -a stage_jars
+  [[ -n "$dest_lib" ]] || { echo "[ERROR] dest lib dir is required" >&2; return 1; }
+  mkdir -p "$dest_lib" || return 1
+  read -r -a stage_jars <<<"$(stx_required_jar_names "${4:-}" "$source_dir/SHA256SUMS")"
+  for jar in "${stage_jars[@]}" stx-preview-sink-v2.jar stx-preview-sink-v3.jar; do
+    src=""
+    for candidate in "${packages_dir:+$packages_dir/$jar}" "${source_dir:+$source_dir/$jar}" "${source_dir:+$source_dir/lib/$jar}"; do
+      [[ -f "$candidate" ]] || continue
+      src="$candidate"
+      break
+    done
+    if [[ -z "$src" && "$jar" == stx-preview-sink-v*.jar ]]; then continue; fi
+    [[ -n "$src" ]] || { echo "[ERROR] missing or empty $jar" >&2; return 1; }
+    expected="$(stx_jar_checksum "$src" "$source_dir/SHA256SUMS")" || return 1
+    cp "$src" "$dest_lib/$jar" || return 1
+    stx_verify_sha256 "$dest_lib/$jar" "$expected" || return 1
+  done
+}
+
 stx_stage_java_proxy_script() {
   local tag="$1"
   local dest="$2"
@@ -432,7 +413,6 @@ stx_stage_java_proxy_script() {
   chmod +x "$dest"
 }
 
-# 离线模式禁止外网：检测后直接失败。/ Fail fast when offline mode would hit the network.
 stx_assert_online_allowed() {
   if [[ "${STX_OFFLINE:-false}" == "true" || "${STX_OFFLINE:-0}" == "1" ]]; then
     echo "[ERROR] offline mode forbids network download" >&2
@@ -440,17 +420,11 @@ stx_assert_online_allowed() {
   fi
 }
 
-# ============================================================================
-# 安装器 UX：分步日志、交互（/dev/tty）、下载线路测速与选择、离线整包。
-# Installer UX: numbered steps, /dev/tty prompts, mirror probing/selection, whole offline bundles.
-# ============================================================================
-
 : "${STX_STEP_TOTAL:=0}"
 : "${STX_STEP_INDEX:=0}"
 STX_STEP_NAME="${STX_STEP_NAME:-}"
 STX_STEP_PREFIX="${STX_STEP_PREFIX:-}"
 
-# 颜色仅在终端且未设置 NO_COLOR 时启用。/ Colors only on a terminal and when NO_COLOR is unset.
 stx_init_colors() {
   if [[ -z "${NO_COLOR:-}" && -t 2 ]]; then
     STX_C_BOLD=$'\033[1m'; STX_C_GREEN=$'\033[32m'; STX_C_RED=$'\033[31m'
@@ -462,9 +436,6 @@ stx_init_colors() {
 }
 [[ -n "${STX_C_RESET+x}" ]] || stx_init_colors
 
-# 把本脚本后续输出同时写入日志文件（父进程已 tee 时不重复）。
-# Tee all further output into a log file (skipped when a parent already tees).
-# 用法 / Usage: stx_setup_log <default-log-path>
 stx_setup_log() {
   if [[ "${STX_LOG_TEED:-}" == "1" && -n "${STX_INSTALL_LOG:-}" ]]; then
     return 0
@@ -477,18 +448,12 @@ stx_setup_log() {
   fi
   export STX_INSTALL_LOG
   export STX_LOG_TEED=1
-  # tee 之后 stderr 恒为管道；先记下原始输出通道是不是终端，供进度条判断 \r 能否被渲染。
-  # 导出使嵌套调用的 install.sh（其 stderr 必然是管道）也能拿到原始判断。
-  # stderr is always a pipe after the tee; record whether the original channel was a terminal
-  # so progress bars can tell if \r redraw is renderable. Exported so a nested install.sh
-  # (whose stderr is necessarily the pipe) still inherits the original answer.
   if [[ -z "${STX_PROGRESS_TTY:-}" && -t 2 ]]; then
     export STX_PROGRESS_TTY=1
   fi
   exec > >(tee -a "$STX_INSTALL_LOG") 2>&1
 }
 
-# 开始一个编号步骤：[3/8] 解压安装包...  / Start a numbered step.
 stx_step() {
   STX_STEP_INDEX=$((STX_STEP_INDEX + 1))
   STX_STEP_NAME="$1"
@@ -496,7 +461,6 @@ stx_step() {
   echo "${STX_C_BOLD}${STX_C_CYAN}${STX_STEP_PREFIX}[${STX_STEP_INDEX}/${STX_STEP_TOTAL}] ${STX_STEP_NAME}...${STX_C_RESET}"
 }
 
-# 当前步骤成功。/ Mark the current step as done.
 stx_step_ok() {
   echo "${STX_C_GREEN}  ✔ ${STX_STEP_PREFIX}[${STX_STEP_INDEX}/${STX_STEP_TOTAL}] ${STX_STEP_NAME}${1:+：$1}${STX_C_RESET}"
 }
@@ -505,7 +469,6 @@ stx_info() { echo "  $*"; }
 stx_warn() { echo "${STX_C_YELLOW}  [WARN] $*${STX_C_RESET}" >&2; }
 stx_err() { echo "${STX_C_RED}  [ERROR] $*${STX_C_RESET}" >&2; }
 
-# EXIT trap 里调用：非 0 退出时说明哪一步失败、日志在哪。/ From an EXIT trap: report the failed step and log.
 stx_report_failure() {
   local rc="$1" what="${2:-安装}"
   [[ "$rc" -eq 0 ]] && return 0
@@ -520,7 +483,6 @@ stx_report_failure() {
   fi
 }
 
-# 路径（或其最近的已存在上级目录）当前用户可写。/ The path, or its nearest existing parent, is writable by us.
 stx_path_writable() {
   local p="$1"
   [[ "$p" == /* ]] || p="$(pwd)/$p"
@@ -528,18 +490,10 @@ stx_path_writable() {
   [[ -d "$p" && -w "$p" && -x "$p" ]]
 }
 
-# 非 root 是否允许安装：必须显式指定可写的安装目录且 --no-systemd（注册 systemd 服务、默认 /opt/stx、
-# --service-user 的 chown 都需要 root）。
-# Non-root install is allowed only with an explicit writable install dir AND --no-systemd (the systemd unit,
-# the default /opt/stx and the --service-user chown all need root).
-# 用法 / Usage: stx_nonroot_install_ok <dir-explicit:true|false> <install-dir> <no-systemd:true|false> <service-user>
 stx_nonroot_install_ok() {
   [[ "$1" == true && "$3" == true && -z "$4" ]] && stx_path_writable "$2"
 }
 
-# 打印带 sudo 的重跑命令：原参数逐个按 shell 规则加引号，密码值一律替换为 ******。
-# Print the sudo re-run command: original args are shell-quoted one by one, password values become ******.
-# 用法 / Usage: stx_sudo_rerun_cmd <command prefix, e.g. "sudo ./install.sh"> [original args...]
 stx_sudo_rerun_cmd() {
   local out="$1" a mask=0
   shift
@@ -554,9 +508,6 @@ stx_sudo_rerun_cmd() {
   printf '%s\n' "$out"
 }
 
-# 安装需要 root：不是 root 且不满足非 root 条件时，在任何提问 / 检查之前给出 sudo 命令并退出 1。
-# Installs need root: unless the non-root conditions hold, print the sudo command and exit 1 before any prompt.
-# 用法 / Usage: stx_require_root <command prefix> <dir-explicit> <install-dir> <no-systemd> <service-user> [args...]
 stx_require_root() {
   local prefix="$1" explicit="$2" dir="$3" nosd="$4" svc="$5" cmd
   shift 5
@@ -573,29 +524,21 @@ stx_require_root() {
   exit 1
 }
 
-# 是否可以交互：未设置 -y/STX_ASSUME_YES，且 /dev/tty 可读写。
-# Interactive only without -y/STX_ASSUME_YES and with a readable /dev/tty (works under curl | bash).
-# 终端读到 EOF 后的标记文件（$$ 在子 shell 中不变，命令替换里也能看到）。
-# Marker set once /dev/tty hits EOF ($$ is stable in subshells, so command substitutions see it too).
 stx_tty_eof_flag() { echo "${TMPDIR:-/tmp}/.stx-tty-eof-$$"; }
 
 stx_is_interactive() {
   [[ "${STX_ASSUME_YES:-false}" == "true" || "${STX_ASSUME_YES:-0}" == "1" ]] && return 1
   [[ "${STX_NONINTERACTIVE:-}" == "1" || "${STX_NONINTERACTIVE:-}" == "true" ]] && return 1
-  # CI 环境（GitHub Actions 等设置 CI=true）一律不提问。/ CI environments never prompt.
   [[ -n "${CI:-}" && "${CI:-}" != "false" && "${CI:-}" != "0" ]] && return 1
   [[ -e "$(stx_tty_eof_flag)" ]] && return 1
   { : </dev/tty >/dev/tty; } 2>/dev/null
 }
 
-# 终端已关闭（EOF）：记下标记，之后按非交互处理。/ The terminal hit EOF: remember it and behave non-interactively.
 stx_mark_tty_eof() {
   : >"$(stx_tty_eof_flag)" 2>/dev/null || true
   { echo; echo "  [WARN] 终端输入已结束，其余问题使用默认值 / terminal input closed, using defaults for the rest"; } >/dev/tty 2>/dev/null || true
 }
 
-# 从 /dev/tty 读一行（带提示），回车返回默认值。/ Read a line from /dev/tty; Enter returns the default.
-# 用法 / Usage: v="$(stx_prompt "提示" "默认值" [timeout-seconds])"
 stx_prompt() {
   local label="$1" def="${2:-}" timeout="${3:-0}" ans=""
   if ! stx_is_interactive; then
@@ -610,9 +553,9 @@ stx_prompt() {
     IFS= read -r ans </dev/tty || rc=$?
   fi
   if [[ "$rc" -gt 128 ]]; then
-    echo >/dev/tty; ans=""          # 超时：用默认值。/ Timeout: use the default.
+    echo >/dev/tty; ans=""
   elif [[ "$rc" -ne 0 ]]; then
-    [[ -z "$ans" ]] && stx_mark_tty_eof   # EOF：用默认值并切换为非交互。/ EOF: default, then non-interactive.
+    [[ -z "$ans" ]] && stx_mark_tty_eof
   fi
   ans="${ans#"${ans%%[![:space:]]*}"}"
   ans="${ans%"${ans##*[![:space:]]}"}"
@@ -620,7 +563,6 @@ stx_prompt() {
   echo "$ans"
 }
 
-# 从 /dev/tty 读密码（不回显）。/ Read a secret from /dev/tty without echo.
 stx_prompt_secret() {
   local label="$1" ans=""
   if ! stx_is_interactive; then
@@ -635,10 +577,6 @@ stx_prompt_secret() {
   printf '%s' "$ans"
 }
 
-# ---------------------------------------------------------------------------
-# 下载线路（gh-proxy 加速 + GitHub 直连）。/ Download lines (gh-proxy accelerators + direct GitHub).
-# 每行：id|前缀|说明。/ Each entry: id|prefix|label.
-# ---------------------------------------------------------------------------
 STX_MIRROR_LINES=(
   "gh-proxy|https://gh-proxy.org|Cloudflare (v4) 主站加速"
   "v4|https://v4.gh-proxy.org|Cloudflare (v4) 优选，推荐，仅 IPv4"
@@ -648,13 +586,11 @@ STX_MIRROR_LINES=(
   "github||GitHub 直连"
 )
 
-stx_mirror_field() { # <index0> <1=id|2=prefix|3=label>
+stx_mirror_field() {
   local entry="${STX_MIRROR_LINES[$1]}"
   echo "$entry" | cut -d'|' -f"$2"
 }
 
-# 把 --mirror / STX_MIRROR 的值解析成线路下标（0 起）；自定义 URL 返回 "custom:<url>"；auto/空 返回空。
-# Resolve a --mirror / STX_MIRROR value into a line index (0-based); custom URL => "custom:<url>"; auto/empty => "".
 stx_mirror_resolve() {
   local want="${1:-}" i id prefix
   want="${want%/}"
@@ -683,8 +619,6 @@ stx_mirror_resolve() {
   return 1
 }
 
-# 探测单条线路：小范围 Range 请求，输出 "<ok:0|1> <首字节毫秒> <KB/s>"。
-# Probe one line with a small ranged request; prints "<ok:0|1> <ttfb-ms> <KB/s>".
 stx_mirror_probe_one() {
   local url="$1" out code ttfb speed size
   out="$(curl -sS -L -o /dev/null -r 0-524287 --connect-timeout "${STX_MIRROR_CONNECT_TIMEOUT:-3}" \
@@ -698,9 +632,6 @@ stx_mirror_probe_one() {
   fi
 }
 
-# 测速所有线路并确定下载顺序，结果写入 STX_MIRROR_ORDER（前缀列表，空串=直连）。
-# Probe every line and fix the download order into STX_MIRROR_ORDER (prefixes; empty string = direct).
-# 用法 / Usage: stx_choose_mirror <github-release-url-of-a-probe-asset> [mirror-preference]
 stx_choose_mirror() {
   local raw_url="$1" pref="${2:-${STX_MIRROR:-}}" forced="" i n ok ms kbs best="" best_kbs=-1 url label id prefix choice
   STX_MIRROR_ORDER=()
@@ -740,7 +671,7 @@ stx_choose_mirror() {
     choice="$forced"
     stx_info "按 --mirror/STX_MIRROR 使用线路 $((choice + 1))：$(stx_mirror_field "$choice" 3)"
   else
-    [[ -z "$best" ]] && best=1  # 全部失败时先试推荐线路 v4。/ All failed: try the recommended v4 line first.
+    [[ -z "$best" ]] && best=1
     choice="$best"
     if stx_is_interactive; then
       local ans
@@ -754,7 +685,6 @@ stx_choose_mirror() {
     stx_info "使用线路 $((choice + 1))：$(stx_mirror_field "$choice" 3) ${STX_C_BOLD}$(stx_mirror_field "$choice" 2)${STX_C_RESET}"
   fi
 
-  # 下载顺序：所选 → 其余可用（按速度降序）→ 其余不可用。/ Order: chosen -> other OK lines by speed -> the rest.
   STX_MIRROR_ORDER=("$(stx_mirror_field "$choice" 2)")
   local -a rest=()
   for i in $(seq 0 $((n - 1))); do
@@ -772,11 +702,6 @@ stx_choose_mirror() {
   export STX_SELECTED_MIRROR_PREFIX
 }
 
-# 当前输出通道能否用 \r 单行重绘进度条：输出是终端才行（未 tee 时看 stderr 本身；
-# tee 之后看 stx_setup_log 记录下的原始 stderr）。TERM=dumb 与 STX_PROGRESS=off 一律禁用。
-# Whether output can redraw a single line with \r: only when the channel is a terminal
-# (live stderr when not tee'd; the pre-tee stderr recorded by stx_setup_log otherwise).
-# TERM=dumb and STX_PROGRESS=off always disable it.
 stx_progress_capable() {
   [[ "${STX_PROGRESS:-auto}" == "off" || "${TERM:-dumb}" == "dumb" ]] && return 1
   if [[ -n "${STX_LOG_TEED:-}" ]]; then
@@ -786,10 +711,6 @@ stx_progress_capable() {
   fi
 }
 
-# 带进度条下载（单条线路）。/ Download with a progress bar (one line).
-# 输出通道不是终端时，curl 的 \r 进度帧会被渲染成逐行 # 刷屏，改为静默下载只占一行。
-# When the output channel is not a terminal, curl's \r progress frames render as a screenful
-# of '#' lines; download quietly instead so output stays a single line.
 stx_download_progress() {
   local url="$1" dest="$2"
   mkdir -p "$(dirname "$dest")"
@@ -801,8 +722,6 @@ stx_download_progress() {
   fi
 }
 
-# 按 STX_MIRROR_ORDER 依次尝试下载，失败自动换下一条线路。/ Try lines in STX_MIRROR_ORDER, falling back on failure.
-# 用法 / Usage: stx_download_with_fallback <github-url> <dest> [quiet]
 stx_download_with_fallback() {
   local raw_url="$1" dest="$2" quiet="${3:-}" prefix url tried=0
   if [[ ${#STX_MIRROR_ORDER[@]} -eq 0 ]]; then
@@ -831,13 +750,6 @@ stx_download_with_fallback() {
   return 1
 }
 
-# ---------------------------------------------------------------------------
-# 离线整包。/ Whole offline bundles.
-# 变体：amd64（官方 Node，glibc ≥ 2.28）、arm64（官方 Node，glibc ≥ 2.28）、centos7（amd64 + Node 18 glibc217）。
-# Variants: amd64 (official Node, glibc >= 2.28), arm64 (official Node), centos7 (amd64 + Node 18 glibc217).
-# ---------------------------------------------------------------------------
-
-# glibc 版本是否低于 2.28。/ True when glibc is older than 2.28.
 stx_glibc_lt_228() {
   local ver major minor
   ver="${1:-$(stx_detect_glibc_version)}"
@@ -846,7 +758,6 @@ stx_glibc_lt_228() {
   (( major < 2 || (major == 2 && minor < 28) ))
 }
 
-# 自动判定离线包变体。/ Auto-detect the bundle variant for this host.
 stx_detect_bundle_variant() {
   local arch="${1:-}"
   [[ -z "$arch" ]] && { arch="$(stx_detect_arch)" || return 1; }
@@ -857,7 +768,6 @@ stx_detect_bundle_variant() {
   fi
 }
 
-# 变体 → 架构。/ Variant -> CPU arch.
 stx_bundle_variant_arch() {
   case "$1" in
     amd64|centos7) echo "amd64" ;;
@@ -866,7 +776,6 @@ stx_bundle_variant_arch() {
   esac
 }
 
-# 变体 → 文件名中的平台段。/ Variant -> platform segment in file names.
 stx_bundle_platform() {
   case "$1" in
     amd64) echo "linux-amd64" ;;
@@ -876,24 +785,18 @@ stx_bundle_platform() {
   esac
 }
 
-# 版本化包名：stx-<ver>-linux-amd64-offline.tar.gz。/ Versioned bundle asset name.
 stx_bundle_asset_name() {
   local ver="$1" variant="$2" plat
   plat="$(stx_bundle_platform "$variant")" || return 1
   echo "stx-${ver}-${plat}-offline.tar.gz"
 }
 
-# 固定别名（供 releases/latest/download 直链）：stx-offline-linux-amd64.tar.gz。
-# Stable alias for releases/latest/download links.
 stx_bundle_alias_name() {
   local plat
   plat="$(stx_bundle_platform "$1")" || return 1
   echo "stx-offline-${plat}.tar.gz"
 }
 
-# 解析 Release 中离线包的 GitHub URL（latest 用固定别名，不需要调用 API）。
-# GitHub URL of the release bundle (latest uses the stable alias, no API call needed).
-# 用法 / Usage: stx_bundle_release_url <tag|latest> <variant> [asset-name-override]
 stx_bundle_release_url() {
   local tag="$1" variant="$2" asset="${3:-}"
   if [[ -z "$asset" ]]; then
@@ -906,7 +809,6 @@ stx_bundle_release_url() {
   stx_build_github_release_url "$tag" "$asset" ""
 }
 
-# 打印 6 条线路的 wget 命令。/ Print wget commands for all 6 lines.
 stx_print_wget_lines() {
   local raw_url="$1" i prefix label
   for i in "${!STX_MIRROR_LINES[@]}"; do
@@ -921,17 +823,12 @@ stx_print_wget_lines() {
   done
 }
 
-# 可用磁盘空间（MB）。/ Free disk space in MB for a path.
 stx_free_mb() {
   local p="$1"
   while [[ ! -d "$p" && "$p" != "/" ]]; do p="$(dirname "$p")"; done
   df -Pm "$p" 2>/dev/null | awk 'NR==2 {print $4}'
 }
 
-# 下载并校验离线整包（测速选线 → 下载 .sha256 → 带进度下载 → 校验），结果写入 STX_BUNDLE_FILE。
-# Download and verify a whole offline bundle (probe lines -> .sha256 -> download with progress -> verify).
-# 调用方需先设置 STX_STEP_TOTAL；本函数占 3 步。/ Caller sets STX_STEP_TOTAL; this function uses 3 steps.
-# 用法 / Usage: stx_fetch_bundle <tag|latest> <variant> <dest-dir> [asset-name-override]
 stx_fetch_bundle() {
   local tag="$1" variant="$2" dest_dir="$3" asset="${4:-}" url name free
   url="$(stx_bundle_release_url "$tag" "$variant" "$asset")" || return 1

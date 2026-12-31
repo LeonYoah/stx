@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/LeonYoah/stx/internal/logger"
 	"github.com/LeonYoah/stx/internal/pkg/locale"
+	"github.com/LeonYoah/stx/internal/seatunnel"
 	stxversion "github.com/LeonYoah/stx/internal/version"
 	"go.uber.org/zap"
 )
@@ -131,9 +133,10 @@ func defaultRolloutOptions() RolloutOptions {
 }
 
 type agentPendingEntry struct {
-	HostID        uint   `json:"host_id"`
-	TargetVersion string `json:"target_version"`
-	TaskID        string `json:"task_id"`
+	HostID        uint     `json:"host_id"`
+	TargetVersion string   `json:"target_version"`
+	TaskID        string   `json:"task_id"`
+	PreviewJars   []string `json:"preview_jars,omitempty"`
 }
 
 func (s *Service) SetAgentFleet(f AgentFleet) {
@@ -536,7 +539,8 @@ func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target str
 	)
 	var wg sync.WaitGroup
 	for _, st := range s.taskAgentNodes(taskID) {
-		if st.Status != NodeUpgradeSucceeded || sameVersion(st.FromVersion, target) || st.FromVersion == "" {
+		rollbackBinary := st.FromVersion != "" && !sameVersion(st.FromVersion, target)
+		if st.Status != NodeUpgradeSucceeded || (!rollbackBinary && st.ProxyStatus != ProxyUpdated) {
 			continue
 		}
 		wg.Add(1)
@@ -547,6 +551,9 @@ func (s *Service) rollbackUpgradedAgents(ctx context.Context, taskID, target str
 			}
 			if st.ProxyStatus == ProxyUpdated {
 				s.rollbackProxyJarsOnNode(ctx, taskID, st, fleet, opts)
+			}
+			if !rollbackBinary {
+				return
 			}
 			sentAt := time.Now()
 			if _, err := fleet.SendUpgradeCommand(ctx, st.AgentID, map[string]string{"sub_command": subCommandAgentSelfRollback}, opts.CommandTimeout); err != nil {
@@ -611,7 +618,7 @@ func waitNodeOnline(ctx context.Context, fleet AgentFleet, hostID uint, opts Rol
 }
 
 func (s *Service) rollbackProxyJarsOnNode(ctx context.Context, taskID string, st AgentNodeUpgrade, fleet AgentFleet, opts RolloutOptions) {
-	params := map[string]string{"sub_command": subCommandAgentRollbackProxyJars}
+	params := map[string]string{"sub_command": subCommandAgentRollbackProxyJars, "jar_update_id": taskID}
 	if fn, ok := fleet.Node(ctx, st.HostID); ok && len(fn.InstallDirs) > 0 {
 		params["install_dirs"] = strings.Join(fn.InstallDirs, ",")
 	}
@@ -620,6 +627,14 @@ func (s *Service) rollbackProxyJarsOnNode(ctx context.Context, taskID string, st
 		if err != nil {
 			n.ProxyStatus = ProxyFailed
 			n.ProxyMessage = "proxy jar rollback failed: " + err.Error() + " / proxy jar 回滚失败"
+			return
+		}
+		var result struct {
+			Skipped bool `json:"skipped"`
+		}
+		if json.Unmarshal([]byte(out), &result) == nil && result.Skipped {
+			n.ProxyStatus = ProxySkipped
+			n.ProxyMessage = locale.Pick(ctx, "未找到本次更新记录，已跳过 JAR 回滚", "no matching update record, skipped JAR rollback")
 			return
 		}
 		n.ProxyStatus = ProxyRolledBack
@@ -707,7 +722,7 @@ func (s *Service) rolloutProxyJars(ctx context.Context, taskID, target string, f
 				})
 				continue
 			}
-			r := s.pushProxyJars(ctx, n, target, jars, fleet, opts)
+			r := s.pushProxyJars(ctx, n, taskID, target, jars, fleet, opts)
 			switch r.status {
 			case ProxyUpdated:
 				updated++
@@ -767,7 +782,7 @@ func (r proxyPushResult) apply(st *AgentNodeUpgrade) {
 	st.ProxyRestart, st.ProxyRestartMessage = r.restart, r.restartMsg
 }
 
-func (s *Service) pushProxyJars(ctx context.Context, n AgentNodeUpgrade, target string, jars []string, fleet AgentFleet, opts RolloutOptions) proxyPushResult {
+func (s *Service) pushProxyJars(ctx context.Context, n AgentNodeUpgrade, taskID, target string, jars []string, fleet AgentFleet, opts RolloutOptions) proxyPushResult {
 	fail := func(msg string) proxyPushResult {
 		return proxyPushResult{status: ProxyFailed, msg: msg, restart: ProxyRestartSkipped, restartMsg: locale.Pick(ctx, "jar 未更新", "jars not updated")}
 	}
@@ -787,6 +802,7 @@ func (s *Service) pushProxyJars(ctx context.Context, n AgentNodeUpgrade, target 
 		"sub_command":     subCommandAgentUpdateProxyJars,
 		"jar_paths":       strings.Join(remotes, ","),
 		"restart_running": "true",
+		"jar_update_id":   taskID,
 	}
 	if fn, ok := fleet.Node(ctx, n.HostID); ok && len(fn.InstallDirs) > 0 {
 		params["install_dirs"] = strings.Join(fn.InstallDirs, ",")
@@ -828,11 +844,17 @@ func (s *Service) loadPendingLocked() []agentPendingEntry {
 
 func (s *Service) savePendingLocked(list []agentPendingEntry) {
 	if len(list) == 0 {
-		_ = os.Remove(s.pendingPath())
+		if err := os.Remove(s.pendingPath()); err != nil && !os.IsNotExist(err) {
+			logger.Error(context.Background(), "remove completed agent updates failed", zap.Error(err))
+		}
 		return
 	}
-	if data, err := json.MarshalIndent(list, "", "  "); err == nil {
-		_ = os.WriteFile(s.pendingPath(), data, 0o644)
+	if err := os.MkdirAll(s.stagingDir, 0o755); err != nil {
+		logger.Error(context.Background(), "create agent pending directory failed", zap.Error(err))
+		return
+	}
+	if err := writeJSONFile(s.pendingPath(), list); err != nil {
+		logger.Error(context.Background(), "save pending agent updates failed", zap.Error(err))
 	}
 }
 
@@ -852,13 +874,13 @@ func (s *Service) addPendingAgents(taskID, target string, hostIDs []uint) {
 	s.savePendingLocked(kept)
 }
 
-func (s *Service) removePendingAgent(hostID uint) {
+func (s *Service) removePendingAgent(entry agentPendingEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list := s.loadPendingLocked()
 	kept := list[:0]
 	for _, e := range list {
-		if e.HostID != hostID {
+		if e.HostID != entry.HostID || e.TaskID != entry.TaskID || e.TargetVersion != entry.TargetVersion || !slices.Equal(e.PreviewJars, entry.PreviewJars) {
 			kept = append(kept, e)
 		}
 	}
@@ -879,6 +901,10 @@ func (s *Service) removePendingAgentsForTask(taskID string) {
 }
 
 func (s *Service) HandleAgentReady(ctx context.Context, hostID uint) {
+	s.catchUpAgent(context.WithoutCancel(ctx), hostID, true)
+}
+
+func (s *Service) catchUpAgent(runCtx context.Context, hostID uint, async bool) {
 	fleet, opts := s.fleetAndOptions()
 	if fleet == nil {
 		return
@@ -903,47 +929,76 @@ func (s *Service) HandleAgentReady(ctx context.Context, hostID uint) {
 	s.taskWg.Add(1)
 	s.mu.Unlock()
 
-	go func() {
+	run := func() {
 		defer s.taskWg.Done()
 		defer func() {
 			s.mu.Lock()
 			delete(s.catchingUp, hostID)
 			s.mu.Unlock()
 		}()
-		runCtx := context.Background()
-		_ = ctx
 		n, ok := fleet.Node(runCtx, hostID)
-		if !ok || !n.Online {
+		if !ok || !n.Online || strings.TrimSpace(n.AgentID) == "" {
 			return
 		}
-		s.removePendingAgent(hostID)
-		if sameVersion(n.Version, entry.TargetVersion) {
-			s.updateAgentNode(entry.TaskID, hostID, func(st *AgentNodeUpgrade) {
-				st.Status, st.CurrentVersion, st.Message = NodeUpgradeSucceeded, n.Version, locale.Pick(ctx, "重连时已是目标版本", "already on target version after reconnect")
-			})
+		if len(entry.PreviewJars) > 0 {
+			jars := make([]string, 0, len(entry.PreviewJars))
+			for _, name := range entry.PreviewJars {
+				if !seatunnel.IsPreviewSinkJarName(name) {
+					logger.Error(runCtx, "invalid pending preview sink name", zap.Uint("host_id", hostID), zap.String("name", name))
+					return
+				}
+				jars = append(jars, filepath.Join(s.cpLibDir(), name))
+			}
+			if err := s.pushPreviewSinkJars(runCtx, n, entry.TargetVersion, jars, fleet, opts); err != nil {
+				logger.Warn(runCtx, "preview sink backfill on reconnect failed", zap.Uint("host_id", hostID), zap.Error(err))
+				return
+			}
+			s.removePendingAgent(*entry)
 			return
 		}
 		s.updateAgentNode(entry.TaskID, hostID, func(st *AgentNodeUpgrade) {
-			st.AgentID, st.FromVersion, st.CurrentVersion = n.AgentID, n.Version, n.Version
+			st.AgentID, st.CurrentVersion = n.AgentID, n.Version
+			if sameVersion(n.Version, entry.TargetVersion) {
+				if st.Status == NodeUpgradeOffline {
+					st.FromVersion = n.Version
+				}
+				st.Status, st.Message = NodeUpgradeSucceeded, locale.Pick(runCtx, "重连时已是目标版本", "already on target version after reconnect")
+			} else {
+				st.FromVersion = n.Version
+			}
 		})
-		logger.Info(runCtx, "self-upgrade catching up reconnected agent",
-			zap.String("task_id", entry.TaskID),
-			zap.Uint("host_id", hostID),
-			zap.String("agent_id", n.AgentID),
-			zap.String("from_version", n.Version),
-			zap.String("target_version", entry.TargetVersion),
-		)
-		if s.upgradeAgentNode(runCtx, entry.TaskID, entry.TargetVersion, n, fleet, opts) != NodeUpgradeSucceeded {
-			return
+		if !sameVersion(n.Version, entry.TargetVersion) {
+			logger.Info(runCtx, "self-upgrade catching up reconnected agent",
+				zap.String("task_id", entry.TaskID), zap.Uint("host_id", hostID),
+				zap.String("agent_id", n.AgentID), zap.String("from_version", n.Version),
+				zap.String("target_version", entry.TargetVersion))
+			if s.upgradeAgentNode(runCtx, entry.TaskID, entry.TargetVersion, n, fleet, opts) != NodeUpgradeSucceeded {
+				return
+			}
+			n, ok = fleet.Node(runCtx, hostID)
+			if !ok || !n.Online || n.AgentID == "" {
+				return
+			}
 		}
 		jars := s.proxyJarsFor(entry.TargetVersion)
 		if len(jars) == 0 {
 			return
 		}
 		st := AgentNodeUpgrade{HostID: hostID, AgentID: n.AgentID}
-		r := s.pushProxyJars(runCtx, st, entry.TargetVersion, jars, fleet, opts)
-		s.updateAgentNode(entry.TaskID, hostID, func(st *AgentNodeUpgrade) { r.apply(st) })
-	}()
+		r := s.pushProxyJars(runCtx, st, entry.TaskID, entry.TargetVersion, jars, fleet, opts)
+		if r.status != ProxyFailed && r.restart != ProxyRestartFailed && r.restart != ProxyRestartRolledBack {
+			s.removePendingAgent(*entry)
+		}
+		s.updateAgentNode(entry.TaskID, hostID, func(st *AgentNodeUpgrade) {
+			st.AgentID = n.AgentID
+			r.apply(st)
+		})
+	}
+	if async {
+		go run()
+	} else {
+		run()
+	}
 }
 
 func (s *Service) RolloutOutdatedAgents(ctx context.Context, req RolloutAgentsRequest) (*TaskState, error) {
@@ -1274,16 +1329,8 @@ func (s *Service) syncStagedPreviewSinkJars(target string) []string {
 		if dstSum, dstErr := sha256File(dst); dstErr == nil && dstSum == srcSum {
 			continue
 		}
-		tmp := dst + ".new"
-		if cpErr := copyFile(src, tmp); cpErr != nil {
-			_ = os.Remove(tmp)
-			logger.Warn(context.Background(), "self-upgrade copy preview sink jar failed", zap.String("dst", dst), zap.Error(cpErr))
-			continue
-		}
-		_ = os.Chmod(tmp, 0o644)
-		if rnErr := os.Rename(tmp, dst); rnErr != nil {
-			_ = os.Remove(tmp)
-			logger.Warn(context.Background(), "self-upgrade install preview sink jar failed", zap.String("dst", dst), zap.Error(rnErr))
+		if err := installRuntimeFile(src, dst, 0o644); err != nil {
+			logger.Warn(context.Background(), "self-upgrade install preview sink jar failed", zap.String("dst", dst), zap.Error(err))
 			continue
 		}
 		synced = append(synced, dst)
@@ -1313,11 +1360,24 @@ func (s *Service) pushPreviewSinkJars(ctx context.Context, n FleetNode, target s
 	if len(n.InstallDirs) > 0 {
 		params["install_dirs"] = strings.Join(n.InstallDirs, ",")
 	}
-	_, err := fleet.SendUpgradeCommand(ctx, n.AgentID, params, opts.CommandTimeout)
-	return err
+	out, err := fleet.SendUpgradeCommand(ctx, n.AgentID, params, opts.CommandTimeout)
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Skipped bool   `json:"skipped"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		return fmt.Errorf("invalid preview sink update result: %w", err)
+	}
+	if result.Skipped && result.Reason != "all support jars already up to date" {
+		return fmt.Errorf("preview sink update skipped: %s", result.Reason)
+	}
+	return nil
 }
 
-func (s *Service) postRestartBackfillPreviewSink(target string, syncedJars []string) {
+func (s *Service) postRestartBackfillPreviewSink(taskID, target string, syncedJars []string) {
 	defer s.taskWg.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -1349,7 +1409,7 @@ func (s *Service) postRestartBackfillPreviewSink(target string, syncedJars []str
 		}
 	}
 
-	fleet, opts := s.fleetAndOptions()
+	fleet, _ := s.fleetAndOptions()
 	if fleet == nil || len(syncedJars) == 0 {
 		return
 	}
@@ -1358,21 +1418,27 @@ func (s *Service) postRestartBackfillPreviewSink(target string, syncedJars []str
 		logger.Warn(ctx, "self-upgrade post-restart preview sink agent backfill failed to list nodes", zap.Error(err))
 		return
 	}
+	names := make([]string, 0, len(syncedJars))
+	for _, jar := range syncedJars {
+		names = append(names, filepath.Base(jar))
+	}
+	s.mu.Lock()
+	pending := s.loadPendingLocked()
+	queued := make(map[uint]bool, len(pending))
+	for _, e := range pending {
+		queued[e.HostID] = true
+	}
 	for _, n := range nodes {
-		if !n.Online || strings.TrimSpace(n.AgentID) == "" {
+		if !queued[n.HostID] {
+			pending = append(pending, agentPendingEntry{TaskID: taskID, TargetVersion: target, HostID: n.HostID, PreviewJars: names})
+		}
+	}
+	s.savePendingLocked(pending)
+	s.mu.Unlock()
+	for _, n := range nodes {
+		if queued[n.HostID] || ctx.Err() != nil {
 			continue
 		}
-		if pushErr := s.pushPreviewSinkJars(ctx, n, target, syncedJars, fleet, opts); pushErr != nil {
-			logger.Warn(ctx, "self-upgrade post-restart preview sink agent backfill failed",
-				zap.Uint("host_id", n.HostID),
-				zap.String("agent_id", n.AgentID),
-				zap.Error(pushErr),
-			)
-			continue
-		}
-		logger.Info(ctx, "self-upgrade post-restart preview sink agent backfill succeeded",
-			zap.Uint("host_id", n.HostID),
-			zap.String("agent_id", n.AgentID),
-		)
+		s.catchUpAgent(ctx, n.HostID, false)
 	}
 }

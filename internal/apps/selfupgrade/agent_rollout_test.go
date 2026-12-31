@@ -785,3 +785,136 @@ func TestFinishRestartBackfillsStagedPreviewSinkJars(t *testing.T) {
 		}
 	})
 }
+
+func TestHandleAgentReadySyncsJarsForCurrentVersionAndRetries(t *testing.T) {
+	fleet := newFakeFleet(FleetNode{HostID: 4, AgentID: "a4", Version: "1.0.0"})
+	s, dir := newRolloutService(t, fleet)
+	startTask(s, "t1")
+	if err := os.WriteFile(filepath.Join(dir, "lib", "stx-preview-sink.jar"), []byte("preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, opts := s.fleetAndOptions()
+	if _, _, err := s.rolloutAgents(ctx, "t1", "1.0.1", fleet, opts); err != nil {
+		t.Fatal(err)
+	}
+	fleet.nodes[4].Online = true
+	fleet.nodes[4].Version = "v1.0.1"
+	fleet.nodes[4].AgentID = "reconnected"
+	fleet.behavior[4] = "transfer_fail"
+	s.HandleAgentReady(ctx, 4)
+	s.taskWg.Wait()
+	if len(s.loadPendingLocked()) != 1 || nodeByHost(s.taskAgentNodes("t1"), 4).ProxyStatus != ProxyFailed {
+		t.Fatal("failed transfer lost pending update")
+	}
+	delete(fleet.behavior, 4)
+	s.HandleAgentReady(ctx, 4)
+	s.taskWg.Wait()
+	s.HandleAgentReady(ctx, 4)
+	s.taskWg.Wait()
+	if len(s.loadPendingLocked()) != 0 || len(fleet.commands) != 1 || strings.Join(fleet.transfers, ",") != "reconnected:stx-java-proxy-v3.jar,reconnected:stx-preview-sink.jar" {
+		t.Fatalf("pending=%+v commands=%v transfers=%v", s.loadPendingLocked(), fleet.commands, fleet.transfers)
+	}
+	if cmd := fleet.commands[0]; cmd["sub_command"] != subCommandAgentUpdateProxyJars || cmd["jar_update_id"] != "t1" || cmd["restart_running"] != "true" {
+		t.Fatalf("unexpected command %v", cmd)
+	}
+	if got := nodeByHost(s.taskAgentNodes("t1"), 4); got.Status != NodeUpgradeSucceeded || got.ProxyStatus != ProxyUpdated || got.AgentID != "reconnected" {
+		t.Fatalf("unexpected result %+v", got)
+	}
+	s.rollbackUpgradedAgents(ctx, "t1", "1.0.1")
+	if len(fleet.commands) != 2 || fleet.commands[1]["sub_command"] != subCommandAgentRollbackProxyJars || fleet.commands[1]["jar_update_id"] != "t1" || nodeByHost(s.taskAgentNodes("t1"), 4).ProxyStatus != ProxyRolledBack {
+		t.Fatalf("expected only this task's JARs to roll back, commands=%v nodes=%+v", fleet.commands, s.taskAgentNodes("t1"))
+	}
+}
+
+func TestRestartBackfillPersistsOfflinePreviewOnlyAndPreservesFullRollout(t *testing.T) {
+	fleet := newFakeFleet(FleetNode{HostID: 1, AgentID: "a1", Version: "1.0.0"}, FleetNode{HostID: 2, AgentID: "a2", Version: "1.0.0"})
+	s, _ := newRolloutService(t, fleet)
+	s.SetK8sProxyReconciler(func(context.Context) (int, int, int, error) { return 0, 0, 0, nil })
+	if err := os.MkdirAll(s.cpLibDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	preview := filepath.Join(s.cpLibDir(), "stx-preview-sink.jar")
+	for _, path := range []string{preview, filepath.Join(s.cpLibDir(), "stx-preview-sink-old.jar")} {
+		if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.addPendingAgents("t1", "1.0.1", []uint{2})
+	s.taskWg.Add(1)
+	s.postRestartBackfillPreviewSink("t1", "1.0.1", []string{preview})
+	s.taskWg.Wait()
+	if pending := s.loadPendingLocked(); len(pending) != 2 || len(fleet.commands) != 0 {
+		t.Fatalf("unexpected pending=%+v commands=%v", pending, fleet.commands)
+	}
+	fleet.nodes[1].Online = true
+	fleet.behavior[1] = "transfer_fail"
+	s.HandleAgentReady(context.Background(), 1)
+	s.taskWg.Wait()
+	if len(s.loadPendingLocked()) != 2 {
+		t.Fatal("lost failed preview transfer")
+	}
+	delete(fleet.behavior, 1)
+	fleet.proxyOut[1] = `{"skipped":true,"reason":"no stx-java-proxy installation found on this node"}`
+	s.HandleAgentReady(context.Background(), 1)
+	s.taskWg.Wait()
+	if len(s.loadPendingLocked()) != 2 {
+		t.Fatal("lost skipped preview update")
+	}
+	fleet.proxyOut[1] = `{"skipped":true,"reason":"all support jars already up to date"}`
+	s.HandleAgentReady(context.Background(), 1)
+	s.taskWg.Wait()
+	if len(fleet.commands) != 2 || fleet.commands[0]["sub_command"] != subCommandAgentUpdateProxyJars || fleet.commands[0]["restart_running"] != "false" || strings.Join(fleet.transfers, ",") != "a1:stx-preview-sink.jar,a1:stx-preview-sink.jar" {
+		t.Fatalf("commands=%v transfers=%v", fleet.commands, fleet.transfers)
+	}
+	if pending := s.loadPendingLocked(); len(pending) != 1 || pending[0].HostID != 2 || len(pending[0].PreviewJars) != 0 {
+		t.Fatalf("full rollout lost %+v", pending)
+	}
+}
+
+func TestStepProxyInstallsFilesAtomically(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s := newTestService(t)
+	s.mockMode = false
+	s.stage.Assets = nil
+	dir, err := s.versionStagingDir("1.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]os.FileMode{"lib/stx-java-proxy-v2.jar": 0o644, "lib/stx-java-proxy-v3.jar": 0o644, "lib/stx-preview-sink.jar": 0o644, "scripts/stx-java-proxy.sh": 0o755}
+	for path := range files {
+		for _, base := range []string{".", dir} {
+			if err := os.MkdirAll(filepath.Join(base, filepath.Dir(path)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(path, path+".previous"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, path), []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.applyStep("1.0.1", StepProxy, true); err != nil {
+		t.Fatal(err)
+	}
+	for path, mode := range files {
+		if err := installRuntimeFile(dir, path, mode); err == nil {
+			t.Fatalf("expected failed copy of directory into %s", path)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+			t.Fatalf("%s stat=%v err=%v", path, info, err)
+		}
+		for name, want := range map[string]string{path: "new", path + ".previous": "old"} {
+			if got, err := os.ReadFile(name); err != nil || string(got) != want {
+				t.Fatalf("%s content=%q err=%v", name, got, err)
+			}
+		}
+		if left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".*.new")); err != nil || len(left) > 0 {
+			t.Fatalf("temporary files left %v err=%v", left, err)
+		}
+	}
+}

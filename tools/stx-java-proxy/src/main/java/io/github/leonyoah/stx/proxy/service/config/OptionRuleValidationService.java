@@ -30,70 +30,42 @@ import org.apache.seatunnel.api.table.factory.TableSourceFactory;
 
 import io.github.leonyoah.stx.proxy.model.JobConfigContext;
 import io.github.leonyoah.stx.proxy.model.NodeKind;
-import io.github.leonyoah.stx.proxy.service.plugin.PluginClassLoaderUtils;
 import io.github.leonyoah.stx.proxy.service.plugin.PluginRuntimeService;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 import io.github.leonyoah.stx.proxy.service.support.StringUtils;
 
-import java.net.URLClassLoader;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.apache.seatunnel.api.options.ConnectorCommonOptions.PLUGIN_NAME;
 
-/**
- * 用引擎 {@link ConfigValidator} 对作业中每个连接器块做 OptionRule 校验（含 3.0 valueConstraints / conditionRules）。
- *
- * <p>Runs SeaTunnel {@link ConfigValidator} against each connector block (covers 3.0
- * valueConstraints / conditionRules when present).
- */
 public class OptionRuleValidationService {
 
-    private final JobConfigSupportService jobConfigSupportService;
-    private final PluginRuntimeService pluginRuntimeService;
+    private final PluginRuntimeService pluginRuntimeService = new PluginRuntimeService();
 
-    public OptionRuleValidationService() {
-        this(new JobConfigSupportService(), new PluginRuntimeService());
-    }
-
-    OptionRuleValidationService(
-            JobConfigSupportService jobConfigSupportService,
-            PluginRuntimeService pluginRuntimeService) {
-        this.jobConfigSupportService = jobConfigSupportService;
-        this.pluginRuntimeService = pluginRuntimeService;
-    }
-
-    /**
-     * 校验全部 source / transform / sink；发现失败写入 errors，无法加载工厂时写入 warnings。
-     *
-     * <p>Validates all source/transform/sink blocks; factory load failures become warnings.
-     */
     public void validate(JobConfigContext context, List<String> errors, List<String> warnings) {
+        validate(context, errors, warnings, java.util.Collections.emptyList());
+    }
+
+    void validate(
+            JobConfigContext context,
+            List<String> errors,
+            List<String> warnings,
+            List<String> pluginJars) {
         if (context == null) {
             return;
         }
-        ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
-        URLClassLoader seatunnelHomeClassLoader = null;
-        try {
-            seatunnelHomeClassLoader =
-                    jobConfigSupportService.createSeatunnelHomeClassLoader(originalClassLoader);
-            ClassLoader classLoader =
-                    seatunnelHomeClassLoader != null
-                            ? seatunnelHomeClassLoader
-                            : originalClassLoader;
-            Thread.currentThread().setContextClassLoader(classLoader);
-
-            validateBlocks(NodeKind.SOURCE, "source", context.getSources(), errors, warnings);
-            validateBlocks(
-                    NodeKind.TRANSFORM, "transform", context.getTransforms(), errors, warnings);
-            validateBlocks(NodeKind.SINK, "sink", context.getSinks(), errors, warnings);
-        } catch (ProxyException e) {
-            warnings.add("OptionRule 校验跳过：无法准备插件 ClassLoader — " + e.getMessage());
-        } finally {
-            Thread.currentThread().setContextClassLoader(originalClassLoader);
-            PluginClassLoaderUtils.closeQuietly(seatunnelHomeClassLoader);
-        }
+        validateBlocks(
+                NodeKind.SOURCE, "source", context.getSources(), errors, warnings, pluginJars);
+        validateBlocks(
+                NodeKind.TRANSFORM,
+                "transform",
+                context.getTransforms(),
+                errors,
+                warnings,
+                pluginJars);
+        validateBlocks(NodeKind.SINK, "sink", context.getSinks(), errors, warnings, pluginJars);
     }
 
     private void validateBlocks(
@@ -101,28 +73,13 @@ public class OptionRuleValidationService {
             String pluginType,
             List<Config> blocks,
             List<String> errors,
-            List<String> warnings) {
+            List<String> warnings,
+            List<String> pluginJars) {
         if (blocks == null || blocks.isEmpty()) {
             return;
         }
-        Map<String, Object> runtimeRequest = new LinkedHashMap<>();
-        runtimeRequest.put("pluginType", pluginType);
-        PluginRuntimeService.PluginExecutionContext executionContext = null;
-        try {
-            executionContext = pluginRuntimeService.openContext(runtimeRequest);
-            Thread.currentThread().setContextClassLoader(executionContext.getClassLoader());
-            for (int i = 0; i < blocks.size(); i++) {
-                validateOne(kind, pluginType, i, blocks.get(i), executionContext, errors, warnings);
-            }
-        } catch (ProxyException e) {
-            warnings.add(
-                    String.format(
-                            "%s OptionRule 校验跳过：%s",
-                            StringUtils.capitalize(pluginType), e.getMessage()));
-        } finally {
-            if (executionContext != null) {
-                executionContext.close();
-            }
+        for (int i = 0; i < blocks.size(); i++) {
+            validateOne(kind, pluginType, i, blocks.get(i), errors, warnings, pluginJars);
         }
     }
 
@@ -131,9 +88,9 @@ public class OptionRuleValidationService {
             String pluginType,
             int index,
             Config config,
-            PluginRuntimeService.PluginExecutionContext executionContext,
             List<String> errors,
-            List<String> warnings) {
+            List<String> warnings,
+            List<String> pluginJars) {
         ReadonlyConfig readonlyConfig = ReadonlyConfig.fromConfig(config);
         String pluginName;
         try {
@@ -149,30 +106,43 @@ public class OptionRuleValidationService {
                 String.format(
                         "%s[%d]-%s",
                         StringUtils.capitalize(kind.name().toLowerCase()), index, pluginName);
-        Factory factory;
-        try {
-            factory = pluginRuntimeService.discoverFactory(executionContext, pluginName);
-        } catch (Exception e) {
-            warnings.add(label + " OptionRule 校验跳过：未找到工厂 — " + firstLine(e.getMessage()));
-            return;
-        }
-        OptionRule optionRule;
-        try {
-            optionRule = resolveOptionRule(pluginType, factory);
-        } catch (Exception e) {
-            warnings.add(label + " OptionRule 解析失败 — " + firstLine(e.getMessage()));
-            return;
-        }
-        if (optionRule == null) {
-            warnings.add(label + " OptionRule 为空，跳过校验");
-            return;
-        }
-        try {
-            ConfigValidator.of(readonlyConfig).validate(optionRule);
-        } catch (OptionValidationException e) {
-            errors.add(label + " " + firstLine(e.getMessage()));
-        } catch (Exception e) {
-            errors.add(label + " OptionRule 校验异常 — " + firstLine(e.getMessage()));
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("pluginType", pluginType);
+        request.put("pluginJars", pluginJars);
+        request.put("factoryIdentifier", pluginName);
+        ClassLoader previous = Thread.currentThread().getContextClassLoader();
+        try (PluginRuntimeService.PluginExecutionContext executionContext =
+                pluginRuntimeService.openContext(request)) {
+            Thread.currentThread().setContextClassLoader(executionContext.getClassLoader());
+            Factory factory;
+            try {
+                factory = pluginRuntimeService.discoverFactory(executionContext, pluginName);
+            } catch (Exception e) {
+                warnings.add(label + " OptionRule 校验跳过：未找到工厂 — " + firstLine(e.getMessage()));
+                return;
+            }
+            OptionRule optionRule;
+            try {
+                optionRule = resolveOptionRule(pluginType, factory);
+            } catch (Exception e) {
+                warnings.add(label + " OptionRule 解析失败 — " + firstLine(e.getMessage()));
+                return;
+            }
+            if (optionRule == null) {
+                warnings.add(label + " OptionRule 为空，跳过校验");
+                return;
+            }
+            try {
+                ConfigValidator.of(readonlyConfig).validate(optionRule);
+            } catch (OptionValidationException e) {
+                errors.add(label + " " + firstLine(e.getMessage()));
+            } catch (Exception e) {
+                errors.add(label + " OptionRule 校验异常 — " + firstLine(e.getMessage()));
+            }
+        } catch (ProxyException e) {
+            warnings.add(label + " OptionRule 校验跳过：" + firstLine(e.getMessage()));
+        } finally {
+            Thread.currentThread().setContextClassLoader(previous);
         }
     }
 

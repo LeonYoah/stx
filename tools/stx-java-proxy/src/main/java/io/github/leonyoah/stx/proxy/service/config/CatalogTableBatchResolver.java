@@ -22,6 +22,7 @@ import org.apache.seatunnel.shade.com.typesafe.config.Config;
 import org.apache.seatunnel.api.configuration.ReadonlyConfig;
 import org.apache.seatunnel.api.table.catalog.CatalogTable;
 
+import io.github.leonyoah.stx.proxy.service.plugin.PluginClassLoaderUtils;
 import io.github.leonyoah.stx.proxy.service.support.ProxyException;
 
 import java.util.ArrayList;
@@ -164,8 +165,15 @@ final class CatalogTableBatchResolver {
                 futures.add(
                         executor.submit(
                                 () -> {
-                                    Thread.currentThread().setContextClassLoader(classLoader);
-                                    return task.apply(item);
+                                    Thread thread = Thread.currentThread();
+                                    ClassLoader previous = thread.getContextClassLoader();
+                                    try (AutoCloseable lease =
+                                            PluginClassLoaderUtils.retain(classLoader)) {
+                                        thread.setContextClassLoader(classLoader);
+                                        return task.apply(item);
+                                    } finally {
+                                        thread.setContextClassLoader(previous);
+                                    }
                                 }));
             }
             for (int i = 0; i < futures.size(); i++) {

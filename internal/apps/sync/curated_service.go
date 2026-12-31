@@ -20,6 +20,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/LeonYoah/stx/internal/db"
@@ -246,6 +247,8 @@ func (s *Service) DeleteCuratedTemplate(ctx context.Context, id uint, userID uin
 	return s.repo.DeleteCuratedTemplate(ctx, id)
 }
 
+var curatedDescriptionPrefix = regexp.MustCompile(`^精选片段\s*[:：]\s*`)
+
 func (s *Service) ForkCuratedTemplate(ctx context.Context, req *ForkCuratedTemplateRequest, userID uint) (*CuratedTemplateView, error) {
 	if req == nil {
 		return nil, ErrCuratedTemplateSource
@@ -260,7 +263,10 @@ func (s *Service) ForkCuratedTemplate(ctx context.Context, req *ForkCuratedTempl
 	}
 	desc := strings.TrimSpace(req.Description)
 	if desc == "" {
-		desc = source.Description
+		desc = strings.TrimSpace(source.Description)
+		if curatedDescriptionPrefix.ReplaceAllString(desc, "") == strings.TrimSpace(source.Name) {
+			desc = ""
+		}
 	}
 	return s.CreateCuratedTemplate(ctx, &CreateCuratedTemplateRequest{
 		Name:        name,

@@ -166,6 +166,32 @@ func TestCuratedTemplateCRUDAndFork(t *testing.T) {
 	}
 }
 
+func TestCuratedTemplateForkDescription(t *testing.T) {
+	service := newCuratedTestService(t)
+	ctx := context.Background()
+	const owner = 7
+	fork := func(req ForkCuratedTemplateRequest, want string) *CuratedTemplateView {
+		t.Helper()
+		item, err := service.ForkCuratedTemplate(ctx, &req, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Description != want {
+			t.Errorf("copy %q: description = %q, want %q", req.Name, item.Description, want)
+		}
+		return item
+	}
+	fork(ForkCuratedTemplateRequest{BuiltinID: "sink-console", Name: "new console"}, "")
+	for _, tc := range []struct{ description, want string }{
+		{"personal", ""},
+		{"精选片段 : personal", ""},
+		{"精选片段：personal with details", "精选片段：personal with details"},
+	} {
+		source := fork(ForkCuratedTemplateRequest{BuiltinID: "sink-console", Name: "personal", Description: tc.description}, tc.description)
+		fork(ForkCuratedTemplateRequest{ID: source.ID, Name: "renamed"}, tc.want)
+	}
+}
+
 func TestCuratedTemplateCopiesAreIndependent(t *testing.T) {
 	service := newCuratedTestService(t)
 	ctx := context.Background()

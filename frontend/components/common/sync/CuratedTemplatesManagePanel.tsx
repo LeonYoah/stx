@@ -26,6 +26,7 @@ import {
   AnimatedCopyPlusIcon as CopyPlus,
   AnimatedEyeIcon as Eye,
   AnimatedMaximize2Icon as Maximize2,
+  AnimatedMoreHorizontalIcon as MoreHorizontal,
   AnimatedPencilIcon as Pencil,
   AnimatedPlusIcon as Plus,
   AnimatedTrash2Icon as Trash2,
@@ -57,6 +58,7 @@ import type {
   SyncPluginType,
 } from '@/lib/services/sync';
 import services from '@/lib/services';
+import {DropdownMenu} from '@/components/arc/dropdown-menu/dropdown-menu';
 import {ChipGroup} from '@/components/arc/chip-group/chip-group';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -76,6 +78,17 @@ const TEMPLATE_LIBRARY_ORDER = ['curated', 'plugins'] as const;
 
 function itemKey(item: SyncCuratedTemplateView) {
   return `${item.origin}-${item.builtin_id || item.id}-${item.name}`;
+}
+
+function templateDescription(item: SyncCuratedTemplateView | null) {
+  const description = item?.description?.trim();
+  if (
+    !description ||
+    description.replace(/^精选片段\s*[:：]\s*/, '') === item?.name.trim()
+  ) {
+    return undefined;
+  }
+  return description;
 }
 
 function isOwned(item: SyncCuratedTemplateView) {
@@ -349,6 +362,7 @@ export function CuratedTemplatesManagePanel({
     }
   };
 
+  const previewDescription = templateDescription(previewItem);
   const editorTitle =
     editorMode === 'edit'
       ? t('curatedEdit')
@@ -539,11 +553,15 @@ export function CuratedTemplatesManagePanel({
             const owned = isOwned(item);
             const busy = busyKey === key;
             const isExpanded = expandedKeys.has(key);
+            const description = templateDescription(item);
+            const toggleLabel = isExpanded
+              ? t('curatedHideInlinePreview')
+              : t('curatedToggleInlinePreview');
             return (
               <div
                 key={key}
                 className={cn(
-                  'rounded-md border border-border/60 bg-background/60 px-2.5 py-2 transition-colors',
+                  '@container rounded-md border border-border/60 bg-background/60 px-2.5 py-2 transition-colors',
                   !owned && 'opacity-95',
                 )}
               >
@@ -594,136 +612,121 @@ export function CuratedTemplatesManagePanel({
                     </Badge>
                   ) : null}
                 </div>
-                {item.description ? (
+                {description ? (
                   <p className='mt-0.5 text-[10px] text-muted-foreground line-clamp-2'>
-                    {item.description}
+                    {description}
                   </p>
                 ) : null}
 
-                <div className='mt-1.5 flex flex-wrap items-center gap-1'>
+                <div className='mt-1.5 flex min-w-0 items-center whitespace-nowrap @[210px]:gap-1'>
                   {onInsert ? (
                     <Button
                       type='button'
                       size='sm'
-                      variant='outline'
-                      className='h-6 px-1.5 text-[10px]'
+                      className='h-7 gap-1 text-xs has-[>svg]:px-1.5 @[210px]:has-[>svg]:px-2'
                       onClick={() => onInsert(item)}
                     >
-                      <Plus className='mr-1 size-3.5' />
+                      <Plus className='size-3.5' />
                       {t('curatedInsert')}
                     </Button>
                   ) : null}
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='ghost'
-                    className='h-6 px-1.5 text-[10px] text-foreground hover:text-primary'
-                    onClick={() => openPreview(item)}
-                    title={t('curatedPreviewTitle')}
-                  >
-                    <Eye className='size-3.5 mr-1 text-primary' />
-                    {t('curatedPreview')}
-                  </Button>
-                  <CopyButton
-                    value={item.content || ''}
-                    label={t('curatedCopyScript')}
-                    variant='plain'
-                    disabled={!item.content}
-                    className='h-6 min-h-0 px-1.5 text-[10px]'
-                  />
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='ghost'
-                    className='h-6 px-1.5 text-[10px]'
-                    disabled={busy}
-                    onClick={() => void openCopy(item)}
-                    title={t('curatedCreateCopyHint')}
-                  >
-                    {busy ? (
-                      <Loader2 className='size-3.5 mr-1 animate-spin' />
-                    ) : (
-                      <CopyPlus className='size-3.5 mr-1' />
-                    )}
-                    {t('curatedCreateCopy')}
-                  </Button>
-                  {owned ? (
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='ghost'
-                      className='h-6 px-1.5 text-[10px]'
-                      disabled={busy}
-                      onClick={() => openEdit(item)}
-                    >
-                      <Pencil className='size-3.5 mr-1' />
-                      {t('curatedEdit')}
-                    </Button>
-                  ) : null}
-                  {owned ? (
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='ghost'
-                      className='h-6 px-1.5 text-[10px] text-destructive hover:text-destructive'
-                      disabled={busy}
-                      onClick={() => setPendingDelete(item)}
-                    >
-                      <Trash2 className='size-3.5 mr-1' />
-                      {t('delete')}
-                    </Button>
-                  ) : null}
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='ghost'
-                    className='h-6 px-1.5 text-[10px] text-muted-foreground ml-auto'
-                    onClick={() => toggleExpanded(key)}
-                    title={
-                      isExpanded
-                        ? t('curatedHideInlinePreview')
-                        : t('curatedToggleInlinePreview')
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='ghost'
+                        className='ml-auto h-7 min-w-7 gap-1 text-xs text-muted-foreground has-[>svg]:px-1 @[210px]:has-[>svg]:px-1.5'
+                        aria-label={toggleLabel}
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleExpanded(key)}
+                      >
+                        {isExpanded ? (
+                          <ChevronUp className='size-3.5' />
+                        ) : (
+                          <ChevronDown className='size-3.5' />
+                        )}
+                        <span className='hidden @[192px]:inline'>{toggleLabel}</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{toggleLabel}</TooltipContent>
+                  </Tooltip>
+                  <DropdownMenu
+                    trigger={
+                      <Button
+                        type='button'
+                        size='icon'
+                        variant='ghost'
+                        className='size-7 text-muted-foreground'
+                        aria-label={t('moreActions')}
+                        disabled={busy}
+                      >
+                        {busy ? (
+                          <Loader2 className='size-3.5 animate-spin' />
+                        ) : (
+                          <MoreHorizontal className='size-3.5' />
+                        )}
+                      </Button>
                     }
-                  >
-                    {isExpanded ? (
-                      <>
-                        <ChevronUp className='size-3.5 mr-0.5' />
-                        <span>{t('curatedHideInlinePreview')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className='size-3.5 mr-0.5' />
-                        <span>{t('curatedToggleInlinePreview')}</span>
-                      </>
-                    )}
-                  </Button>
+                    items={[
+                      {
+                        label: t('curatedCreateCopy'),
+                        icon: <CopyPlus className='size-3.5' />,
+                        onSelect: () => void openCopy(item),
+                      },
+                      ...(owned ? [
+                        {
+                          label: t('curatedEdit'),
+                          icon: <Pencil className='size-3.5' />,
+                          onSelect: () => openEdit(item),
+                        },
+                        {
+                          label: t('delete'),
+                          icon: <Trash2 className='size-3.5' />,
+                          destructive: true,
+                          separatorBefore: true,
+                          onSelect: () => setPendingDelete(item),
+                        },
+                      ] : []),
+                    ]}
+                  />
                 </div>
 
                 {isExpanded ? (
-                  <div className='mt-2 rounded-md border border-border/60 bg-muted/20 overflow-hidden'>
-                    <div className='flex items-center justify-between border-b border-border/40 bg-muted/30 px-2.5 py-1 text-[10px] text-muted-foreground'>
-                      <span className='font-mono font-medium'>
-                        HOCON ({item.section})
+                  <div className='mt-2 min-w-0 overflow-hidden rounded-md border border-border/60 bg-muted/20'>
+                    <div className='flex min-w-0 items-center whitespace-nowrap border-b border-border/40 bg-muted/30 py-0.5 pl-1.5 pr-0.5 text-[11px] text-muted-foreground @[210px]:gap-1 @[210px]:pl-2.5 @[210px]:pr-1 @[210px]:text-xs'>
+                      <span className='mr-auto whitespace-nowrap font-mono font-medium'>
+                        HOCON · {item.section}
                       </span>
-                      <div className='flex items-center gap-1'>
-                        <CopyButton
-                          value={item.content || ''}
-                          label={t('curatedCopyScript')}
-                          variant='plain'
-                          disabled={!item.content}
-                          className='h-5 min-h-0 px-1.5 text-[10px]'
-                        />
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='sm'
-                          className='h-5 px-1.5 text-[10px]'
-                          onClick={() => openPreview(item)}
-                        >
-                          <Maximize2 className='size-3.5 mr-1' />
-                          {t('curatedPreview')}
-                        </Button>
-                      </div>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='inline-flex shrink-0'>
+                            <CopyButton
+                              value={item.content || ''}
+                              size='xs'
+                              iconOnly
+                              variant='plain'
+                              disabled={!item.content}
+                            />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('curatedCopy')}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='icon'
+                            className='size-7'
+                            aria-label={t('curatedPreview')}
+                            onClick={() => openPreview(item)}
+                          >
+                            <Maximize2 className='size-3.5' />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('curatedPreviewTitle')}</TooltipContent>
+                      </Tooltip>
                     </div>
                     <pre className='max-h-36 overflow-auto p-2.5 font-mono text-[10px] leading-4 text-foreground/90 whitespace-pre-wrap break-all'>
                       {item.content || t('curatedPreviewEmpty')}
@@ -749,16 +752,17 @@ export function CuratedTemplatesManagePanel({
         }}
       >
         <DialogContent
-          className='arc-compact h-[85vh]! w-[min(94vw,1024px)]!'
-          bodyClassName='flex min-h-0 flex-1 flex-col p-0! overflow-hidden'
-          {...(previewItem?.description ? {} : {'aria-describedby': undefined})}
-          description={previewItem?.description || undefined}
+          className='arc-compact h-[85dvh]! max-h-[calc(100dvh-32px)]! w-[min(94vw,1024px)]!'
+          bodyClassName='flex min-h-0 flex-1 flex-col overflow-hidden! p-0!'
+          {...(previewDescription ? {} : {'aria-describedby': undefined})}
+          description={previewDescription && <TruncatedText text={previewDescription} />}
           title={
             <span className='flex flex-wrap items-center gap-2 pr-4'>
               <Eye className='size-4 text-primary shrink-0' />
-              <span className='truncate'>
-                {previewItem?.name || t('curatedPreviewTitle')}
-              </span>
+              <TruncatedText
+                className='min-w-0'
+                text={previewItem?.name || t('curatedPreviewTitle')}
+              />
               {previewItem ? (
                 <span className='flex items-center gap-1.5 shrink-0'>
                   <Badge variant='secondary' className='text-xs'>
@@ -781,7 +785,6 @@ export function CuratedTemplatesManagePanel({
             </span>
           }
         >
-
           <div className='flex-1 min-h-0 p-5 flex flex-col gap-2 overflow-hidden bg-muted/5'>
             <div className='flex items-center justify-between gap-2 shrink-0'>
               <span className='text-xs font-medium text-foreground flex items-center gap-1.5'>
@@ -793,10 +796,8 @@ export function CuratedTemplatesManagePanel({
               </span>
               <CopyButton
                 value={previewContent || ''}
-                label={t('curatedCopyScript')}
-                variant='outline'
+                size='xs'
                 disabled={!previewContent}
-                className='h-7 px-2.5 text-xs'
               />
             </div>
             <div className='flex-1 min-h-0 rounded-lg border border-border/60 overflow-hidden bg-background shadow-xs'>
@@ -819,55 +820,30 @@ export function CuratedTemplatesManagePanel({
             </div>
           </div>
 
-          <div className='px-5 py-3.5 border-t border-border/60 bg-muted/15 flex items-center justify-between shrink-0'>
-            <div className='flex items-center gap-2'>
-              <CopyButton
-                value={previewContent || ''}
-                label={t('curatedCopyScript')}
-                variant='outline'
-                disabled={!previewContent}
-              />
-            </div>
-            <div className='flex items-center gap-2'>
-              {previewItem && isOwned(previewItem) ? (
-                <ArcButton
-                  type='button'
-                  variant='secondary'
-                  size='sm'
-                  onClick={() => {
-                    const item = previewItem;
-                    setPreviewOpen(false);
-                    openEdit(item);
-                  }}
-                >
-                  <Pencil className='size-3.5' />
-                  {t('curatedEdit')}
-                </ArcButton>
-              ) : null}
-              {previewItem ? (
-                <ArcButton
-                  type='button'
-                  variant='secondary'
-                  size='sm'
-                  onClick={() => {
-                    const item = previewItem;
-                    setPreviewOpen(false);
-                    void openCopy(item);
-                  }}
-                >
-                  <CopyPlus className='size-3.5' />
-                  {t('curatedCreateCopy')}
-                </ArcButton>
-              ) : null}
+          <div className='flex shrink-0 items-center justify-end gap-2 whitespace-nowrap border-t border-border/60 bg-muted/15 px-5 py-3.5'>
+            {previewItem ? (
               <ArcButton
                 type='button'
                 variant='secondary'
                 size='sm'
-                onClick={() => setPreviewOpen(false)}
+                onClick={() => {
+                  const item = previewItem;
+                  setPreviewOpen(false);
+                  void openCopy(item);
+                }}
               >
-                {t('close')}
+                <CopyPlus className='size-3.5' />
+                {t('curatedCreateCopy')}
               </ArcButton>
-            </div>
+            ) : null}
+            <ArcButton
+              type='button'
+              variant='secondary'
+              size='sm'
+              onClick={() => setPreviewOpen(false)}
+            >
+              {t('close')}
+            </ArcButton>
           </div>
         </DialogContent>
       </Dialog>
@@ -984,7 +960,7 @@ export function CuratedTemplatesManagePanel({
                     label={t('curatedCopyScript')}
                     variant='outline'
                     disabled={!editContent.trim()}
-                    className='h-6 px-2 text-[11px]'
+                    size='xs'
                   />
                 </div>
               </div>

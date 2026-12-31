@@ -17,7 +17,7 @@
 
 import React from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
-import {render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import {CuratedTemplatesManagePanel} from '../CuratedTemplatesManagePanel';
 import services from '@/lib/services';
 
@@ -53,6 +53,9 @@ vi.mock('next-intl', () => ({
       curatedInsert: '插入',
       curatedCreate: '新建精选',
       curatedEdit: '编辑',
+      copy: '复制',
+      copied: '已复制',
+      moreActions: '更多',
       curatedCopy: '复制',
       curatedCreateCopy: '创建副本',
       curatedCreateCopyHint: '基于此模板创建可编辑的副本',
@@ -130,7 +133,7 @@ const mockTemplates = [
     id: 1,
     builtin_id: 'builtin-mysql-source',
     name: 'MySQL Source Template',
-    description: 'System template for MySQL source CDC',
+    description: '精选片段：MySQL Source Template',
     section: 'source' as const,
     mode: 'batch',
     pattern: 'source',
@@ -172,19 +175,26 @@ describe('CuratedTemplatesManagePanel', () => {
       expect(screen.getByText('My Custom Kafka Sink')).toBeInTheDocument();
     });
 
-    const createCopyButtons = screen.getAllByRole('button', {name: /创建副本/});
-    expect(createCopyButtons.length).toBe(2);
+    expect(screen.queryByRole('button', {name: /复制|预览|编辑|删除/})).toBeNull();
+    expect(screen.queryByText(mockTemplates[0].description)).toBeNull();
+    expect(screen.getByText(mockTemplates[1].description)).toBeInTheDocument();
+    const menus = screen.getAllByRole('button', {name: '更多'});
+    expect(menus).toHaveLength(2);
+    fireEvent.keyDown(menus[0], {key: 'Enter'});
+    const menu = within(await screen.findByRole('menu'));
+    expect(menu.getAllByRole('menuitem')).toHaveLength(1);
+    expect(menu.getByRole('menuitem', {name: '创建副本'})).toBeEnabled();
+  });
 
-    const copyScriptButtons = screen.getAllByRole('button', {name: /复制脚本/});
-    expect(copyScriptButtons.length).toBe(2);
-
-    const editButtons = screen.getAllByRole('button', {name: /^编辑$/});
-    expect(editButtons).toHaveLength(1);
-    expect(editButtons[0].hasAttribute('disabled')).toBe(false);
-    const deleteButtons = screen.getAllByRole('button', {name: /^删除$/});
-    expect(deleteButtons).toHaveLength(1);
-    expect(deleteButtons[0].hasAttribute('disabled')).toBe(false);
-    expect(screen.queryByText(/查看全部精选/)).toBeNull();
+  it('keeps editing and deletion available for owned templates only', async () => {
+    render(<CuratedTemplatesManagePanel />);
+    const menus = await screen.findAllByRole('button', {name: '更多'});
+    fireEvent.keyDown(menus[1], {key: 'Enter'});
+    const menu = within(await screen.findByRole('menu'));
+    expect(menu.getByRole('menuitem', {name: '创建副本'})).toBeEnabled();
+    expect(menu.getByRole('menuitem', {name: '删除'})).toBeEnabled();
+    fireEvent.click(menu.getByRole('menuitem', {name: '编辑'}));
+    expect(await screen.findByLabelText('模板名称')).toHaveValue(mockTemplates[1].name);
   });
 
   it('opens the read-only hint from the builtin origin badge via keyboard focus', async () => {
@@ -213,53 +223,48 @@ describe('CuratedTemplatesManagePanel', () => {
     ).toHaveLength(0);
   });
 
-  it('copies HOCON script to clipboard when clicking "复制脚本"', async () => {
+  it('shows a single copy and preview action only while expanded', async () => {
     render(<CuratedTemplatesManagePanel />);
-
-    await waitFor(() => {
-      expect(screen.getByText('MySQL Source Template')).toBeInTheDocument();
-    });
-
-    const copyScriptButtons = screen.getAllByRole('button', {name: /复制脚本/});
-    fireEvent.click(copyScriptButtons[0]);
-
-    await waitFor(() => {
-      expect(clipboardWriteText).toHaveBeenCalledWith(mockTemplates[0].content);
-    });
+    const toggle = (await screen.findAllByRole('button', {name: '展开脚本'}))[0];
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('HOCON · source')).toBeInTheDocument();
+    expect(screen.getByText(/result_table_name = "mysql_tbl"/)).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '预览'})).toBeEnabled();
+    const copy = screen.getByRole('button', {name: '复制'});
+    fireEvent.click(copy);
+    await waitFor(() => expect(copy).toHaveAttribute('data-copy-state', 'copied'));
+    expect(clipboardWriteText).toHaveBeenCalledWith(mockTemplates[0].content);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', {name: /复制|预览/})).toBeNull();
   });
 
-  it('expands inline script preview when clicking "展开脚本"', async () => {
-    render(<CuratedTemplatesManagePanel />);
-
-    await waitFor(() => {
-      expect(screen.getByText('MySQL Source Template')).toBeInTheDocument();
-    });
-
-    const toggleButtons = screen.getAllByRole('button', {name: /展开脚本/});
-    fireEvent.click(toggleButtons[0]);
-
-    await waitFor(() => {
-      expect(screen.getByText('HOCON (source)')).toBeInTheDocument();
-      expect(screen.getByText(/result_table_name = "mysql_tbl"/)).toBeInTheDocument();
-    });
+  it('copies the rendered preview once and omits a redundant description', async () => {
+    vi.mocked(services.sync.renderCuratedTemplate).mockResolvedValue({content: 'rendered'});
+    render(<CuratedTemplatesManagePanel clusterId='10' />);
+    fireEvent.click((await screen.findAllByRole('button', {name: '展开脚本'}))[0]);
+    fireEvent.click(screen.getByRole('button', {name: '预览'}));
+    const dialog = await screen.findByRole('dialog');
+    const preview = within(dialog);
+    expect(dialog).not.toHaveAttribute('aria-describedby');
+    expect(preview.queryByText(mockTemplates[0].description)).toBeNull();
+    expect(preview.getByTestId('monaco-editor')).toHaveAttribute('data-readonly', 'true');
+    expect(await preview.findByDisplayValue('rendered')).toBeInTheDocument();
+    fireEvent.click(preview.getByRole('button', {name: /^复制/}));
+    await waitFor(() => expect(clipboardWriteText).toHaveBeenCalledWith('rendered'));
+    expect(preview.getByRole('button', {name: '创建副本'})).toBeEnabled();
+    fireEvent.click(preview.getByRole('button', {name: '关闭'}));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('opens wide preview dialog with Monaco Editor when clicking "预览"', async () => {
-    render(<CuratedTemplatesManagePanel clusterId="10" />);
-
-    await waitFor(() => {
-      expect(screen.getByText('MySQL Source Template')).toBeInTheDocument();
-    });
-
-    const previewButtons = screen.getAllByRole('button', {name: /预览/});
-    fireEvent.click(previewButtons[0]);
-
-    await waitFor(() => {
-      expect(screen.getByText('HOCON 脚本内容')).toBeInTheDocument();
-      const monacoEditors = screen.getAllByTestId('monaco-editor');
-      expect(monacoEditors.length).toBeGreaterThan(0);
-      expect(monacoEditors[0]).toHaveAttribute('data-readonly', 'true');
-    });
+  it('keeps distinct preview descriptions and leaves editing in the card menu', async () => {
+    render(<CuratedTemplatesManagePanel />);
+    fireEvent.click((await screen.findAllByRole('button', {name: '展开脚本'}))[1]);
+    fireEvent.click(screen.getByRole('button', {name: '预览'}));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAccessibleDescription(mockTemplates[1].description);
+    expect(within(dialog).queryByRole('button', {name: '编辑'})).toBeNull();
   });
 
   it('inserts a template when onInsert is provided', async () => {

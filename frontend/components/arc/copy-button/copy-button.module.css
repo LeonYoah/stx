@@ -1,4 +1,4 @@
-.button { display: inline-flex; width: max-content; max-width: 100%; min-height: var(--control-height-sm); align-items: center; justify-content: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); padding: 0 var(--space-3); background: var(--surface); color: var(--foreground); font: inherit; font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), transform var(--duration-spring) var(--ease-spring); }
+.button { display: inline-flex; width: max-content; white-space: nowrap; max-width: 100%; min-height: var(--control-height-sm); align-items: center; justify-content: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); padding: 0 var(--space-3); background: var(--surface); color: var(--foreground); font: inherit; font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), transform var(--duration-spring) var(--ease-spring); }
 .button:active:not(:disabled) { transform: scale(.97); transition-duration: var(--duration-fast), var(--duration-fast), var(--duration-fast), var(--duration-instant); transition-timing-function: var(--ease-standard); }
 .iconOnly:active:not(:disabled) { transform: scale(.96); }
 @media (hover: hover) and (pointer: fine) { .button:hover:not(:disabled) { background: var(--surface-muted); border-color: var(--border-strong); } .plain:hover:not(:disabled) { border-color: transparent; background: var(--surface-muted); color: var(--foreground); } }
@@ -9,7 +9,10 @@
 .iconInner[data-state="error"] { color: var(--danger); }
 .label { position: relative; display: grid; min-width: 0; justify-items: center; white-space: nowrap; }
 .text { grid-area: 1 / 1; }
-.measure { position: absolute; top: 0; left: 0; visibility: hidden; white-space: nowrap; pointer-events: none; }
+.measure { grid-area: 1 / 1; visibility: hidden; pointer-events: none; }
+.xs { min-height: 1.75rem; padding: 0 var(--space-2); gap: var(--space-1); font-size: var(--text-xs); }
+.xs .icon, .xs .iconInner svg { width: 14px; height: 14px; }
+.xs.iconOnly { width: 1.75rem; }
 .md { min-height: var(--control-height-md); }
 .iconOnly { width: var(--control-height-sm); padding: 0; }
 .md.iconOnly { width: var(--control-height-md); }

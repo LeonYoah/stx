@@ -53,6 +53,14 @@ describe('Arc CopyButton size variants', () => {
     expect(mdIconButton.className).toContain(styles.iconOnly);
   });
 
+  it('uses the xs variant and reserves a common slot for both labels', () => {
+    renderCopyButton(<CopyButton value='sample' size='xs' />);
+    const button = screen.getByRole('button', {name: 'Copy'});
+    expect(button).toHaveClass(styles.xs);
+    const labels = button.querySelectorAll(`.${styles.measure}`);
+    expect(Array.from(labels, (label) => label.textContent)).toEqual(['Copy', 'Copied']);
+  });
+
   it('defines 34px control height and square iconOnly width for .md in CSS module', () => {
     const css = readFileSync(
       path.join(__dirname, '../copy-button.module.css'),

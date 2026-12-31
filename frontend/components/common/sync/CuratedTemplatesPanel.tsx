@@ -43,6 +43,7 @@ import type {
   SyncCuratedTemplateView,
 } from '@/lib/services/sync';
 import services from '@/lib/services';
+import {curatedTemplateKey, curatedTemplateRef} from './sync-studio-utils';
 
 const SECTION_ORDER: SyncCuratedSection[] = [
   'env',
@@ -51,10 +52,6 @@ const SECTION_ORDER: SyncCuratedSection[] = [
   'sink',
   'combo',
 ];
-
-function itemKey(item: SyncCuratedTemplateView) {
-  return `${item.origin}-${item.builtin_id || item.id}-${item.name}`;
-}
 
 export function CuratedTemplatesPanel({
   onInsert,
@@ -68,18 +65,6 @@ export function CuratedTemplatesPanel({
 }) {
   const t = useTranslations('workbenchStudio');
 
-  const getOriginLabel = (orig: string) => {
-    if (orig === 'builtin') {
-      return t('curatedOriginBuiltin');
-    }
-    if (orig === 'user') {
-      return t('curatedOriginUser');
-    }
-    if (orig === 'override') {
-      return t('curatedOriginOverride');
-    }
-    return orig;
-  };
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<SyncCuratedTemplateView[]>([]);
   const [section, setSection] = useState<string>('all');
@@ -125,7 +110,7 @@ export function CuratedTemplatesPanel({
   }, [items]);
 
   const selected = useMemo(
-    () => items.find((item) => itemKey(item) === selectedKey) || null,
+    () => items.find((item) => curatedTemplateKey(item) === selectedKey) || null,
     [items, selectedKey],
   );
 
@@ -146,8 +131,7 @@ export function CuratedTemplatesPanel({
     setPreviewLoading(true);
     void services.sync
       .renderCuratedTemplate({
-        builtin_id: selected.builtin_id,
-        id: selected.id,
+        ...curatedTemplateRef(selected),
         cluster_id: clusterNum,
       })
       .then((data) => {
@@ -171,7 +155,7 @@ export function CuratedTemplatesPanel({
   }, [selected, clusterId]);
 
   useEffect(() => {
-    if (selectedKey && !items.some((item) => itemKey(item) === selectedKey)) {
+    if (selectedKey && !items.some((item) => curatedTemplateKey(item) === selectedKey)) {
       setSelectedKey(null);
     }
   }, [items, selectedKey]);
@@ -227,7 +211,7 @@ export function CuratedTemplatesPanel({
                 {group.section}
               </div>
               {group.items.map((item) => {
-                const key = itemKey(item);
+                const key = curatedTemplateKey(item);
                 const active = key === selectedKey;
                 return (
                   <button
@@ -249,7 +233,7 @@ export function CuratedTemplatesPanel({
                         variant='secondary'
                         className='text-[9px] px-1 py-0 shrink-0'
                       >
-                        {getOriginLabel(item.origin)}
+                        {item.origin === 'builtin' ? t('curatedOriginBuiltin') : t('curatedOriginUser')}
                       </Badge>
                     </div>
                     {item.description ? (

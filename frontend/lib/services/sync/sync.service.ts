@@ -866,8 +866,7 @@ export class SyncService extends BaseService {
     );
   }
 
-  static async forkCuratedTemplate(request: {
-    builtin_id: string;
+  static async forkCuratedTemplate(request: ({builtin_id: string} | {id: number}) & {
     name?: string;
     description?: string;
   }): Promise<SyncCuratedTemplateView> {

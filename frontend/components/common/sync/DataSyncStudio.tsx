@@ -261,6 +261,7 @@ import {
   buildCopiedWorkspaceName,
   buildInsertedTemplateContent,
   buildInsertedCuratedContent,
+  curatedTemplateRef,
   buildTaskPayloadFromEditor,
   hasWorkbenchUnsavedRisk,
   type DraftSaveStatus,
@@ -2230,8 +2231,7 @@ export function DataSyncStudio() {
           ? Number(editor.clusterId)
           : undefined;
         const rendered = await services.sync.renderCuratedTemplate({
-          builtin_id: item.builtin_id,
-          id: item.id,
+          ...curatedTemplateRef(item),
           cluster_id:
             clusterIdNum && Number.isFinite(clusterIdNum)
               ? clusterIdNum
@@ -6162,7 +6162,6 @@ export function DataSyncStudio() {
             <CuratedTemplatesManagePanel
               refreshToken={curatedRefreshToken}
               clusterId={editor.clusterId}
-              onChanged={() => setCuratedRefreshToken((n) => n + 1)}
               onInsert={(item) => void insertCuratedTemplate(item)}
               pluginInsert={{
                 executionMode,

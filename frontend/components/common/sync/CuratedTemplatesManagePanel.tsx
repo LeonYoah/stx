@@ -63,9 +63,11 @@ import {ChipGroup} from '@/components/arc/chip-group/chip-group';
 import {SearchField} from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import {TemplatePluginSelect} from './TemplatePluginSelect';
-import type {
-  ExecutionMode,
-  TemplatePluginItem,
+import {
+  curatedTemplateKey,
+  curatedTemplateRef,
+  type ExecutionMode,
+  type TemplatePluginItem,
 } from './sync-studio-utils';
 import {
   HelpPopover,
@@ -75,10 +77,6 @@ import {
 
 type EditorMode = 'create' | 'edit' | 'copy';
 const TEMPLATE_LIBRARY_ORDER = ['curated', 'plugins'] as const;
-
-function itemKey(item: SyncCuratedTemplateView) {
-  return `${item.origin}-${item.builtin_id || item.id}-${item.name}`;
-}
 
 function templateDescription(item: SyncCuratedTemplateView | null) {
   const description = item?.description?.trim();
@@ -99,13 +97,11 @@ function isOwned(item: SyncCuratedTemplateView) {
 
 export function CuratedTemplatesManagePanel({
   refreshToken = 0,
-  onChanged,
   clusterId,
   onInsert,
   pluginInsert,
 }: {
   refreshToken?: number;
-  onChanged?: () => void;
   clusterId?: string;
   onInsert?: (item: SyncCuratedTemplateView) => void;
   pluginInsert?: {
@@ -148,7 +144,7 @@ export function CuratedTemplatesManagePanel({
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorMode, setEditorMode] = useState<EditorMode>('create');
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editorItem, setEditorItem] = useState<SyncCuratedTemplateView | null>(null);
   const [editName, setEditName] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editSection, setEditSection] = useState<SyncCuratedSection>('source');
@@ -159,10 +155,7 @@ export function CuratedTemplatesManagePanel({
     setLoading(true);
     setError(null);
     try {
-      const data = await services.sync.listCuratedTemplates({
-        q: query.trim() || undefined,
-        origin: origin === 'all' ? undefined : origin,
-      });
+      const data = await services.sync.listCuratedTemplates();
       setItems(data.items || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('loadCuratedFailed'));
@@ -174,12 +167,13 @@ export function CuratedTemplatesManagePanel({
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [origin, refreshToken]);
+  }, [refreshToken]);
 
   const visibleItems = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return items.filter((item) => {
-      if (origin !== 'all' && item.origin !== origin) {
+      const source = item.origin === 'override' ? 'user' : item.origin;
+      if (origin !== 'all' && source !== origin) {
         return false;
       }
       if (sections.length > 0 && !sections.includes(item.section)) {
@@ -209,100 +203,61 @@ export function CuratedTemplatesManagePanel({
 
   const openPreview = (item: SyncCuratedTemplateView) => {
     setPreviewItem(item);
-    const fallback = (item.content || '').trim();
-    setPreviewContent(fallback);
+    setPreviewContent((item.content || '').trim());
     setPreviewOpen(true);
+  };
 
-    const clusterNum = clusterId ? Number(clusterId) : 0;
-    if (Number.isFinite(clusterNum) && clusterNum > 0) {
-      setPreviewLoading(true);
-      const renderPromise = services.sync.renderCuratedTemplate?.({
-        builtin_id: item.builtin_id,
-        id: item.id,
-        cluster_id: clusterNum,
-      });
-      if (renderPromise && typeof renderPromise.then === 'function') {
-        void renderPromise
-          .then((res) => {
-            if (res?.content) {
-              setPreviewContent(res.content.trim());
-            }
-          })
-          .catch(() => {
-            setPreviewContent(fallback);
-          })
-          .finally(() => {
-            setPreviewLoading(false);
-          });
-      } else {
+  useEffect(() => {
+    const cluster = Number(clusterId);
+    if (!previewOpen || !previewItem || !Number.isFinite(cluster) || cluster <= 0) {
+      setPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    const fallback = (previewItem.content || '').trim();
+    void services.sync.renderCuratedTemplate({
+      ...curatedTemplateRef(previewItem),
+      cluster_id: cluster,
+    }).then((result) => {
+      if (!cancelled) {
+        setPreviewContent(result.content?.trim() || fallback);
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setPreviewContent(fallback);
+      }
+    }).finally(() => {
+      if (!cancelled) {
         setPreviewLoading(false);
       }
-    }
-  };
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewItem, previewOpen, clusterId]);
 
-  const openCreate = () => {
-    setEditorMode('create');
-    setEditingId(null);
-    setEditName('');
-    setEditDescription('');
-    setEditSection('source');
-    setEditContent('');
-    setEditorOpen(true);
-  };
-
-  const openEdit = (item: SyncCuratedTemplateView) => {
-    if (!isOwned(item)) {
+  const openEditor = (mode: EditorMode, item: SyncCuratedTemplateView | null = null) => {
+    if (mode === 'edit' && (!item || !isOwned(item))) {
       toast.info(t('curatedBuiltinReadonly'));
       return;
     }
-    setEditorMode('edit');
-    setEditingId(item.id || null);
-    setEditName(item.name || '');
-    setEditDescription(item.description || '');
-    setEditSection((item.section || 'source') as SyncCuratedSection);
-    setEditContent(item.content || '');
-    setEditorOpen(true);
-  };
-
-  const openCopy = async (item: SyncCuratedTemplateView) => {
-    const key = itemKey(item);
-    setBusyKey(key);
-    try {
-      if (item.origin === 'builtin' && item.builtin_id) {
-        if (item.has_override) {
-          toast.info(t('curatedHasOverrideHint'));
-          const override = items.find(
-            (row) =>
-              row.origin === 'override' && row.builtin_id === item.builtin_id,
-          );
-          if (override) {
-            openEdit(override);
-          }
-          return;
-        }
-        const forked = await services.sync.forkCuratedTemplate({
-          builtin_id: item.builtin_id,
-          name: `${item.name} · copy`,
-        });
-        toast.success(t('curatedForked'));
-        onChanged?.();
-        await load();
-        openEdit({...forked, origin: 'override'});
-        return;
+    let name = item?.name || '';
+    if (mode === 'copy') {
+      const base = t('curatedCopyName', {name});
+      const names = new Set(items.map((row) => row.name));
+      name = base;
+      for (let i = 2; names.has(name); i++) {
+        name = `${base} ${i}`;
       }
-
-      setEditorMode('copy');
-      setEditingId(null);
-      setEditName(`${item.name || 'template'} · copy`);
-      setEditDescription(item.description || '');
-      setEditSection((item.section || 'source') as SyncCuratedSection);
-      setEditContent(item.content || '');
-      setEditorOpen(true);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('curatedForkFailed'));
-    } finally {
-      setBusyKey(null);
     }
+    setEditorMode(mode);
+    setEditorItem(item);
+    setEditName(name);
+    setEditDescription((mode === 'copy' ? templateDescription(item) : item?.description) || '');
+    setEditSection(item?.section || 'source');
+    setEditContent(item?.content || '');
+    setEditorOpen(true);
   };
 
   const handleSave = async () => {
@@ -314,10 +269,10 @@ export function CuratedTemplatesManagePanel({
     }
     setSaving(true);
     try {
-      if (editorMode === 'edit' && editingId) {
-        await services.sync.updateCuratedTemplate(editingId, {
+      if (editorMode === 'edit' && editorItem?.id) {
+        await services.sync.updateCuratedTemplate(editorItem.id, {
           name,
-          description: editDescription.trim() || undefined,
+          description: editDescription.trim(),
           section: editSection,
           content,
         });
@@ -327,12 +282,17 @@ export function CuratedTemplatesManagePanel({
           name,
           description: editDescription.trim() || undefined,
           section: editSection,
+          mode: editorItem?.mode,
+          pattern: editorItem?.pattern,
+          connectors: editorItem?.connectors,
           content,
         });
+        setOrigin('user');
+        setQuery('');
+        setSections([]);
         toast.success(t('curatedSaved'));
       }
       setEditorOpen(false);
-      onChanged?.();
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('curatedSaveFailed'));
@@ -346,12 +306,11 @@ export function CuratedTemplatesManagePanel({
       toast.error(t('curatedBuiltinReadonly'));
       return;
     }
-    const key = itemKey(item);
+    const key = curatedTemplateKey(item);
     setBusyKey(key);
     try {
       await services.sync.deleteCuratedTemplate(item.id);
       toast.success(t('curatedDeleted'));
-      onChanged?.();
       await load();
     } catch (err) {
       toast.error(
@@ -370,12 +329,8 @@ export function CuratedTemplatesManagePanel({
         ? t('curatedCreateCopy')
         : t('curatedCreate');
 
-  const getOriginLabel = (orig: string) => {
-    if (orig === 'builtin') {return t('curatedOriginBuiltin');}
-    if (orig === 'user') {return t('curatedOriginUser');}
-    if (orig === 'override') {return t('curatedOriginOverride');}
-    return orig;
-  };
+  const getOriginLabel = (source: SyncCuratedTemplateView['origin']) =>
+    source === 'builtin' ? t('curatedOriginBuiltin') : t('curatedOriginUser');
 
   return (
     <div
@@ -502,7 +457,7 @@ export function CuratedTemplatesManagePanel({
             type='button'
             size='sm'
             className='h-9 shrink-0 px-2 text-[11px]'
-            onClick={openCreate}
+            onClick={() => openEditor('create')}
           >
             <Plus className='mr-1 size-3.5' />
             {t('curatedCreate')}
@@ -530,7 +485,6 @@ export function CuratedTemplatesManagePanel({
             {value: 'all', label: t('all')},
             {value: 'builtin', label: t('curatedOriginBuiltin')},
             {value: 'user', label: t('curatedOriginUser')},
-            {value: 'override', label: t('curatedOriginOverrideShort')},
           ]}
         />
       </div>
@@ -549,7 +503,7 @@ export function CuratedTemplatesManagePanel({
       ) : (
         <div className='min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-2'>
           {visibleItems.map((item) => {
-            const key = itemKey(item);
+            const key = curatedTemplateKey(item);
             const owned = isOwned(item);
             const busy = busyKey === key;
             const isExpanded = expandedKeys.has(key);
@@ -603,14 +557,6 @@ export function CuratedTemplatesManagePanel({
                   >
                     {item.section}
                   </Badge>
-                  {item.has_override && item.origin === 'builtin' ? (
-                    <Badge
-                      variant='outline'
-                      className='text-[9px] px-1 py-0 shrink-0 text-primary border-primary/40'
-                    >
-                      {t('curatedHasOverride')}
-                    </Badge>
-                  ) : null}
                 </div>
                 {description ? (
                   <p className='mt-0.5 text-[10px] text-muted-foreground line-clamp-2'>
@@ -672,13 +618,13 @@ export function CuratedTemplatesManagePanel({
                       {
                         label: t('curatedCreateCopy'),
                         icon: <CopyPlus className='size-3.5' />,
-                        onSelect: () => void openCopy(item),
+                        onSelect: () => openEditor('copy', item),
                       },
                       ...(owned ? [
                         {
                           label: t('curatedEdit'),
                           icon: <Pencil className='size-3.5' />,
-                          onSelect: () => openEdit(item),
+                          onSelect: () => openEditor('edit', item),
                         },
                         {
                           label: t('delete'),
@@ -771,15 +717,6 @@ export function CuratedTemplatesManagePanel({
                   <Badge variant='outline' className='text-xs font-mono'>
                     {previewItem.section}
                   </Badge>
-                  {previewItem.has_override &&
-                  previewItem.origin === 'builtin' ? (
-                    <Badge
-                      variant='outline'
-                      className='text-xs text-primary border-primary/40'
-                    >
-                      {t('curatedHasOverride')}
-                    </Badge>
-                  ) : null}
                 </span>
               ) : null}
             </span>
@@ -829,7 +766,7 @@ export function CuratedTemplatesManagePanel({
                 onClick={() => {
                   const item = previewItem;
                   setPreviewOpen(false);
-                  void openCopy(item);
+                  openEditor('copy', item);
                 }}
               >
                 <CopyPlus className='size-3.5' />
@@ -857,23 +794,17 @@ export function CuratedTemplatesManagePanel({
         }}
       >
         <DialogContent
-          className='arc-compact h-[85vh]! w-[min(94vw,1024px)]!'
-          bodyClassName='flex min-h-0 flex-1 flex-col p-0! overflow-hidden'
+          className='arc-compact h-[85dvh]! max-h-[calc(100dvh-32px)]! w-[min(94vw,1024px)]!'
+          bodyClassName='flex min-h-0 flex-1 flex-col overflow-hidden! p-0!'
           aria-describedby={undefined}
           title={
             <span className='flex items-center gap-2 pr-4'>
               <Pencil className='size-4 text-primary shrink-0' />
               <span>{editorTitle}</span>
-              {editorMode === 'copy' ? (
-                <Badge variant='secondary' className='text-xs'>
-                  {t('curatedCreateCopy')}
-                </Badge>
-              ) : null}
             </span>
           }
         >
-
-          <div className='flex-1 min-h-0 p-6 flex flex-col gap-3.5 overflow-hidden bg-muted/5'>
+          <div className='flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto bg-muted/5 p-6'>
             <div className='grid grid-cols-1 sm:grid-cols-3 gap-3.5 shrink-0'>
               <div className='grid gap-1.5 sm:col-span-2'>
                 <Label
@@ -938,7 +869,7 @@ export function CuratedTemplatesManagePanel({
               />
             </div>
 
-            <div className='flex-1 min-h-0 flex flex-col gap-2'>
+            <div className='flex min-h-40 flex-1 flex-col gap-2'>
               <div className='flex items-center justify-between gap-2 shrink-0'>
                 <div className='flex items-center gap-2'>
                   <Label
@@ -964,7 +895,7 @@ export function CuratedTemplatesManagePanel({
                   />
                 </div>
               </div>
-              <div className='flex-1 min-h-[280px] rounded-lg border border-border/60 overflow-hidden bg-background shadow-xs'>
+              <div className='flex-1 min-h-0 rounded-lg border border-border/60 overflow-hidden bg-background shadow-xs'>
                 <MonacoEditor
                   height='100%'
                   theme={monacoTheme}
@@ -1003,7 +934,7 @@ export function CuratedTemplatesManagePanel({
               disabled={saving || !editName.trim() || !editContent.trim()}
               onClick={() => void handleSave()}
             >
-              {t('confirm')}
+              {t('save')}
             </ArcButton>
           </div>
         </DialogContent>

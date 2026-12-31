@@ -1297,7 +1297,6 @@ export interface SyncCuratedTemplateView {
   content: string;
   enabled: boolean;
   origin: 'builtin' | 'user' | 'override';
-  has_override?: boolean;
   owner_user_id?: number;
 }
 

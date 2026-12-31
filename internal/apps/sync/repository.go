@@ -1704,19 +1704,6 @@ func (r *Repository) GetCuratedTemplateByID(ctx context.Context, id uint) (*Cura
 	return &item, nil
 }
 
-func (r *Repository) GetCuratedTemplateByOwnerAndBuiltin(ctx context.Context, ownerUserID uint, builtinID string) (*CuratedTemplate, error) {
-	var item CuratedTemplate
-	if err := r.db.WithContext(ctx).
-		Where("owner_user_id = ? AND builtin_id = ?", ownerUserID, builtinID).
-		First(&item).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrCuratedTemplateNotFound
-		}
-		return nil, err
-	}
-	return &item, nil
-}
-
 func (r *Repository) CreateCuratedTemplate(ctx context.Context, item *CuratedTemplate) error {
 	return r.db.WithContext(ctx).Create(item).Error
 }

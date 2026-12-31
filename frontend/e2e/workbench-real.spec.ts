@@ -95,6 +95,73 @@ test('creates a root folder from resource actions after clicking empty tree spac
   await expect(page.getByRole('treeitem', {name: created.name})).toHaveAttribute('aria-level', '1');
 });
 
+test('copies curated templates and inserts the selected script independently', async ({page, request}) => {
+  await page.setViewportSize({width: 1440, height: 960});
+  const marker = `personal_${Date.now()}`;
+  const task = await createSyncTask(request, {
+    clusterId: 0,
+    engineVersion: seatunnelVersion,
+    name: `curated-${marker}`,
+    content: 'env { parallelism = 1 }',
+  });
+  await page.goto(`/workbench?task=${task.taskId}`);
+  const editor = page.locator('.monaco-editor .view-lines');
+  await expect(editor).toContainText('parallelism');
+  const toggle = page.getByRole('button', {name: /右侧高级配置|right advanced sidebar/i});
+  await expect(toggle).toBeVisible();
+  const expand = page.getByRole('button', {name: /展开右侧高级配置|Expand right advanced sidebar/i});
+  if (await expand.isVisible()) {
+    await toggle.click();
+  }
+  const sidebar = page.locator('[data-studio-right-sidebar]');
+  await sidebar.getByRole('button', {name: /模板管理|Template Manage/i}).click();
+  const library = sidebar.locator('.studio-template-library');
+  const origins = library.getByRole('group', {name: /全部来源|All origins/i});
+  await expect(origins.getByRole('button')).toHaveCount(3);
+  const system = origins.getByRole('button', {name: /^(系统|System)$/});
+  const search = library.getByRole('searchbox');
+  const selectConsole = async () => {
+    await system.click();
+    await search.fill('Console');
+    await library.getByRole('button', {name: 'sink', exact: true}).click();
+    await expect(library.getByText('Console', {exact: true})).toBeVisible();
+  };
+  await selectConsole();
+  const more = library.getByRole('button', {name: /^(更多|More)$/});
+  const createCopy = page.getByRole('menuitem', {name: /创建副本|Create copy/i});
+  await more.click();
+  await createCopy.click();
+  const dialog = page.getByRole('dialog', {name: /创建副本|Create copy/i});
+  await dialog.locator('#curated-mgmt-name').fill(marker);
+  const script = dialog.locator('.monaco-editor .view-lines');
+  await expect(script).toContainText('Console');
+  await script.getByText(/src/).dblclick();
+  await page.keyboard.insertText(marker);
+  await expect(script).not.toContainText('"src"');
+  await expect(script).toContainText(marker);
+  await dialog.getByRole('button', {name: /^(保存|Save)$/i}).click();
+  await expect(dialog).toBeHidden();
+  const mine = origins.getByRole('button', {name: /^(我的|Mine)$/});
+  await expect(mine).toHaveAttribute('aria-pressed', 'true');
+  await search.fill(marker);
+  await expect(library.getByText(marker, {exact: true})).toBeVisible();
+  await more.click();
+  await createCopy.click();
+  await expect(script).toContainText(marker);
+  await dialog.getByRole('button', {name: /^(取消|Cancel)$/i}).click();
+  await expect(dialog).toBeHidden();
+
+  const insert = library.getByRole('button', {name: /^(插入|Insert)$/i});
+  await selectConsole();
+  await insert.click();
+  await expect(editor).toContainText('"src"');
+  await expect(editor).not.toContainText(marker);
+  await mine.click();
+  await search.fill(marker);
+  await insert.click();
+  await expect(editor).toContainText(`"${marker}"`);
+});
+
 test.describe.serial('workbench real flows', () => {
   test.setTimeout(30 * 60 * 1000);
 

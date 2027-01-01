@@ -1290,7 +1290,7 @@ export function DataSyncStudio() {
     new Set(),
   );
   const pendingCuratedCommitsRef = useRef<
-    Map<(applied: boolean) => void, () => void>
+    Map<(applied: boolean) => void, (committedEditor: EditorState) => void>
   >(new Map());
   const activeCuratedToastsRef = useRef<Set<ReturnType<typeof toast.loading>>>(
     new Set(),
@@ -1321,7 +1321,7 @@ export function DataSyncStudio() {
     }
     const commits = Array.from(pendingCuratedCommitsRef.current.values());
     pendingCuratedCommitsRef.current.clear();
-    commits.forEach((run) => run());
+    commits.forEach((run) => run(editor));
   }, [editor]);
 
   useEffect(() => {
@@ -2378,8 +2378,14 @@ export function DataSyncStudio() {
               );
               curatedWrittenContentsRef.current.add(inserted.nextContent);
               const nextEditor = {...prev, content: inserted.nextContent};
-              pendingCuratedCommitsRef.current.set(settle, () => {
-                if (!isMountedRef.current) {
+              pendingCuratedCommitsRef.current.set(settle, (committedEditor) => {
+                if (
+                  !isMountedRef.current ||
+                  committedEditor.id !== nextEditor.id ||
+                  committedEditor.clusterId !== nextEditor.clusterId ||
+                  (committedEditor.content || '') !== (nextEditor.content || '')
+                ) {
+                  curatedWrittenContentsRef.current.delete(inserted.nextContent);
                   settle(false);
                   return;
                 }
@@ -2387,10 +2393,10 @@ export function DataSyncStudio() {
                   startOffset: inserted.startOffset,
                   endOffset: inserted.endOffset,
                 };
-                if (nextEditor.id) {
+                if (committedEditor.id) {
                   markEditorDraft(
-                    nextEditor.id,
-                    nextEditor,
+                    committedEditor.id,
+                    committedEditor,
                     customVariableRowsRef.current,
                     true,
                   );

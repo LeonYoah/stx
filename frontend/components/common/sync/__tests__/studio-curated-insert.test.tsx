@@ -438,4 +438,71 @@ describe('DataSyncStudio async curated template insert guard', () => {
     expect(successSpy).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();
   });
+
+  it('preserves manual edits in saved draft when edit happens before insert commit', async () => {
+    const deferred = createDeferred<{content: string}>();
+    renderCuratedTemplate.mockReturnValueOnce(deferred.promise);
+    const successSpy = vi.spyOn(toast, 'success');
+
+    const editor = await openTemplatesSidebar();
+    const insertButtons = screen.getAllByRole('button', {
+      name: en.workbenchStudio.curatedInsert,
+    });
+    fireEvent.click(insertButtons[1]);
+    await waitFor(() => expect(renderCuratedTemplate).toHaveBeenCalledTimes(1));
+
+    const manualContent = 'env { parallelism = 982 }';
+    deferred.resolve({content: sourceTemplate.content});
+    fireEvent.change(editor, {target: {value: manualContent}});
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(editor).toHaveValue(manualContent);
+    expect(successSpy).not.toHaveBeenCalled();
+
+    const tree = screen.getByTestId('studio-tree-area');
+    fireEvent.click(
+      await within(tree).findByRole('treeitem', {name: /TaskBeta/}),
+    );
+    await waitFor(() => expect(editor).toHaveValue(taskB.content));
+    fireEvent.click(
+      await within(tree).findByRole('treeitem', {name: /TaskAlpha/}),
+    );
+    await waitFor(() => expect(editor).toHaveValue(manualContent));
+  });
+
+  it('preserves switched execution cluster in saved draft when switch happens before insert commit', async () => {
+    const deferred = createDeferred<{content: string}>();
+    renderCuratedTemplate.mockReturnValueOnce(deferred.promise);
+    const successSpy = vi.spyOn(toast, 'success');
+
+    const editor = await openTemplatesSidebar();
+    const insertButtons = screen.getAllByRole('button', {
+      name: en.workbenchStudio.curatedInsert,
+    });
+    fireEvent.click(insertButtons[2]);
+    await waitFor(() => expect(renderCuratedTemplate).toHaveBeenCalledTimes(1));
+
+    const clusterSelect = screen.getByTestId('studio-execution-cluster');
+    fireEvent.click(clusterSelect);
+    const option238 = await screen.findByRole('option', {name: /Cluster-238/});
+
+    deferred.resolve({content: sinkTemplate.content});
+    fireEvent.click(option238);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(editor).toHaveValue(taskA.content);
+    expect(clusterSelect).toHaveTextContent(/Cluster-238/);
+    expect(successSpy).not.toHaveBeenCalled();
+
+    const tree = screen.getByTestId('studio-tree-area');
+    fireEvent.click(
+      await within(tree).findByRole('treeitem', {name: /TaskBeta/}),
+    );
+    await waitFor(() => expect(editor).toHaveValue(taskB.content));
+    fireEvent.click(
+      await within(tree).findByRole('treeitem', {name: /TaskAlpha/}),
+    );
+    await waitFor(() => expect(clusterSelect).toHaveTextContent(/Cluster-238/));
+    expect(editor).toHaveValue(taskA.content);
+  });
 });

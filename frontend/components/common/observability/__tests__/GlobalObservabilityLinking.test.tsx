@@ -19,6 +19,7 @@ import {fireEvent, render, screen, waitFor, within} from '@testing-library/react
 import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import zh from '@/lib/i18n/locales/zh.json';
+import {setUserTimezonePreference} from '@/lib/timezone';
 import {AttentionStrip} from '@/components/common/dashboard/AttentionStrip';
 import {ClusterTab} from '@/components/common/dashboard/ClusterTab';
 import {HostsTab} from '@/components/common/dashboard/HostsTab';
@@ -881,6 +882,7 @@ describe('Global observability linking flows', () => {
     'ClusterEmbeddedMonitoring preserves latest 24h template bucket at %s',
     async (fixedNow) => {
       vi.useFakeTimers({toFake: ['Date']});
+      setUserTimezonePreference('UTC');
       try {
         vi.setSystemTime(new Date(fixedNow));
         mocks.listK8sApplications.mockResolvedValueOnce([
@@ -899,15 +901,21 @@ describe('Global observability linking flows', () => {
           name: 'app-tpl-1',
           infra_type: 'kubernetes_application_template',
         };
-        const {unmount} = wrap(
+        const {container, unmount} = wrap(
           <ClusterEmbeddedMonitoring cluster={tplCluster} nodes={[]} />,
         );
         const succeededBtn = await screen.findByRole('button', {
           name: /Highlight 成功/,
         });
         expect(within(succeededBtn).getByTitle('1')).toBeInTheDocument();
+        if (fixedNow.startsWith('2027-01-01')) {
+          const text = container.textContent ?? '';
+          expect(text).toContain('2026/12/31');
+          expect(text).toContain('2027/01/01');
+        }
         unmount();
       } finally {
+        setUserTimezonePreference('');
         vi.useRealTimers();
       }
     },

@@ -361,7 +361,10 @@ function formatAxisTickResolved(
   }
   const f = wallFieldsInZone(date, zone);
   if (crossYear) {
-    return `${f.year}/${pad2(f.month)}/${pad2(f.day)}`;
+    if (safeSpan >= MONTH_SPAN_MS) {
+      return `${f.year}/${pad2(f.month)}/${pad2(f.day)}`;
+    }
+    return `${f.year}/${pad2(f.month)}/${pad2(f.day)} ${pad2(f.hour)}:${pad2(f.minute)}`;
   }
   if (safeSpan >= MONTH_SPAN_MS) {
     return `${pad2(f.month)}/${pad2(f.day)}`;
@@ -436,8 +439,9 @@ export function formatCompositionPeriods(
   const endMs = hasWindow ? (window.endMs as number) : timestamps[timestamps.length - 1];
   const spanMs = Math.max(0, endMs - startMs);
   const sameDay = isSameDayInZone(startMs, endMs, zone);
+  const crossYear = !isSameYearInZone(startMs, endMs, zone) || spanMs >= YEAR_SPAN_MS;
   const baseLabels = timestamps.map((ts) =>
-    formatAxisTickResolved(ts, spanMs, zone, sameDay, false, fallback),
+    formatAxisTickResolved(ts, spanMs, zone, sameDay, crossYear, fallback),
   );
   if (new Set(baseLabels).size === baseLabels.length) {
     return baseLabels;

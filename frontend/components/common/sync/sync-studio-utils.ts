@@ -24,6 +24,7 @@ import type {
 } from '@/lib/services/cluster/types';
 import type {
   CreateSyncTaskRequest,
+  SyncCuratedTemplateView,
   SyncFormat,
   SyncGlobalVariable,
   SyncJobInstance,
@@ -5364,6 +5365,16 @@ export function buildInsertedTemplateContent(
     startOffset: content.length + prefix.length,
     endOffset: nextContent.length,
   };
+}
+
+export function curatedTemplateRef(item: SyncCuratedTemplateView) {
+  return item.origin === 'builtin'
+    ? {builtin_id: item.builtin_id}
+    : {id: item.id};
+}
+
+export function curatedTemplateKey(item: SyncCuratedTemplateView) {
+  return item.origin === 'builtin' ? `builtin-${item.builtin_id}` : `user-${item.id}`;
 }
 
 function normalizeCuratedEnvBlock(block: string): string {

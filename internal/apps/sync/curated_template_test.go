@@ -19,6 +19,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -147,7 +148,7 @@ func TestCuratedTemplateCRUDAndFork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fork: %v", err)
 	}
-	if forked.BuiltinID != "source-fake" || forked.Origin != CuratedOriginOverride {
+	if forked.BuiltinID != "" || forked.Origin != CuratedOriginUser || forked.ID == 0 {
 		t.Fatalf("unexpected fork %+v", forked)
 	}
 
@@ -162,6 +163,133 @@ func TestCuratedTemplateCRUDAndFork(t *testing.T) {
 
 	if err := service.DeleteCuratedTemplate(ctx, created.ID, userID); err != nil {
 		t.Fatalf("delete: %v", err)
+	}
+}
+
+func TestCuratedTemplateForkDescription(t *testing.T) {
+	service := newCuratedTestService(t)
+	ctx := context.Background()
+	const owner = 7
+	fork := func(req ForkCuratedTemplateRequest, want string) *CuratedTemplateView {
+		t.Helper()
+		item, err := service.ForkCuratedTemplate(ctx, &req, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Description != want {
+			t.Errorf("copy %q: description = %q, want %q", req.Name, item.Description, want)
+		}
+		return item
+	}
+	fork(ForkCuratedTemplateRequest{BuiltinID: "sink-console", Name: "new console"}, "")
+	for _, tc := range []struct{ description, want string }{
+		{"personal", ""},
+		{"精选片段 : personal", ""},
+		{"精选片段：personal with details", "精选片段：personal with details"},
+	} {
+		source := fork(ForkCuratedTemplateRequest{BuiltinID: "sink-console", Name: "personal", Description: tc.description}, tc.description)
+		fork(ForkCuratedTemplateRequest{ID: source.ID, Name: "renamed"}, tc.want)
+	}
+}
+
+func TestCuratedTemplateCopiesAreIndependent(t *testing.T) {
+	service := newCuratedTestService(t)
+	ctx := context.Background()
+	const owner = 7
+	const builtinID = "source-fake"
+	original, err := service.GetCuratedTemplateContentForInsert(ctx, builtinID, owner, 0, 0)
+	if err != nil || original == "" {
+		t.Fatalf("render builtin: %v", err)
+	}
+	legacy, err := service.CreateCuratedTemplate(ctx, &CreateCuratedTemplateRequest{
+		BuiltinID: builtinID, Name: "legacy", Section: CuratedSectionSource, Content: "legacy content",
+	}, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyFrom := func(req ForkCuratedTemplateRequest) *CuratedTemplateView {
+		t.Helper()
+		item, err := service.ForkCuratedTemplate(ctx, &req, owner)
+		if err != nil || item.Origin != CuratedOriginUser || item.BuiltinID != "" || item.ID == 0 {
+			t.Fatalf("copy must be a new personal template: %v", err)
+		}
+		return item
+	}
+	first := copyFrom(ForkCuratedTemplateRequest{BuiltinID: builtinID})
+	modified := "personal content"
+	if _, err = service.UpdateCuratedTemplate(ctx, first.ID, &UpdateCuratedTemplateRequest{Content: &modified}, owner); err != nil {
+		t.Fatal(err)
+	}
+	second := copyFrom(ForkCuratedTemplateRequest{BuiltinID: builtinID})
+	third := copyFrom(ForkCuratedTemplateRequest{ID: first.ID, Name: "personal copy"})
+	if third.Name != "personal copy" || third.Section != first.Section || third.Mode != first.Mode || third.Pattern != first.Pattern {
+		t.Fatal("personal copy lost template properties")
+	}
+	want := map[uint]string{legacy.ID: "legacy content", first.ID: modified, second.ID: strings.TrimSpace(original), third.ID: modified}
+	mine, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{Origin: CuratedOriginUser}, owner)
+	if err != nil || mine.Total != 4 || len(want) != 4 {
+		t.Fatalf("expected four independent personal templates: %v", err)
+	}
+	for _, item := range mine.Items {
+		if item.Origin != CuratedOriginUser || item.BuiltinID != "" || item.Content != want[item.ID] {
+			t.Errorf("wrong personal template for id %d", item.ID)
+		}
+		got, err := service.GetCuratedTemplateContentForInsert(ctx, item.BuiltinID, owner, item.ID, 0)
+		if err != nil || got != want[item.ID] {
+			t.Errorf("wrong insert for id %d: %v", item.ID, err)
+		}
+	}
+	previous, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{Origin: CuratedOriginOverride}, owner)
+	if err != nil || previous.Total != 1 || previous.Items[0].ID != legacy.ID || previous.Items[0].Origin != CuratedOriginUser {
+		t.Fatalf("legacy filter did not return the old copy as a personal template: %v", err)
+	}
+	overrideByBuiltin, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{
+		Origin:  CuratedOriginOverride,
+		Section: CuratedSectionSource,
+		Q:       strings.ToUpper(builtinID),
+	}, owner)
+	if err != nil || overrideByBuiltin.Total != 1 || overrideByBuiltin.Items[0].ID != legacy.ID || overrideByBuiltin.Items[0].BuiltinID != "" {
+		t.Fatalf("legacy override filter by builtin id failed: total=%d err=%v", overrideByBuiltin.Total, err)
+	}
+	overrideWrongSection, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{
+		Origin:  CuratedOriginOverride,
+		Section: CuratedSectionSink,
+		Q:       builtinID,
+	}, owner)
+	if err != nil || overrideWrongSection.Total != 0 {
+		t.Fatalf("legacy override filter ignored section: total=%d err=%v", overrideWrongSection.Total, err)
+	}
+	userByBuiltin, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{
+		Origin: CuratedOriginUser,
+		Q:      builtinID,
+	}, owner)
+	if err != nil || userByBuiltin.Total != 0 {
+		t.Fatalf("origin=user should not match renamed copy by hidden builtin id: total=%d err=%v", userByBuiltin.Total, err)
+	}
+	for _, origin := range []string{"all", CuratedOriginBuiltin} {
+		list, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{Origin: origin, Q: builtinID}, owner)
+		if err != nil || list.Total != 1 || list.Items[0].ID != 0 || list.Items[0].BuiltinID != builtinID {
+			t.Fatalf("builtin was shadowed in %s: %v", origin, err)
+		}
+		item := list.Items[0]
+		got, err := service.GetCuratedTemplateContentForInsert(ctx, item.BuiltinID, owner, item.ID, 0)
+		if err != nil || got != original {
+			t.Fatalf("builtin content changed in %s: %v", origin, err)
+		}
+	}
+	if _, err := service.ForkCuratedTemplate(ctx, &ForkCuratedTemplateRequest{ID: first.ID}, owner+1); !errors.Is(err, ErrCuratedTemplatePermissionDenied) {
+		t.Fatalf("unexpected permission result: %v", err)
+	}
+	if _, err := service.GetCuratedTemplateContentForInsert(ctx, "", owner+1, first.ID, 0); !errors.Is(err, ErrCuratedTemplatePermissionDenied) {
+		t.Fatalf("unexpected insert permission: %v", err)
+	}
+	for _, req := range []ForkCuratedTemplateRequest{{}, {BuiltinID: builtinID, ID: first.ID}} {
+		if _, err := service.ForkCuratedTemplate(ctx, &req, owner); !errors.Is(err, ErrCuratedTemplateSource) {
+			t.Fatalf("expected a single copy source: %v", err)
+		}
+		if _, err := service.GetCuratedTemplateContentForInsert(ctx, req.BuiltinID, owner, req.ID, 0); !errors.Is(err, ErrCuratedTemplateSource) {
+			t.Fatalf("expected a single insert source: %v", err)
+		}
 	}
 }
 

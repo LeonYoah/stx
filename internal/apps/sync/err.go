@@ -75,7 +75,7 @@ var (
 	ErrCuratedTemplateSectionInvalid          = errors.New("sync: curated template section is invalid")
 	ErrCuratedTemplateBuiltinReadonly         = errors.New("sync: built-in curated template is read-only")
 	ErrCuratedTemplatePermissionDenied        = errors.New("sync: curated template permission denied")
-	ErrCuratedBuiltinIDRequired               = errors.New("sync: curated builtin_id is required")
+	ErrCuratedTemplateSource                  = errors.New("sync: specify exactly one curated template id or builtin_id")
 	ErrUnreplacedVariable                     = errors.New("sync: variable value still contains an unreplaced ${...} placeholder")
 	ErrUndefinedTemplateVariable              = errors.New("sync: undefined template variable")
 	ErrInvalidScheduleTime                    = errors.New("sync: schedule_time must be RFC3339 or yyyyMMddHHmmss")

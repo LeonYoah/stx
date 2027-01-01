@@ -20,13 +20,12 @@ package sync
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/LeonYoah/stx/internal/db"
 )
 
-// CreateCuratedTemplateRequest creates one user curated template.
-// CreateCuratedTemplateRequest 创建一条用户精选模板。
 type CreateCuratedTemplateRequest struct {
 	Name        string   `json:"name" binding:"required"`
 	Description string   `json:"description"`
@@ -38,8 +37,6 @@ type CreateCuratedTemplateRequest struct {
 	BuiltinID   string   `json:"builtin_id"`
 }
 
-// UpdateCuratedTemplateRequest updates one user curated template.
-// UpdateCuratedTemplateRequest 更新一条用户精选模板。
 type UpdateCuratedTemplateRequest struct {
 	Name        *string  `json:"name"`
 	Description *string  `json:"description"`
@@ -51,31 +48,24 @@ type UpdateCuratedTemplateRequest struct {
 	Enabled     *bool    `json:"enabled"`
 }
 
-// ForkCuratedTemplateRequest forks a built-in curated template.
-// ForkCuratedTemplateRequest 从内置精选 fork 用户副本。
 type ForkCuratedTemplateRequest struct {
-	BuiltinID   string `json:"builtin_id" binding:"required"`
+	ID          uint   `json:"id"`
+	BuiltinID   string `json:"builtin_id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
-// ListCuratedTemplatesRequest filters curated templates.
-// ListCuratedTemplatesRequest 筛选精选模板列表。
 type ListCuratedTemplatesRequest struct {
 	Section string `json:"section"`
 	Mode    string `json:"mode"`
 	Q       string `json:"q"`
-	Origin  string `json:"origin"` // builtin|user|all
+	Origin  string `json:"origin"`
 }
 
-// ParseCuratedComboRequest parses job content into four sections for combo save.
-// ParseCuratedComboRequest 将作业正文解析为四节，供一键组合另存。
 type ParseCuratedComboRequest struct {
 	Content string `json:"content" binding:"required"`
 }
 
-// CuratedTemplateView is the API list/detail view for curated templates.
-// CuratedTemplateView 是精选模板的列表/详情视图。
 type CuratedTemplateView struct {
 	ID          uint     `json:"id,omitempty"`
 	BuiltinID   string   `json:"builtin_id,omitempty"`
@@ -87,20 +77,15 @@ type CuratedTemplateView struct {
 	Connectors  []string `json:"connectors"`
 	Content     string   `json:"content"`
 	Enabled     bool     `json:"enabled"`
-	Origin      string   `json:"origin"` // builtin|user|override
-	HasOverride bool     `json:"has_override"`
+	Origin      string   `json:"origin"`
 	OwnerUserID uint     `json:"owner_user_id,omitempty"`
 }
 
-// CuratedTemplateListData wraps list payload.
-// CuratedTemplateListData 包装列表载荷。
 type CuratedTemplateListData struct {
 	Items []*CuratedTemplateView `json:"items"`
 	Total int                    `json:"total"`
 }
 
-// CuratedComboParseData is the four-section parse result.
-// CuratedComboParseData 是四节解析结果。
 type CuratedComboParseData struct {
 	Env       string   `json:"env"`
 	Source    string   `json:"source"`
@@ -110,26 +95,21 @@ type CuratedComboParseData struct {
 	Combined  string   `json:"combined"`
 }
 
-// CuratedTemplateListResponse is the HTTP list envelope.
 type CuratedTemplateListResponse struct {
 	ErrorMsg string                   `json:"error_msg"`
 	Data     *CuratedTemplateListData `json:"data"`
 }
 
-// CuratedTemplateResponse is the HTTP item envelope.
 type CuratedTemplateResponse struct {
 	ErrorMsg string               `json:"error_msg"`
 	Data     *CuratedTemplateView `json:"data"`
 }
 
-// CuratedComboParseResponse is the HTTP parse envelope.
 type CuratedComboParseResponse struct {
 	ErrorMsg string                 `json:"error_msg"`
 	Data     *CuratedComboParseData `json:"data"`
 }
 
-// ListCuratedTemplates merges built-in seeds with the current user's DB rows.
-// ListCuratedTemplates 合并内置种子与当前用户的数据库行。
 func (s *Service) ListCuratedTemplates(ctx context.Context, req *ListCuratedTemplatesRequest, userID uint) (*CuratedTemplateListData, error) {
 	if req == nil {
 		req = &ListCuratedTemplatesRequest{}
@@ -138,53 +118,41 @@ func (s *Service) ListCuratedTemplates(ctx context.Context, req *ListCuratedTemp
 	if origin == "" {
 		origin = "all"
 	}
-	seeds, err := loadCuratedSeedTemplates()
-	if err != nil {
-		return nil, err
-	}
-	userRows, err := s.repo.ListCuratedTemplatesByOwner(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	overrideByBuiltin := map[string]*CuratedTemplate{}
-	userViews := make([]*CuratedTemplateView, 0)
-	for _, row := range userRows {
-		view := curatedRowToView(row)
-		if row.BuiltinID != "" {
-			overrideByBuiltin[row.BuiltinID] = row
-			view.Origin = CuratedOriginOverride
-			view.HasOverride = true
-		} else {
-			view.Origin = CuratedOriginUser
+	items := make([]*CuratedTemplateView, 0)
+	if origin == "all" || origin == CuratedOriginBuiltin {
+		seeds, err := loadCuratedSeedTemplates()
+		if err != nil {
+			return nil, err
 		}
-		if origin == "all" || origin == "user" || (origin == "override" && row.BuiltinID != "") {
-			if curatedViewMatches(view, req) {
-				userViews = append(userViews, view)
-			}
-		}
-	}
-
-	items := make([]*CuratedTemplateView, 0, len(seeds)+len(userViews))
-	if origin == "all" || origin == "builtin" {
 		for _, seed := range seeds {
 			view := curatedSeedToView(seed)
-			if override, ok := overrideByBuiltin[seed.ID]; ok {
-				view.HasOverride = true
-				view.ID = override.ID
-			}
 			if curatedViewMatches(view, req) {
 				items = append(items, view)
 			}
 		}
 	}
-	if origin == "all" || origin == "user" || origin == "override" {
-		items = append(items, userViews...)
+	if origin == "all" || origin == CuratedOriginUser || origin == CuratedOriginOverride {
+		rows, err := s.repo.ListCuratedTemplatesByOwner(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if origin == CuratedOriginOverride && row.BuiltinID == "" {
+				continue
+			}
+			view := curatedRowToView(row)
+			var extra []string
+			if origin == CuratedOriginOverride {
+				extra = []string{row.BuiltinID}
+			}
+			if curatedViewMatches(view, req, extra...) {
+				items = append(items, view)
+			}
+		}
 	}
 	return &CuratedTemplateListData{Items: items, Total: len(items)}, nil
 }
 
-// CreateCuratedTemplate creates one user template (save-as / custom).
-// CreateCuratedTemplate 创建用户精选（另存/自定义）。
 func (s *Service) CreateCuratedTemplate(ctx context.Context, req *CreateCuratedTemplateRequest, userID uint) (*CuratedTemplateView, error) {
 	if req == nil {
 		return nil, fmt.Errorf("sync: curated create request is required")
@@ -219,18 +187,9 @@ func (s *Service) CreateCuratedTemplate(ctx context.Context, req *CreateCuratedT
 	if err := s.repo.CreateCuratedTemplate(ctx, item); err != nil {
 		return nil, err
 	}
-	view := curatedRowToView(item)
-	if item.BuiltinID != "" {
-		view.Origin = CuratedOriginOverride
-		view.HasOverride = true
-	} else {
-		view.Origin = CuratedOriginUser
-	}
-	return view, nil
+	return curatedRowToView(item), nil
 }
 
-// UpdateCuratedTemplate updates one owned curated template.
-// UpdateCuratedTemplate 更新用户拥有的精选模板。
 func (s *Service) UpdateCuratedTemplate(ctx context.Context, id uint, req *UpdateCuratedTemplateRequest, userID uint) (*CuratedTemplateView, error) {
 	item, err := s.repo.GetCuratedTemplateByID(ctx, id)
 	if err != nil {
@@ -278,18 +237,9 @@ func (s *Service) UpdateCuratedTemplate(ctx context.Context, id uint, req *Updat
 	if err := s.repo.UpdateCuratedTemplate(ctx, item); err != nil {
 		return nil, err
 	}
-	view := curatedRowToView(item)
-	if item.BuiltinID != "" {
-		view.Origin = CuratedOriginOverride
-		view.HasOverride = true
-	} else {
-		view.Origin = CuratedOriginUser
-	}
-	return view, nil
+	return curatedRowToView(item), nil
 }
 
-// DeleteCuratedTemplate deletes one owned curated template.
-// DeleteCuratedTemplate 删除用户拥有的精选模板。
 func (s *Service) DeleteCuratedTemplate(ctx context.Context, id uint, userID uint) error {
 	item, err := s.repo.GetCuratedTemplateByID(ctx, id)
 	if err != nil {
@@ -301,75 +251,68 @@ func (s *Service) DeleteCuratedTemplate(ctx context.Context, id uint, userID uin
 	return s.repo.DeleteCuratedTemplate(ctx, id)
 }
 
-// ForkCuratedTemplate copies a built-in seed into the user's override row.
-// ForkCuratedTemplate 将内置种子复制为用户的 override 行。
+var curatedDescriptionPrefix = regexp.MustCompile(`^精选片段\s*[:：]\s*`)
+
 func (s *Service) ForkCuratedTemplate(ctx context.Context, req *ForkCuratedTemplateRequest, userID uint) (*CuratedTemplateView, error) {
-	if req == nil || strings.TrimSpace(req.BuiltinID) == "" {
-		return nil, ErrCuratedBuiltinIDRequired
+	if req == nil {
+		return nil, ErrCuratedTemplateSource
 	}
-	builtinID := strings.TrimSpace(req.BuiltinID)
-	seed, ok := findCuratedSeedByID(builtinID)
-	if !ok {
-		return nil, ErrCuratedTemplateNotFound
-	}
-	existing, err := s.repo.GetCuratedTemplateByOwnerAndBuiltin(ctx, userID, builtinID)
-	if err == nil && existing != nil {
-		view := curatedRowToView(existing)
-		view.Origin = CuratedOriginOverride
-		view.HasOverride = true
-		return view, nil
-	}
-	if err != nil && err != ErrCuratedTemplateNotFound {
+	source, err := s.curatedTemplateSource(ctx, req.BuiltinID, userID, req.ID)
+	if err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		name = seed.Name
+		name = source.Name
 	}
 	desc := strings.TrimSpace(req.Description)
 	if desc == "" {
-		desc = seed.Description
+		desc = strings.TrimSpace(source.Description)
+		if curatedDescriptionPrefix.ReplaceAllString(desc, "") == strings.TrimSpace(source.Name) {
+			desc = ""
+		}
 	}
 	return s.CreateCuratedTemplate(ctx, &CreateCuratedTemplateRequest{
 		Name:        name,
 		Description: desc,
-		Section:     seed.Section,
-		Mode:        seed.Mode,
-		Pattern:     seed.Pattern,
-		Connectors:  append([]string{}, seed.Connectors...),
-		Content:     seed.Content,
-		BuiltinID:   seed.ID,
+		Section:     source.Section,
+		Mode:        source.Mode,
+		Pattern:     source.Pattern,
+		Connectors:  source.Connectors,
+		Content:     source.Content,
 	}, userID)
 }
 
-// GetCuratedTemplateContentForInsert returns content, rewriting plugin IO keys for legacy clusters.
-// GetCuratedTemplateContentForInsert 返回待插入正文，并按低版本集群改写 plugin IO 键。
-func (s *Service) GetCuratedTemplateContentForInsert(ctx context.Context, builtinID string, userID uint, dbID uint, clusterID uint) (string, error) {
-	var content string
+func (s *Service) curatedTemplateSource(ctx context.Context, builtinID string, userID, dbID uint) (*CuratedTemplateView, error) {
+	builtinID = strings.TrimSpace(builtinID)
+	if (dbID == 0) == (builtinID == "") {
+		return nil, ErrCuratedTemplateSource
+	}
 	if dbID > 0 {
 		row, err := s.repo.GetCuratedTemplateByID(ctx, dbID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if row.OwnerUserID != userID {
-			return "", ErrCuratedTemplatePermissionDenied
+			return nil, ErrCuratedTemplatePermissionDenied
 		}
-		content = row.Content.String()
-	} else if strings.TrimSpace(builtinID) != "" {
-		seed, ok := findCuratedSeedByID(strings.TrimSpace(builtinID))
-		if !ok {
-			return "", ErrCuratedTemplateNotFound
-		}
-		content = seed.Content
-	} else {
-		return "", ErrCuratedTemplateNotFound
+		return curatedRowToView(row), nil
 	}
-	legacy := s.usesLegacyPluginIOKeys(ctx, clusterID)
-	return rewritePluginIOKeysForLegacy(content, legacy), nil
+	seed, ok := findCuratedSeedByID(builtinID)
+	if !ok {
+		return nil, ErrCuratedTemplateNotFound
+	}
+	return curatedSeedToView(seed), nil
 }
 
-// ParseCuratedCombo extracts env/source/transform/sink from full job content.
-// ParseCuratedCombo 从完整作业正文提取 env/source/transform/sink 四节。
+func (s *Service) GetCuratedTemplateContentForInsert(ctx context.Context, builtinID string, userID uint, dbID uint, clusterID uint) (string, error) {
+	source, err := s.curatedTemplateSource(ctx, builtinID, userID, dbID)
+	if err != nil {
+		return "", err
+	}
+	return rewritePluginIOKeysForLegacy(source.Content, s.usesLegacyPluginIOKeys(ctx, clusterID)), nil
+}
+
 func (s *Service) ParseCuratedCombo(_ context.Context, req *ParseCuratedComboRequest) (*CuratedComboParseData, error) {
 	if req == nil || strings.TrimSpace(req.Content) == "" {
 		return nil, ErrCuratedTemplateContentRequired
@@ -377,7 +320,7 @@ func (s *Service) ParseCuratedCombo(_ context.Context, req *ParseCuratedComboReq
 	return parseFourSections(req.Content), nil
 }
 
-func curatedViewMatches(view *CuratedTemplateView, req *ListCuratedTemplatesRequest) bool {
+func curatedViewMatches(view *CuratedTemplateView, req *ListCuratedTemplatesRequest, extra ...string) bool {
 	if view == nil || req == nil {
 		return true
 	}
@@ -393,7 +336,10 @@ func curatedViewMatches(view *CuratedTemplateView, req *ListCuratedTemplatesRequ
 	if q == "" {
 		return true
 	}
-	blob := strings.ToLower(strings.Join([]string{view.Name, view.Description, view.BuiltinID, strings.Join(view.Connectors, " ")}, " "))
+	parts := make([]string, 0, 4+len(extra))
+	parts = append(parts, view.Name, view.Description, view.BuiltinID, strings.Join(view.Connectors, " "))
+	parts = append(parts, extra...)
+	blob := strings.ToLower(strings.Join(parts, " "))
 	return strings.Contains(blob, q)
 }
 
@@ -403,7 +349,7 @@ func curatedRowToView(row *CuratedTemplate) *CuratedTemplateView {
 	}
 	return &CuratedTemplateView{
 		ID:          row.ID,
-		BuiltinID:   row.BuiltinID,
+		Origin:      CuratedOriginUser,
 		Name:        row.Name,
 		Description: row.Description,
 		Section:     row.Section,
@@ -489,8 +435,6 @@ func inferCuratedSection(content string) string {
 	return parsed.Present[0]
 }
 
-// parseFourSections extracts top-level env/source/transform/sink blocks (brace-balanced).
-// parseFourSections 提取顶层 env/source/transform/sink 块（花括号平衡）。
 func parseFourSections(content string) *CuratedComboParseData {
 	out := &CuratedComboParseData{Present: make([]string, 0, 4)}
 	sections := []string{CuratedSectionEnv, CuratedSectionSource, CuratedSectionTransform, CuratedSectionSink}

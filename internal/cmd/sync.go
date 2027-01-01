@@ -1496,7 +1496,7 @@ func newSyncCuratedListCommand(storeProvider authStoreProvider) *cobra.Command {
 	command.Flags().StringVar(&namespace, "namespace", "", "Local namespace to use")
 	command.Flags().StringVar(&section, "section", "", "Filter by section: env|source|transform|sink|combo")
 	command.Flags().StringVar(&query, "q", "", "Keyword search against name/description")
-	command.Flags().StringVar(&origin, "origin", "", "Filter by origin: builtin|user|override|all")
+	command.Flags().StringVar(&origin, "origin", "", "Filter by origin: builtin|user|all")
 	return command
 }
 
@@ -1559,7 +1559,7 @@ func newSyncCuratedCreateCommand(storeProvider authStoreProvider) *cobra.Command
 	command.Flags().StringVar(&pattern, "pattern", "", "Pattern hint")
 	command.Flags().StringVar(&content, "content", "", "Inline HOCON content")
 	command.Flags().StringVar(&contentFile, "content-file", "", "File containing HOCON content")
-	command.Flags().StringVar(&builtinID, "builtin-id", "", "Optional builtin id when creating an override row")
+	command.Flags().StringVar(&builtinID, "builtin-id", "", "Optional source built-in template id")
 	return command
 }
 
@@ -1571,7 +1571,7 @@ func newSyncCuratedUpdateCommand(storeProvider authStoreProvider) *cobra.Command
 	command := &cobra.Command{
 		Use:     "update <id>",
 		Short:   "Update a curated sync template",
-		Long:    "Update an owned curated template (user or override).",
+		Long:    "Update a personal curated template.",
 		Example: "stx sync curated update 12 --content-file ./fragment.conf --confirm",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -1634,21 +1634,33 @@ func newSyncCuratedUpdateCommand(storeProvider authStoreProvider) *cobra.Command
 	return command
 }
 
+func curatedSourceBody(builtinID string, id uint) (map[string]any, error) {
+	builtinID = strings.TrimSpace(builtinID)
+	if (builtinID == "") == (id == 0) {
+		return nil, clioutput.NewError(clioutput.CodeUsage, "specify exactly one of --builtin-id or --id", clioutput.ExitUsage, false)
+	}
+	if id > 0 {
+		return map[string]any{"id": id}, nil
+	}
+	return map[string]any{"builtin_id": builtinID}, nil
+}
+
 func newSyncCuratedForkCommand(storeProvider authStoreProvider) *cobra.Command {
 	var options secureWriteOptions
+	var id uint
 	var builtinID, name, description string
 
 	command := &cobra.Command{
 		Use:     "fork",
-		Short:   "Fork a built-in curated template",
-		Long:    "Copy a built-in curated seed into an editable user override.",
-		Example: "stx sync curated fork --builtin-id source-fake --confirm",
+		Short:   "Copy a curated template",
+		Long:    "Create an independent personal template from a built-in or your own template.",
+		Example: "stx sync curated fork --builtin-id source-fake --confirm\nstx sync curated fork --id 12 --name my-source --confirm",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
-			if strings.TrimSpace(builtinID) == "" {
-				return clioutput.NewError(clioutput.CodeUsage, "--builtin-id is required", clioutput.ExitUsage, false)
+			body, err := curatedSourceBody(builtinID, id)
+			if err != nil {
+				return err
 			}
-			body := map[string]any{"builtin_id": strings.TrimSpace(builtinID)}
 			if strings.TrimSpace(name) != "" {
 				body["name"] = name
 			}
@@ -1656,7 +1668,7 @@ func newSyncCuratedForkCommand(storeProvider authStoreProvider) *cobra.Command {
 				body["description"] = description
 			}
 			operationID := "sync.curated.fork"
-			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "从内置精选生成可编辑副本。")
+			client, headers, err := prepareSecureWrite(command, storeProvider, operationID, &options, "创建独立的个人精选模板。")
 			if err != nil {
 				return err
 			}
@@ -1669,9 +1681,10 @@ func newSyncCuratedForkCommand(storeProvider authStoreProvider) *cobra.Command {
 		},
 	}
 	addSecureWriteFlags(command, &options)
+	command.Flags().UintVar(&id, "id", 0, "Personal curated template id")
 	command.Flags().StringVar(&builtinID, "builtin-id", "", "Built-in curated template id")
-	command.Flags().StringVar(&name, "name", "", "Optional override name")
-	command.Flags().StringVar(&description, "description", "", "Optional override description")
+	command.Flags().StringVar(&name, "name", "", "Optional copy name")
+	command.Flags().StringVar(&description, "description", "", "Optional copy description")
 	return command
 }
 
@@ -1686,19 +1699,13 @@ func newSyncCuratedRenderCommand(storeProvider authStoreProvider) *cobra.Command
 		Example: "stx sync curated render --builtin-id env-batch --cluster-id 1",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(command *cobra.Command, _ []string) error {
-			if strings.TrimSpace(builtinID) == "" && id == 0 {
-				return clioutput.NewError(clioutput.CodeUsage, "--builtin-id or --id is required", clioutput.ExitUsage, false)
+			body, err := curatedSourceBody(builtinID, id)
+			if err != nil {
+				return err
 			}
 			client, err := clientForNamespace(storeProvider, namespace)
 			if err != nil {
 				return err
-			}
-			body := map[string]any{}
-			if strings.TrimSpace(builtinID) != "" {
-				body["builtin_id"] = strings.TrimSpace(builtinID)
-			}
-			if id > 0 {
-				body["id"] = id
 			}
 			if clusterID > 0 {
 				body["cluster_id"] = clusterID

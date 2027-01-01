@@ -605,6 +605,47 @@ func TestSyncSchedulerConnectionCreateSendsDolphinVersion(t *testing.T) {
 	}
 }
 
+func TestSyncCuratedCopySources(t *testing.T) {
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/capabilities" {
+			writeSyncCapabilities(t, w, "sync.curated.fork", "R1")
+			return
+		}
+		if r.URL.Path != "/api/v1/sync/curated-templates/fork" || r.Method != http.MethodPost {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"id":42,"origin":"user"}}`))
+	}))
+	defer server.Close()
+	store := newExecutionTestStore(t, server.URL, "test-token")
+	for _, command := range []string{"fork", "render"} {
+		_, _, code := runSyncCommand(t, store, "sync", "curated", command, "--id", "12", "--builtin-id", "source-fake")
+		if code != int(clioutput.ExitUsage) || len(bodies) != 0 {
+			t.Fatalf("%s must reject ambiguous sources", command)
+		}
+	}
+	_, _, code := runSyncCommand(t, store, "sync", "curated", "fork", "--id", "12")
+	if code != int(clioutput.ExitConflict) || len(bodies) != 0 {
+		t.Fatal("personal copy requires confirmation")
+	}
+	for _, args := range [][]string{{"--id", "12"}, {"--builtin-id", "source-fake"}} {
+		_, stderr, code := runSyncCommand(t, store, append([]string{"sync", "curated", "fork", "--confirm"}, args...)...)
+		if code != int(clioutput.ExitSuccess) {
+			t.Fatalf("copy failed: %s", stderr)
+		}
+	}
+	if len(bodies) != 2 || bodies[0]["id"] != float64(12) || bodies[0]["builtin_id"] != nil || bodies[1]["builtin_id"] != "source-fake" || bodies[1]["id"] != nil {
+		t.Fatalf("unexpected copy sources: %v", bodies)
+	}
+}
+
 func TestSyncCuratedCreateRequiresConfirm(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }))

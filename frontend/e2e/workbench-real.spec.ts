@@ -95,6 +95,125 @@ test('creates a root folder from resource actions after clicking empty tree spac
   await expect(page.getByRole('treeitem', {name: created.name})).toHaveAttribute('aria-level', '1');
 });
 
+test('copies curated templates and inserts the selected script independently', async ({page, request}) => {
+  await page.setViewportSize({width: 1440, height: 960});
+  const marker = `personal_${Date.now()}`;
+  const task = await createSyncTask(request, {
+    clusterId: 0,
+    engineVersion: seatunnelVersion,
+    name: `curated-${marker}`,
+    content: 'env { parallelism = 1 }',
+  });
+  await page.goto(`/workbench?task=${task.taskId}`);
+  const editor = page.locator('.monaco-editor .view-lines');
+  await expect(editor).toContainText('parallelism');
+  const sidebar = page.locator('[data-studio-right-sidebar]');
+  await expect(sidebar).toBeVisible();
+  const templates = sidebar.getByRole('button', {name: /模板管理|Template Manage/i});
+  if ((await templates.getAttribute('aria-pressed')) !== 'true') {
+    await templates.click();
+  }
+  await expect(templates).toHaveAttribute('aria-pressed', 'true');
+  const library = sidebar.locator('.studio-template-library');
+  const origins = library.getByRole('group', {name: /全部来源|All origins/i});
+  await expect(origins.getByRole('button')).toHaveCount(3);
+  const system = origins.getByRole('button', {name: /^(系统|System)$/});
+  const search = library.getByRole('searchbox');
+  const types = library.getByRole('group', {name: /筛选模板类型|Filter template types/i});
+  const handle = page.getByRole('separator', {name: /调整右侧栏宽度|Resize sidebar/i});
+  await handle.press('Home');
+  await expect(handle).toHaveAttribute('aria-valuenow', '280');
+  const typeLayout = () => types.evaluate((group) => {
+    const rect = group.getBoundingClientRect();
+    return Array.from(group.querySelectorAll('button'), (button) => {
+      const box = button.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const text = range.getBoundingClientRect();
+      return {
+        x: box.left - rect.left, y: box.top - rect.top, width: box.width,
+        fits: text.left >= box.left && text.right <= box.right && box.right <= rect.right + 0.1,
+      };
+    });
+  });
+  const sink = types.getByRole('button', {name: 'sink', exact: true});
+  const job = types.getByRole('button', {name: 'job', exact: true});
+  await system.click();
+  await expect(types.getByRole('button')).toHaveText(['env', 'source', 'transform', 'sink', 'job']);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const layout = await typeLayout();
+  expect(new Set(layout.map((item) => item.y)).size).toBe(1);
+  expect(layout.every((item) => item.fits)).toBe(true);
+  expect(await types.evaluate((group) => group.scrollWidth <= group.clientWidth)).toBe(true);
+  await job.hover();
+  await expect(page.getByRole('tooltip', {name: /完整作业配置，插入将替换全部脚本|Full job config/})).toBeVisible();
+  await job.click();
+  await sink.click();
+  expect(await typeLayout()).toEqual(layout);
+  await sink.click();
+  await expect(job).toHaveAttribute('aria-pressed', 'true');
+  const original = await editor.innerText();
+  await library.getByRole('button', {name: /^(插入|Insert)$/i}).first().click();
+  const replace = page.getByRole('alertdialog');
+  await expect(replace).toContainText(/完整作业（job）会替换编辑器中的全部内容|full job replaces all editor content/);
+  await replace.getByRole('button', {name: /^(取消|Cancel)$/i}).click();
+  await expect(replace).toBeHidden();
+  await expect(editor).toHaveText(original);
+  await job.click();
+  const selectConsole = async () => {
+    await system.click();
+    await search.fill('Console');
+    await sink.click();
+    await expect(library.getByText('Console', {exact: true})).toBeVisible();
+  };
+  await selectConsole();
+  const more = library.getByRole('button', {name: /^(更多|More)$/});
+  const createCopy = page.getByRole('menuitem', {name: /创建副本|Create copy/i});
+  await more.click();
+  await createCopy.click();
+  const dialog = page.getByRole('dialog', {name: /创建副本|Create copy/i});
+  const section = dialog.locator('#curated-mgmt-section');
+  await expect(section).toHaveText(/sink（目标写入）|sink \(Sink\)/);
+  await section.click();
+  await expect(page.getByRole('option')).toHaveText([
+    /env（环境配置）|env \(Environment\)/,
+    /source（数据源）|source \(Source\)/,
+    /transform（数据转换）|transform \(Transform\)/,
+    /sink（目标写入）|sink \(Sink\)/,
+    /job（完整作业 · 替换全文）|job \(Full job · replaces all\)/,
+  ]);
+  await page.keyboard.press('Escape');
+  await dialog.locator('#curated-mgmt-name').fill(marker);
+  const script = dialog.locator('.monaco-editor .view-lines');
+  await expect(script).toContainText('Console');
+  await script.getByText(/src/).dblclick();
+  await page.keyboard.insertText(marker);
+  await expect(script).not.toContainText('"src"');
+  await expect(script).toContainText(marker);
+  await dialog.getByRole('button', {name: /^(保存|Save)$/i}).click();
+  await expect(dialog).toBeHidden();
+  const mine = origins.getByRole('button', {name: /^(我的|Mine)$/});
+  await expect(mine).toHaveAttribute('aria-pressed', 'true');
+  await expect(sink).toHaveAttribute('aria-pressed', 'false');
+  await search.fill(marker);
+  await expect(library.getByText(marker, {exact: true})).toBeVisible();
+  await more.click();
+  await createCopy.click();
+  await expect(script).toContainText(marker);
+  await dialog.getByRole('button', {name: /^(取消|Cancel)$/i}).click();
+  await expect(dialog).toBeHidden();
+
+  const insert = library.getByRole('button', {name: /^(插入|Insert)$/i});
+  await selectConsole();
+  await insert.click();
+  await expect(editor).toContainText('"src"');
+  await expect(editor).not.toContainText(marker);
+  await mine.click();
+  await search.fill(marker);
+  await insert.click();
+  await expect(editor).toContainText(`"${marker}"`);
+});
+
 test.describe.serial('workbench real flows', () => {
   test.setTimeout(30 * 60 * 1000);
 

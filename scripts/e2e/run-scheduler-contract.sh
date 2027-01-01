@@ -33,4 +33,8 @@ echo "==> scheduler contract: status mapping + final metrics + dolphin script"
 go test ./internal/apps/sync/ -count=1 -timeout 180s \
   -run 'TestNormalizeJobStatusEngineAligned|TestBuildDolphinShellScriptOmitsVarWithoutOverrides|TestHasFinalMetricsLogAndLatestBlockMarker|TestFormatJobMetricsLogBlockIncludesBilingualLabels|TestMaybeRecordMetricsLogRespectsIntervalAndForce|TestRefreshJobInstanceBackfillsFinalMetricsWhenOnlySnapshotExists'
 
+echo "==> scheduler contract: detached CLI guard, wait recovery and load (-race)"
+go test -race ./internal/cmd ./internal/apps/sync -count=1 -timeout 240s \
+  -run '^Test(JobGuard|ReadGuardPipe|IsIgnorableGuard|WaitSyncJob|SyncTaskSubmitWait|SubmitRetriesOn429|SubmitRateLimit|ControlPlaneReconnect|WaitJob|ReconcileSlowEngine|ReconcileSlowCluster|ReconcileClusterStopsAtFirstTransportError|JobStatusCache|AttachExternalRef|CancelJobByRef)'
+
 echo "==> scheduler contract: OK"

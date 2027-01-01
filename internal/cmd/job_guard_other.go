@@ -25,6 +25,8 @@ import (
 	cliClient "github.com/LeonYoah/stx/internal/cli/client"
 )
 
-func startJobGuard(_ *cliClient.Client, _ string) (*os.File, error) {
+func startJobGuard(_ *cliClient.Client, _ jobGuardTarget) (*os.File, error) {
 	return nil, nil
 }
+
+func launchJobGuard(_, _ *os.File) error { return os.ErrInvalid }

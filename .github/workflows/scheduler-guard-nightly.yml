@@ -1,0 +1,169 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Scheduler Guard Nightly
+
+on:
+  schedule:
+    - cron: '20 18 * * *'
+  workflow_dispatch:
+    inputs:
+      ds_versions:
+        description: DolphinScheduler versions to test
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - '3.1.9'
+          - '3.2.2'
+      scenarios:
+        description: Scenario group to run
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - stop
+          - lifecycle
+          - edge
+          - fault
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  E2E_SEATUNNEL_VERSION: '3.0.0'
+  E2E_SEATUNNEL_PACKAGE_CACHE_DIR: ${{ github.workspace }}/tmp/e2e-package-cache
+  SEATUNNEL_PACKAGE_CACHE_EPOCH: v1
+
+concurrency:
+  group: scheduler-guard-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve DS Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - name: Select DolphinScheduler versions
+        id: resolve
+        env:
+          INPUT_DS_VERSIONS: ${{ github.event.inputs.ds_versions || 'all' }}
+        run: |
+          set -euo pipefail
+          case "${INPUT_DS_VERSIONS}" in
+            3.1.9)
+              echo 'matrix=["3.1.9"]' >> "${GITHUB_OUTPUT}"
+              ;;
+            3.2.2)
+              echo 'matrix=["3.2.2"]' >> "${GITHUB_OUTPUT}"
+              ;;
+            *)
+              echo 'matrix=["3.1.9","3.2.2"]' >> "${GITHUB_OUTPUT}"
+              ;;
+          esac
+
+  nightly:
+    name: Real DS ${{ matrix.ds_version }} Guard E2E
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        ds_version: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Restore SeaTunnel package cache
+        id: cache-seatunnel
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.E2E_SEATUNNEL_PACKAGE_CACHE_DIR }}/apache-seatunnel-${{ env.E2E_SEATUNNEL_VERSION }}-bin.tar.gz
+          key: seatunnel-bin-${{ runner.os }}-${{ env.E2E_SEATUNNEL_VERSION }}-${{ env.SEATUNNEL_PACKAGE_CACHE_EPOCH }}
+
+      - name: Restore DolphinScheduler ${{ matrix.ds_version }} image cache
+        id: cache-ds-image
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/ds-standalone-${{ matrix.ds_version }}.tar
+          key: ds-standalone-image-${{ matrix.ds_version }}-v1
+
+      - name: Load or pull DolphinScheduler ${{ matrix.ds_version }} image
+        env:
+          E2E_DS_IMAGE: apache/dolphinscheduler-standalone-server:${{ matrix.ds_version }}
+          DS_TAR: /tmp/ds-standalone-${{ matrix.ds_version }}.tar
+        run: |
+          set -euo pipefail
+          if [[ -f "${DS_TAR}" ]]; then
+            docker load -i "${DS_TAR}"
+          else
+            docker pull "${E2E_DS_IMAGE}"
+            docker save -o "${DS_TAR}" "${E2E_DS_IMAGE}"
+          fi
+
+      - name: Save DolphinScheduler ${{ matrix.ds_version }} image cache
+        if: steps.cache-ds-image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/ds-standalone-${{ matrix.ds_version }}.tar
+          key: ds-standalone-image-${{ matrix.ds_version }}-v1
+
+      - name: Run real DolphinScheduler guard nightly suite
+        env:
+          E2E_DS_VERSION: ${{ matrix.ds_version }}
+          E2E_SCENARIOS: ${{ github.event.inputs.scenarios || 'all' }}
+          E2E_DS_SKIP_PULL: '1'
+          E2E_ARTIFACTS_DIR: ${{ github.workspace }}/tmp/scheduler-guard-nightly-${{ matrix.ds_version }}
+        run: bash scripts/e2e/run-scheduler-guard-nightly.sh
+
+      - name: Save SeaTunnel package cache
+        if: steps.cache-seatunnel.outputs.cache-hit != 'true' && hashFiles('tmp/e2e-package-cache/apache-seatunnel-*.tar.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.E2E_SEATUNNEL_PACKAGE_CACHE_DIR }}/apache-seatunnel-${{ env.E2E_SEATUNNEL_VERSION }}-bin.tar.gz
+          key: seatunnel-bin-${{ runner.os }}-${{ env.E2E_SEATUNNEL_VERSION }}-${{ env.SEATUNNEL_PACKAGE_CACHE_EPOCH }}
+
+      - name: Upload nightly guard evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduler-guard-nightly-${{ matrix.ds_version }}
+          path: ${{ github.workspace }}/tmp/scheduler-guard-nightly-${{ matrix.ds_version }}
+          if-no-files-found: ignore
+          retention-days: 7

@@ -43,7 +43,7 @@ func TestAttachExternalRefIncrementsGeneration(t *testing.T) {
 		t.Fatalf("create job: %v", err)
 	}
 
-	attached, err := service.attachExternalRef(ctx, "ds:11:22")
+	attached, err := service.attachExternalRef(ctx, 1, &SubmitOptions{ExternalRef: "ds:11:22"})
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestAttachExternalRefResubmitsAfterTerminal(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create job: %v", err)
 	}
-	attached, err := service.attachExternalRef(ctx, "ds:11:22")
+	attached, err := service.attachExternalRef(ctx, 1, &SubmitOptions{ExternalRef: "ds:11:22"})
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}
@@ -85,5 +85,100 @@ func TestCancelJobByRefMissingIsDone(t *testing.T) {
 	}
 	if job != nil {
 		t.Fatalf("expected nil job for missing ref, got %+v", job)
+	}
+}
+
+func TestJobGuardScopeAndPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		mode                  TaskMode
+		batchOnly, wantCancel bool
+	}{
+		{"batch", TaskModeBatch, true, true},
+		{"streaming", TaskModeStreaming, true, false},
+		{"unknown", "", true, false},
+		{"explicit_streaming", TaskModeStreaming, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			service := newTestSyncService(t)
+			engine := &stubEngineClient{}
+			service.engineClient = engine
+			guard := "2821f126-7014-4b9f-8e7b-a19b030d539b"
+			opts, err := parseSubmitOptions(TaskActionRequest{GuardID: guard})
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := &JobInstance{TaskID: 1, CreatedBy: 1, Status: JobStatusRunning, TaskVersion: 1, RunType: RunTypeRun, EngineJobID: "test-engine", SubmitSpec: JSONMap{"mode": tc.mode, "engine_base_url": "http://127.0.0.1:8080"}}
+			applySubmitOptionsToInstance(job, opts)
+			if err := service.repo.CreateJobInstance(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			actor := executionapp.Actor{UserID: 1}
+			req := CancelByRefRequest{GuardID: guard, TaskID: 2, BatchOnly: tc.batchOnly}
+			if _, err := service.cancelJobByRef(ctx, actor, req); !errors.Is(err, ErrJobInstanceNotFound) {
+				t.Fatalf("wrong task: %v", err)
+			}
+			req.TaskID = job.TaskID
+			if tc.wantCancel {
+				if _, err := service.cancelJobByRef(ctx, executionapp.Actor{UserID: 2}, req); err == nil {
+					t.Fatal("other user could stop this job")
+				}
+			}
+			if engine.stopCalls != 0 {
+				t.Fatal("stopped without matching task or permission")
+			}
+			for range 2 {
+				if _, err := service.cancelJobByRef(ctx, actor, req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.wantCancel && engine.stopCalls != 1 || !tc.wantCancel && engine.stopCalls != 0 {
+				t.Fatalf("unexpected stop calls: %d", engine.stopCalls)
+			}
+		})
+	}
+}
+
+func TestJobGuardTakeoverRejectsStaleCancel(t *testing.T) {
+	ctx := context.Background()
+	service := newTestSyncService(t)
+	engine := &stubEngineClient{}
+	service.engineClient = engine
+	actor := executionapp.Actor{UserID: 1}
+	job := &JobInstance{TaskID: 1, TaskVersion: 1, RunType: RunTypeRun, CreatedBy: 1, Status: JobStatusRunning, ExternalRef: "scheduler:run:42", AttachGeneration: 1, GuardID: "first", EngineJobID: "test-engine", SubmitSpec: JSONMap{"mode": TaskModeBatch, "engine_base_url": "http://127.0.0.1:8080"}}
+	if err := service.repo.CreateJobInstance(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	opts := &SubmitOptions{ExternalRef: job.ExternalRef, GuardID: "second"}
+	if _, err := service.attachExternalRef(ctx, 2, opts); !errors.Is(err, ErrAttachGenerationMismatch) {
+		t.Fatalf("cross-task takeover: %v", err)
+	}
+	attached, err := service.attachExternalRef(ctx, 1, opts)
+	if err != nil || attached.AttachGeneration != 2 {
+		t.Fatalf("attach: %+v %v", attached, err)
+	}
+	if _, err := service.repo.attachJobGuard(ctx, job, "third"); !errors.Is(err, ErrAttachGenerationMismatch) {
+		t.Fatalf("stale attachment: %v", err)
+	}
+	if err := service.repo.UpdateJobInstance(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.repo.updateObservedJob(ctx, job, []JobStatus{JobStatusRunning}, map[string]any{"status": JobStatusCancelRequested}); !errors.Is(err, ErrJobStatusChanged) {
+		t.Fatalf("stale cancel write: %v", err)
+	}
+	if _, err := service.cancelJobForActor(ctx, actor, job.ID, false, job); !errors.Is(err, ErrAttachGenerationMismatch) {
+		t.Fatalf("late cancel: %v", err)
+	}
+	req := CancelByRefRequest{GuardID: job.GuardID, TaskID: 1, ExternalRef: job.ExternalRef, BatchOnly: true}
+	if _, err := service.cancelJobByRef(ctx, actor, req); !errors.Is(err, ErrJobInstanceNotFound) {
+		t.Fatalf("stale cancel: %v", err)
+	}
+	if engine.stopCalls != 0 {
+		t.Fatal("previous owner canceled new run")
+	}
+	req.GuardID = opts.GuardID
+	if _, err := service.cancelJobByRef(ctx, actor, req); err != nil || engine.stopCalls != 1 {
+		t.Fatalf("current guard: %d calls, err=%v", engine.stopCalls, err)
 	}
 }

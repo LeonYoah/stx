@@ -149,6 +149,10 @@ func (s *Service) GetJobCheckpointSnapshotForActor(ctx context.Context, actor ex
 }
 
 func (s *Service) CancelJobForActor(ctx context.Context, actor executionapp.Actor, id uint, stopWithSavepoint bool) (*JobInstance, error) {
+	return s.cancelJobForActor(ctx, actor, id, stopWithSavepoint, nil)
+}
+
+func (s *Service) cancelJobForActor(ctx context.Context, actor executionapp.Actor, id uint, stopWithSavepoint bool, expected *JobInstance) (*JobInstance, error) {
 	if err := s.enforceSchedulerScope(ctx, 0, id); err != nil {
 		return nil, err
 	}
@@ -159,7 +163,10 @@ func (s *Service) CancelJobForActor(ctx context.Context, actor executionapp.Acto
 	if !instance.CanStop {
 		return nil, ErrTaskPermissionDenied
 	}
-	return s.CancelJob(ctx, id, stopWithSavepoint)
+	if expected != nil && (expected.GuardID != instance.GuardID || expected.AttachGeneration != instance.AttachGeneration) {
+		return nil, ErrAttachGenerationMismatch
+	}
+	return s.cancelJobInstance(context.WithoutCancel(ctx), instance, stopWithSavepoint)
 }
 
 func (s *Service) PreviewTaskForActor(ctx context.Context, actor executionapp.Actor, id uint, opts *PreviewTaskRequest, request ExecutionRequest) (*JobInstance, error) {
@@ -205,7 +212,7 @@ func (s *Service) SubmitTaskWithExecutionOptions(ctx context.Context, id, create
 	if err := s.enforceSchedulerScope(ctx, id, 0); err != nil {
 		return nil, err
 	}
-	if attached, err := s.attachExternalRef(ctx, opts.externalRef()); err != nil {
+	if attached, err := s.attachExternalRef(ctx, id, opts); err != nil {
 		return nil, err
 	} else if attached != nil {
 		return attached, nil
@@ -274,7 +281,7 @@ func (s *Service) runWithExecution(ctx context.Context, ownerUserID uint, operat
 		return nil, ErrJobInstanceNotFound
 	}
 	job.ExecutionID = item.ExecutionID
-	if err := s.repo.UpdateJobInstance(ctx, job); err != nil {
+	if err := s.repo.UpdateJobSyncMetadata(ctx, job.ID, map[string]any{"execution_id": item.ExecutionID}); err != nil {
 		return nil, err
 	}
 	if err := s.executionService.BindModuleRef(ctx, item.ExecutionID, strconv.FormatUint(uint64(job.ID), 10)); err != nil {

@@ -215,6 +215,9 @@ func (s *Service) WaitJobForActor(ctx context.Context, actor executionapp.Actor,
 	sinceUpdatedAt, hasSinceUpdatedAt := parseSinceUpdatedAt(opts.SinceUpdatedAt)
 	timeout := normalizeJobWaitTimeout(opts.Timeout)
 
+	ch, unsubscribe := s.jobStatusBroadcaster().Subscribe(id)
+	defer unsubscribe()
+
 	instance, err := s.getJobInstanceForActorCached(ctx, actor, id)
 	if err != nil {
 		return nil, err
@@ -224,37 +227,19 @@ func (s *Service) WaitJobForActor(ctx context.Context, actor executionapp.Actor,
 		return instance, nil
 	}
 
-	ch, unsubscribe := s.jobStatusBroadcaster().Subscribe(id)
-	defer unsubscribe()
-
-	reloaded, err := s.getJobInstanceForActorCached(ctx, actor, id)
-	if err != nil {
-		return nil, err
-	}
-	if shouldReturnWaitJobImmediately(reloaded, opts.SinceStatus, sinceUpdatedAt, hasSinceUpdatedAt) {
-		s.decorateJobRuntime(reloaded)
-		return reloaded, nil
-	}
-
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
 	select {
 	case <-ch:
-		latest, loadErr := s.getJobInstanceForActorCached(ctx, actor, id)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		s.decorateJobRuntime(latest)
-		return latest, nil
 	case <-timer.C:
-		latest, loadErr := s.getJobInstanceForActorCached(ctx, actor, id)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		s.decorateJobRuntime(latest)
-		return latest, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	latest, err := s.getJobInstanceForActorCached(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	s.decorateJobRuntime(latest)
+	return latest, nil
 }

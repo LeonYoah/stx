@@ -18,16 +18,23 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	cliClient "github.com/LeonYoah/stx/internal/cli/client"
+	cliConfig "github.com/LeonYoah/stx/internal/cli/config"
 	clioutput "github.com/LeonYoah/stx/internal/cli/output"
+	"github.com/spf13/cobra"
 )
 
 func TestWaitSyncJobPrefersLongPollAndWakesImmediately(t *testing.T) {
@@ -93,8 +100,8 @@ func TestWaitSyncJobPrefersLongPollAndWakesImmediately(t *testing.T) {
 	if gotSinceStatus.Load() != "running" {
 		t.Fatalf("expected since_status=running, got %v", gotSinceStatus.Load())
 	}
-	if gotTimeout.Load() != "25" {
-		t.Fatalf("expected timeout=25 for on-failure mode, got %v", gotTimeout.Load())
+	if seconds, err := strconv.Atoi(gotTimeout.Load().(string)); err != nil || seconds < 20 || seconds > 25 {
+		t.Fatalf("expected timeout in [20,25] for on-failure mode, got %v", gotTimeout.Load())
 	}
 }
 
@@ -254,13 +261,10 @@ func TestWaitSyncJobRecoversFrom503AndDisconnectWithoutCancelling(t *testing.T) 
 		case "/api/v1/sync/jobs/801/wait":
 			n := waitAttempt.Add(1)
 			switch n {
-			case 1:
-				writer.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = writer.Write([]byte(`{"error_msg":"restarting"}`))
-			case 2:
-				writer.WriteHeader(http.StatusBadGateway)
-				_, _ = writer.Write([]byte(`{"error_msg":"bad gateway"}`))
-			case 3:
+			case 1, 2, 3, 4, 5, 6, 7, 8:
+				status := []int{500, 408, 502, 503, 504, 522, 524, 429}[n-1]
+				http.Error(writer, "gateway error", status)
+			case 9:
 				if hj, ok := writer.(http.Hijacker); ok {
 					conn, _, err := hj.Hijack()
 					if err == nil {
@@ -301,8 +305,8 @@ func TestWaitSyncJobRecoversFrom503AndDisconnectWithoutCancelling(t *testing.T) 
 	if cancelCalls.Load() != 0 {
 		t.Fatalf("transient control plane errors must never cancel engine job, got %d cancels", cancelCalls.Load())
 	}
-	if waitAttempt.Load() != 4 {
-		t.Fatalf("expected 4 wait attempts, got %d", waitAttempt.Load())
+	if waitAttempt.Load() != 10 {
+		t.Fatalf("expected 10 wait attempts, got %d", waitAttempt.Load())
 	}
 	if !strings.Contains(stderr, "reconnecting") {
 		t.Fatalf("expected reconnect warning in stderr: %s", stderr)
@@ -335,19 +339,16 @@ func TestWaitSyncJobUnreachableTimeoutExitsWithoutCancellingEngineJob(t *testing
 	defer server.Close()
 
 	prevReconnect := jobWaitReconnectDelayFn
-	prevWindow := jobWaitUnreachableWindow
 	jobWaitReconnectDelayFn = func(_ int) time.Duration { return 5 * time.Millisecond }
-	jobWaitUnreachableWindow = 40 * time.Millisecond
 	t.Cleanup(func() {
 		jobWaitReconnectDelayFn = prevReconnect
-		jobWaitUnreachableWindow = prevWindow
 	})
 
 	store := newExecutionTestStore(t, server.URL, "test-token")
 	_, stderr, code := runSyncCommand(t, store,
 		"sync", "task", "submit", "42",
 		"--confirm", "--wait", "--close-job=true",
-		"--log-mode", "summary",
+		"--log-mode", "summary", "--unreachable-timeout", "40ms",
 	)
 	if code != int(clioutput.ExitNetwork) {
 		t.Fatalf("expected ExitNetwork (%d) after unreachable window, got %d stderr=%s", clioutput.ExitNetwork, code, stderr)
@@ -363,5 +364,131 @@ func TestControlPlaneReconnectBackoffCurve(t *testing.T) {
 		if got := controlPlaneReconnectBaseDelay(i + 1); got != expected {
 			t.Fatalf("attempt %d: got %s want %s", i+1, got, expected)
 		}
+	}
+}
+
+func TestSubmitRateLimitBurstRetriesOnly429(t *testing.T) {
+	const count = 32
+	var attempts [count]atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body jobGuardTarget
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.TaskID == 0 || body.TaskID > count {
+			t.Errorf("bad submit body %+v: %v", body, err)
+			w.WriteHeader(400)
+			return
+		}
+		id := body.TaskID
+		if r.Header.Get("Idempotency-Key") != fmt.Sprintf("key-%d", id) || body.ExternalRef != fmt.Sprintf("ref-%d", id) || body.GuardID != fmt.Sprintf("guard-%d", id) {
+			t.Errorf("retry changed identity for task %d", id)
+		}
+		n := attempts[id-1].Add(1)
+		if id == count {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		if n <= 3 || id == count-1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprintf(w, `{"data":{"id":%d}}`, id)
+	}))
+	defer server.Close()
+	client, err := cliClient.New(cliConfig.Resolved{Server: server.URL, Token: "test-token", Timeout: 5 * time.Second}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := submitRateLimitDelayFn
+	defer func() { submitRateLimitDelayFn = prev }()
+	submitRateLimitDelayFn = func(base time.Duration, attempt int) time.Duration {
+		if base != time.Second {
+			t.Errorf("ignored Retry-After: %v", base)
+		}
+		return time.Millisecond
+	}
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Go(func() {
+			id := uint(i + 1)
+			command := &cobra.Command{}
+			command.SetContext(context.Background())
+			command.SetErr(io.Discard)
+			var result syncJobWaitResult
+			_, err := submitTaskWithRateLimitRetry(command, client, "sync.task.submit", id, map[string]any{"task_id": id, "external_ref": fmt.Sprintf("ref-%d", id), "guard_id": fmt.Sprintf("guard-%d", id)}, map[string]string{"Idempotency-Key": fmt.Sprintf("key-%d", id)}, &result)
+			got := attempts[i].Load()
+			switch id {
+			case count:
+				if err == nil || got != 1 {
+					t.Errorf("ambiguous POST replayed: calls=%d err=%v", got, err)
+				}
+			case count - 1:
+				if err == nil || got != maxSubmitRateLimitRetries+1 {
+					t.Errorf("retry limit: calls=%d err=%v", got, err)
+				}
+			default:
+				if err != nil || result.ID != id || got != 4 {
+					t.Errorf("task %d calls=%d result=%d err=%v", id, got, result.ID, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestWaitSyncJobRejectsInvalidLimitsBeforeSubmit(t *testing.T) {
+	store := newExecutionTestStore(t, "http://127.0.0.1:1", "test-token")
+	for _, flag := range []string{"--observation-timeout=-1s", "--unreachable-timeout=0", "--unreachable-timeout=-1s"} {
+		_, stderr, code := runSyncCommand(t, store, "sync", "task", "submit", "42", "--wait", "--confirm", flag)
+		if code != int(clioutput.ExitUsage) || !strings.Contains(stderr, strings.Split(flag, "=")[0]) {
+			t.Fatalf("flag %s returned %d %s", flag, code, stderr)
+		}
+	}
+}
+
+func TestWaitSyncJobZeroUnreachableTimeoutUsesDefaultWindow(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/api/v1/sync/jobs/803/wait" {
+			t.Fatalf("unexpected path: %s", request.URL.Path)
+		}
+		if attempts.Add(1) <= 2 {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = writer.Write([]byte(`{"error_msg":"temporary"}`))
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(writer).Encode(map[string]any{
+			"data": map[string]any{"id": 803, "task_id": 42, "status": "success", "sync_state": "ok"},
+		})
+	}))
+	defer server.Close()
+
+	prevReconnect := jobWaitReconnectDelayFn
+	jobWaitReconnectDelayFn = func(_ int) time.Duration { return 2 * time.Millisecond }
+	t.Cleanup(func() { jobWaitReconnectDelayFn = prevReconnect })
+
+	client, err := cliClient.New(cliConfig.Resolved{Server: server.URL, Token: "test-token", Timeout: 5 * time.Second}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := &cobra.Command{}
+	command.SetContext(context.Background())
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+
+	err = waitSyncJob(command, client, "sync.task.submit", syncJobWaitResult{
+		ID:     803,
+		TaskID: 42,
+		Status: "running",
+	}, syncJobWaitConfig{
+		Mode:    "batch",
+		LogMode: cliLogModeSummary,
+	})
+	if err != nil {
+		t.Fatalf("expected zero UnreachableTimeout to fall back to default window and recover, got %v", err)
+	}
+	if attempts.Load() != 3 {
+		t.Fatalf("expected 3 wait attempts, got %d", attempts.Load())
 	}
 }

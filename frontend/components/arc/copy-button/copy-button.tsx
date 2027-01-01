@@ -97,6 +97,7 @@ export function CopyButton({ value, label, className, iconOnly = false, size = "
     {!iconOnly && <span className={styles.label} aria-hidden="true">
       <span className={styles.measure}>{resolvedLabel}</span>
       <span className={styles.measure}>{resolvedCopiedLabel}</span>
+      <span className={styles.measure}>{resolvedFailedLabel}</span>
       <AnimatePresence initial={false}>
         <motion.span key={text} className={styles.text} initial={reduced ? { opacity: 0 } : { opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, transition: reduced ? instant : hide }} transition={reduced ? instant : show}>{text}</motion.span>

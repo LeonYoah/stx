@@ -1023,8 +1023,15 @@ export function DataSyncStudio() {
   const [curatedRefreshToken, setCuratedRefreshToken] = useState(0);
   const [curatedReplaceDialogOpen, setCuratedReplaceDialogOpen] =
     useState(false);
-  const [pendingCuratedInsert, setPendingCuratedInsert] =
-    useState<SyncCuratedTemplateView | null>(null);
+  const [pendingCuratedInsert, setPendingCuratedInsert] = useState<{
+    item: SyncCuratedTemplateView;
+    target: {
+      taskId?: number;
+      content: string;
+      clusterId: string;
+      switchSeq: number;
+    };
+  } | null>(null);
   const saveAsCuratedFromSelectionRef = useRef<() => void>(() => {});
 
   const restoredWorkspaceTabsRef = useRef<PersistedWorkspaceTabs | null>(null);
@@ -1272,9 +1279,15 @@ export function DataSyncStudio() {
   );
   const activeJob = activeJobs.find((job) => job.cancel_overdue) ?? activeJobs[0];
   const currentTask = useRef(editor.id);
+  const currentEditorContentRef = useRef(editor.content);
+  const taskSwitchSeqRef = useRef(0);
   useEffect(() => {
+    if (currentTask.current !== editor.id) {
+      taskSwitchSeqRef.current += 1;
+    }
     currentTask.current = editor.id;
-  }, [editor.id]);
+    currentEditorContentRef.current = editor.content;
+  }, [editor.id, editor.content]);
   const hasActivePreview = activeJobs.some((job) => job.run_type === 'preview');
   const hasActiveRun = activeJobs.some(
     (job) =>
@@ -2212,12 +2225,32 @@ export function DataSyncStudio() {
   );
 
   const performInsertCuratedTemplate = useCallback(
-    async (item: SyncCuratedTemplateView) => {
+    async (
+      item: SyncCuratedTemplateView,
+      target: {
+        taskId?: number;
+        content: string;
+        clusterId: string;
+        switchSeq: number;
+      },
+    ) => {
+      const isTargetCurrent = (state: Pick<EditorState, 'id' | 'content'>) =>
+        taskSwitchSeqRef.current === target.switchSeq &&
+        state.id === target.taskId &&
+        (state.content || '') === target.content;
+      if (
+        !isTargetCurrent({
+          id: currentTask.current,
+          content: currentEditorContentRef.current,
+        })
+      ) {
+        return;
+      }
       const section = (item.section || 'combo') as SyncCuratedSection;
       const loadingToastId = toast.loading(t('loadingCurated'));
       try {
-        const clusterIdNum = editor.clusterId
-          ? Number(editor.clusterId)
+        const clusterIdNum = target.clusterId
+          ? Number(target.clusterId)
           : undefined;
         const rendered = await services.sync.renderCuratedTemplate({
           ...curatedTemplateRef(item),
@@ -2230,7 +2263,19 @@ export function DataSyncStudio() {
         if (!curatedContent) {
           throw new Error(t('curatedInsertFailed'));
         }
+        if (
+          !isTargetCurrent({
+            id: currentTask.current,
+            content: currentEditorContentRef.current,
+          })
+        ) {
+          toast.dismiss(loadingToastId);
+          return;
+        }
         setEditor((prev) => {
+          if (!isTargetCurrent(prev)) {
+            return prev;
+          }
           const inserted = buildInsertedCuratedContent(
             prev.content || '',
             section,
@@ -2255,33 +2300,46 @@ export function DataSyncStudio() {
         toast.success(t('curatedInserted'));
       } catch (error) {
         toast.dismiss(loadingToastId);
-        toast.error(
-          error instanceof Error ? error.message : t('curatedInsertFailed'),
-        );
+        if (
+          isTargetCurrent({
+            id: currentTask.current,
+            content: currentEditorContentRef.current,
+          })
+        ) {
+          toast.error(
+            error instanceof Error ? error.message : t('curatedInsertFailed'),
+          );
+        }
       }
     },
-    [editor.clusterId, markEditorDraft, t],
+    [markEditorDraft, t],
   );
 
   const insertCuratedTemplate = useCallback(
     async (item: SyncCuratedTemplateView) => {
+      const target = {
+        taskId: editor.id,
+        content: editor.content || '',
+        clusterId: editor.clusterId,
+        switchSeq: taskSwitchSeqRef.current,
+      };
       const section = (item.section || 'combo') as SyncCuratedSection;
-      if (section === 'combo' && (editor.content || '').trim()) {
-        setPendingCuratedInsert(item);
+      if (section === 'combo' && target.content.trim()) {
+        setPendingCuratedInsert({item, target});
         setCuratedReplaceDialogOpen(true);
         return;
       }
-      await performInsertCuratedTemplate(item);
+      await performInsertCuratedTemplate(item, target);
     },
-    [editor.content, performInsertCuratedTemplate],
+    [editor.clusterId, editor.content, editor.id, performInsertCuratedTemplate],
   );
 
   const handleConfirmCuratedReplace = useCallback(() => {
-    const item = pendingCuratedInsert;
+    const pending = pendingCuratedInsert;
     setCuratedReplaceDialogOpen(false);
     setPendingCuratedInsert(null);
-    if (item) {
-      void performInsertCuratedTemplate(item);
+    if (pending) {
+      void performInsertCuratedTemplate(pending.item, pending.target);
     }
   }, [pendingCuratedInsert, performInsertCuratedTemplate]);
 

@@ -141,7 +141,11 @@ func (s *Service) ListCuratedTemplates(ctx context.Context, req *ListCuratedTemp
 				continue
 			}
 			view := curatedRowToView(row)
-			if curatedViewMatches(view, req) {
+			var extra []string
+			if origin == CuratedOriginOverride {
+				extra = []string{row.BuiltinID}
+			}
+			if curatedViewMatches(view, req, extra...) {
 				items = append(items, view)
 			}
 		}
@@ -316,7 +320,7 @@ func (s *Service) ParseCuratedCombo(_ context.Context, req *ParseCuratedComboReq
 	return parseFourSections(req.Content), nil
 }
 
-func curatedViewMatches(view *CuratedTemplateView, req *ListCuratedTemplatesRequest) bool {
+func curatedViewMatches(view *CuratedTemplateView, req *ListCuratedTemplatesRequest, extra ...string) bool {
 	if view == nil || req == nil {
 		return true
 	}
@@ -332,7 +336,10 @@ func curatedViewMatches(view *CuratedTemplateView, req *ListCuratedTemplatesRequ
 	if q == "" {
 		return true
 	}
-	blob := strings.ToLower(strings.Join([]string{view.Name, view.Description, view.BuiltinID, strings.Join(view.Connectors, " ")}, " "))
+	parts := make([]string, 0, 4+len(extra))
+	parts = append(parts, view.Name, view.Description, view.BuiltinID, strings.Join(view.Connectors, " "))
+	parts = append(parts, extra...)
+	blob := strings.ToLower(strings.Join(parts, " "))
 	return strings.Contains(blob, q)
 }
 

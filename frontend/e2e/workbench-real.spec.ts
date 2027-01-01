@@ -107,14 +107,13 @@ test('copies curated templates and inserts the selected script independently', a
   await page.goto(`/workbench?task=${task.taskId}`);
   const editor = page.locator('.monaco-editor .view-lines');
   await expect(editor).toContainText('parallelism');
-  const toggle = page.getByRole('button', {name: /右侧高级配置|right advanced sidebar/i});
-  await expect(toggle).toBeVisible();
-  const expand = page.getByRole('button', {name: /展开右侧高级配置|Expand right advanced sidebar/i});
-  if (await expand.isVisible()) {
-    await toggle.click();
-  }
   const sidebar = page.locator('[data-studio-right-sidebar]');
-  await sidebar.getByRole('button', {name: /模板管理|Template Manage/i}).click();
+  await expect(sidebar).toBeVisible();
+  const templates = sidebar.getByRole('button', {name: /模板管理|Template Manage/i});
+  if ((await templates.getAttribute('aria-pressed')) !== 'true') {
+    await templates.click();
+  }
+  await expect(templates).toHaveAttribute('aria-pressed', 'true');
   const library = sidebar.locator('.studio-template-library');
   const origins = library.getByRole('group', {name: /全部来源|All origins/i});
   await expect(origins.getByRole('button')).toHaveCount(3);

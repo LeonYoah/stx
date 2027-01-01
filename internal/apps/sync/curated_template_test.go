@@ -243,6 +243,29 @@ func TestCuratedTemplateCopiesAreIndependent(t *testing.T) {
 	if err != nil || previous.Total != 1 || previous.Items[0].ID != legacy.ID || previous.Items[0].Origin != CuratedOriginUser {
 		t.Fatalf("legacy filter did not return the old copy as a personal template: %v", err)
 	}
+	overrideByBuiltin, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{
+		Origin:  CuratedOriginOverride,
+		Section: CuratedSectionSource,
+		Q:       strings.ToUpper(builtinID),
+	}, owner)
+	if err != nil || overrideByBuiltin.Total != 1 || overrideByBuiltin.Items[0].ID != legacy.ID || overrideByBuiltin.Items[0].BuiltinID != "" {
+		t.Fatalf("legacy override filter by builtin id failed: total=%d err=%v", overrideByBuiltin.Total, err)
+	}
+	overrideWrongSection, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{
+		Origin:  CuratedOriginOverride,
+		Section: CuratedSectionSink,
+		Q:       builtinID,
+	}, owner)
+	if err != nil || overrideWrongSection.Total != 0 {
+		t.Fatalf("legacy override filter ignored section: total=%d err=%v", overrideWrongSection.Total, err)
+	}
+	userByBuiltin, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{
+		Origin: CuratedOriginUser,
+		Q:      builtinID,
+	}, owner)
+	if err != nil || userByBuiltin.Total != 0 {
+		t.Fatalf("origin=user should not match renamed copy by hidden builtin id: total=%d err=%v", userByBuiltin.Total, err)
+	}
 	for _, origin := range []string{"all", CuratedOriginBuiltin} {
 		list, err := service.ListCuratedTemplates(ctx, &ListCuratedTemplatesRequest{Origin: origin, Q: builtinID}, owner)
 		if err != nil || list.Total != 1 || list.Items[0].ID != 0 || list.Items[0].BuiltinID != builtinID {

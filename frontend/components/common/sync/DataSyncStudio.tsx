@@ -1279,6 +1279,7 @@ export function DataSyncStudio() {
     [jobs, editor.id],
   );
   const activeJob = activeJobs.find((job) => job.cancel_overdue) ?? activeJobs[0];
+  const isMountedRef = useRef(true);
   const currentTask = useRef(editor.id);
   const currentEditorContentRef = useRef(editor.content);
   const taskSwitchSeqRef = useRef(0);
@@ -1286,6 +1287,12 @@ export function DataSyncStudio() {
   const curatedWrittenContentsRef = useRef<Set<string>>(new Set());
   const curatedInsertQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingCuratedResolversRef = useRef<Set<(applied: boolean) => void>>(
+    new Set(),
+  );
+  const pendingCuratedCommitsRef = useRef<
+    Map<(applied: boolean) => void, () => void>
+  >(new Map());
+  const activeCuratedToastsRef = useRef<Set<ReturnType<typeof toast.loading>>>(
     new Set(),
   );
   useEffect(() => {
@@ -1309,8 +1316,24 @@ export function DataSyncStudio() {
   }, [editor.id, editor.content, editor.clusterId]);
 
   useEffect(() => {
+    if (!isMountedRef.current || pendingCuratedCommitsRef.current.size === 0) {
+      return;
+    }
+    const commits = Array.from(pendingCuratedCommitsRef.current.values());
+    pendingCuratedCommitsRef.current.clear();
+    commits.forEach((run) => run());
+  }, [editor]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
     const pending = pendingCuratedResolversRef.current;
+    const commits = pendingCuratedCommitsRef.current;
+    const activeToasts = activeCuratedToastsRef.current;
     return () => {
+      isMountedRef.current = false;
+      commits.clear();
+      activeToasts.forEach((id) => toast.dismiss(id));
+      activeToasts.clear();
       pending.forEach((resolve) => resolve(false));
       pending.clear();
     };
@@ -2275,6 +2298,7 @@ export function DataSyncStudio() {
       const isTargetCurrent = (
         state: Pick<EditorState, 'id' | 'content' | 'clusterId'>,
       ) =>
+        isMountedRef.current &&
         taskSwitchSeqRef.current === target.switchSeq &&
         externalContentSeqRef.current === target.externalContentSeq &&
         state.id === target.taskId &&
@@ -2292,6 +2316,11 @@ export function DataSyncStudio() {
           return;
         }
         const loadingToastId = toast.loading(t('loadingCurated'));
+        activeCuratedToastsRef.current.add(loadingToastId);
+        const dismissLoadingToast = () => {
+          activeCuratedToastsRef.current.delete(loadingToastId);
+          toast.dismiss(loadingToastId);
+        };
         try {
           const clusterIdNum = target.clusterId
             ? Number(target.clusterId)
@@ -2318,22 +2347,28 @@ export function DataSyncStudio() {
               clusterId: currentClusterIdRef.current,
             })
           ) {
-            toast.dismiss(loadingToastId);
+            dismissLoadingToast();
             return;
           }
           const applied = await new Promise<boolean>((resolve) => {
+            if (!isMountedRef.current) {
+              resolve(false);
+              return;
+            }
             let settled = false;
             const settle = (value: boolean) => {
               if (!settled) {
                 settled = true;
                 pendingCuratedResolversRef.current.delete(settle);
+                pendingCuratedCommitsRef.current.delete(settle);
                 resolve(value);
               }
             };
             pendingCuratedResolversRef.current.add(settle);
             setEditor((prev) => {
               if (!isTargetCurrent(prev)) {
-                settle(false);
+                pendingCuratedCommitsRef.current.delete(settle);
+                queueMicrotask(() => settle(false));
                 return prev;
               }
               const inserted = buildInsertedCuratedContent(
@@ -2341,30 +2376,36 @@ export function DataSyncStudio() {
                 section,
                 curatedContent,
               );
-              pendingTemplateSelectionRef.current = {
-                startOffset: inserted.startOffset,
-                endOffset: inserted.endOffset,
-              };
               curatedWrittenContentsRef.current.add(inserted.nextContent);
               const nextEditor = {...prev, content: inserted.nextContent};
-              if (nextEditor.id) {
-                markEditorDraft(
-                  nextEditor.id,
-                  nextEditor,
-                  customVariableRowsRef.current,
-                  true,
-                );
-              }
-              settle(true);
+              pendingCuratedCommitsRef.current.set(settle, () => {
+                if (!isMountedRef.current) {
+                  settle(false);
+                  return;
+                }
+                pendingTemplateSelectionRef.current = {
+                  startOffset: inserted.startOffset,
+                  endOffset: inserted.endOffset,
+                };
+                if (nextEditor.id) {
+                  markEditorDraft(
+                    nextEditor.id,
+                    nextEditor,
+                    customVariableRowsRef.current,
+                    true,
+                  );
+                }
+                settle(true);
+              });
               return nextEditor;
             });
           });
-          toast.dismiss(loadingToastId);
-          if (applied) {
+          dismissLoadingToast();
+          if (applied && isMountedRef.current) {
             toast.success(t('curatedInserted'));
           }
         } catch (error) {
-          toast.dismiss(loadingToastId);
+          dismissLoadingToast();
           if (
             isTargetCurrent({
               id: currentTask.current,

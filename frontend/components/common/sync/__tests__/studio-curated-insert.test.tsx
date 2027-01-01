@@ -79,6 +79,8 @@ vi.mock('@/lib/services', () => ({
       listGlobalVariables: async () => ({items: []}),
       getJobSparklines: async () => null,
       listJobs: async () => ({items: [], total: 0}),
+      listPluginFactories: async () => ({plugins: []}),
+      listPluginEnumCatalog: async () => ({plugins: [], env_options: []}),
       listCuratedTemplates,
       renderCuratedTemplate,
     },
@@ -161,8 +163,8 @@ function createDeferred<T>() {
   return {promise, resolve, reject};
 }
 
-async function openTemplatesSidebar() {
-  render(
+async function renderTemplatesSidebar() {
+  const rendered = render(
     <NextIntlClientProvider locale='en' messages={en} timeZone='UTC'>
       <DataSyncStudio />
     </NextIntlClientProvider>,
@@ -173,12 +175,18 @@ async function openTemplatesSidebar() {
     screen.getByRole('button', {name: en.workbenchStudio.curatedManage}),
   );
   await screen.findByText('Fake to Console');
-  return editor as HTMLTextAreaElement;
+  return {editor: editor as HTMLTextAreaElement, unmount: rendered.unmount};
+}
+
+async function openTemplatesSidebar() {
+  const {editor} = await renderTemplatesSidebar();
+  return editor;
 }
 
 describe('DataSyncStudio async curated template insert guard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    renderCuratedTemplate.mockReset();
     window.localStorage.clear();
     getClusters.mockResolvedValue({clusters});
     getTree.mockResolvedValue({items: [taskA, taskB]});
@@ -371,5 +379,63 @@ describe('DataSyncStudio async curated template insert guard', () => {
 
     expect(editor).toHaveValue(taskA.content);
     expect(successSpy).not.toHaveBeenCalled();
+  });
+
+  it('cancels in-flight and queued inserts on unmount without toasts or follow-up requests', async () => {
+    const firstDeferred = createDeferred<{content: string}>();
+    renderCuratedTemplate.mockReturnValueOnce(firstDeferred.promise);
+    const loadingSpy = vi.spyOn(toast, 'loading').mockReturnValue('loading-1');
+    const successSpy = vi.spyOn(toast, 'success');
+    const errorSpy = vi.spyOn(toast, 'error');
+    const dismissSpy = vi.spyOn(toast, 'dismiss');
+
+    const {unmount} = await renderTemplatesSidebar();
+    const insertButtons = screen.getAllByRole('button', {
+      name: en.workbenchStudio.curatedInsert,
+    });
+    fireEvent.click(insertButtons[1]);
+    fireEvent.click(insertButtons[2]);
+
+    await waitFor(() => expect(renderCuratedTemplate).toHaveBeenCalledTimes(1));
+    expect(loadingSpy).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(dismissSpy).toHaveBeenCalledWith('loading-1');
+
+    firstDeferred.resolve({content: sourceTemplate.content});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(renderCuratedTemplate).toHaveBeenCalledTimes(1);
+    expect(loadingSpy).toHaveBeenCalledTimes(1);
+    expect(successSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('suppresses error toast and skips queued inserts when first request fails after unmount', async () => {
+    const firstDeferred = createDeferred<{content: string}>();
+    renderCuratedTemplate.mockReturnValueOnce(firstDeferred.promise);
+    const loadingSpy = vi.spyOn(toast, 'loading').mockReturnValue('loading-2');
+    const successSpy = vi.spyOn(toast, 'success');
+    const errorSpy = vi.spyOn(toast, 'error');
+    const dismissSpy = vi.spyOn(toast, 'dismiss');
+
+    const {unmount} = await renderTemplatesSidebar();
+    const insertButtons = screen.getAllByRole('button', {
+      name: en.workbenchStudio.curatedInsert,
+    });
+    fireEvent.click(insertButtons[1]);
+    fireEvent.click(insertButtons[2]);
+
+    await waitFor(() => expect(renderCuratedTemplate).toHaveBeenCalledTimes(1));
+    unmount();
+    expect(dismissSpy).toHaveBeenCalledWith('loading-2');
+
+    firstDeferred.reject(new Error('network down'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(renderCuratedTemplate).toHaveBeenCalledTimes(1);
+    expect(loadingSpy).toHaveBeenCalledTimes(1);
+    expect(successSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });

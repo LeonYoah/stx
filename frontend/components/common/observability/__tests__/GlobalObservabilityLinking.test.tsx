@@ -786,85 +786,132 @@ describe('Global observability linking flows', () => {
   });
 
   it('ClusterEmbeddedMonitoring counts only completed template runs as succeeded and shows unknown when K8s snapshot is null', async () => {
-    const nowIso = new Date().toISOString();
-    mocks.listK8sApplications.mockResolvedValueOnce([
-      {
-        cluster_id: 19,
-        name: 'app-run-1',
-        namespace: 'st-apps',
-        status: 'RUNNING',
-        phase: 'Running',
-        started_at: nowIso,
-      },
-      {
-        cluster_id: 19,
-        name: 'app-run-2',
-        namespace: 'st-apps',
-        status: 'CANCELED',
-        phase: 'Canceled',
-        started_at: nowIso,
-      },
-      {
-        cluster_id: 19,
-        name: 'app-run-3',
-        namespace: 'st-apps',
-        status: 'COMPLETED',
-        phase: 'Completed',
-        started_at: nowIso,
-      },
-    ]);
-    const tplCluster: ClusterInfo = {
-      ...baseCluster,
-      id: 19,
-      name: 'app-tpl-1',
-      infra_type: 'kubernetes_application_template',
-    };
-
-    const {unmount} = wrap(
-      <ClusterEmbeddedMonitoring cluster={tplCluster} nodes={[]} />,
-    );
-
-    const succeededBtn = await screen.findByRole('button', {
-      name: /Highlight 成功/,
-    });
-    expect(within(succeededBtn).getByTitle('1')).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', {name: /Highlight 失败/}),
-    ).not.toBeInTheDocument();
-    unmount();
-
-    mocks.getClusters.mockResolvedValueOnce({
-      source: 'prometheus',
-      range: '1h',
-      start_ms: 1700000000000,
-      end_ms: 1700003600000,
-      step_seconds: 60,
-      cell_seconds: 300,
-      clusters: [],
-      nodes: [],
-      signals: null,
-      series: [
+    vi.useFakeTimers({toFake: ['Date']});
+    try {
+      const fixedNow = '2027-01-01T03:09:00Z';
+      vi.setSystemTime(new Date(fixedNow));
+      mocks.listK8sApplications.mockResolvedValueOnce([
         {
-          key: 'heap',
-          label: 'stsession-master-0',
-          points: [[1700000000000, 40]],
+          cluster_id: 19,
+          name: 'app-run-1',
+          namespace: 'st-apps',
+          status: 'RUNNING',
+          phase: 'Running',
+          started_at: fixedNow,
         },
-      ],
-    });
-    mocks.getClusterK8sResources.mockRejectedValueOnce(new Error('timeout'));
+        {
+          cluster_id: 19,
+          name: 'app-run-2',
+          namespace: 'st-apps',
+          status: 'CANCELED',
+          phase: 'Canceled',
+          started_at: fixedNow,
+        },
+        {
+          cluster_id: 19,
+          name: 'app-run-3',
+          namespace: 'st-apps',
+          status: 'COMPLETED',
+          phase: 'Completed',
+          started_at: fixedNow,
+        },
+      ]);
+      const tplCluster: ClusterInfo = {
+        ...baseCluster,
+        id: 19,
+        name: 'app-tpl-1',
+        infra_type: 'kubernetes_application_template',
+      };
 
-    const sessionCluster: ClusterInfo = {
-      ...baseCluster,
-      id: 21,
-      name: 'k8s-session',
-      infra_type: 'kubernetes_session',
-    };
+      const {unmount} = wrap(
+        <ClusterEmbeddedMonitoring cluster={tplCluster} nodes={[]} />,
+      );
 
-    wrap(<ClusterEmbeddedMonitoring cluster={sessionCluster} nodes={[]} />);
+      const succeededBtn = await screen.findByRole('button', {
+        name: /Highlight 成功/,
+      });
+      expect(within(succeededBtn).getByTitle('1')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', {name: /Highlight 失败/}),
+      ).not.toBeInTheDocument();
+      unmount();
 
-    expect(await screen.findByText('未知')).toBeInTheDocument();
-    expect(screen.queryByText('正常')).not.toBeInTheDocument();
+      mocks.getClusters.mockResolvedValueOnce({
+        source: 'prometheus',
+        range: '1h',
+        start_ms: 1700000000000,
+        end_ms: 1700003600000,
+        step_seconds: 60,
+        cell_seconds: 300,
+        clusters: [],
+        nodes: [],
+        signals: null,
+        series: [
+          {
+            key: 'heap',
+            label: 'stsession-master-0',
+            points: [[1700000000000, 40]],
+          },
+        ],
+      });
+      mocks.getClusterK8sResources.mockRejectedValueOnce(new Error('timeout'));
+
+      const sessionCluster: ClusterInfo = {
+        ...baseCluster,
+        id: 21,
+        name: 'k8s-session',
+        infra_type: 'kubernetes_session',
+      };
+
+      wrap(<ClusterEmbeddedMonitoring cluster={sessionCluster} nodes={[]} />);
+
+      expect(await screen.findByText('未知')).toBeInTheDocument();
+      expect(screen.queryByText('正常')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
+
+  it.each([
+    '2027-01-01T02:45:00Z',
+    '2027-01-01T03:09:00Z',
+    '2027-01-01T03:18:00Z',
+    '2026-10-15T00:05:00Z',
+  ])(
+    'ClusterEmbeddedMonitoring preserves latest 24h template bucket at %s',
+    async (fixedNow) => {
+      vi.useFakeTimers({toFake: ['Date']});
+      try {
+        vi.setSystemTime(new Date(fixedNow));
+        mocks.listK8sApplications.mockResolvedValueOnce([
+          {
+            cluster_id: 19,
+            name: 'app-run-ok',
+            namespace: 'st-apps',
+            status: 'COMPLETED',
+            phase: 'Completed',
+            started_at: fixedNow,
+          },
+        ]);
+        const tplCluster: ClusterInfo = {
+          ...baseCluster,
+          id: 19,
+          name: 'app-tpl-1',
+          infra_type: 'kubernetes_application_template',
+        };
+        const {unmount} = wrap(
+          <ClusterEmbeddedMonitoring cluster={tplCluster} nodes={[]} />,
+        );
+        const succeededBtn = await screen.findByRole('button', {
+          name: /Highlight 成功/,
+        });
+        expect(within(succeededBtn).getByTitle('1')).toBeInTheDocument();
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('ClusterTab filters chart series and node table rows by query.node', async () => {
     mocks.getClusters.mockResolvedValueOnce({

@@ -67,7 +67,11 @@ import {
   type HomeClusterDashboard,
   type HomeDashboardSeries,
 } from '@/lib/services/dashboard';
-import {createAxisTickFormatter, formatDateTimeMinuteTz} from '@/lib/timezone';
+import {
+  createAxisTickFormatter,
+  formatCompositionPeriods,
+  formatDateTimeMinuteTz,
+} from '@/lib/timezone';
 import {cn} from '@/lib/utils';
 import {formatBytes, formatDurationSeconds} from './dashboard-format';
 import {
@@ -496,7 +500,10 @@ export function ClusterTab({
           values: slotTimestamps.map((_, idx) => bucketed.get(idx)?.value ?? null),
         };
       });
-      return {series, periods: slotTimestamps.map(formatAxis)};
+      return {
+        series,
+        periods: formatCompositionPeriods(slotTimestamps, chartWindow),
+      };
     }
 
     const timestamps = Array.from(
@@ -520,8 +527,8 @@ export function ClusterTab({
         values: picked.map((ts) => values.get(ts) ?? null),
       };
     });
-    return {series, periods: picked.map(formatAxis)};
-  }, [byKey, chartWindow, formatAxis, t]);
+    return {series, periods: formatCompositionPeriods(picked)};
+  }, [byKey, chartWindow, t]);
 
   const cards = (data?.clusters ?? []).filter(
     (card) => getClusterCapabilities(card.infra_type).hasPersistentNodes,

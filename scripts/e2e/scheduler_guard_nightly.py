@@ -1011,11 +1011,48 @@ class Runner:
         raise RuntimeError(f"workflow {wf_code} timed out waiting terminal; last={last}")
 
     def fetch_ds_task_log(self, task_instance_id: int) -> str:
-        resp = self.ds_req("GET", "/log/detail", params={"taskInstanceId": str(task_instance_id), "skipLineNum": "0", "limit": "10000"})
+        url = self.ds_base + "/log/detail?" + urllib.parse.urlencode(
+            {"taskInstanceId": str(task_instance_id), "skipLineNum": "0", "limit": "10000"}
+        )
+        status, resp = http_json(self.ds_opener, "GET", url, timeout=30.0)
+        if status >= 400 or resp.get("code") != 0:
+            return ""
         data = resp.get("data")
         if isinstance(data, dict):
             return str(data.get("message") or "")
-        return str(data or "")
+        if data is None:
+            return ""
+        return str(data)
+
+    def wait_ds_task_log(
+        self,
+        task_instance_id: int,
+        required_groups: list[list[str]],
+        *,
+        timeout_s: float = 15.0,
+        save_name: str = "",
+    ) -> str:
+        deadline = time.time() + timeout_s
+        last_log = ""
+        while True:
+            last_log = self.fetch_ds_task_log(task_instance_id)
+            if all(any(token in last_log for token in group) for group in required_groups):
+                break
+            if time.time() >= deadline:
+                break
+            time.sleep(0.5)
+        if save_name:
+            log_path = os.path.join(self.evidence_dir, f"ds-log-{save_name}.txt")
+            with open(log_path, "w", encoding="utf-8") as fh:
+                fh.write(last_log)
+        missing = [group for group in required_groups if not any(token in last_log for token in group)]
+        if missing:
+            tail = "\n".join(last_log.splitlines()[-40:])
+            raise RuntimeError(
+                f"DS task log {save_name or task_instance_id} missing markers {missing} after {timeout_s}s; "
+                f"log_len={len(last_log)} tail:\n{tail}"
+            )
+        return last_log
 
     def wait_engine_running_for_task(self, task_id: int, timeout_s: float = 60.0) -> tuple[dict, dict]:
         deadline = time.time() + timeout_s
@@ -1200,11 +1237,11 @@ class Runner:
         self.start_ds_workflow(wf_ok["workflow_code"])
         pi, ti = self.wait_ds_done(wf_ok["workflow_code"])
         self.wait_guards_zero()
-        log_ok = self.fetch_ds_task_log(int(ti["id"]))
         jobs_ok = self.stx_jobs_for_task(t_ok["id"])
         cancels = [e for e in self.proxy.events_since(off) if e.get("event") == "request_received" and e.get("path") == CANCEL_BY_REF_PATH]
-        if pi["state"] != "SUCCESS" or jobs_ok[0]["status"] != "success" or cancels or "STX metrics final" not in log_ok:
+        if pi["state"] != "SUCCESS" or jobs_ok[0]["status"] != "success" or cancels:
             raise RuntimeError(f"lifecycle-ok failed: pi={pi['state']} job={jobs_ok[0]} cancels={len(cancels)}")
+        self.wait_ds_task_log(int(ti["id"]), [["STX metrics final"]], save_name="lifecycle-ok")
         self.record_result("lifecycle-ok", {"ds": pi["state"], "stx": jobs_ok[0]["status"]})
 
         t_fail = self.create_task("lifecycle-fail", batch_fail_hocon())
@@ -1213,13 +1250,18 @@ class Runner:
         self.start_ds_workflow(wf_fail["workflow_code"])
         pi, ti = self.wait_ds_done(wf_fail["workflow_code"])
         self.wait_guards_zero()
-        log_fail = self.fetch_ds_task_log(int(ti["id"]))
         jobs_fail = self.stx_jobs_for_task(t_fail["id"])
         cancels = [e for e in self.proxy.events_since(off) if e.get("event") == "request_received" and e.get("path") == CANCEL_BY_REF_PATH]
-        if pi["state"] != "FAILURE" or jobs_fail[0]["status"] != "failed" or cancels or "STX metrics final" not in log_fail:
+        if pi["state"] != "FAILURE" or jobs_fail[0]["status"] != "failed" or cancels:
             raise RuntimeError(f"lifecycle-fail failed: pi={pi['state']} job={jobs_fail[0]} cancels={len(cancels)}")
-        if "nightly_intentional_failure" not in log_fail and "TransformException" not in log_fail and "NumberFormatException" not in log_fail:
-            raise RuntimeError(f"lifecycle-fail missing failure tail log snippet")
+        self.wait_ds_task_log(
+            int(ti["id"]),
+            [
+                ["STX metrics final"],
+                ["nightly_intentional_failure", "TransformException", "NumberFormatException"],
+            ],
+            save_name="lifecycle-fail",
+        )
         self.record_result("lifecycle-fail", {"ds": pi["state"], "stx": jobs_fail[0]["status"]})
 
         t_cancel = self.create_task("lifecycle-stx-cancel", batch_ok_hocon(20000, 200))

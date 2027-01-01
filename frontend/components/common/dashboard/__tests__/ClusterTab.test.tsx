@@ -902,4 +902,44 @@ describe('ClusterTab', () => {
     const assignedColors = colorEntries.map((entry) => entry.split('=')[1]);
     expect(new Set(assignedColors).size).toBe(4);
   });
+
+  it('keeps unique CompositionChart period labels across a cross-year 24h window', async () => {
+    const start = Date.parse('2026-12-31T03:09:00Z');
+    const end = Date.parse('2027-01-01T03:09:00Z');
+    const crossYear: HomeClusterDashboard = {
+      ...dashboard('prometheus'),
+      range: '24h',
+      start_ms: start,
+      end_ms: end,
+      step_seconds: 300,
+      cell_seconds: 1800,
+      series: [
+        {
+          key: 'job_state',
+          label: 'running',
+          points: [
+            [start, 1],
+            [end, 4],
+          ],
+        },
+      ],
+    };
+    home.getClusters.mockResolvedValueOnce(crossYear);
+    render(
+      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+        <ClusterTab query={{...query, range: '24h'}} update={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+
+    const compEl = await screen.findByTestId('composition');
+    const periods = (compEl.getAttribute('data-periods') ?? '').split('|');
+    expect(periods).toHaveLength(24);
+    expect(new Set(periods).size).toBe(24);
+    expect(periods[0]).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
+    const compValues = JSON.parse(compEl.getAttribute('data-values') ?? '[]') as {
+      id: string;
+      values: (number | null)[];
+    }[];
+    expect(compValues[0].values[compValues[0].values.length - 1]).toBe(4);
+  });
 });

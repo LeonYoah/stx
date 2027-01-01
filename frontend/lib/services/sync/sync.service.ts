@@ -98,6 +98,10 @@ function normalizeTaskBundleSummary(
   return {
     environment: data?.environment,
     target_environment: data?.target_environment,
+    first_task_id: data?.first_task_id,
+    overwrite_cluster_ids: Array.isArray(data?.overwrite_cluster_ids)
+      ? data.overwrite_cluster_ids
+      : undefined,
     prod_overwrite_warning: Boolean(data?.prod_overwrite_warning),
     can_fill_prod_secrets: Boolean(data?.can_fill_prod_secrets),
     local_conflicts: Array.isArray(data?.local_conflicts)

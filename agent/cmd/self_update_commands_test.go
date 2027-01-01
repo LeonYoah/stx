@@ -119,7 +119,6 @@ func TestAgentSelfUpdateExecFailureRestoresBackup(t *testing.T) {
 	if !h.restored {
 		t.Fatal("exec failure must restore the backup binary")
 	}
-	// 锁已释放，可再次升级 / lock released so another attempt is possible
 	if !a.selfUpdateMu.TryLock() {
 		t.Fatal("self-update lock not released")
 	}
@@ -176,7 +175,7 @@ func TestAgentUpdateProxyJars(t *testing.T) {
 	_ = os.WriteFile(src, []byte("new"), 0o644)
 
 	empty := t.TempDir()
-	proxyLibDirs = func() []string { return []string{empty} }
+	proxyLibDirs = func(...string) []string { return []string{empty} }
 	resp, err := a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{"jar_paths": src}), nil)
 	if err != nil || !strings.Contains(resp.Output, `"skipped":true`) {
 		t.Fatalf("resp=%+v err=%v", resp, err)
@@ -184,7 +183,7 @@ func TestAgentUpdateProxyJars(t *testing.T) {
 
 	installed := t.TempDir()
 	_ = os.WriteFile(filepath.Join(installed, "stx-java-proxy-v3.jar"), []byte("old"), 0o644)
-	proxyLibDirs = func() []string { return []string{empty, installed} }
+	proxyLibDirs = func(...string) []string { return []string{empty, installed} }
 	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{"jar_paths": src}), nil)
 	if err != nil || resp.Status != pb.CommandStatus_SUCCESS {
 		t.Fatalf("resp=%+v err=%v", resp, err)
@@ -215,7 +214,7 @@ func TestAgentUpdateProxyJarsRestartsRunningProxy(t *testing.T) {
 	runningDir := t.TempDir()
 	runningJar := filepath.Join(runningDir, "stx-java-proxy-v2.jar")
 	_ = os.WriteFile(runningJar, []byte("old-running"), 0o644)
-	proxyLibDirs = func() []string { return []string{installed} }
+	proxyLibDirs = func(...string) []string { return []string{installed} }
 	proxyRunningJarsFn = func(context.Context, []string) []string { return []string{runningJar} }
 	var gotDirs []string
 	proxyRestartFn = func(ctx context.Context, dirs []string, rollback func() error) []installer.ProxyRestartResult {
@@ -280,12 +279,22 @@ func TestAgentRollbackProxyJars(t *testing.T) {
 	installed := t.TempDir()
 	jar := filepath.Join(installed, "stx-java-proxy-v3.jar")
 	_ = os.WriteFile(jar, []byte("new"), 0o644)
-	proxyLibDirs = func() []string { return []string{installed} }
+	proxyLibDirs = func(...string) []string { return []string{installed} }
 	resp, err := a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentRollbackProxyJars, nil), nil)
 	if err != nil || !strings.Contains(resp.Output, `"skipped":true`) {
 		t.Fatalf("without backups the rollback must be skipped: resp=%+v err=%v", resp, err)
 	}
-	_ = os.WriteFile(jar+".bak", []byte("old"), 0o644)
+	_ = os.WriteFile(jar+".bak", []byte("unrelated"), 0o644)
+	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentRollbackProxyJars, nil), nil)
+	if err != nil || !strings.Contains(resp.Output, `"skipped":true`) {
+		t.Fatalf("historical backup restored: %+v %v", resp, err)
+	}
+	src := filepath.Join(t.TempDir(), filepath.Base(jar))
+	_ = os.WriteFile(src, []byte("new"), 0o644)
+	_ = os.WriteFile(jar, []byte("old"), 0o644)
+	if _, err := a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{"jar_paths": src}), nil); err != nil {
+		t.Fatal(err)
+	}
 	restarted := false
 	proxyRestartFn = func(ctx context.Context, dirs []string, rollback func() error) []installer.ProxyRestartResult {
 		restarted = true
@@ -325,7 +334,7 @@ func TestAgentUpdateAndRollbackPreviewSinkOnWorkerOnlyNode(t *testing.T) {
 	_ = os.WriteFile(previewSrc, []byte("preview-v1"), 0o644)
 
 	workerLibDir := filepath.Join(t.TempDir(), "worker-agent", "lib")
-	proxyLibDirs = func() []string { return []string{workerLibDir} }
+	proxyLibDirs = func(...string) []string { return []string{workerLibDir} }
 	previewSinkDefaultLibDir = func() string { return workerLibDir }
 	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
 		t.Fatal("proxyRestartFn must not run on worker-only node")
@@ -367,7 +376,7 @@ func TestAgentUpdateAndRollbackPreviewSinkOnWorkerOnlyNode(t *testing.T) {
 	}
 
 	emptyDir := t.TempDir()
-	proxyLibDirs = func() []string { return []string{emptyDir} }
+	proxyLibDirs = func(...string) []string { return []string{emptyDir} }
 	previewSinkDefaultLibDir = func() string { return filepath.Join(emptyDir, "unused") }
 	resp, err = a.handleManagedUpgradeCommand(context.Background(), upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{
 		"jar_paths": proxySrc,
@@ -395,7 +404,7 @@ func TestAgentUpdateProxyJarsSkipsMatchingHashesWithoutBackupOrRestart(t *testin
 	if err := os.WriteFile(dst, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	proxyLibDirs = func() []string { return []string{dir} }
+	proxyLibDirs = func(...string) []string { return []string{dir} }
 	restarts := 0
 	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
 		restarts++
@@ -438,7 +447,7 @@ func TestAgentUpdatePreviewSinkDoesNotRestartProxy(t *testing.T) {
 	if err := os.WriteFile(src, []byte("new-preview"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	proxyLibDirs = func() []string { return []string{dir} }
+	proxyLibDirs = func(...string) []string { return []string{dir} }
 	restarts := 0
 	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
 		restarts++
@@ -473,7 +482,7 @@ func TestAgentUpdateProxyRestartsWhenProxyJarChanges(t *testing.T) {
 	if err := os.WriteFile(src, []byte("new-proxy"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	proxyLibDirs = func() []string { return []string{dir} }
+	proxyLibDirs = func(...string) []string { return []string{dir} }
 	restarts := 0
 	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult {
 		restarts++
@@ -490,5 +499,156 @@ func TestAgentUpdateProxyRestartsWhenProxyJarChanges(t *testing.T) {
 	}
 	if data, err := os.ReadFile(dst); err != nil || string(data) != "new-proxy" {
 		t.Fatalf("proxy jar was not updated: err=%v data=%q", err, data)
+	}
+}
+
+func TestSupportJarCopiesRollbackOnlyThisUpdate(t *testing.T) {
+	installSelfUpdateHooks(t)
+	a := &Agent{}
+	ctx := context.Background()
+	primary, secondary, src := t.TempDir(), t.TempDir(), t.TempDir()
+	empty := t.TempDir()
+	proxyLibDirs = func(...string) []string { return []string{primary, empty, secondary, primary} }
+	write := func(dir, name, value string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	check := func(path, value string) {
+		t.Helper()
+		if data, err := os.ReadFile(path); err != nil || string(data) != value {
+			t.Fatalf("%s: got %q, %v, want %q", path, data, err, value)
+		}
+	}
+	const v2 = "stx-java-proxy-v2.jar"
+	const v3 = "stx-java-proxy-v3.jar"
+	const sink = "stx-preview-sink.jar"
+	legacy := write(primary, "stx-java-proxy.jar", "legacy")
+	if got := resolveProxyJarDir(); got != primary {
+		t.Fatalf("legacy proxy directory = %q", got)
+	}
+	unchanged := write(secondary, v2, "current")
+	write(secondary, v2+".bak", "historical")
+	write(primary, v2+".bak", "historical")
+	old := map[string]string{}
+	for _, dir := range []string{primary, secondary} {
+		for _, name := range []string{v3, sink} {
+			value := "before-" + dir + name
+			old[write(dir, name, value)] = value
+		}
+	}
+	jars := strings.Join([]string{write(src, v2, "current"), write(src, v3, "next"), write(src, sink, "next")}, ",")
+	params := map[string]string{"jar_paths": jars, "jar_update_id": "run-2"}
+	resp, err := a.handleAgentUpdateProxyJars(ctx, upgradeCmd(subCommandAgentUpdateProxyJars, params))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result proxyJarUpdateResult
+	if err = json.Unmarshal([]byte(resp.Output), &result); err != nil || len(result.Updated) != 5 || len(result.BackedUp) != 4 {
+		t.Fatalf("unexpected changes %s, err=%v", resp.Output, err)
+	}
+	for dst, before := range old {
+		check(dst, "next")
+		check(dst+".bak", before)
+	}
+	check(unchanged, "current")
+	check(unchanged+".bak", "historical")
+	check(legacy, "legacy")
+	if entries, err := os.ReadDir(empty); err != nil || len(entries) != 0 {
+		t.Fatalf("created files in unrelated dir %v: %v", entries, err)
+	}
+	restarts := 0
+	proxyRestartFn = func(context.Context, []string, func() error) []installer.ProxyRestartResult { restarts++; return nil }
+	rollback := func(id string, skipped bool) {
+		t.Helper()
+		resp, err := a.handleAgentRollbackProxyJars(ctx, upgradeCmd(subCommandAgentRollbackProxyJars, map[string]string{"jar_update_id": id}))
+		if err != nil || strings.Contains(resp.Output, `"skipped":true`) != skipped {
+			t.Fatalf("rollback %s: %+v, %v", id, resp, err)
+		}
+	}
+	if resp, err := a.handleAgentUpdateProxyJars(ctx, upgradeCmd(subCommandAgentUpdateProxyJars, params)); err != nil || !strings.Contains(resp.Output, `"skipped":true`) {
+		t.Fatalf("repeated delivery %+v: %v", resp, err)
+	}
+	rollback("run-1", true)
+	check(filepath.Join(primary, v2), "current")
+	rollback("run-2", false)
+	rollback("run-2", true)
+	if restarts != 1 {
+		t.Fatalf("restarts=%d", restarts)
+	}
+	for dst, before := range old {
+		check(dst, before)
+	}
+	check(unchanged, "current")
+	check(unchanged+".bak", "historical")
+	check(filepath.Join(primary, v2+".bak"), "historical")
+	if _, err := os.Stat(filepath.Join(primary, v2)); !os.IsNotExist(err) {
+		t.Fatalf("newly installed JAR not removed: %v", err)
+	}
+}
+
+func TestSupportJarFailedUpdateUndoesEarlierCopies(t *testing.T) {
+	installSelfUpdateHooks(t)
+	a := &Agent{}
+	dir, srcDir := t.TempDir(), t.TempDir()
+	proxyLibDirs = func(...string) []string { return []string{dir} }
+	const name = "stx-java-proxy-v3.jar"
+	dst, src := filepath.Join(dir, name), filepath.Join(srcDir, name)
+	if err := os.WriteFile(dst, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("next"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{"jar_paths": src + "," + filepath.Join(srcDir, "stx-preview-sink.jar")})
+	if _, err := a.handleAgentUpdateProxyJars(context.Background(), cmd); err == nil {
+		t.Fatal("missing source accepted")
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "old" {
+		t.Fatalf("failed update left %q: %v", got, err)
+	}
+	if len(a.proxyJarUpdate.changes) != 0 {
+		t.Fatal("already undone changes still pending")
+	}
+}
+
+func TestSupportJarRollbackValidatesBackupAndContinues(t *testing.T) {
+	installSelfUpdateHooks(t)
+	dir, srcDir := t.TempDir(), t.TempDir()
+	proxyLibDirs = func(...string) []string { return []string{dir} }
+	ctx := context.Background()
+	a := &Agent{}
+	const first = "stx-preview-sink.jar"
+	const second = "stx-preview-sink-v3.jar"
+	var paths []string
+	for _, name := range []string{first, second} {
+		path := filepath.Join(srcDir, name)
+		paths = append(paths, path)
+		if err := os.WriteFile(path, []byte("next"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("before"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.handleAgentUpdateProxyJars(ctx, upgradeCmd(subCommandAgentUpdateProxyJars, map[string]string{"jar_paths": strings.Join(paths, ",")})); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, second+".bak"), []byte("unrelated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.handleAgentRollbackProxyJars(ctx, upgradeCmd(subCommandAgentRollbackProxyJars, nil)); err == nil {
+		t.Fatal("unexpected backup accepted")
+	}
+	for name, want := range map[string]string{first: "before", second: "next"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Fatalf("%s=%s err=%v", name, got, err)
+		}
+	}
+	if len(a.proxyJarUpdate.changes) != 1 || filepath.Base(a.proxyJarUpdate.changes[0].dst) != second {
+		t.Fatalf("unexpected pending changes %+v", a.proxyJarUpdate.changes)
 	}
 }

@@ -243,6 +243,7 @@ export type StudioLayoutPrefs = {
 
 export const STUDIO_LEFT_WIDTH_MIN = 180;
 export const STUDIO_LEFT_WIDTH_MAX = 420;
+export const STUDIO_RAIL_WIDTH = 40;
 export const STUDIO_RIGHT_WIDTH_MIN = 280;
 export const STUDIO_RIGHT_WIDTH_MAX = 560;
 export const STUDIO_CONSOLE_HEIGHT_MIN = 140;
@@ -363,7 +364,7 @@ export function buildStudioGridTemplateColumns(
 ): string {
   const left = leftCollapsed ? '0px' : `${clampStudioLeftWidth(leftWidth)}px`;
   const right = rightCollapsed
-    ? '0px'
+    ? `${STUDIO_RAIL_WIDTH}px`
     : `${clampStudioRightWidth(rightWidth)}px`;
   return `${left} minmax(0,1fr) ${right}`;
 }
@@ -465,7 +466,10 @@ export function resolveEffectiveStudioLayout(
   let maxRightWidth = STUDIO_RIGHT_WIDTH_MAX;
 
   if (containerWidth > 0 && (!dockedLeftCollapsed || !dockedRightCollapsed)) {
-    const budget = Math.max(0, containerWidth - STUDIO_CENTER_MIN_WIDTH);
+    const budget = Math.max(
+      0,
+      containerWidth - STUDIO_CENTER_MIN_WIDTH - (dockedRightCollapsed ? STUDIO_RAIL_WIDTH : 0),
+    );
     if (!dockedLeftCollapsed && !dockedRightCollapsed) {
       const floorLeft = Math.min(STUDIO_LEFT_WIDTH_MIN, budget);
       const floorRight = Math.min(STUDIO_RIGHT_WIDTH_MIN, budget);
@@ -541,7 +545,7 @@ export function resolveEffectiveStudioLayout(
     maxRightWidth,
     effectiveConsoleHeight,
     maxConsoleHeight,
-    gridTemplateColumns: `${dockedLeftCollapsed ? '0px' : `${effectiveLeftWidth}px`} minmax(0,1fr) ${dockedRightCollapsed ? '0px' : `${effectiveRightWidth}px`}`,
+    gridTemplateColumns: `${dockedLeftCollapsed ? '0px' : `${effectiveLeftWidth}px`} minmax(0,1fr) ${overlaySidebars ? 0 : dockedRightCollapsed ? STUDIO_RAIL_WIDTH : effectiveRightWidth}px`,
     gridTemplateRows: consoleMaximized
       ? '0px minmax(0,1fr)'
       : `minmax(0,1fr) ${effectiveConsoleHeight}px`,
@@ -2109,6 +2113,7 @@ export function filterTree(
   keyword: string,
   filterScope: TreeFilterScope = 'all',
   currentUserId?: number,
+  clusterFilter = 'all',
 ): SyncTaskTreeNode[] {
   const trimmed = keyword.trim().toLowerCase();
 
@@ -2119,6 +2124,7 @@ export function filterTree(
         keyword,
         filterScope,
         currentUserId,
+        clusterFilter,
       );
 
       if (node.node_type === 'folder') {
@@ -2132,12 +2138,15 @@ export function filterTree(
           filterScope,
           currentUserId,
         );
-        if (matchesKeyword && matchesScope) {
+        if (clusterFilter === 'all' && matchesKeyword && matchesScope) {
           return {...node, children};
         }
         return null;
       }
 
+      if (clusterFilter !== 'all' && String(node.cluster_id ?? 0) !== clusterFilter) {
+        return null;
+      }
       const matchesKeyword =
         !trimmed || node.name.toLowerCase().includes(trimmed);
       const matchesScope = isNodeMatchingScope(

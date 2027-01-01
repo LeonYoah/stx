@@ -43,7 +43,7 @@ import (
 )
 
 const (
-	stxJavaProxyHomeEnvVar         = "STX_JAVA_PROXY_HOME"
+	stxJavaProxyHomeEnvVar         = seatunnelmeta.STXJavaProxyHome
 	stxJavaProxyJarEnvVar          = "STX_JAVA_PROXY_JAR"
 	stxJavaProxyScriptEnvVar       = "STX_JAVA_PROXY_SCRIPT"
 	stxJavaProxyLaunchEnvVar       = "STX_JAVA_PROXY_LAUNCH"
@@ -1368,21 +1368,9 @@ func stxJavaProxyJarCandidates(installDir string, seatunnelVersion string) []str
 	return dedupeStrings(candidates)
 }
 
-func stxJavaProxyLibDirCandidates(installDir string) []string {
-	candidates := make([]string, 0, 9)
-	if homeDir := strings.TrimSpace(os.Getenv(stxJavaProxyHomeEnvVar)); homeDir != "" {
-		candidates = append(candidates, filepath.Join(homeDir, "lib"))
-	}
-	candidates = append(candidates,
-		filepath.Join(stxJavaProxyDefaultSupportDir, "lib"),
-		stxJavaProxyControlPlaneLibDir,
-		"/opt/stx/default-lib",
-		filepath.Join(installDir, "lib"),
-		"lib",
-	)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		candidates = append(candidates, filepath.Join(home, stxJavaProxyUserSupportDirName, "lib"))
-	}
+func stxJavaProxyLibDirCandidates(installDirs ...string) []string {
+	home, _ := os.UserHomeDir()
+	candidates := seatunnelmeta.SupportJarLibDirs(os.Getenv(stxJavaProxyHomeEnvVar), home, installDirs...)
 	if executable, err := os.Executable(); err == nil {
 		execDir := filepath.Dir(executable)
 		candidates = append(
@@ -1907,6 +1895,6 @@ func EncodeRuntimeStorageContentBase64(content []byte) string {
 	return base64.StdEncoding.EncodeToString(content)
 }
 
-func STXJavaProxyLibDirs() []string {
-	return stxJavaProxyLibDirCandidates("")
+func STXJavaProxyLibDirs(installDirs ...string) []string {
+	return stxJavaProxyLibDirCandidates(installDirs...)
 }

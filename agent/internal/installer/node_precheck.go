@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-// Package installer provides SeaTunnel installation management for the Agent.
-// installer 包提供 Agent 的 SeaTunnel 安装管理功能。
 package installer
 
 import (
@@ -35,18 +33,15 @@ import (
 	"time"
 
 	processmanager "github.com/LeonYoah/stx/agent/internal/process"
+	"github.com/LeonYoah/stx/internal/seatunnel"
 )
 
-// NodePrecheckResult represents the result of a node precheck
-// NodePrecheckResult 表示节点预检查的结果
 type NodePrecheckResult struct {
 	Success bool              `json:"success"`
 	Message string            `json:"message"`
 	Details map[string]string `json:"details,omitempty"`
 }
 
-// CheckPortListening checks if a port is listening (service is running)
-// CheckPortListening 检查端口是否正在监听（服务正在运行）
 func CheckPortListening(port int) *NodePrecheckResult {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
@@ -63,8 +58,6 @@ func CheckPortListening(port int) *NodePrecheckResult {
 	}
 }
 
-// CheckTCPConnection checks whether a remote TCP endpoint is reachable.
-// CheckTCPConnection 检查远程 TCP 端点是否可达。
 func CheckTCPConnection(host string, port int, timeout time.Duration) *NodePrecheckResult {
 	if strings.TrimSpace(host) == "" || port <= 0 {
 		return &NodePrecheckResult{
@@ -95,8 +88,6 @@ func CheckTCPConnection(host string, port int, timeout time.Duration) *NodePrech
 	}
 }
 
-// CheckDirectoryExists checks if a directory exists and is writable
-// CheckDirectoryExists 检查目录是否存在且可写
 func CheckDirectoryExists(path string) *NodePrecheckResult {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
@@ -119,7 +110,6 @@ func CheckDirectoryExists(path string) *NodePrecheckResult {
 		}
 	}
 
-	// Check if writable by creating a temp file
 	testFile := fmt.Sprintf("%s/.seatunnel_write_test_%d", path, time.Now().UnixNano())
 	f, err := os.Create(testFile)
 	if err != nil {
@@ -137,9 +127,6 @@ func CheckDirectoryExists(path string) *NodePrecheckResult {
 	}
 }
 
-// CheckPathReady checks whether a local directory path exists and is writable,
-// or can be created because its parent directory is writable.
-// CheckPathReady 检查本地目录路径是否已存在可写，或其父目录是否可写从而可以创建。
 func CheckPathReady(path string) *NodePrecheckResult {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -166,8 +153,6 @@ func CheckPathReady(path string) *NodePrecheckResult {
 		}
 	}
 
-	// 安装用的是 MkdirAll：中间目录可以还不存在，真正要可写的是最近一个已经存在的祖先。
-	// Install uses MkdirAll: intermediate directories may be missing. The nearest existing ancestor must be writable.
 	parent := nearestExistingAncestor(normalized)
 	parentResult := CheckDirectoryExists(parent)
 	if !parentResult.Success {
@@ -191,8 +176,6 @@ func CheckPathReady(path string) *NodePrecheckResult {
 	}
 }
 
-// nearestExistingAncestor 从目标的父目录往上找，直到碰到已经存在的路径。
-// nearestExistingAncestor walks up from the target's parent until it finds a path that exists.
 func nearestExistingAncestor(path string) string {
 	parent := filepath.Dir(path)
 	if parent == "." || parent == "" {
@@ -210,8 +193,6 @@ func nearestExistingAncestor(path string) string {
 	}
 }
 
-// PathStatResult describes basic local path status and size.
-// PathStatResult 描述本地路径的基本状态和大小。
 type PathStatResult struct {
 	Exists    bool   `json:"exists"`
 	IsDir     bool   `json:"is_dir"`
@@ -223,6 +204,23 @@ func StatPath(path string) (*PathStatResult, error) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
 		return nil, fmt.Errorf("path parameter is required")
+	}
+	name := filepath.Base(trimmed)
+	libPath := filepath.Join("lib", name)
+	homePath := filepath.Join("$"+stxJavaProxyHomeEnvVar, libPath)
+	if seatunnel.IsPreviewSinkJarName(name) && (trimmed == homePath || trimmed == libPath) {
+		if trimmed == homePath {
+			home := strings.TrimSpace(os.Getenv(stxJavaProxyHomeEnvVar))
+			if home == "" {
+				return &PathStatResult{Path: trimmed}, nil
+			}
+			trimmed = filepath.Join(home, libPath)
+		}
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		trimmed = abs
 	}
 	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") {
 		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
@@ -268,8 +266,6 @@ func StatPath(path string) (*PathStatResult, error) {
 	return result, nil
 }
 
-// CleanupDirectoryContents removes all children under a directory but keeps the directory itself.
-// CleanupDirectoryContents 清理目录下所有子项，但保留目录本身。
 func CleanupDirectoryContents(path string) *NodePrecheckResult {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -332,8 +328,6 @@ func CleanupDirectoryContents(path string) *NodePrecheckResult {
 	}
 }
 
-// CheckHTTPEndpoint checks if an HTTP endpoint is accessible
-// CheckHTTPEndpoint 检查 HTTP 端点是否可访问
 func CheckHTTPEndpoint(url string) *NodePrecheckResult {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -361,17 +355,13 @@ func CheckHTTPEndpoint(url string) *NodePrecheckResult {
 	}
 }
 
-// SeaTunnelProcessInfo represents information about a SeaTunnel process
-// SeaTunnelProcessInfo 表示 SeaTunnel 进程的信息
 type SeaTunnelProcessInfo struct {
 	PID       int    `json:"pid"`
-	Role      string `json:"role"` // "hybrid", "master", "worker"
+	Role      string `json:"role"`
 	CmdLine   string `json:"cmd_line"`
 	StartTime string `json:"start_time"`
 }
 
-// CheckSeaTunnelProcess 按安装目录和角色检查正在运行的 SeaTunnel 进程。
-// CheckSeaTunnelProcess checks a running SeaTunnel process by install directory and role.
 func CheckSeaTunnelProcess(ctx context.Context, installDir, role string) (*SeaTunnelProcessInfo, error) {
 	pid, cmdLine, err := processmanager.FindSeaTunnelProcess(ctx, installDir, role)
 	if errors.Is(err, processmanager.ErrProcessNotFound) {
@@ -406,8 +396,6 @@ func processRoleFromCommandLine(cmdLine string) string {
 	return "hybrid"
 }
 
-// GetSeaTunnelProcessPID returns the PID of a running SeaTunnel process
-// GetSeaTunnelProcessPID 返回正在运行的 SeaTunnel 进程的 PID
 func GetSeaTunnelProcessPID(ctx context.Context, installDir, role string) (int, error) {
 	info, err := CheckSeaTunnelProcess(ctx, installDir, role)
 	if err != nil {
@@ -419,8 +407,6 @@ func GetSeaTunnelProcessPID(ctx context.Context, installDir, role string) (int, 
 	return info.PID, nil
 }
 
-// CheckSeaTunnelRunning checks if SeaTunnel is running
-// CheckSeaTunnelRunning 检查 SeaTunnel 是否正在运行
 func CheckSeaTunnelRunning(ctx context.Context, installDir, role string) *NodePrecheckResult {
 	info, err := CheckSeaTunnelProcess(ctx, installDir, role)
 	if err != nil {
@@ -443,8 +429,6 @@ func CheckSeaTunnelRunning(ctx context.Context, installDir, role string) *NodePr
 	}
 }
 
-// GetAllSeaTunnelProcesses returns all running SeaTunnel processes
-// GetAllSeaTunnelProcesses 返回所有正在运行的 SeaTunnel 进程
 func GetAllSeaTunnelProcesses(ctx context.Context) ([]*SeaTunnelProcessInfo, error) {
 	cmd := exec.CommandContext(ctx, "bash", "-c",
 		`ps -ef | grep "org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer" | grep -v grep`)
@@ -491,8 +475,6 @@ func GetAllSeaTunnelProcesses(ctx context.Context) ([]*SeaTunnelProcessInfo, err
 	return processes, nil
 }
 
-// ExtractPortFromConfig extracts port configuration from SeaTunnel config file
-// ExtractPortFromConfig 从 SeaTunnel 配置文件中提取端口配置
 func ExtractPortFromConfig(configPath string, portName string) (int, error) {
 	content, err := os.ReadFile(configPath)
 	if err != nil {

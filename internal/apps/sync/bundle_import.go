@@ -81,6 +81,8 @@ type BundleLocalSecretItem struct {
 
 type BundleSummary struct {
 	BundleVariableIssues
+	OverwriteClusterIDs      []uint                    `json:"overwrite_cluster_ids,omitempty"`
+	FirstTaskID              uint                      `json:"first_task_id,omitempty"`
 	Environment              string                    `json:"environment"`
 	TargetEnvironment        string                    `json:"target_environment"`
 	ProdOverwriteWarning     bool                      `json:"prod_overwrite_warning"`
@@ -415,7 +417,7 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 	missingLocalTaskMap := map[string]map[string]*Task{}
 	var missingLocalSecretItems []BundleLocalSecretItem
 	var redactedContentTasks []string
-	oldClusterEnvs := map[uint]string{}
+	seenOverwriteClusters := map[uint]bool{}
 	overwrittenProdTask := false
 
 	mac := hmac.New(sha256.New, []byte(config.Config.App.SessionSecret))
@@ -537,25 +539,24 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 			summary.Directories = append(summary.Directories, actualPath)
 			summary.DirectoryCount++
 		} else {
+			if old != nil && !seenOverwriteClusters[old.ClusterID] {
+				summary.OverwriteClusterIDs = append(summary.OverwriteClusterIDs, old.ClusterID)
+				oldEnv := ""
+				if old.ClusterID > 0 {
+					var oldCluster clusterapp.Cluster
+					if err := query().Select("id", "environment").First(&oldCluster, old.ClusterID).Error; err == nil {
+						oldEnv = clusterEnvironment(&oldCluster)
+					}
+				}
+				seenOverwriteClusters[old.ClusterID] = true
+				overwrittenProdTask = overwrittenProdTask || productionEnvironment(oldEnv)
+			}
 			if targetCluster != nil {
 				task.ClusterID = targetCluster.ID
 				task.EngineVersion = targetCluster.Version
 			} else if old != nil {
 				task.ClusterID = old.ClusterID
 				task.EngineVersion = old.EngineVersion
-				if old.ClusterID > 0 {
-					oldEnv, cached := oldClusterEnvs[old.ClusterID]
-					if !cached {
-						var oldCluster clusterapp.Cluster
-						if err := query().Select("id", "environment").First(&oldCluster, old.ClusterID).Error; err == nil {
-							oldEnv = clusterEnvironment(&oldCluster)
-						}
-						oldClusterEnvs[old.ClusterID] = oldEnv
-					}
-					if productionEnvironment(oldEnv) {
-						overwrittenProdTask = true
-					}
-				}
 			} else {
 				task.ClusterID = 0
 				task.EngineVersion = ""
@@ -908,16 +909,19 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 			if err := tx.CreateTask(ctx, t); err != nil {
 				return nil, err
 			}
-			continue
+		} else {
+			version := taskSnapshot(t, "Task bundle import", uid)
+			version.Draft = true
+			if err := tx.CreateTaskVersion(ctx, version); err != nil {
+				return nil, err
+			}
+			t.CurrentVersion = version.Version
+			if err := tx.UpdateTask(ctx, t); err != nil {
+				return nil, err
+			}
 		}
-		version := taskSnapshot(t, "Task bundle import", uid)
-		version.Draft = true
-		if err := tx.CreateTaskVersion(ctx, version); err != nil {
-			return nil, err
-		}
-		t.CurrentVersion = version.Version
-		if err := tx.UpdateTask(ctx, t); err != nil {
-			return nil, err
+		if t.NodeType == TaskNodeTypeFile && summary.FirstTaskID == 0 {
+			summary.FirstTaskID = t.ID
 		}
 	}
 	return summary, nil

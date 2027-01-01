@@ -357,11 +357,6 @@ class WebUiDagPreviewServiceTest {
                 .orElseThrow(() -> new AssertionError("missing connector: " + connectorType));
     }
 
-    /**
-     * 当数据源网络不可达或连接失败时，DAG 预览应直接抛出异常报错，禁止静默降级展示假拓扑。 When source network is unreachable or connection
-     * fails, DAG preview must throw an error fast instead of silently degrading to a fake static
-     * topology.
-     */
     @Test
     void previewThrowsWhenSourceUnreachable() {
         Assumptions.assumeFalse(
@@ -370,7 +365,7 @@ class WebUiDagPreviewServiceTest {
                 org.junit.jupiter.api.Assertions.assertThrows(
                         ProxyException.class,
                         () ->
-                                preview(
+                                previewWithJdbc(
                                         conf(
                                                 "env {",
                                                 "  job.mode = \"batch\"",
@@ -394,6 +389,18 @@ class WebUiDagPreviewServiceTest {
                                                 "}")));
         assertEquals(400, ex.getStatusCode());
         assertTrue(ex.getMessage().contains("Source[0]-Jdbc official tablePath resolution failed"));
+    }
+
+    private void previewWithJdbc(String content) {
+        java.util.Map<String, Object> request = previewRequest(content);
+        String version =
+                org.apache.seatunnel.api.table.factory.Factory.class
+                        .getPackage()
+                        .getImplementationVersion();
+        request.put(
+                "pluginJars",
+                Collections.singletonList("target/it-plugins/connector-jdbc-" + version + ".jar"));
+        service.preview(request);
     }
 
     private static boolean isMysqlFixtureAvailable() {

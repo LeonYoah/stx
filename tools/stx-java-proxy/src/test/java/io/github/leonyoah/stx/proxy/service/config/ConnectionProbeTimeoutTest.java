@@ -47,10 +47,6 @@ import static io.github.leonyoah.stx.proxy.service.config.ProbeTestSupport.opts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * PR84：探测必须在 timeout+2s 内返回失败，且超时后不残留探测线程 / 类加载器。 PR84: a hanging probe must fail within timeout+2s
- * and leave no lingering probe thread or pinned classloader.
- */
 class ConnectionProbeTimeoutTest {
 
     private static final int TIMEOUT_MS = 1500;
@@ -66,16 +62,15 @@ class ConnectionProbeTimeoutTest {
             c.close();
         }
         ProbeTestSupport.BEHAVIORS.clear();
-        // 给被释放的探测线程一点时间退出，避免影响后续测试。 Let released probe threads exit.
+
         Thread.sleep(300);
     }
 
     private void hangUntilReleased() throws InterruptedException {
-        // 最长 60s，确保即便测试失败也不会永远挂住。 Bounded so a failing test never hangs forever.
+
         release.await(60, TimeUnit.SECONDS);
     }
 
-    /** 直接调用 probeConnector：Tier-1 Catalog.open() 挂起。 Direct call with a hanging Catalog.open(). */
     @Test
     void hangingCatalogProbeReturnsFailureWithinTimeout() throws Exception {
         ProbeTestSupport.ClosingServer server = new ProbeTestSupport.ClosingServer();
@@ -117,10 +112,6 @@ class ConnectionProbeTimeoutTest {
         assertEquals("failed", result.get().get("status"), "result=" + result.get());
     }
 
-    /**
-     * JDBC 驱动连接到"接受 TCP 但永不应答"的端口（如端口被别的服务占用）。 JDBC driver against a port that accepts TCP but
-     * never answers the handshake.
-     */
     @Test
     void jdbcProbeAgainstSilentPortReturnsWithinTimeout() throws Exception {
         ServerSocket blackhole = ProbeTestSupport.blackholeServer();
@@ -153,7 +144,7 @@ class ConnectionProbeTimeoutTest {
         caller.join(TIMEOUT_MS + GRACE_MS);
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         boolean alive = caller.isAlive();
-        // 关闭黑洞端口让驱动退出。 Close blackhole so the driver thread unblocks.
+
         blackhole.close();
         assertTrue(
                 !alive,
@@ -164,11 +155,6 @@ class ConnectionProbeTimeoutTest {
         assertEquals("failed", result.get().get("status"), "result=" + result.get());
     }
 
-    /**
-     * 通过 ConfigValidationService（生产入口）：结果需在时限内返回，且之后不应残留 stx-connection-probe 线程，SeaTunnel home
-     * 类加载器应可被回收。 Through the production entry point: result returned in time, and afterwards no
-     * lingering stx-connection-probe thread and the classloader is collectable.
-     */
     @Test
     void serviceTimeoutLeavesNoLingeringThreadOrClassLoader() throws Exception {
         ProbeTestSupport.ClosingServer server = new ProbeTestSupport.ClosingServer();
@@ -222,9 +208,6 @@ class ConnectionProbeTimeoutTest {
         assertTrue(problems.isEmpty(), String.join(" | ", problems));
     }
 
-    /**
-     * 返回 1 个 Fake Source + 1 个 Console Sink 的上下文。 Context with one fake source and a Console sink.
-     */
     static class HangingJobConfigSupportService extends JobConfigSupportService {
         private final int port;
         volatile URLClassLoader cl;
@@ -269,7 +252,8 @@ class ConnectionProbeTimeoutTest {
         }
 
         @Override
-        URLClassLoader createSeatunnelHomeClassLoader(ClassLoader parent) {
+        URLClassLoader createConnectorClassLoader(
+                ClassLoader parent, NodeKind kind, String plugin, List<String> pluginJars) {
             URLClassLoader result = cl;
             cl = null;
             return result;

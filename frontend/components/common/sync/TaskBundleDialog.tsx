@@ -69,6 +69,8 @@ type Props = {
   initialId?: number;
   onClose: () => void;
   onImported: () => void;
+  refreshing?: boolean;
+  onViewTask?: (id: number) => void;
 };
 
 function collectFolders(
@@ -180,7 +182,10 @@ function resolveExportIds(
     for (const node of list) {
       if (node.node_type === 'folder') {
         const leaves = collectLeafIds(node);
-        if (leaves.length > 0 && leaves.every((id) => selectedLeafIds.has(id))) {
+        if (
+          leaves.length > 0 &&
+          leaves.every((id) => selectedLeafIds.has(id))
+        ) {
           ids.push(node.id);
         } else if (node.children?.length) {
           walk(node.children);
@@ -248,6 +253,8 @@ export function TaskBundleDialog({
   initialId,
   onClose,
   onImported,
+  refreshing,
+  onViewTask,
 }: Props) {
   const t = useTranslations('workbenchStudio');
   const importing = mode === 'import';
@@ -278,11 +285,14 @@ export function TaskBundleDialog({
   const [dragActive, setDragActive] = useState(false);
   const [bundle, setBundle] = useState<Record<string, unknown>>();
   const [target, setTarget] = useState('0');
-  const [folder, setFolder] = useState('0');
+  const [folder, setFolder] = useState(() =>
+    importing && folderOptions.some((item) => item.id === initialId)
+      ? String(initialId)
+      : '0',
+  );
   const [conflict, setConflict] =
     useState<TaskBundleRequest['conflict']>('skip');
   const [importVariableValues, setImportVariableValues] = useState(false);
-  const [optsOpen, setOptsOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [redactOpen, setRedactOpen] = useState(false);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
@@ -371,6 +381,12 @@ export function TaskBundleDialog({
   const summary =
     result ?? (plan?.request === request ? plan?.summary : undefined);
 
+  const noWrites = Boolean(
+    summary &&
+    summary.created === 0 &&
+    summary.overwritten === 0 &&
+    !(result ? summary.created_variables : summary.planned_variables)?.length,
+  );
   const isTargetProd = Boolean(
     summary?.target_environment === 'prod' || isProduction(selectedCluster),
   );
@@ -379,10 +395,10 @@ export function TaskBundleDialog({
   );
   const showProdOverwriteWarning = Boolean(
     importing &&
-      !result &&
-      summary &&
-      (summary.prod_overwrite_warning ||
-        (isProduction(selectedCluster) && summary.overwritten > 0)),
+    !result &&
+    summary &&
+    (summary.prod_overwrite_warning ||
+      (isProduction(selectedCluster) && summary.overwritten > 0)),
   );
 
   const missingSharedSecrets = useMemo(
@@ -395,9 +411,9 @@ export function TaskBundleDialog({
   );
   const showSecretFillSection = Boolean(
     importing &&
-      !result &&
-      summary &&
-      (missingSharedSecrets.length > 0 || missingLocalSecretItems.length > 0),
+    !result &&
+    summary &&
+    (missingSharedSecrets.length > 0 || missingLocalSecretItems.length > 0),
   );
 
   const summaryLineParts = useMemo(() => {
@@ -436,20 +452,21 @@ export function TaskBundleDialog({
         );
       }
     }
-    if (parts.length === 0) {
+    if ((!result && noWrites) || parts.length === 0) {
       parts.push(t('bundleSummaryNothing'));
     }
     return parts;
-  }, [summary, result, t]);
+  }, [summary, result, noWrites, t]);
 
   const hasSummaryAttention = Boolean(
     summary &&
-      (showProdOverwriteWarning ||
-        (summary.redacted_content_tasks?.length ?? 0) > 0 ||
-        summary.missing.length > 0 ||
-        (summary.ambiguous?.length ?? 0) > 0 ||
-        (summary.local_conflicts?.length ?? 0) > 0 ||
-        (summary.unset_environment?.length ?? 0) > 0),
+    (noWrites ||
+      showProdOverwriteWarning ||
+      (summary.redacted_content_tasks?.length ?? 0) > 0 ||
+      summary.missing.length > 0 ||
+      (summary.ambiguous?.length ?? 0) > 0 ||
+      (summary.local_conflicts?.length ?? 0) > 0 ||
+      (summary.unset_environment?.length ?? 0) > 0),
   );
 
   const detailMeta = useMemo(() => {
@@ -481,7 +498,8 @@ export function TaskBundleDialog({
     for (const k of summary.missing_secrets) {
       varKeys.add(k);
     }
-    const skippedCount = summary.skipped_variables?.length ?? 0;
+    const skippedCount =
+      summary.skipped + (summary.skipped_variables?.length ?? 0);
     const hasContent =
       summary.directories.length > 0 ||
       summary.new_tasks.length > 0 ||
@@ -590,7 +608,7 @@ export function TaskBundleDialog({
     setPlan(undefined);
     setPreflightFailed(false);
     setImportVariableValues(false);
-    setOptsOpen(false);
+    setConflict('skip');
     setDetailOpen(false);
     setRedactOpen(false);
     setSecretValues({});
@@ -693,7 +711,7 @@ export function TaskBundleDialog({
     setError('');
     try {
       if (importing) {
-        if (!request || !summary?.preflight) {
+        if (!request || !summary?.preflight || noWrites) {
           return;
         }
         const secretsPayload = buildSecretsPayload();
@@ -707,6 +725,7 @@ export function TaskBundleDialog({
         setSecretValues({});
         setLocalSecretValues({});
         setRevealedKeys(new Set());
+        setDetailOpen(false);
         setResult(done);
         onImported();
       } else {
@@ -823,8 +842,9 @@ export function TaskBundleDialog({
       );
     });
 
+  const firstTaskId = result?.first_task_id;
   const dialogTitle = result
-    ? t('bundleDone')
+    ? t(noWrites ? 'bundleNoneImported' : 'bundleDone')
     : exportRedactedTasks
       ? t('bundleExportDone')
       : t(importing ? 'bundleImport' : 'bundleExport');
@@ -833,18 +853,33 @@ export function TaskBundleDialog({
     ? t('bundleExportDownloadedWithRedactions')
     : undefined;
 
-  const clusterShortLabel = selectedCluster
+  const originalClusters = summary?.overwrite_cluster_ids ?? [];
+  const clusterName = (id: number) =>
+    id === 0
+      ? t('unassignedCluster')
+      : (clusters.find((cluster) => cluster.id === id)?.name ?? `#${id}`);
+  const changedClusters = originalClusters.filter(
+    (id) => id !== Number(target),
+  );
+  const bindingChange =
+    selectedCluster && changedClusters.length
+      ? `${changedClusters.map(clusterName).join(', ')} → ${selectedCluster.name}`
+      : '';
+  const destination = selectedCluster
     ? `${selectedCluster.name} · ${t(environmentLabelKey(selectedCluster.environment))}`
-    : t('bundleClusterUnbound');
+    : [...new Set([...(result?.created ? [0] : []), ...originalClusters])]
+        .map(clusterName)
+        .join(', ') || t('bundleKeepCluster');
   const folderShortLabel = selectedFolder
-    ? selectedFolder.label
+    ? `${selectedFolder.label}/`
     : t('bundleRoot');
-
-  const importCtaLabel = summary?.overwritten
-    ? t('bundleConfirmOverwriteCount', {count: summary.overwritten})
-    : summary?.created
-      ? t('bundleConfirmCount', {count: summary.created})
-      : t('bundleConfirm');
+  const importCtaLabel = noWrites
+    ? t('bundleSummaryNothing')
+    : summary?.overwritten
+      ? t('bundleConfirmOverwriteCount', {count: summary.overwritten})
+      : summary?.created
+        ? t('bundleConfirmCount', {count: summary.created})
+        : t('bundleConfirm');
 
   const exportCtaLabel =
     selectedCount > 0
@@ -959,7 +994,10 @@ export function TaskBundleDialog({
                   </div>
                 )}
                 {error ? (
-                  <p role='alert' className='mt-2 px-2 text-xs text-destructive'>
+                  <p
+                    role='alert'
+                    className='mt-2 px-2 text-xs text-destructive'
+                  >
                     {error}
                   </p>
                 ) : null}
@@ -1092,6 +1130,58 @@ export function TaskBundleDialog({
                         </button>
                       </div>
                     )}
+                    {bundle && !preflightFailed ? (
+                      <>
+                        <div className='grid grid-cols-2 gap-2.5'>
+                          <Select
+                            label={t('bundleCluster')}
+                            value={target}
+                            onValueChange={handleTargetChange}
+                            disabled={busy}
+                            options={[
+                              {
+                                value: '0',
+                                label: t('bundleClusterUnbound'),
+                              },
+                              ...clusters.map((c) => ({
+                                value: String(c.id),
+                                label:
+                                  c.name +
+                                  ` · ${t(environmentLabelKey(c.environment))}`,
+                              })),
+                            ]}
+                          />
+                          <Select
+                            label={t('bundleFolder')}
+                            value={folder}
+                            onValueChange={(value) => {
+                              setFolder(value);
+                              setConflict('skip');
+                              setLocalSecretValues({});
+                            }}
+                            disabled={busy}
+                            options={[
+                              {value: '0', label: t('bundleRoot')},
+                              ...folderOptions.map((i) => ({
+                                value: String(i.id),
+                                label: i.label,
+                              })),
+                            ]}
+                          />
+                        </div>
+                        {hasBundledVariableValues ? (
+                          <Checkbox
+                            checked={importVariableValues}
+                            disabled={busy}
+                            onCheckedChange={(v) =>
+                              setImportVariableValues(v === true)
+                            }
+                            label={t('bundleImportVariableValuesCompact')}
+                            containerClassName='w-auto'
+                          />
+                        ) : null}
+                      </>
+                    ) : null}
                     {request && !summary && !error ? (
                       <div
                         role='status'
@@ -1122,27 +1212,71 @@ export function TaskBundleDialog({
                         )}
                         aria-hidden='true'
                       />
-                      <span className='min-w-0 flex-1 font-medium'>
-                        {summaryLineParts.join(' · ')}
+                      <span className='flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1 font-medium'>
+                        <span>{summaryLineParts.join(' · ')}</span>
+                        {result && result.created + result.overwritten > 0 ? (
+                          <TruncatedText
+                            className='text-xs font-normal text-muted-foreground'
+                            text={`· ${destination} · ${folderShortLabel}`}
+                          />
+                        ) : null}
                       </span>
                     </div>
 
-                    {showProdOverwriteWarning ? (
+                    {!result && summary.conflicts.length > 0 ? (
+                      <div
+                        data-testid='bundle-conflict-bar'
+                        className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/45 px-3 py-2 text-xs'
+                      >
+                        <span className='font-medium text-foreground'>
+                          {t('bundleConflictFound', {
+                            count: summary.conflicts.length,
+                          })}
+                        </span>
+                        <fieldset
+                          disabled={busy}
+                          className='min-w-0 border-0 p-0'
+                        >
+                          <SegmentedControl
+                            label={t('bundleConflict')}
+                            value={conflict}
+                            onValueChange={(v) => {
+                              setLocalSecretValues({});
+                              setConflict(v as TaskBundleRequest['conflict']);
+                            }}
+                            options={(
+                              ['skip', 'rename', 'overwrite'] as const
+                            ).map((value) => ({
+                              value,
+                              label: t(`bundle_${value}`),
+                            }))}
+                          />
+                        </fieldset>
+                      </div>
+                    ) : null}
+
+                    {!result && summary.overwritten > 0 ? (
                       <div
                         role='alert'
-                        data-testid='bundle-prod-overwrite-warning'
-                        className='flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive'
+                        data-testid={
+                          showProdOverwriteWarning
+                            ? 'bundle-prod-overwrite-warning'
+                            : 'bundle-overwrite-warning'
+                        }
+                        className='flex items-start gap-1.5 text-xs text-destructive'
                       >
-                        <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+                        <TriangleAlert className='size-4 shrink-0' />
                         <span>
-                          {selectedCluster
-                            ? t('bundleProdOverwriteWarning', {
-                                cluster: selectedCluster.name,
-                                count: summary.overwritten,
-                              })
-                            : t('bundleProdOverwriteWarningUnbound', {
-                                count: summary.overwritten,
-                              })}
+                          {[
+                            showProdOverwriteWarning &&
+                              t('bundleProductionRisk'),
+                            bindingChange,
+                            t('bundleOverwriteRisk', {
+                              count: summary.overwritten,
+                            }),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </span>
                       </div>
                     ) : null}
@@ -1192,36 +1326,6 @@ export function TaskBundleDialog({
                             </p>
                           </div>
                         ) : null}
-                      </div>
-                    ) : null}
-
-                    {!result && summary.conflicts.length > 0 ? (
-                      <div
-                        data-testid='bundle-conflict-bar'
-                        className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/45 px-3 py-2 text-xs'
-                      >
-                        <span className='font-medium text-foreground'>
-                          {t('bundleConflictFound', {
-                            count: summary.conflicts.length,
-                          })}
-                        </span>
-                        <fieldset
-                          disabled={busy}
-                          className='min-w-0 border-0 p-0'
-                        >
-                          <SegmentedControl
-                            value={conflict}
-                            onValueChange={(v) =>
-                              setConflict(v as TaskBundleRequest['conflict'])
-                            }
-                            options={(
-                              ['skip', 'rename', 'overwrite'] as const
-                            ).map((value) => ({
-                              value,
-                              label: t(`bundle_${value}`),
-                            }))}
-                          />
-                        </fieldset>
                       </div>
                     ) : null}
 
@@ -1472,100 +1576,6 @@ export function TaskBundleDialog({
                   </div>
                 ) : null}
 
-                {!result && bundle && !preflightFailed ? (
-                  <div className='border-t-[0.5px] border-border/80 pt-2.5'>
-                    <button
-                      type='button'
-                      data-testid='bundle-options-toggle'
-                      aria-expanded={optsOpen}
-                      onClick={() => setOptsOpen((prev) => !prev)}
-                      className='flex w-full items-center justify-between gap-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground'
-                    >
-                      <span className='min-w-0 truncate'>
-                        {t('bundleOptionsSummary', {
-                          cluster: clusterShortLabel,
-                          folder: folderShortLabel,
-                        })}
-                      </span>
-                      <span className='shrink-0 font-medium'>
-                        {t(optsOpen ? 'bundleCollapse' : 'bundleModify')}
-                      </span>
-                    </button>
-                    {optsOpen ? (
-                      <div
-                        data-testid='bundle-options-panel'
-                        className='mt-2.5 space-y-3 rounded-lg bg-muted/25 p-3'
-                      >
-                        <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
-                          <Select
-                            label={t('bundleCluster')}
-                            value={target}
-                            onValueChange={handleTargetChange}
-                            disabled={busy}
-                            options={[
-                              {
-                                value: '0',
-                                label: t('bundleClusterUnbound'),
-                              },
-                              ...clusters.map((c) => ({
-                                value: String(c.id),
-                                label:
-                                  c.name +
-                                  ` · ${t(environmentLabelKey(c.environment))}`,
-                              })),
-                            ]}
-                          />
-                          <Select
-                            label={t('bundleFolder')}
-                            value={folder}
-                            onValueChange={setFolder}
-                            disabled={busy}
-                            options={[
-                              {value: '0', label: t('bundleRoot')},
-                              ...folderOptions.map((i) => ({
-                                value: String(i.id),
-                                label: i.label,
-                              })),
-                            ]}
-                          />
-                        </div>
-                        <fieldset
-                          disabled={busy}
-                          className='min-w-0 border-0 p-0'
-                        >
-                          <legend className='mb-1.5 text-xs font-medium text-foreground'>
-                            {t('bundleConflict')}
-                          </legend>
-                          <SegmentedControl
-                            label={t('bundleConflict')}
-                            value={conflict}
-                            onValueChange={(v) =>
-                              setConflict(v as TaskBundleRequest['conflict'])
-                            }
-                            options={(
-                              ['skip', 'rename', 'overwrite'] as const
-                            ).map((value) => ({
-                              value,
-                              label: t(`bundle_${value}`),
-                            }))}
-                          />
-                        </fieldset>
-                        {hasBundledVariableValues ? (
-                          <Checkbox
-                            checked={importVariableValues}
-                            disabled={busy}
-                            onCheckedChange={(v) =>
-                              setImportVariableValues(v === true)
-                            }
-                            label={t('bundleImportVariableValuesCompact')}
-                            containerClassName='w-auto'
-                          />
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
                 {summary && detailMeta.hasContent ? (
                   <div className='border-t-[0.5px] border-border/80 pt-2.5 font-sans tabular-nums [overflow-wrap:anywhere]'>
                     <button
@@ -1734,7 +1744,7 @@ export function TaskBundleDialog({
             <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border/80 bg-muted/20 px-5 py-3'>
               {!result ? (
                 <span className='text-xs text-muted-foreground'>
-                  {t('bundleFooterDraftHint')}
+                  {t(noWrites ? 'bundleNoWritesHint' : 'bundleFooterDraftHint')}
                 </span>
               ) : (
                 <span />
@@ -1745,12 +1755,20 @@ export function TaskBundleDialog({
                 </Button>
                 {!result ? (
                   <Button
-                    variant={showProdOverwriteWarning ? 'danger' : 'primary'}
-                    disabled={busy || !summary?.preflight}
+                    variant={summary?.overwritten ? 'danger' : 'primary'}
+                    disabled={busy || noWrites || !summary?.preflight}
                     loading={busy}
                     onClick={() => void submit()}
                   >
                     {importCtaLabel}
+                  </Button>
+                ) : firstTaskId && onViewTask ? (
+                  <Button
+                    variant='primary'
+                    disabled={refreshing}
+                    onClick={() => onViewTask(firstTaskId)}
+                  >
+                    {t('bundleViewTasks')}
                   </Button>
                 ) : null}
               </div>

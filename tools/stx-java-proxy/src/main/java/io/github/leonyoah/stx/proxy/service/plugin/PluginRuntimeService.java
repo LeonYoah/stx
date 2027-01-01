@@ -54,7 +54,7 @@ public class PluginRuntimeService {
             new ConcurrentHashMap<>();
 
     public PluginListResult list(Map<String, Object> request) {
-        PluginExecutionContext context = openContext(request);
+        PluginExecutionContext context = openContext(request, null);
         Thread currentThread = Thread.currentThread();
         ClassLoader originalClassLoader = currentThread.getContextClassLoader();
         try {
@@ -74,6 +74,11 @@ public class PluginRuntimeService {
     }
 
     public PluginExecutionContext openContext(Map<String, Object> request) {
+        return openContext(
+                request, ProxyRequestUtils.getOptionalString(request, "factoryIdentifier"));
+    }
+
+    private PluginExecutionContext openContext(Map<String, Object> request, String identifier) {
         String pluginType =
                 normalizePluginType(ProxyRequestUtils.getRequiredString(request, "pluginType"));
         List<String> pluginJars = ProxyRequestUtils.getStringList(request, "pluginJars");
@@ -83,17 +88,20 @@ public class PluginRuntimeService {
         List<String> warnings = new ArrayList<>();
         String origin = "classpath";
         try {
-            if (!pluginJars.isEmpty()) {
+            boolean explicit = !pluginJars.isEmpty();
+            if (StringUtils.isNotBlank(identifier)) {
+                urlClassLoader =
+                        PluginClassLoaderUtils.createConnectorClassLoader(
+                                parent, pluginType, identifier, pluginJars);
+            } else if (explicit) {
                 urlClassLoader = PluginClassLoaderUtils.createClassLoader(pluginJars, parent);
-                fingerprint = PluginClassLoaderUtils.fingerprint(pluginJars);
-                origin = "request_plugin_jars";
             } else {
                 urlClassLoader = PluginClassLoaderUtils.createClassLoaderFromSeatunnelHome(parent);
-                if (urlClassLoader != null) {
-                    fingerprint = PluginClassLoaderUtils.classpathFingerprint(urlClassLoader);
-                    pluginJars = PluginClassLoaderUtils.pluginJars(urlClassLoader);
-                    origin = "seatunnel_home";
-                }
+            }
+            if (urlClassLoader != null) {
+                fingerprint = PluginClassLoaderUtils.classpathFingerprint(urlClassLoader);
+                pluginJars = PluginClassLoaderUtils.pluginJars(urlClassLoader);
+                origin = explicit ? "request_plugin_jars" : "seatunnel_home";
             }
         } catch (IOException e) {
             throw new ProxyException(

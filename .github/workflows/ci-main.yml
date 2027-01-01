@@ -205,7 +205,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install smoke (${{ matrix.mode }})
-        run: bash scripts/ci-install-smoke.sh "${{ matrix.mode }}" v1.2.0
+        run: bash scripts/ci-install-smoke.sh "${{ matrix.mode }}" v1.8.1
 
   changes:
     name: Detect Changed Areas

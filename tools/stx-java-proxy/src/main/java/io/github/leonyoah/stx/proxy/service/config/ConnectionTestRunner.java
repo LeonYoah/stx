@@ -48,8 +48,14 @@ final class ConnectionTestRunner {
     static final class NodeTarget {
         final ProxyNode node;
         final Config config;
+        final ClassLoader loader;
 
         NodeTarget(ProxyNode node, Config config) {
+            this(node, config, null);
+        }
+
+        NodeTarget(ProxyNode node, Config config, ClassLoader loader) {
+            this.loader = loader;
             this.node = node;
             this.config = config;
         }
@@ -79,6 +85,7 @@ final class ConnectionTestRunner {
     private final int timeoutMillis;
     private final ProgressListener listener;
     private final int parallelism;
+    private boolean schedulingFinished;
     private final List<CompletableFuture<Void>> workerCompletions =
             Collections.synchronizedList(new ArrayList<>());
     private final List<ConnectionProbeSupport.ProbeHandle> activeHandles =
@@ -141,13 +148,20 @@ final class ConnectionTestRunner {
                         listener.onNodeFinished(node);
                     }
                 };
-        return CatalogTableBatchResolver.mapOrdered(
-                workItems,
-                classLoader,
-                schedulingListener,
-                work -> probeNode(work.target, work.batches, batchParallelism),
-                (index, check) -> {},
-                parallelism);
+        try {
+            return CatalogTableBatchResolver.mapOrdered(
+                    workItems,
+                    classLoader,
+                    schedulingListener,
+                    work -> probeNode(work.target, work.batches, batchParallelism),
+                    (index, check) -> {},
+                    parallelism);
+        } finally {
+            synchronized (workerCompletions) {
+                schedulingFinished = true;
+            }
+            cancelActiveProbes();
+        }
     }
 
     void cancelActiveProbes() {
@@ -175,12 +189,18 @@ final class ConnectionTestRunner {
                     batches.subList(offset, Math.min(batches.size(), offset + batchParallelism));
             List<ConnectionProbeSupport.ProbeHandle> handles = new ArrayList<>();
             for (Batch batch : window) {
-                ConnectionProbeSupport.ProbeHandle handle =
-                        ConnectionProbeSupport.startProbe(
-                                target.node, batch.config, classLoader, timeoutMillis);
-                workerCompletions.add(handle.completion());
-                activeHandles.add(handle);
-                handles.add(handle);
+                synchronized (workerCompletions) {
+                    if (schedulingFinished) throw new java.util.concurrent.CancellationException();
+                    ConnectionProbeSupport.ProbeHandle handle =
+                            ConnectionProbeSupport.startProbe(
+                                    target.node,
+                                    batch.config,
+                                    target.loader == null ? classLoader : target.loader,
+                                    timeoutMillis);
+                    workerCompletions.add(handle.completion());
+                    activeHandles.add(handle);
+                    handles.add(handle);
+                }
             }
             if (!awaitWindow(handles, listener)) {
                 handles.forEach(ConnectionProbeSupport.ProbeHandle::cancel);

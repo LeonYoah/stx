@@ -21,7 +21,6 @@ import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NextIntlClientProvider} from 'next-intl';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import en from '@/lib/i18n/locales/en.json';
-import * as copyFeedback from '../../lib/use-copy-feedback';
 import {CopyButton} from '../copy-button';
 import styles from '../copy-button.module.css';
 
@@ -74,37 +73,67 @@ describe('Arc CopyButton size variants', () => {
   });
 
   it('reserves width for the failed label and switches to error state on clipboard failure', async () => {
-    vi.spyOn(copyFeedback, 'writeClipboard').mockRejectedValue(
-      new Error('denied'),
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      'clipboard',
     );
-    const customMessages = {
-      ...en,
-      common: {
-        ...en.common,
-        copyFailed: 'Unable to copy right now',
-      },
-    };
-    renderCopyButton(<CopyButton value='sample' />, customMessages);
-    const button = screen.getByRole('button', {name: 'Copy'});
-    const labels = button.querySelectorAll(`.${styles.measure}`);
-    expect(Array.from(labels, (label) => label.textContent)).toEqual([
-      'Copy',
-      'Copied',
-      'Unable to copy right now',
-    ]);
-    fireEvent.click(button);
-    await waitFor(() =>
-      expect(button).toHaveAttribute('data-copy-state', 'error'),
+    const execCommandDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      'execCommand',
     );
-    expect(
-      Array.from(
-        button.querySelectorAll(`.${styles.text}`),
-        (el) => el.textContent,
-      ),
-    ).toContain('Unable to copy right now');
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Copy: Unable to copy right now',
-    );
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    const execCommand = vi.fn().mockReturnValue(false);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {writeText},
+    });
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: execCommand,
+    });
+    try {
+      const customMessages = {
+        ...en,
+        common: {
+          ...en.common,
+          copyFailed: 'Unable to copy right now',
+        },
+      };
+      renderCopyButton(<CopyButton value='sample' />, customMessages);
+      const button = screen.getByRole('button', {name: 'Copy'});
+      const labels = button.querySelectorAll(`.${styles.measure}`);
+      expect(Array.from(labels, (label) => label.textContent)).toEqual([
+        'Copy',
+        'Copied',
+        'Unable to copy right now',
+      ]);
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(button).toHaveAttribute('data-copy-state', 'error'),
+      );
+      expect(writeText).toHaveBeenCalledWith('sample');
+      expect(execCommand).toHaveBeenCalledWith('copy');
+      expect(
+        Array.from(
+          button.querySelectorAll(`.${styles.text}`),
+          (el) => el.textContent,
+        ),
+      ).toContain('Unable to copy right now');
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Copy: Unable to copy right now',
+      );
+    } finally {
+      if (clipboardDescriptor) {
+        Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+      if (execCommandDescriptor) {
+        Object.defineProperty(document, 'execCommand', execCommandDescriptor);
+      } else {
+        Reflect.deleteProperty(document, 'execCommand');
+      }
+    }
   });
 
   it('defines 34px control height and square iconOnly width for .md in CSS module', () => {

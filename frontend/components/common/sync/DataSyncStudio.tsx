@@ -1030,6 +1030,7 @@ export function DataSyncStudio() {
       content: string;
       clusterId: string;
       switchSeq: number;
+      externalContentSeq: number;
     };
   } | null>(null);
   const saveAsCuratedFromSelectionRef = useRef<() => void>(() => {});
@@ -1281,13 +1282,39 @@ export function DataSyncStudio() {
   const currentTask = useRef(editor.id);
   const currentEditorContentRef = useRef(editor.content);
   const taskSwitchSeqRef = useRef(0);
+  const externalContentSeqRef = useRef(0);
+  const curatedWrittenContentsRef = useRef<Set<string>>(new Set());
+  const curatedInsertQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingCuratedResolversRef = useRef<Set<(applied: boolean) => void>>(
+    new Set(),
+  );
   useEffect(() => {
-    if (currentTask.current !== editor.id) {
+    const taskChanged = currentTask.current !== editor.id;
+    if (taskChanged) {
       taskSwitchSeqRef.current += 1;
+      curatedWrittenContentsRef.current.clear();
+    }
+    const prevContent = currentEditorContentRef.current || '';
+    const nextContent = editor.content || '';
+    if (prevContent !== nextContent) {
+      if (curatedWrittenContentsRef.current.has(nextContent)) {
+        curatedWrittenContentsRef.current.delete(nextContent);
+      } else {
+        externalContentSeqRef.current += 1;
+      }
     }
     currentTask.current = editor.id;
     currentEditorContentRef.current = editor.content;
-  }, [editor.id, editor.content]);
+    currentClusterIdRef.current = editor.clusterId;
+  }, [editor.id, editor.content, editor.clusterId]);
+
+  useEffect(() => {
+    const pending = pendingCuratedResolversRef.current;
+    return () => {
+      pending.forEach((resolve) => resolve(false));
+      pending.clear();
+    };
+  }, []);
   const hasActivePreview = activeJobs.some((job) => job.run_type === 'preview');
   const hasActiveRun = activeJobs.some(
     (job) =>
@@ -2149,6 +2176,15 @@ export function DataSyncStudio() {
     key: K,
     value: EditorState[K],
   ) => {
+    if (
+      key === 'content' &&
+      String(value || '') !== (currentEditorContentRef.current || '')
+    ) {
+      externalContentSeqRef.current += 1;
+    }
+    if (key === 'clusterId') {
+      currentClusterIdRef.current = String(value || '');
+    }
     setEditor((prev) => {
       const next = {...prev, [key]: value};
       if (next.id) {
@@ -2225,92 +2261,126 @@ export function DataSyncStudio() {
   );
 
   const performInsertCuratedTemplate = useCallback(
-    async (
+    (
       item: SyncCuratedTemplateView,
       target: {
         taskId?: number;
         content: string;
         clusterId: string;
         switchSeq: number;
+        externalContentSeq: number;
       },
     ) => {
-      const isTargetCurrent = (state: Pick<EditorState, 'id' | 'content'>) =>
-        taskSwitchSeqRef.current === target.switchSeq &&
-        state.id === target.taskId &&
-        (state.content || '') === target.content;
-      if (
-        !isTargetCurrent({
-          id: currentTask.current,
-          content: currentEditorContentRef.current,
-        })
-      ) {
-        return;
-      }
       const section = (item.section || 'combo') as SyncCuratedSection;
-      const loadingToastId = toast.loading(t('loadingCurated'));
-      try {
-        const clusterIdNum = target.clusterId
-          ? Number(target.clusterId)
-          : undefined;
-        const rendered = await services.sync.renderCuratedTemplate({
-          ...curatedTemplateRef(item),
-          cluster_id:
-            clusterIdNum && Number.isFinite(clusterIdNum)
-              ? clusterIdNum
-              : undefined,
-        });
-        const curatedContent = (rendered.content || item.content || '').trim();
-        if (!curatedContent) {
-          throw new Error(t('curatedInsertFailed'));
-        }
+      const isTargetCurrent = (
+        state: Pick<EditorState, 'id' | 'content' | 'clusterId'>,
+      ) =>
+        taskSwitchSeqRef.current === target.switchSeq &&
+        externalContentSeqRef.current === target.externalContentSeq &&
+        state.id === target.taskId &&
+        state.clusterId === target.clusterId &&
+        (section !== 'combo' || (state.content || '') === target.content);
+
+      const task = curatedInsertQueueRef.current.then(async () => {
         if (
           !isTargetCurrent({
             id: currentTask.current,
             content: currentEditorContentRef.current,
+            clusterId: currentClusterIdRef.current,
           })
         ) {
-          toast.dismiss(loadingToastId);
           return;
         }
-        setEditor((prev) => {
-          if (!isTargetCurrent(prev)) {
-            return prev;
+        const loadingToastId = toast.loading(t('loadingCurated'));
+        try {
+          const clusterIdNum = target.clusterId
+            ? Number(target.clusterId)
+            : undefined;
+          const rendered = await services.sync.renderCuratedTemplate({
+            ...curatedTemplateRef(item),
+            cluster_id:
+              clusterIdNum && Number.isFinite(clusterIdNum)
+                ? clusterIdNum
+                : undefined,
+          });
+          const curatedContent = (
+            rendered.content ||
+            item.content ||
+            ''
+          ).trim();
+          if (!curatedContent) {
+            throw new Error(t('curatedInsertFailed'));
           }
-          const inserted = buildInsertedCuratedContent(
-            prev.content || '',
-            section,
-            curatedContent,
-          );
-          pendingTemplateSelectionRef.current = {
-            startOffset: inserted.startOffset,
-            endOffset: inserted.endOffset,
-          };
-          const nextEditor = {...prev, content: inserted.nextContent};
-          if (nextEditor.id) {
-            markEditorDraft(
-              nextEditor.id,
-              nextEditor,
-              customVariableRowsRef.current,
-              true,
+          if (
+            !isTargetCurrent({
+              id: currentTask.current,
+              content: currentEditorContentRef.current,
+              clusterId: currentClusterIdRef.current,
+            })
+          ) {
+            toast.dismiss(loadingToastId);
+            return;
+          }
+          const applied = await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const settle = (value: boolean) => {
+              if (!settled) {
+                settled = true;
+                pendingCuratedResolversRef.current.delete(settle);
+                resolve(value);
+              }
+            };
+            pendingCuratedResolversRef.current.add(settle);
+            setEditor((prev) => {
+              if (!isTargetCurrent(prev)) {
+                settle(false);
+                return prev;
+              }
+              const inserted = buildInsertedCuratedContent(
+                prev.content || '',
+                section,
+                curatedContent,
+              );
+              pendingTemplateSelectionRef.current = {
+                startOffset: inserted.startOffset,
+                endOffset: inserted.endOffset,
+              };
+              curatedWrittenContentsRef.current.add(inserted.nextContent);
+              const nextEditor = {...prev, content: inserted.nextContent};
+              if (nextEditor.id) {
+                markEditorDraft(
+                  nextEditor.id,
+                  nextEditor,
+                  customVariableRowsRef.current,
+                  true,
+                );
+              }
+              settle(true);
+              return nextEditor;
+            });
+          });
+          toast.dismiss(loadingToastId);
+          if (applied) {
+            toast.success(t('curatedInserted'));
+          }
+        } catch (error) {
+          toast.dismiss(loadingToastId);
+          if (
+            isTargetCurrent({
+              id: currentTask.current,
+              content: currentEditorContentRef.current,
+              clusterId: currentClusterIdRef.current,
+            })
+          ) {
+            toast.error(
+              error instanceof Error ? error.message : t('curatedInsertFailed'),
             );
           }
-          return nextEditor;
-        });
-        toast.dismiss(loadingToastId);
-        toast.success(t('curatedInserted'));
-      } catch (error) {
-        toast.dismiss(loadingToastId);
-        if (
-          isTargetCurrent({
-            id: currentTask.current,
-            content: currentEditorContentRef.current,
-          })
-        ) {
-          toast.error(
-            error instanceof Error ? error.message : t('curatedInsertFailed'),
-          );
         }
-      }
+      });
+
+      curatedInsertQueueRef.current = task.catch(() => undefined);
+      return task;
     },
     [markEditorDraft, t],
   );
@@ -2322,6 +2392,7 @@ export function DataSyncStudio() {
         content: editor.content || '',
         clusterId: editor.clusterId,
         switchSeq: taskSwitchSeqRef.current,
+        externalContentSeq: externalContentSeqRef.current,
       };
       const section = (item.section || 'combo') as SyncCuratedSection;
       if (section === 'combo' && target.content.trim()) {

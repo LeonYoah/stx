@@ -90,7 +90,7 @@ const taskA = {
   node_type: 'file' as const,
   name: 'TaskAlpha',
   content: 'env { parallelism = 1 }',
-  cluster_id: 0,
+  cluster_id: 1,
   created_by: 1,
   can_edit: true,
   is_owner: true,
@@ -101,11 +101,16 @@ const taskB = {
   node_type: 'file' as const,
   name: 'TaskBeta',
   content: 'env { parallelism = 9 }',
-  cluster_id: 0,
+  cluster_id: 1,
   created_by: 1,
   can_edit: true,
   is_owner: true,
 };
+
+const clusters = [
+  {id: 1, name: 'Cluster-2313', version: '2.3.13', environment: 'test'},
+  {id: 2, name: 'Cluster-238', version: '2.3.8', environment: 'test'},
+];
 
 const comboTemplate = {
   builtin_id: 'combo-fake-to-console-batch',
@@ -116,6 +121,19 @@ const comboTemplate = {
   pattern: 'single',
   connectors: ['FakeSource', 'Console'],
   content: 'env { job.mode = "BATCH" }\nsource { FakeSource {} }\nsink { Console {} }',
+  enabled: true,
+  origin: 'builtin' as const,
+};
+
+const sourceTemplate = {
+  builtin_id: 'source-fake',
+  name: 'Fake Source',
+  description: 'Source fragment',
+  section: 'source' as const,
+  mode: 'ANY' as const,
+  pattern: 'single',
+  connectors: ['FakeSource'],
+  content: 'FakeSource { plugin_output = "src" }',
   enabled: true,
   origin: 'builtin' as const,
 };
@@ -162,14 +180,14 @@ describe('DataSyncStudio async curated template insert guard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
-    getClusters.mockResolvedValue({clusters: []});
+    getClusters.mockResolvedValue({clusters});
     getTree.mockResolvedValue({items: [taskA, taskB]});
     getTask.mockImplementation(async (id: number) =>
       id === taskB.id ? taskB : taskA,
     );
     listCuratedTemplates.mockResolvedValue({
-      items: [comboTemplate, sinkTemplate],
-      total: 2,
+      items: [comboTemplate, sourceTemplate, sinkTemplate],
+      total: 3,
     });
     vi.stubGlobal('matchMedia', () => ({
       matches: false,
@@ -261,9 +279,8 @@ describe('DataSyncStudio async curated template insert guard', () => {
     const insertButtons = screen.getAllByRole('button', {
       name: en.workbenchStudio.curatedInsert,
     });
-    fireEvent.click(insertButtons[1]);
+    fireEvent.click(insertButtons[2]);
     await waitFor(() => expect(renderCuratedTemplate).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 
     const tree = screen.getByTestId('studio-tree-area');
     fireEvent.click(
@@ -286,5 +303,73 @@ describe('DataSyncStudio async curated template insert guard', () => {
     );
     await waitFor(() => expect(editor).toHaveValue(comboTemplate.content));
     expect(successSpy).toHaveBeenCalledWith(en.workbenchStudio.curatedInserted);
+  });
+
+  it('inserts two rapidly clicked fragments in order without dropping the second', async () => {
+    const sourceDeferred = createDeferred<{content: string}>();
+    const sinkDeferred = createDeferred<{content: string}>();
+    renderCuratedTemplate
+      .mockReturnValueOnce(sourceDeferred.promise)
+      .mockReturnValueOnce(sinkDeferred.promise);
+    const successSpy = vi.spyOn(toast, 'success');
+
+    const editor = await openTemplatesSidebar();
+    const insertButtons = screen.getAllByRole('button', {
+      name: en.workbenchStudio.curatedInsert,
+    });
+    fireEvent.click(insertButtons[1]);
+    fireEvent.click(insertButtons[2]);
+
+    await waitFor(() => expect(renderCuratedTemplate).toHaveBeenCalledTimes(1));
+    expect(renderCuratedTemplate).toHaveBeenNthCalledWith(1, {
+      builtin_id: sourceTemplate.builtin_id,
+      cluster_id: 1,
+    });
+
+    sourceDeferred.resolve({content: sourceTemplate.content});
+    await waitFor(() => expect(editor.value).toContain('FakeSource'));
+    await waitFor(() => expect(renderCuratedTemplate).toHaveBeenCalledTimes(2));
+    expect(renderCuratedTemplate).toHaveBeenNthCalledWith(2, {
+      builtin_id: sinkTemplate.builtin_id,
+      cluster_id: 1,
+    });
+
+    sinkDeferred.resolve({content: sinkTemplate.content});
+    await waitFor(() => expect(editor.value).toContain('Console'));
+    expect(editor.value).toContain('FakeSource');
+    expect(editor.value).toContain('Console');
+    expect(successSpy).toHaveBeenCalledTimes(2);
+    expect(successSpy).toHaveBeenCalledWith(en.workbenchStudio.curatedInserted);
+  });
+
+  it('drops stale rendered content when switching execution cluster on the same task', async () => {
+    const deferred = createDeferred<{content: string}>();
+    renderCuratedTemplate.mockReturnValue(deferred.promise);
+    const successSpy = vi.spyOn(toast, 'success');
+    const dismissSpy = vi.spyOn(toast, 'dismiss');
+
+    const editor = await openTemplatesSidebar();
+    const insertButtons = screen.getAllByRole('button', {
+      name: en.workbenchStudio.curatedInsert,
+    });
+    fireEvent.click(insertButtons[2]);
+    await waitFor(() =>
+      expect(renderCuratedTemplate).toHaveBeenCalledWith({
+        builtin_id: sinkTemplate.builtin_id,
+        cluster_id: 1,
+      }),
+    );
+
+    const clusterSelect = screen.getByTestId('studio-execution-cluster');
+    fireEvent.click(clusterSelect);
+    fireEvent.click(
+      await screen.findByRole('option', {name: /Cluster-238/}),
+    );
+
+    deferred.resolve({content: sinkTemplate.content});
+    await waitFor(() => expect(dismissSpy).toHaveBeenCalled());
+
+    expect(editor).toHaveValue(taskA.content);
+    expect(successSpy).not.toHaveBeenCalled();
   });
 });

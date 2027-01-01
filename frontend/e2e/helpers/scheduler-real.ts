@@ -218,15 +218,13 @@ export async function bootstrapDolphinScheduler(
     throw new Error(`DS project create failed: ${JSON.stringify(project)}`);
   }
 
-  // EnvironmentConfig must be shell exports (not JSON) — Worker sources this file.
-  // Quote STX_* so tokens with -/_ are safe; PATH keeps ${PATH} for the Worker shell.
+  const disableGuard =
+    process.env.E2E_STX_DISABLE_JOB_GUARD === '1' ? '1' : '0';
   const envConfig = [
     'export PATH="/usr/local/bin:${PATH}"',
     `export STX_SERVER=${JSON.stringify(stxServerURL)}`,
     `export STX_TOKEN=${JSON.stringify(stxToken)}`,
-    // Job-guard setsid fails under some Docker seccomp profiles → CLI exit 9
-    // before submit. E2E skips the guard; production Workers leave this unset.
-    'export STX_DISABLE_JOB_GUARD=1',
+    `export STX_DISABLE_JOB_GUARD=${disableGuard}`,
     '',
   ].join('\n');
   const environmentCode = Number(

@@ -285,6 +285,8 @@ jobs:
               - 'frontend/scripts/e2e/real-agent-supervisor.mjs'
               - 'scripts/e2e/ds-standalone.sh'
               - 'scripts/e2e/README-scheduler-real.md'
+              - 'internal/cmd/job_guard*.go'
+              - 'internal/cmd/sync_job_wait.go'
               - 'internal/cmd/sync*.go'
               - 'internal/cli/output/**'
               - 'internal/apps/sync/**'

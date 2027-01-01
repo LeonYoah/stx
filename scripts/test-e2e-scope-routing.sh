@@ -281,6 +281,30 @@ cases = [
         },
     ),
     (
+        "scheduler: internal/cmd/job_guard.go",
+        ["internal/cmd/job_guard.go"],
+        {
+            "run_scheduler_contract": "true",
+            "run_scheduler_real": "true",
+        },
+    ),
+    (
+        "scheduler: internal/cmd/job_guard_unix.go",
+        ["internal/cmd/job_guard_unix.go"],
+        {
+            "run_scheduler_contract": "true",
+            "run_scheduler_real": "true",
+        },
+    ),
+    (
+        "scheduler: internal/cmd/sync_job_wait.go",
+        ["internal/cmd/sync_job_wait.go"],
+        {
+            "run_scheduler_contract": "true",
+            "run_scheduler_real": "true",
+        },
+    ),
+    (
         "shared: internal/apps/config",
         ["internal/apps/config/service.go"],
         {

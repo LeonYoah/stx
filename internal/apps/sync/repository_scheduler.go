@@ -56,6 +56,40 @@ func (r *Repository) GetActiveJobByExternalRef(ctx context.Context, ref string) 
 	return &instance, nil
 }
 
+func (r *Repository) activeJobForGuard(ctx context.Context, taskID uint, guardID string) (*JobInstance, error) {
+	if taskID == 0 || guardID == "" {
+		return nil, ErrJobInstanceNotFound
+	}
+	var job JobInstance
+	err := r.db.WithContext(ctx).
+		Where("task_id = ? AND status IN ? AND guard_id = ?", taskID, activeJobStatuses, guardID).
+		Order("id DESC").Take(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrJobInstanceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
+func (r *Repository) attachJobGuard(ctx context.Context, job *JobInstance, guardID string) (*JobInstance, error) {
+	next := job.AttachGeneration + 1
+	result := r.db.WithContext(ctx).Model(&JobInstance{}).
+		Where("id = ? AND status = ? AND attach_generation = ?", job.ID, job.Status, job.AttachGeneration).
+		Updates(map[string]any{"attach_generation": next, "guard_id": guardID})
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, ErrAttachGenerationMismatch
+	}
+	job.AttachGeneration = next
+	job.GuardID = guardID
+	r.notifyJobMutated(job.ID)
+	return job, nil
+}
+
 var activeJobGuardStatuses = []JobStatus{
 	JobStatusPending,
 	JobStatusRunning,

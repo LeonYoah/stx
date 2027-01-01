@@ -244,8 +244,8 @@ type recordingGormLogger struct {
 }
 
 func (l *recordingGormLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
-func (l *recordingGormLogger) Info(context.Context, string, ...any)            {}
-func (l *recordingGormLogger) Warn(context.Context, string, ...any)            {}
+func (l *recordingGormLogger) Info(context.Context, string, ...any)             {}
+func (l *recordingGormLogger) Warn(context.Context, string, ...any)             {}
 func (l *recordingGormLogger) Error(context.Context, string, ...any) {
 	l.mu.Lock()
 	l.errCount++
@@ -415,6 +415,74 @@ func TestSubmitRateLimitPerCluster429RetryAfterAndIdempotency(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		if err := service.checkClusterSubmitRateLimit(ctx, taskA1.ID, nil); err != nil {
 			t.Fatalf("rate limit 0 must disable limiting, got %v", err)
+		}
+	}
+}
+
+func TestWaitJobBroadcastBurstAndUnsubscribe(t *testing.T) {
+	bus := NewInMemoryJobBroadcaster()
+	const count = 256
+	var ready, finished gosync.WaitGroup
+	ready.Add(count)
+	for i := range count {
+		finished.Go(func() {
+			id := uint(i%4 + 1)
+			ch, unsubscribe := bus.Subscribe(id)
+			defer unsubscribe()
+			ready.Done()
+			select {
+			case <-ch:
+				unsubscribe()
+			case <-time.After(5 * time.Second):
+				t.Errorf("no broadcast for job %d", id)
+			}
+		})
+	}
+	ready.Wait()
+	for range 10 {
+		for id := uint(1); id <= 4; id++ {
+			bus.Publish(id)
+		}
+	}
+	finished.Wait()
+	for id := uint(1); id <= 4; id++ {
+		if n := bus.SubscriberCount(id); n != 0 {
+			t.Errorf("job %d leaked %d subscribers", id, n)
+		}
+	}
+}
+
+func TestReconcileSlowEngineDoesNotEndMissingJobs(t *testing.T) {
+	service, engine := runService(t)
+	ctx := context.Background()
+	item := runItem("external-slow", time.Now().Add(-time.Hour).UTC().Truncate(time.Second), "RUNNING", "1")
+	observeRuns(t, service, 1, item)
+	external := externalJobsOf(t, service)[0]
+	managed := createClusterJob(t, service, 1, "managed-slow")
+	engine.infoErr["http://cluster-a"] = engineTimeoutErr("/job-info")
+	for _, job := range []*JobInstance{external, managed} {
+		for range 4 {
+			row := loadJob(t, service, job.ID)
+			row.UpdatedAt = time.Now().Add(-time.Minute)
+			err := service.reconcileClusterPass(ctx, 1, []*JobInstance{row}, true)
+			if !isEngineTransportError(err) {
+				t.Fatalf("expected engine timeout, got %v", err)
+			}
+		}
+		got := loadJob(t, service, job.ID)
+		if got.Status != JobStatusRunning || got.FinishedAt != nil || got.SyncState != JobSyncStateStale {
+			t.Fatalf("job %d status=%s finished=%v sync=%s", job.ID, got.Status, got.FinishedAt, got.SyncState)
+		}
+	}
+	engine.infoErr["http://cluster-a"] = nil
+	engine.runningItems = []*EngineJobListItem{item, {JobID: managed.EngineJobID, JobStatus: "RUNNING"}}
+	if err := service.reconcileClusterPass(ctx, 1, []*JobInstance{loadJob(t, service, external.ID), loadJob(t, service, managed.ID)}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []*JobInstance{external, managed} {
+		got := loadJob(t, service, job.ID)
+		if got.Status != JobStatusRunning || got.SyncState != JobSyncStateOK || got.SyncFailCount != 0 {
+			t.Fatalf("job %d did not recover: %s %s failures=%d", job.ID, got.Status, got.SyncState, got.SyncFailCount)
 		}
 	}
 }

@@ -1349,6 +1349,9 @@ func (r *Repository) updateJobStatus(ctx context.Context, id uint, expected []Jo
 	}
 	query := r.db.WithContext(ctx).Model(&JobInstance{}).
 		Where("id = ? AND status IN ? AND external_next_id IS NULL", id, expected)
+	if observed != nil && observed.AttachGeneration > 0 && updates["status"] == JobStatusCancelRequested {
+		query = query.Where("attach_generation = ?", observed.AttachGeneration)
+	}
 	external := observed != nil && observed.Source == JobSourceExternal
 	if external {
 		query = query.Where("external_revision = ?", observed.ExternalRevision)
@@ -1399,7 +1402,7 @@ func (r *Repository) GetPreviewJobInstanceByPlatformOrEngineJobID(ctx context.Co
 func (r *Repository) UpdateJobInstance(ctx context.Context, instance *JobInstance) error {
 	fillJobDimensions(instance)
 	fillJobListColumns(instance)
-	result := r.db.WithContext(ctx).Model(instance).Select("*").Updates(instance)
+	result := r.db.WithContext(ctx).Model(instance).Select("*").Omit("GuardID", "AttachGeneration").Updates(instance)
 	if result.Error != nil {
 		return result.Error
 	}

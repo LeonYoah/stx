@@ -20,60 +20,82 @@
 package cmd
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"syscall"
+	"time"
 
 	cliClient "github.com/LeonYoah/stx/internal/cli/client"
 )
 
-func startJobGuard(client *cliClient.Client, externalRef string) (*os.File, error) {
-	if client == nil || strings.TrimSpace(externalRef) == "" {
+func startJobGuard(client *cliClient.Client, target jobGuardTarget) (*os.File, error) {
+	if client == nil || os.Getenv("STX_DISABLE_JOB_GUARD") == "1" {
 		return nil, nil
 	}
-	// E2E / restricted sandboxes: skip guard when setsid is unavailable.
-	// SIGKILL orphan-cancel is best-effort without the guard.
-	if os.Getenv("STX_DISABLE_JOB_GUARD") == "1" {
-		return nil, nil
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
 	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return nil, err
+	}
+	ready, notify, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer ready.Close()
+	defer notify.Close()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	env := append(os.Environ(),
-		"STX_SERVER="+client.Server(),
-		"STX_TOKEN="+client.Token(),
-		"STX_GUARD_REF="+strings.TrimSpace(externalRef),
-	)
-	start := func(attr *syscall.SysProcAttr) error {
-		cmd := exec.Command(os.Args[0], jobGuardCommandName)
-		cmd.Env = env
-		cmd.ExtraFiles = []*os.File{reader}
-		cmd.SysProcAttr = attr
-		cmd.Stdout = nil
-		cmd.Stderr = nil
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		_ = cmd.Process.Release()
-		return nil
+	defer reader.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	launcher := exec.CommandContext(ctx, executable, jobGuardCommandName, "--launch")
+	launcher.Env = append(os.Environ(), "STX_SERVER="+client.Server(), "STX_TOKEN="+client.Token(), "STX_GUARD_TARGET="+string(raw))
+	launcher.ExtraFiles = []*os.File{reader, notify}
+	launcher.SysProcAttr = jobGuardSysProcAttr()
+	if err := launcher.Run(); err != nil {
+		writeGuardDone(writer)
+		return nil, err
 	}
-	// Prefer setsid (detach from Dolphin worker terminal). Some sandboxes reject it;
-	// fall back so SHELL submit still proceeds (SIGKILL cancel becomes best-effort).
-	if err := start(jobGuardSysProcAttr()); err != nil {
-		if retryErr := start(&syscall.SysProcAttr{}); retryErr != nil {
-			_ = reader.Close()
-			_ = writer.Close()
-			return nil, err
-		}
+	_ = notify.Close()
+	deadline, _ := ctx.Deadline()
+	if err := ready.SetReadDeadline(deadline); err != nil {
+		writeGuardDone(writer)
+		return nil, err
 	}
-	_ = reader.Close()
+	var ack [1]byte
+	if _, err := io.ReadFull(ready, ack[:]); err != nil {
+		writeGuardDone(writer)
+		return nil, fmt.Errorf("job guard did not start: %w", err)
+	}
+	if ack[0] != 1 {
+		writeGuardDone(writer)
+		return nil, fmt.Errorf("invalid job guard acknowledgement")
+	}
 	return writer, nil
 }
 
-// jobGuardSysProcAttr 只做 setsid。setsid 已经脱离控制终端并新建进程组；再 Setpgid 时 Start 会返回 operation not permitted，Dolphin 任务在提交前失败。
-// jobGuardSysProcAttr only sets setsid. setsid already detaches the terminal and creates a process group; adding Setpgid makes Start return operation not permitted, so the Dolphin task fails before submit.
+func launchJobGuard(reader, notify *os.File) error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	guard := exec.Command(executable, jobGuardCommandName)
+	guard.ExtraFiles = []*os.File{reader, notify}
+	if err := guard.Start(); err != nil {
+		return err
+	}
+	return guard.Process.Release()
+}
+
 func jobGuardSysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setsid: true}
 }

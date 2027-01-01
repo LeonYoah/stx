@@ -1186,7 +1186,7 @@ func (h *Handler) CancelJobByRef(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, JobResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	job, err := h.service.CancelJobByRef(c.Request.Context(), currentExecutionActor(c), req.ExternalRef, req.AttachGeneration)
+	job, err := h.service.cancelJobByRef(c.Request.Context(), currentExecutionActor(c), req)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), JobResponse{ErrorMsg: err.Error()})
 		return

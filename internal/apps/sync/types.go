@@ -102,6 +102,7 @@ type TaskDraftPayload struct {
 }
 
 type TaskActionRequest struct {
+	GuardID              string                       `json:"guard_id,omitempty" binding:"omitempty,uuid4"`
 	Draft                *TaskDraftPayload            `json:"draft,omitempty"`
 	Variables            map[string]string            `json:"variables,omitempty"`
 	ExternalRef          string                       `json:"external_ref,omitempty"`

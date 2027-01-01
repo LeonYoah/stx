@@ -426,6 +426,7 @@ type JobInstance struct {
 	CreatedAt               time.Time       `json:"created_at" gorm:"autoCreateTime;index;index:idx_sync_jobs_task_run_created,priority:3"`
 	UpdatedAt               time.Time       `json:"updated_at" gorm:"autoUpdateTime;index:idx_sync_jobs_status_updated,priority:2"`
 	ExternalRef             string          `json:"external_ref,omitempty" gorm:"size:255;index:idx_sync_jobs_extref_status,priority:1"`
+	GuardID                 string          `json:"-" gorm:"size:36"`
 	AttachGeneration        int             `json:"attach_generation" gorm:"not null;default:0"`
 	CDCDelay                *JobCDCDelay    `json:"cdc_delay,omitempty" gorm:"-"`
 	TaskName                string          `json:"task_name,omitempty" gorm:"-"`

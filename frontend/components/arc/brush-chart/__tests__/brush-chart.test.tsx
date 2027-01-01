@@ -54,6 +54,22 @@ describe('BrushChart', () => {
     }
     expect(ticks7d[0].t).toBe(Date.parse('2026-10-08T16:00:00Z'));
 
+    const startCrossYear12h = Date.parse('2026-12-31T18:00:00Z');
+    const endCrossYear12h = Date.parse('2027-01-01T06:00:00Z');
+    const ticksCrossYear12h = buildBrushTimeTicks(
+      startCrossYear12h,
+      endCrossYear12h,
+      800,
+      {timeZone: 'UTC'},
+    );
+    expect(ticksCrossYear12h.length).toBeGreaterThan(2);
+    expect(new Set(ticksCrossYear12h.map((tick) => tick.label)).size).toBe(
+      ticksCrossYear12h.length,
+    );
+    for (const tick of ticksCrossYear12h) {
+      expect(tick.label).toMatch(/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/);
+    }
+
     const startYear = Date.parse('2025-11-01T00:00:00Z');
     const endYear = Date.parse('2026-11-01T00:00:00Z');
     const ticksYear = buildBrushTimeTicks(startYear, endYear, 800, {

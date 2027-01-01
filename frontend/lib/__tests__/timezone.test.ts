@@ -150,18 +150,52 @@ describe('formatAxisTick', () => {
     ).toBe('10/14 01:30');
   });
 
-  it('formats >=30d same-year spans as MM/DD and cross-year spans as YYYY/MM/DD', () => {
+  it('formats >=30d same-year spans as MM/DD, cross-year <30d as YYYY/MM/DD HH:mm, and cross-year >=30d as YYYY/MM/DD', () => {
     setUserTimezonePreference('Asia/Shanghai');
     const ts = Date.parse('2026-10-14T16:30:00Z');
     expect(formatAxisTick(ts, 30 * DAY)).toBe('10/15');
     expect(formatAxisTick(ts, 365 * DAY)).toBe('2026/10/15');
+    expect(formatAxisTick(ts, HOUR, {crossYear: true})).toBe('2026/10/15 00:30');
+    expect(formatAxisTick(ts, DAY, {crossYear: true})).toBe('2026/10/15 00:30');
+    expect(formatAxisTick(ts, 7 * DAY, {crossYear: true})).toBe('2026/10/15 00:30');
+    expect(formatAxisTick(ts, 30 * DAY, {crossYear: true})).toBe('2026/10/15');
 
-    const crossYear = createAxisTickFormatter({
+    const crossYear1h = createAxisTickFormatter(
+      {
+        startMs: Date.parse('2026-12-31T23:30:00Z'),
+        endMs: Date.parse('2027-01-01T00:30:00Z'),
+      },
+      {timeZone: 'UTC'},
+    );
+    expect(crossYear1h(Date.parse('2026-12-31T23:45:00Z'))).toBe('2026/12/31 23:45');
+    expect(crossYear1h(Date.parse('2027-01-01T00:15:00Z'))).toBe('2027/01/01 00:15');
+
+    const crossYear24h = createAxisTickFormatter(
+      {
+        startMs: Date.parse('2026-12-31T03:09:00Z'),
+        endMs: Date.parse('2027-01-01T03:09:00Z'),
+      },
+      {timeZone: 'UTC'},
+    );
+    expect(crossYear24h(Date.parse('2026-12-31T06:09:00Z'))).toBe('2026/12/31 06:09');
+    expect(crossYear24h(Date.parse('2027-01-01T00:09:00Z'))).toBe('2027/01/01 00:09');
+
+    const crossYear4d = createAxisTickFormatter({
       startMs: Date.parse('2025-12-30T00:00:00Z'),
       endMs: Date.parse('2026-01-03T00:00:00Z'),
     });
     expect(isSameYearInZone(Date.parse('2025-12-30T00:00:00Z'), Date.parse('2026-01-03T00:00:00Z'), 'Asia/Shanghai')).toBe(false);
-    expect(crossYear(Date.parse('2025-12-31T16:30:00Z'))).toBe('2026/01/01');
+    expect(crossYear4d(Date.parse('2025-12-31T16:30:00Z'))).toBe('2026/01/01 00:30');
+
+    const crossYear30d = createAxisTickFormatter(
+      {
+        startMs: Date.parse('2026-12-03T00:00:00Z'),
+        endMs: Date.parse('2027-01-02T00:00:00Z'),
+      },
+      {timeZone: 'UTC'},
+    );
+    expect(crossYear30d(Date.parse('2026-12-31T18:00:00Z'))).toBe('2026/12/31');
+    expect(crossYear30d(Date.parse('2027-01-01T06:00:00Z'))).toBe('2027/01/01');
   });
 
   it('keeps unique CompositionChart period labels across cross-year, long-span, and DST boundaries', () => {
@@ -172,9 +206,34 @@ describe('formatAxisTick', () => {
     const periods = formatCompositionPeriods(crossYearBuckets, {startMs, endMs}, {timeZone: 'UTC'});
     expect(periods).toHaveLength(8);
     expect(new Set(periods).size).toBe(8);
-    expect(periods[0]).toBe('12/31 06:09');
-    expect(periods[6]).toBe('01/01 00:09');
-    expect(periods[7]).toBe('01/01 03:09');
+    expect(periods[0]).toBe('2026/12/31 06:09');
+    expect(periods[6]).toBe('2027/01/01 00:09');
+    expect(periods[7]).toBe('2027/01/01 03:09');
+
+    const start30d = Date.parse('2026-12-03T00:00:00Z');
+    const end30d = Date.parse('2027-01-02T00:00:00Z');
+    const crossYear30dSlots = Array.from({length: 24}, (_, i) =>
+      i === 23 ? end30d : Math.round(start30d + ((end30d - start30d) * i) / 23),
+    );
+    const periods30d = formatCompositionPeriods(crossYear30dSlots, {startMs: start30d, endMs: end30d}, {timeZone: 'UTC'});
+    expect(periods30d).toHaveLength(24);
+    expect(new Set(periods30d).size).toBe(24);
+    expect(periods30d[0]).toBe('2026/12/03');
+    expect(periods30d[23]).toBe('2027/01/02');
+
+    const sameDayIn30d = [
+      Date.parse('2026-12-03T00:00:00Z'),
+      Date.parse('2026-12-31T08:00:00Z'),
+      Date.parse('2026-12-31T20:00:00Z'),
+      Date.parse('2027-01-02T00:00:00Z'),
+    ];
+    const dense30dPeriods = formatCompositionPeriods(sameDayIn30d, {startMs: start30d, endMs: end30d}, {timeZone: 'UTC'});
+    expect(dense30dPeriods).toEqual([
+      '2026/12/03 00:00',
+      '2026/12/31 08:00',
+      '2026/12/31 20:00',
+      '2027/01/02 00:00',
+    ]);
 
     const dstFold = [
       Date.parse('2026-11-01T05:30:00Z'),

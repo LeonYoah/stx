@@ -20,7 +20,7 @@ import {NextIntlClientProvider} from 'next-intl';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import en from '@/lib/i18n/locales/en.json';
 import zh from '@/lib/i18n/locales/zh.json';
-import {formatDateTimeTz} from '@/lib/timezone';
+import {formatDateTimeTz, setUserTimezonePreference} from '@/lib/timezone';
 import type {
   HomeClusterDashboard,
   HomeClusterDetail,
@@ -48,13 +48,19 @@ vi.mock('@/lib/services/dashboard', async () => {
 vi.mock('@/components/arc/line-chart/line-chart', () => ({
   LineChart: ({
     label,
+    data,
     series,
   }: {
     label: string;
+    data?: {axisLabel?: string}[];
     series: {key: string; color?: string; dashed?: boolean}[];
   }) => (
     <div
       data-testid='line-chart'
+      data-axis-labels={(data ?? [])
+        .map((item) => item.axisLabel)
+        .filter((value): value is string => Boolean(value))
+        .join('|')}
       data-series-colors={series
         .filter((item) => !item.dashed)
         .map((item) => `${item.key}=${item.color ?? ''}`)
@@ -903,43 +909,101 @@ describe('ClusterTab', () => {
     expect(new Set(assignedColors).size).toBe(4);
   });
 
-  it('keeps unique CompositionChart period labels across a cross-year 24h window', async () => {
-    const start = Date.parse('2026-12-31T03:09:00Z');
-    const end = Date.parse('2027-01-01T03:09:00Z');
-    const crossYear: HomeClusterDashboard = {
-      ...dashboard('prometheus'),
-      range: '24h',
-      start_ms: start,
-      end_ms: end,
-      step_seconds: 300,
-      cell_seconds: 1800,
-      series: [
-        {
-          key: 'job_state',
-          label: 'running',
-          points: [
-            [start, 1],
-            [end, 4],
+  it.each([
+    {
+      range: '1h' as const,
+      start: '2026-12-31T23:30:00Z',
+      end: '2027-01-01T00:30:00Z',
+      stepSeconds: 60,
+      pattern: /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
+    },
+    {
+      range: '24h' as const,
+      start: '2026-12-31T03:09:00Z',
+      end: '2027-01-01T03:09:00Z',
+      stepSeconds: 300,
+      pattern: /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
+    },
+    {
+      range: '7d' as const,
+      start: '2026-12-26T00:00:00Z',
+      end: '2027-01-02T00:00:00Z',
+      stepSeconds: 1800,
+      pattern: /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
+    },
+    {
+      range: '30d' as const,
+      start: '2026-12-03T00:00:00Z',
+      end: '2027-01-02T00:00:00Z',
+      stepSeconds: 7200,
+      pattern: /^\d{4}\/\d{2}\/\d{2}$/,
+    },
+  ])(
+    'keeps unique CompositionChart period labels and line axis ticks across a cross-year $range window',
+    async ({range, start: startIso, end: endIso, stepSeconds, pattern}) => {
+      setUserTimezonePreference('UTC');
+      try {
+        const start = Date.parse(startIso);
+        const end = Date.parse(endIso);
+        const crossYear: HomeClusterDashboard = {
+          ...dashboard('prometheus'),
+          range,
+          start_ms: start,
+          end_ms: end,
+          step_seconds: stepSeconds,
+          cell_seconds: 1800,
+          series: [
+            {
+              key: 'heap',
+              label: 'node-1',
+              points: [
+                [start, 32],
+                [end, 48],
+              ],
+            },
+            {
+              key: 'job_state',
+              label: 'running',
+              points: [
+                [start, 1],
+                [end, 4],
+              ],
+            },
           ],
-        },
-      ],
-    };
-    home.getClusters.mockResolvedValueOnce(crossYear);
-    render(
-      <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
-        <ClusterTab query={{...query, range: '24h'}} update={vi.fn()} />
-      </NextIntlClientProvider>,
-    );
+        };
+        home.getClusters.mockResolvedValueOnce(crossYear);
+        render(
+          <NextIntlClientProvider locale='zh' messages={zh} timeZone='UTC'>
+            <ClusterTab query={{...query, range}} update={vi.fn()} />
+          </NextIntlClientProvider>,
+        );
 
-    const compEl = await screen.findByTestId('composition');
-    const periods = (compEl.getAttribute('data-periods') ?? '').split('|');
-    expect(periods).toHaveLength(24);
-    expect(new Set(periods).size).toBe(24);
-    expect(periods[0]).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
-    const compValues = JSON.parse(compEl.getAttribute('data-values') ?? '[]') as {
-      id: string;
-      values: (number | null)[];
-    }[];
-    expect(compValues[0].values[compValues[0].values.length - 1]).toBe(4);
-  });
+        const compEl = await screen.findByTestId('composition');
+        const periods = (compEl.getAttribute('data-periods') ?? '').split('|');
+        expect(periods).toHaveLength(24);
+        expect(new Set(periods).size).toBe(24);
+        for (const period of periods) {
+          expect(period).toMatch(pattern);
+        }
+        const compValues = JSON.parse(compEl.getAttribute('data-values') ?? '[]') as {
+          id: string;
+          values: (number | null)[];
+        }[];
+        expect(compValues[0].values[0]).toBe(1);
+        expect(compValues[0].values[compValues[0].values.length - 1]).toBe(4);
+
+        const lineEl = screen.getAllByTestId('line-chart')[0];
+        const axisLabels = (lineEl.getAttribute('data-axis-labels') ?? '')
+          .split('|')
+          .filter(Boolean);
+        expect(axisLabels.length).toBeGreaterThanOrEqual(2);
+        expect(new Set(axisLabels).size).toBe(axisLabels.length);
+        for (const axisLabel of axisLabels) {
+          expect(axisLabel).toMatch(pattern);
+        }
+      } finally {
+        setUserTimezonePreference('');
+      }
+    },
+  );
 });

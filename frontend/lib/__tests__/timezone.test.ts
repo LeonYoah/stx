@@ -20,6 +20,7 @@ import {
   clearTimezoneFormatterCachesForTest,
   createAxisTickFormatter,
   formatAxisTick,
+  formatCompositionPeriods,
   formatDateTimeMinuteTz,
   formatDateTimeTz,
   formatDateTz,
@@ -161,6 +162,27 @@ describe('formatAxisTick', () => {
     });
     expect(isSameYearInZone(Date.parse('2025-12-30T00:00:00Z'), Date.parse('2026-01-03T00:00:00Z'), 'Asia/Shanghai')).toBe(false);
     expect(crossYear(Date.parse('2025-12-31T16:30:00Z'))).toBe('2026/01/01');
+  });
+
+  it('keeps unique CompositionChart period labels across cross-year, long-span, and DST boundaries', () => {
+    const startMs = Date.parse('2026-12-31T03:09:00Z');
+    const endMs = Date.parse('2027-01-01T03:09:00Z');
+    const bucketMs = DAY / 8;
+    const crossYearBuckets = Array.from({length: 8}, (_, i) => startMs + (i + 1) * bucketMs);
+    const periods = formatCompositionPeriods(crossYearBuckets, {startMs, endMs}, {timeZone: 'UTC'});
+    expect(periods).toHaveLength(8);
+    expect(new Set(periods).size).toBe(8);
+    expect(periods[0]).toBe('12/31 06:09');
+    expect(periods[6]).toBe('01/01 00:09');
+    expect(periods[7]).toBe('01/01 03:09');
+
+    const dstFold = [
+      Date.parse('2026-11-01T05:30:00Z'),
+      Date.parse('2026-11-01T06:30:00Z'),
+    ];
+    const dstPeriods = formatCompositionPeriods(dstFold, undefined, {timeZone: 'America/New_York'});
+    expect(dstPeriods).toHaveLength(2);
+    expect(new Set(dstPeriods).size).toBe(2);
   });
 
   it('aligns zonedMidnightMs to local midnight in non-UTC timezones', () => {

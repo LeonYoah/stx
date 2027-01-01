@@ -81,7 +81,7 @@ import type {
 import type {SyncJobInstance} from '@/lib/services/sync';
 import {
   createAxisTickFormatter,
-  formatAxisTick,
+  formatCompositionPeriods,
   formatDateTimeMinuteTz,
 } from '@/lib/timezone';
 import {cn} from '@/lib/utils';
@@ -577,16 +577,14 @@ export function ClusterEmbeddedMonitoring({
     const bucketMs = DAY_MS / BUCKET_COUNT;
     const succeededBuckets = Array.from({length: BUCKET_COUNT}, () => 0);
     const failedBuckets = Array.from({length: BUCKET_COUNT}, () => 0);
-    const periods: string[] = [];
-
+    const bucketEnds: number[] = [];
     for (let i = 0; i < BUCKET_COUNT; i += 1) {
-      periods.push(
-        formatAxisTick(cutoff + (i + 1) * bucketMs, DAY_MS, {
-          sameDay: false,
-          crossYear: false,
-        }),
-      );
+      bucketEnds.push(cutoff + (i + 1) * bucketMs);
     }
+    const periods = formatCompositionPeriods(bucketEnds, {
+      startMs: cutoff,
+      endMs: now,
+    });
 
     let totalSuccess = 0;
     let totalFailed = 0;

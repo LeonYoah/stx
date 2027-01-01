@@ -414,6 +414,49 @@ export function createAxisTickFormatter(
   return (ts: number) => formatAxisTickResolved(ts, spanMs, zone, sameDay, crossYear, fallback);
 }
 
+export function formatCompositionPeriods(
+  timestamps: readonly number[],
+  window?: {startMs?: number; endMs?: number} | null,
+  options: FormatTimeOptions = {},
+): string[] {
+  if (timestamps.length === 0) {
+    return [];
+  }
+  const zone = resolveZone(options.timeZone);
+  const fallback = options.fallback ?? '-';
+  const hasWindow =
+    window !== null &&
+    window !== undefined &&
+    typeof window.startMs === 'number' &&
+    typeof window.endMs === 'number' &&
+    Number.isFinite(window.startMs) &&
+    Number.isFinite(window.endMs) &&
+    window.endMs > window.startMs;
+  const startMs = hasWindow ? (window.startMs as number) : timestamps[0];
+  const endMs = hasWindow ? (window.endMs as number) : timestamps[timestamps.length - 1];
+  const spanMs = Math.max(0, endMs - startMs);
+  const sameDay = isSameDayInZone(startMs, endMs, zone);
+  const baseLabels = timestamps.map((ts) =>
+    formatAxisTickResolved(ts, spanMs, zone, sameDay, false, fallback),
+  );
+  if (new Set(baseLabels).size === baseLabels.length) {
+    return baseLabels;
+  }
+  const minuteLabels = timestamps.map((ts) =>
+    formatDateTimeMinuteTz(ts, {...options, timeZone: zone}),
+  );
+  if (new Set(minuteLabels).size === minuteLabels.length) {
+    return minuteLabels;
+  }
+  const seen = new Map<string, number>();
+  return timestamps.map((ts) => {
+    const label = formatDateTimeTz(ts, {...options, timeZone: zone});
+    const count = (seen.get(label) ?? 0) + 1;
+    seen.set(label, count);
+    return count === 1 ? label : `${label} (${count})`;
+  });
+}
+
 export function clearTimezoneFormatterCachesForTest(): void {
   validTimezoneCache.clear();
   formatterCache.clear();

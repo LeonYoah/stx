@@ -6723,6 +6723,7 @@
     "taskManageSkip_no_cron": "{count} without a built-in cron",
     "taskManageSkip_not_published": "{count} still in draft; publish first",
     "taskManageSkip_unpublished_changes": "{count} have unpublished edits",
+    "taskManageSkip_start_unpublished_changes": "{count} production tasks have unpublished edits; publish or revert first",
     "taskManageSkip_dolphin_bound": "{count} managed by DolphinScheduler",
     "taskManageSkip_already_enabled": "{count} already enabled",
     "taskManageSkip_already_disabled": "{count} already disabled",

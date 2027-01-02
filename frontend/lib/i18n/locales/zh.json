@@ -6723,6 +6723,7 @@
     "taskManageSkip_no_cron": "{count} 个未配置内置定时 Cron",
     "taskManageSkip_not_published": "{count} 个仍为草稿，需先发布",
     "taskManageSkip_unpublished_changes": "{count} 个存在未发布修改，需先发布或恢复",
+    "taskManageSkip_start_unpublished_changes": "{count} 个生产作业存在未发布修改，需先发布或恢复",
     "taskManageSkip_dolphin_bound": "{count} 个已由 DolphinScheduler 接管",
     "taskManageSkip_already_enabled": "{count} 个内置定时已开启",
     "taskManageSkip_already_disabled": "{count} 个内置定时已关闭",

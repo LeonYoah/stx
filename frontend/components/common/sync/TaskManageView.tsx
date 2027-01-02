@@ -1136,11 +1136,14 @@ export function TaskManageView({
                       <p className='font-medium text-foreground'>
                         {t('taskManageSkipReasonsTitle')}
                       </p>
-                      {skipReasonEntries.map(([reason, count]) => (
-                        <p key={reason}>
-                          · {t(`taskManageSkip_${reason}`, {count})}
-                        </p>
-                      ))}
+                      {skipReasonEntries.map(([reason, count]) => {
+                        const skipKey =
+                          batchModal.action === 'start' &&
+                          reason === 'unpublished_changes'
+                            ? 'taskManageSkip_start_unpublished_changes'
+                            : `taskManageSkip_${reason}`;
+                        return <p key={reason}>· {t(skipKey, {count})}</p>;
+                      })}
                     </div>
                   ) : null}
 

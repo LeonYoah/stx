@@ -758,8 +758,27 @@ export function DataSyncStudio() {
   useEffect(() => {
     const root = studioRootRef.current;
     const workspace = studioWorkspaceRef.current;
-    if (!root || !workspace || typeof ResizeObserver === 'undefined') {
+    if ((!root && !workspace) || typeof ResizeObserver === 'undefined') {
       return;
+    }
+    if (root) {
+      const initialWidth = root.getBoundingClientRect().width;
+      if (initialWidth > 0) {
+        setStudioRootWidth((prev) =>
+          Math.abs(prev - initialWidth) < 0.5 ? prev : initialWidth,
+        );
+      }
+    }
+    if (workspace) {
+      const rect = workspace.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        setStudioWorkspaceSize((prev) =>
+          Math.abs(prev.width - rect.width) < 0.5 &&
+          Math.abs(prev.height - rect.height) < 0.5
+            ? prev
+            : {width: rect.width, height: rect.height},
+        );
+      }
     }
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -778,10 +797,14 @@ export function DataSyncStudio() {
         }
       }
     });
-    observer.observe(root);
-    observer.observe(workspace);
+    if (root) {
+      observer.observe(root);
+    }
+    if (workspace) {
+      observer.observe(workspace);
+    }
     return () => observer.disconnect();
-  }, []);
+  }, [studioView]);
 
   const effectiveLayout = useMemo(
     () =>

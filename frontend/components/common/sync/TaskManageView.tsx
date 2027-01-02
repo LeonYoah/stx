@@ -71,7 +71,12 @@ export interface TaskManageViewProps {
   clusters: ClusterInfo[];
   tree: SyncTaskTreeNode[];
   refreshToken: number;
+  envFilter?: EnvironmentFilterValue;
+  onEnvFilterChange?: (value: EnvironmentFilterValue) => void;
+  clusterId?: string;
+  onClusterIdChange?: (value: string) => void;
   onOpenTask: (taskId: number) => void;
+  onViewTaskRuns?: (task: SyncTask) => void;
   onExportTasks: (taskIds: number[]) => void;
   onCreateTask: () => void;
   onImportBundle: () => void;
@@ -127,7 +132,12 @@ export function TaskManageView({
   clusters,
   tree,
   refreshToken,
+  envFilter: controlledEnvFilter,
+  onEnvFilterChange,
+  clusterId: controlledClusterId,
+  onClusterIdChange,
   onOpenTask,
+  onViewTaskRuns,
   onExportTasks,
   onCreateTask,
   onImportBundle,
@@ -139,8 +149,31 @@ export function TaskManageView({
   const [publishBucket, setPublishBucket] =
     useState<SyncTaskPublishBucket>('all');
   const [folderId, setFolderId] = useState<string>('all');
-  const [envFilter, setEnvFilter] = useState<EnvironmentFilterValue>('all');
-  const [clusterId, setClusterId] = useState<string>('all');
+  const [internalEnvFilter, setInternalEnvFilter] =
+    useState<EnvironmentFilterValue>('all');
+  const [internalClusterId, setInternalClusterId] = useState<string>('all');
+  const envFilter = controlledEnvFilter ?? internalEnvFilter;
+  const clusterId = controlledClusterId ?? internalClusterId;
+  const setEnvFilter = useCallback(
+    (value: EnvironmentFilterValue) => {
+      if (onEnvFilterChange) {
+        onEnvFilterChange(value);
+      } else {
+        setInternalEnvFilter(value);
+      }
+    },
+    [onEnvFilterChange],
+  );
+  const setClusterId = useCallback(
+    (value: string) => {
+      if (onClusterIdChange) {
+        onClusterIdChange(value);
+      } else {
+        setInternalClusterId(value);
+      }
+    },
+    [onClusterIdChange],
+  );
   const [scheduleFilter, setScheduleFilter] =
     useState<SyncTaskScheduleFilter>('all');
   const [keyword, setKeyword] = useState('');
@@ -844,21 +877,45 @@ export function TaskManageView({
                     </TableCell>
                     <TableCell className='overflow-hidden'>
                       {task.last_job_id ? (
-                        <div className='flex min-w-0 flex-col gap-0.5 tabular-nums'>
-                          <span
-                            className={cn(
-                              'inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
-                              jobStatusTone(task.last_job_status),
-                            )}
+                        onViewTaskRuns ? (
+                          <button
+                            type='button'
+                            onClick={() => onViewTaskRuns(task)}
+                            title={t('taskManageViewRunsTip')}
+                            data-testid={`task-manage-last-run-${task.id}`}
+                            className='flex min-w-0 max-w-full flex-col items-start gap-0.5 text-left tabular-nums transition-opacity hover:opacity-80'
                           >
-                            {task.last_job_status || '—'}
-                          </span>
-                          {task.last_job_started_at ? (
-                            <span className='truncate text-[11px] text-muted-foreground'>
-                              {formatTimeTz(task.last_job_started_at)}
+                            <span
+                              className={cn(
+                                'inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
+                                jobStatusTone(task.last_job_status),
+                              )}
+                            >
+                              {task.last_job_status || '—'}
                             </span>
-                          ) : null}
-                        </div>
+                            {task.last_job_started_at ? (
+                              <span className='max-w-full truncate text-[11px] text-muted-foreground underline-offset-2 hover:underline'>
+                                {formatTimeTz(task.last_job_started_at)}
+                              </span>
+                            ) : null}
+                          </button>
+                        ) : (
+                          <div className='flex min-w-0 flex-col gap-0.5 tabular-nums'>
+                            <span
+                              className={cn(
+                                'inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
+                                jobStatusTone(task.last_job_status),
+                              )}
+                            >
+                              {task.last_job_status || '—'}
+                            </span>
+                            {task.last_job_started_at ? (
+                              <span className='truncate text-[11px] text-muted-foreground'>
+                                {formatTimeTz(task.last_job_started_at)}
+                              </span>
+                            ) : null}
+                          </div>
+                        )
                       ) : (
                         <span className='text-xs text-muted-foreground'>
                           {t('taskManageNeverRan')}

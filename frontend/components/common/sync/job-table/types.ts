@@ -52,6 +52,7 @@ export interface JobListQuery {
   keyword: string;
   environment?: string;
   clusterId?: number;
+  taskId?: number;
   sort: SyncJobListSort;
   order: 'asc' | 'desc';
   activeRange?: string;

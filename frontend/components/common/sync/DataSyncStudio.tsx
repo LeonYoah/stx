@@ -91,7 +91,10 @@ import {useProductionConfirmation} from './use-production-confirmation';
 import {Select as ArcSelect} from '@/components/arc/select/select';
 import {environmentLabelKey} from '@/components/common/cluster/ClusterEnvironment';
 import {TaskBundleDialog} from './TaskBundleDialog';
-import {TaskManageView} from './TaskManageView';
+import {
+  WorkbenchManagePanel,
+  type WorkbenchManageTab,
+} from './WorkbenchManagePanel';
 import {clusterEnvironment, isProduction} from './environment';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
@@ -434,15 +437,19 @@ export function DataSyncStudio() {
   const [studioView, setStudioView] = useState<'develop' | 'manage'>(() =>
     searchParams.get('view') === 'manage' ? 'manage' : 'develop',
   );
+  const [manageTab, setManageTab] = useState<WorkbenchManageTab>(() =>
+    searchParams.get('tab') === 'runs' ? 'runs' : 'tasks',
+  );
   const [manageRefreshToken, setManageRefreshToken] = useState(0);
-  const handleStudioViewChange = useCallback(
-    (next: 'develop' | 'manage') => {
-      setStudioView(next);
+  const syncWorkbenchUrl = useCallback(
+    (nextView: 'develop' | 'manage', nextTab: WorkbenchManageTab) => {
       const params = new URLSearchParams(searchParams.toString());
-      if (next === 'manage') {
+      if (nextView === 'manage') {
         params.set('view', 'manage');
+        params.set('tab', nextTab);
       } else {
         params.delete('view');
+        params.delete('tab');
       }
       const query = params.toString();
       router.replace(query ? `/workbench?${query}` : '/workbench', {
@@ -450,6 +457,24 @@ export function DataSyncStudio() {
       });
     },
     [router, searchParams],
+  );
+  const handleStudioViewChange = useCallback(
+    (next: 'develop' | 'manage', targetTab?: WorkbenchManageTab) => {
+      const resolvedTab = targetTab ?? manageTab;
+      setStudioView(next);
+      if (targetTab) {
+        setManageTab(targetTab);
+      }
+      syncWorkbenchUrl(next, resolvedTab);
+    },
+    [manageTab, syncWorkbenchUrl],
+  );
+  const handleManageTabChange = useCallback(
+    (nextTab: WorkbenchManageTab) => {
+      setManageTab(nextTab);
+      syncWorkbenchUrl('manage', nextTab);
+    },
+    [syncWorkbenchUrl],
   );
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
@@ -5403,46 +5428,50 @@ export function DataSyncStudio() {
             />
           </div>
           {studioView === 'manage' ? (
-            <div className='flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2'>
-              <ArcButton
-                type='button'
-                size='sm'
-                variant='secondary'
-                data-testid='workbench-manage-import'
-                onClick={() => setBundleDialog({mode: 'import'})}
-              >
-                <Upload className='size-3.5' aria-hidden='true' />
-                {t('bundleImport')}
-              </ArcButton>
-              <ArcButton
-                type='button'
-                size='sm'
-                variant='secondary'
-                data-testid='workbench-manage-export'
-                onClick={() => setBundleDialog({mode: 'export'})}
-              >
-                <Download className='size-3.5' aria-hidden='true' />
-                {t('bundleExport')}
-              </ArcButton>
-              <ArcButton
-                type='button'
-                size='sm'
-                variant='primary'
-                data-testid='workbench-manage-create'
-                onClick={() => {
-                  const firstFolder = tree.find(
-                    (node) => node.node_type === 'folder',
-                  );
-                  openTreeDialog(
-                    firstFolder ? 'create-file' : 'create-folder',
-                    firstFolder ?? null,
-                  );
-                }}
-              >
-                <Plus className='size-3.5' aria-hidden='true' />
-                {t('newFile')}
-              </ArcButton>
-            </div>
+            manageTab === 'tasks' ? (
+              <div className='flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2'>
+                <ArcButton
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  data-testid='workbench-manage-import'
+                  onClick={() => setBundleDialog({mode: 'import'})}
+                >
+                  <Upload className='size-3.5' aria-hidden='true' />
+                  {t('bundleImport')}
+                </ArcButton>
+                <ArcButton
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  data-testid='workbench-manage-export'
+                  onClick={() => setBundleDialog({mode: 'export'})}
+                >
+                  <Download className='size-3.5' aria-hidden='true' />
+                  {t('bundleExport')}
+                </ArcButton>
+                <ArcButton
+                  type='button'
+                  size='sm'
+                  variant='primary'
+                  data-testid='workbench-manage-create'
+                  onClick={() => {
+                    const firstFolder = tree.find(
+                      (node) => node.node_type === 'folder',
+                    );
+                    openTreeDialog(
+                      firstFolder ? 'create-file' : 'create-folder',
+                      firstFolder ?? null,
+                    );
+                  }}
+                >
+                  <Plus className='size-3.5' aria-hidden='true' />
+                  {t('newFile')}
+                </ArcButton>
+              </div>
+            ) : (
+              <div className='flex min-w-0 flex-1' />
+            )
           ) : (
           <>
           <div className='flex min-w-[min(100%,19rem)] flex-1 items-center gap-1.5 text-xs sm:gap-2'>
@@ -5892,7 +5921,9 @@ export function DataSyncStudio() {
       ) : null}
 
       {studioView === 'manage' ? (
-        <TaskManageView
+        <WorkbenchManagePanel
+          activeTab={manageTab}
+          onTabChange={handleManageTabChange}
           clusters={clusters}
           tree={tree}
           refreshToken={manageRefreshToken}
@@ -7717,7 +7748,7 @@ export function DataSyncStudio() {
           refreshing={loading}
           onManageTasks={() => {
             setBundleDialog(undefined);
-            handleStudioViewChange('manage');
+            handleStudioViewChange('manage', 'tasks');
             setManageRefreshToken((v) => v + 1);
           }}
           onViewTask={(id) => {

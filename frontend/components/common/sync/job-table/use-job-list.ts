@@ -61,6 +61,9 @@ export function buildJobListParams(
       params.environment = query.environment;
     }
     params.cluster_id = query.clusterId;
+    if (query.taskId && query.taskId > 0) {
+      params.task_id = query.taskId;
+    }
   } else {
     params.task_id = scope.taskId;
   }

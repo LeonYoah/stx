@@ -45,6 +45,7 @@ func addSyncWriteCommands(root *cobra.Command, storeProvider authStoreProvider) 
 	taskCommand.AddCommand(
 		newSyncTaskCreateCommand(storeProvider),
 		newSyncTaskUpdateCommand(storeProvider),
+		newSyncTaskBatchCommand(storeProvider),
 		newSyncTaskPermissionsCommand(storeProvider),
 		newSyncTaskPublishCommand(storeProvider),
 		newSyncTaskValidateCommand(storeProvider),

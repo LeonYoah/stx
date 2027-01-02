@@ -161,17 +161,100 @@ func (h *Handler) CreateTask(c *gin.Context) {
 	c.JSON(http.StatusOK, TaskResponse{Data: sanitizeTaskForResponse(task)})
 }
 
+func parseUintSliceQuery(raw string) []uint {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]uint, 0, len(parts))
+	for _, part := range parts {
+		v, err := strconv.ParseUint(strings.TrimSpace(part), 10, 64)
+		if err == nil && v > 0 {
+			out = append(out, uint(v))
+		}
+	}
+	return out
+}
+
 func (h *Handler) ListTasks(c *gin.Context) {
-	filter := &TaskFilter{Name: c.Query("name"), Page: parsePositiveInt(c.Query("current"), 1), Size: parsePositiveInt(c.Query("size"), 200)}
+	page := parsePositiveInt(c.Query("page"), parsePositiveInt(c.Query("current"), 1))
+	size := parsePositiveInt(c.Query("page_size"), parsePositiveInt(c.Query("size"), 200))
+	filter := &TaskFilter{
+		Name:          c.Query("name"),
+		Keyword:       c.Query("keyword"),
+		Environment:   c.Query("environment"),
+		PublishStatus: c.Query("publish_status"),
+		ScheduleState: c.Query("schedule_state"),
+		IDs:           parseUintSliceQuery(c.Query("ids")),
+		Lite:          queryFlag(c, "lite"),
+		WithCounts:    queryFlag(c, "with_counts"),
+		Page:          page,
+		Size:          size,
+	}
 	if status := c.Query("status"); status != "" {
 		filter.Status = TaskStatus(status)
 	}
-	tasks, total, err := h.service.ListTasksForActor(c.Request.Context(), currentExecutionActor(c), filter)
+	if nodeType := strings.TrimSpace(c.Query("type")); nodeType != "" {
+		filter.NodeType = TaskNodeType(nodeType)
+	}
+	if mode := strings.TrimSpace(c.Query("mode")); mode != "" {
+		filter.Mode = TaskMode(mode)
+	}
+	if rawFolder := strings.TrimSpace(c.Query("folder_id")); rawFolder != "" {
+		if fid, err := strconv.ParseUint(rawFolder, 10, 64); err == nil {
+			filter.FolderID = uint(fid)
+		}
+	}
+	if rawCluster := strings.TrimSpace(c.Query("cluster_id")); rawCluster != "" {
+		if cid, err := strconv.ParseUint(rawCluster, 10, 64); err == nil {
+			filter.ClusterID = uint(cid)
+			filter.HasClusterID = true
+		}
+	}
+	tasks, total, publishCounts, err := h.service.ListTasksWithMetadataForActor(c.Request.Context(), currentExecutionActor(c), filter)
 	if err != nil {
 		c.JSON(h.getStatusCodeForError(err), TaskListResponse{ErrorMsg: err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, TaskListResponse{Data: &TaskListData{Total: total, Items: sanitizeTasksForResponse(tasks)}})
+	c.JSON(http.StatusOK, TaskListResponse{Data: &TaskListData{
+		Total:         total,
+		Items:         sanitizeTasksForResponse(tasks),
+		PublishCounts: publishCounts,
+	}})
+}
+
+func (h *Handler) BatchTasks(c *gin.Context) {
+	var req TaskBatchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
+		return
+	}
+	result, err := h.service.BatchTasksForActor(c.Request.Context(), currentExecutionActor(c), &req)
+	if !req.DryRun {
+		details := audit.AuditDetails{
+			"operation_id": "sync.task.batch",
+			"action":       string(req.Action),
+			"success":      err == nil,
+			"task_count":   len(req.TaskIDs),
+		}
+		if req.ClusterID > 0 {
+			details["cluster_id"] = req.ClusterID
+		}
+		if req.ParentID > 0 {
+			details["parent_id"] = req.ParentID
+		}
+		if result != nil {
+			details["succeeded_count"] = result.SucceededCount
+			details["skipped_count"] = result.SkippedCount
+			details["failed_count"] = result.FailedCount
+		}
+		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "batch_"+string(req.Action), "sync_task", "", "", details)
+	}
+	if err != nil {
+		c.JSON(h.getStatusCodeForError(err), BasicResponse{ErrorCode: syncErrorCode(err), ErrorMsg: err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, BasicResponse{Data: result})
 }
 
 func (h *Handler) GetTaskTree(c *gin.Context) {
@@ -1210,9 +1293,9 @@ func (h *Handler) getStatusCodeForError(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrJobCleanupPermissionDenied), errors.Is(err, ErrTaskReadOnly), errors.Is(err, ErrTaskPermissionDenied), errors.Is(err, ErrEventChannelPermissionDenied), errors.Is(err, ErrGlobalVariablePermissionDenied), errors.Is(err, ErrCuratedTemplatePermissionDenied), errors.Is(err, ErrCuratedTemplateBuiltinReadonly):
 		return http.StatusForbidden
-	case errors.Is(err, ErrVariableMode), errors.Is(err, ErrVariableChanged), errors.Is(err, ErrProductionLocalVariable), errors.Is(err, ErrProductionPublishRequired):
+	case errors.Is(err, ErrVariableMode), errors.Is(err, ErrVariableChanged), errors.Is(err, ErrProductionLocalVariable), errors.Is(err, ErrProductionPublishRequired), errors.Is(err, ErrProductionConfirmRequired):
 		return http.StatusConflict
-	case errors.Is(err, ErrTaskNameRequired), errors.Is(err, ErrTaskNameInvalid), errors.Is(err, ErrTaskParentCycle), errors.Is(err, ErrRootFileNotAllowed), errors.Is(err, ErrInvalidTaskMode), errors.Is(err, ErrInvalidTaskStatus), errors.Is(err, ErrInvalidRunType), errors.Is(err, ErrInvalidPreviewMode), errors.Is(err, ErrTaskDefinitionEmpty), errors.Is(err, ErrPreviewHTTPSinkEmpty), errors.Is(err, ErrPreviewUnsupportedForCluster), errors.Is(err, ErrTaskNotPublished), errors.Is(err, ErrInvalidNodeType), errors.Is(err, ErrParentTaskNotFolder), errors.Is(err, ErrFolderContentUnsupported), errors.Is(err, ErrTaskNotFile), errors.Is(err, ErrInvalidContentFormat), errors.Is(err, ErrRecoverSourceRequired), errors.Is(err, ErrLocalClusterRequired), errors.Is(err, ErrLocalSavepointUnsupported), errors.Is(err, ErrPreviewPayloadInvalid), errors.Is(err, ErrGlobalVariableKeyRequired), errors.Is(err, ErrGlobalVariableKeyInvalid), errors.Is(err, ErrGlobalVariableValueInvalid), errors.Is(err, ErrReservedBuiltinVariableKey), errors.Is(err, ErrExecutionTargetClusterMismatch), errors.Is(err, ErrMaskedSecretCannotBeRestored), errors.Is(err, ErrInvalidTaskCollaborator), errors.Is(err, ErrInvalidTaskAccessLevel), errors.Is(err, ErrCuratedTemplateNameRequired), errors.Is(err, ErrCuratedTemplateContentRequired), errors.Is(err, ErrCuratedTemplateSectionInvalid), errors.Is(err, ErrCuratedTemplateSource), errors.Is(err, ErrUnreplacedVariable), errors.Is(err, ErrUndefinedTemplateVariable), errors.Is(err, ErrInvalidScheduleTime), errors.Is(err, ErrSchedulerConnectionInvalid), errors.Is(err, ErrDolphinPushInvalid), errors.Is(err, ErrDolphinCycle), errors.Is(err, ErrScheduleLockedByDolphin), errors.Is(err, ErrDolphinNodeMissing), errors.Is(err, ErrDolphinUnsupportedVersion), errors.Is(err, ErrEventChannelUnsupportedInfra), errors.Is(err, ErrEventChannelVersionUnsupported), errors.Is(err, ErrEventChannelExternalURLMissing), errors.Is(err, ErrEventChannelSecretMissing), errors.Is(err, ErrEventChannelCallbackLoopback), errors.Is(err, ErrEventChannelCallbackNotApplicable), errors.Is(err, ErrInvalidTaskTimeout), errors.Is(err, ErrInvalidJobListQuery), errors.Is(err, ErrInvalidJobDeleteRequest), errors.Is(err, ErrInvalidJobCleanupRequest), errors.Is(err, ErrEphemeralClusterTargetForbidden), errors.Is(err, ErrApplicationSavepointUnavailable), errors.Is(err, ErrInvalidRestoreMode), errors.Is(err, ErrApplicationSavepointRestoreUnsupported):
+	case errors.Is(err, ErrInvalidTaskBatchRequest), errors.Is(err, ErrTaskNameRequired), errors.Is(err, ErrTaskNameInvalid), errors.Is(err, ErrTaskParentCycle), errors.Is(err, ErrRootFileNotAllowed), errors.Is(err, ErrInvalidTaskMode), errors.Is(err, ErrInvalidTaskStatus), errors.Is(err, ErrInvalidRunType), errors.Is(err, ErrInvalidPreviewMode), errors.Is(err, ErrTaskDefinitionEmpty), errors.Is(err, ErrPreviewHTTPSinkEmpty), errors.Is(err, ErrPreviewUnsupportedForCluster), errors.Is(err, ErrTaskNotPublished), errors.Is(err, ErrInvalidNodeType), errors.Is(err, ErrParentTaskNotFolder), errors.Is(err, ErrFolderContentUnsupported), errors.Is(err, ErrTaskNotFile), errors.Is(err, ErrInvalidContentFormat), errors.Is(err, ErrRecoverSourceRequired), errors.Is(err, ErrLocalClusterRequired), errors.Is(err, ErrLocalSavepointUnsupported), errors.Is(err, ErrPreviewPayloadInvalid), errors.Is(err, ErrGlobalVariableKeyRequired), errors.Is(err, ErrGlobalVariableKeyInvalid), errors.Is(err, ErrGlobalVariableValueInvalid), errors.Is(err, ErrReservedBuiltinVariableKey), errors.Is(err, ErrExecutionTargetClusterMismatch), errors.Is(err, ErrMaskedSecretCannotBeRestored), errors.Is(err, ErrInvalidTaskCollaborator), errors.Is(err, ErrInvalidTaskAccessLevel), errors.Is(err, ErrCuratedTemplateNameRequired), errors.Is(err, ErrCuratedTemplateContentRequired), errors.Is(err, ErrCuratedTemplateSectionInvalid), errors.Is(err, ErrCuratedTemplateSource), errors.Is(err, ErrUnreplacedVariable), errors.Is(err, ErrUndefinedTemplateVariable), errors.Is(err, ErrInvalidScheduleTime), errors.Is(err, ErrSchedulerConnectionInvalid), errors.Is(err, ErrDolphinPushInvalid), errors.Is(err, ErrDolphinCycle), errors.Is(err, ErrScheduleLockedByDolphin), errors.Is(err, ErrDolphinNodeMissing), errors.Is(err, ErrDolphinUnsupportedVersion), errors.Is(err, ErrEventChannelUnsupportedInfra), errors.Is(err, ErrEventChannelVersionUnsupported), errors.Is(err, ErrEventChannelExternalURLMissing), errors.Is(err, ErrEventChannelSecretMissing), errors.Is(err, ErrEventChannelCallbackLoopback), errors.Is(err, ErrEventChannelCallbackNotApplicable), errors.Is(err, ErrInvalidTaskTimeout), errors.Is(err, ErrInvalidJobListQuery), errors.Is(err, ErrInvalidJobDeleteRequest), errors.Is(err, ErrInvalidJobCleanupRequest), errors.Is(err, ErrEphemeralClusterTargetForbidden), errors.Is(err, ErrApplicationSavepointUnavailable), errors.Is(err, ErrInvalidRestoreMode), errors.Is(err, ErrApplicationSavepointRestoreUnsupported):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrTaskArchived), errors.Is(err, ErrJobAlreadyFinished), errors.Is(err, ErrJobStatusChanged), errors.Is(err, ErrGlobalVariableKeyDuplicate), errors.Is(err, ErrTaskNameDuplicate), errors.Is(err, executionapp.ErrIdempotencyConflict), errors.Is(err, ErrAttachGenerationMismatch), errors.Is(err, ErrJobCancellingTimeout), errors.Is(err, ErrDolphinVersionConflict), errors.Is(err, ErrDolphinWorkflowExists), errors.Is(err, ErrSchedulerBindingExists), errors.Is(err, ErrDolphinPushNoNewVersion), errors.Is(err, ErrSubmitOutcomePending), errors.Is(err, ErrTaskAlreadyRunning):
 		return http.StatusConflict

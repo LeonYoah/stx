@@ -1,0 +1,349 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package sync
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
+	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
+	"github.com/stretchr/testify/require"
+)
+
+func TestListTasksWithMetadataFiltersAndCounts(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	require.NoError(t, s.repo.db.AutoMigrate(&clusterapp.Cluster{}, &TaskSchedulerBinding{}, &JobTable{}))
+
+	prodCluster := &clusterapp.Cluster{Name: "st-prod-hz", Version: "2.3.13", Environment: "prod"}
+	testCluster := &clusterapp.Cluster{Name: "st-test-01", Version: "2.3.13", Environment: "test"}
+	require.NoError(t, s.repo.db.Create(prodCluster).Error)
+	require.NoError(t, s.repo.db.Create(testCluster).Error)
+
+	root := &Task{Name: "ods", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, s.repo.db.Create(root).Error)
+	sub := &Task{ParentID: &root.ID, Name: "orders", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, s.repo.db.Create(sub).Error)
+
+	draftTask := &Task{
+		ParentID:      &sub.ID,
+		Name:          "orders_daily",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     testCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+		Definition:    JSONMap{"schedule": JSONMap{"enabled": false, "cron_expr": "0 2 * * *", "timezone": "Asia/Shanghai"}},
+	}
+	pubTask := &Task{
+		ParentID:      &root.ID,
+		Name:          "refunds_daily",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     prodCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+		Definition:    JSONMap{"schedule": JSONMap{"enabled": true, "cron_expr": "0 3 * * *", "timezone": "Asia/Shanghai"}},
+	}
+	dolphinTask := &Task{
+		ParentID:      &root.ID,
+		Name:          "ledger_hourly",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     prodCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+	}
+	require.NoError(t, s.repo.db.Create(draftTask).Error)
+	require.NoError(t, s.repo.db.Create(pubTask).Error)
+	require.NoError(t, s.repo.db.Create(dolphinTask).Error)
+
+	_, _, err := s.PublishTask(ctx, pubTask.ID, "v1", 1)
+	require.NoError(t, err)
+	dolphinTask, _, err = s.PublishTask(ctx, dolphinTask.ID, "v1", 1)
+	require.NoError(t, err)
+	dolphinTask.Content = "env { parallelism = 4 }"
+	require.NoError(t, s.repo.UpdateTask(ctx, dolphinTask))
+
+	require.NoError(t, s.repo.db.Create(&TaskSchedulerBinding{
+		TaskID:       dolphinTask.ID,
+		ConnectionID: 1,
+		ProjectCode:  10,
+		WorkflowCode: 20,
+		TaskCode:     30,
+		WorkflowName: "wf_finance",
+	}).Error)
+
+	now := time.Now()
+	job := &JobInstance{
+		TaskID:        pubTask.ID,
+		ClusterID:     prodCluster.ID,
+		PlatformJobID: "pj-1",
+		RunType:       RunTypeSchedule,
+		Status:        JobStatusSuccess,
+		StartedAt:     &now,
+	}
+	require.NoError(t, s.repo.db.Create(job).Error)
+	require.NoError(t, s.repo.db.Create(&JobTable{
+		JobInstanceID: job.ID,
+		TaskID:        pubTask.ID,
+		ClusterID:     prodCluster.ID,
+		Side:          JobTableSideSource,
+		TablePath:     "shop.refund_orders",
+		Name:          "refund_orders",
+	}).Error)
+
+	actor := executionapp.Actor{UserID: 1, IsAdmin: true}
+	items, total, counts, err := s.ListTasksWithMetadataForActor(ctx, actor, &TaskFilter{
+		NodeType:   TaskNodeTypeFile,
+		Lite:       true,
+		WithCounts: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), total)
+	require.Equal(t, int64(3), counts["all"])
+	require.Equal(t, int64(1), counts["draft"])
+	require.Equal(t, int64(1), counts["dirty"])
+	require.Equal(t, int64(1), counts["published"])
+
+	byID := map[uint]*Task{}
+	for _, item := range items {
+		require.Empty(t, item.Content)
+		require.Nil(t, item.Definition)
+		byID[item.ID] = item
+	}
+	require.Equal(t, "ods/orders", byID[draftTask.ID].FolderPath)
+	require.Equal(t, "st-test-01", byID[draftTask.ID].ClusterName)
+	require.Equal(t, "test", byID[draftTask.ID].ClusterEnvironment)
+	require.Equal(t, "0 2 * * *", byID[draftTask.ID].ScheduleCronExpr)
+	require.False(t, byID[draftTask.ID].ScheduleEnabled)
+
+	require.True(t, byID[dolphinTask.ID].UnpublishedChanges)
+	require.True(t, byID[dolphinTask.ID].DolphinBound)
+	require.Equal(t, "wf_finance", byID[dolphinTask.ID].DolphinWorkflowName)
+
+	require.Equal(t, job.ID, byID[pubTask.ID].LastJobID)
+	require.Equal(t, JobStatusSuccess, byID[pubTask.ID].LastJobStatus)
+
+	tableFiltered, tableTotal, _, err := s.ListTasksWithMetadataForActor(ctx, actor, &TaskFilter{
+		NodeType: TaskNodeTypeFile,
+		Keyword:  "refund_orders",
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tableTotal)
+	require.Equal(t, pubTask.ID, tableFiltered[0].ID)
+
+	schedFiltered, schedTotal, _, err := s.ListTasksWithMetadataForActor(ctx, actor, &TaskFilter{
+		NodeType:      TaskNodeTypeFile,
+		ScheduleState: "dolphin",
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), schedTotal)
+	require.Equal(t, dolphinTask.ID, schedFiltered[0].ID)
+}
+
+func TestBatchTasksLifecycleAndGuards(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	require.NoError(t, s.repo.db.AutoMigrate(&clusterapp.Cluster{}, &TaskSchedulerBinding{}))
+
+	prodCluster := &clusterapp.Cluster{Name: "st-prod-hz", Version: "2.3.13", Environment: "prod"}
+	testCluster := &clusterapp.Cluster{Name: "st-test-01", Version: "2.3.13", Environment: "test"}
+	require.NoError(t, s.repo.db.Create(prodCluster).Error)
+	require.NoError(t, s.repo.db.Create(testCluster).Error)
+
+	srcFolder := &Task{Name: "ods", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	dstFolder := &Task{Name: "dwd", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, s.repo.db.Create(srcFolder).Error)
+	require.NoError(t, s.repo.db.Create(dstFolder).Error)
+
+	t1 := &Task{
+		ParentID:      &srcFolder.ID,
+		Name:          "orders_daily",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     0,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+		Definition: JSONMap{
+			"k8s_application": JSONMap{"image": "custom:latest"},
+			"schedule":        JSONMap{"enabled": false, "cron_expr": "0 2 * * *", "timezone": "Asia/Shanghai"},
+		},
+	}
+	t2 := &Task{
+		ParentID:      &srcFolder.ID,
+		Name:          "dolphin_job",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     prodCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+		Definition:    JSONMap{"schedule": JSONMap{"enabled": false, "cron_expr": "0 3 * * *", "timezone": "Asia/Shanghai"}},
+	}
+	t3 := &Task{
+		ParentID:      &srcFolder.ID,
+		Name:          "running_stream",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     testCluster.ID,
+		Mode:          TaskModeStreaming,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { job.mode = \"STREAMING\" }",
+	}
+	require.NoError(t, s.repo.db.Create(t1).Error)
+	require.NoError(t, s.repo.db.Create(t2).Error)
+	require.NoError(t, s.repo.db.Create(t3).Error)
+	require.NoError(t, s.repo.db.Create(&TaskSchedulerBinding{
+		TaskID: t2.ID, ConnectionID: 1, ProjectCode: 1, WorkflowCode: 2, TaskCode: 3, WorkflowName: "wf_1",
+	}).Error)
+	require.NoError(t, s.repo.db.Create(&JobInstance{
+		TaskID: t3.ID, ClusterID: testCluster.ID, PlatformJobID: "pj-run", RunType: RunTypeRun, Status: JobStatusRunning,
+	}).Error)
+
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+	setClusterDry, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:    TaskBatchActionSetCluster,
+		TaskIDs:   []uint{t1.ID, t2.ID},
+		ClusterID: prodCluster.ID,
+		DryRun:    true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, setClusterDry.EligibleCount)
+	require.Equal(t, 1, setClusterDry.SkipReasons["same_cluster"])
+	require.True(t, setClusterDry.RequiresProdConfirm)
+	require.Equal(t, []uint{t1.ID}, setClusterDry.DropK8sOverrideIDs)
+
+	_, err = s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:    TaskBatchActionSetCluster,
+		TaskIDs:   []uint{t1.ID},
+		ClusterID: prodCluster.ID,
+	})
+	require.ErrorIs(t, err, ErrProductionConfirmRequired)
+
+	setClusterRes, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:            TaskBatchActionSetCluster,
+		TaskIDs:           []uint{t1.ID},
+		ClusterID:         prodCluster.ID,
+		ConfirmProduction: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, setClusterRes.SucceededCount)
+	reloaded1, err := s.repo.GetTaskByID(ctx, t1.ID)
+	require.NoError(t, err)
+	require.Equal(t, prodCluster.ID, reloaded1.ClusterID)
+	require.False(t, hasNonEmptyK8sOverrides(reloaded1.Definition))
+
+	pubRes, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:            TaskBatchActionPublish,
+		TaskIDs:           []uint{t1.ID, t2.ID, t3.ID},
+		ConfirmProduction: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 3, pubRes.SucceededCount)
+
+	pubAgainDry, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:  TaskBatchActionPublish,
+		TaskIDs: []uint{t1.ID},
+		DryRun:  true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, pubAgainDry.EligibleCount)
+	require.Equal(t, 1, pubAgainDry.SkipReasons["already_published"])
+
+	enableDry, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:  TaskBatchActionEnableSchedule,
+		TaskIDs: []uint{t1.ID, t2.ID, t3.ID},
+		DryRun:  true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, enableDry.EligibleCount)
+	require.Equal(t, 1, enableDry.SkipReasons["dolphin_bound"])
+	require.Equal(t, 1, enableDry.SkipReasons["no_cron"])
+	require.True(t, enableDry.RequiresProdConfirm)
+
+	enableRes, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:            TaskBatchActionEnableSchedule,
+		TaskIDs:           []uint{t1.ID, t2.ID, t3.ID},
+		ConfirmProduction: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, enableRes.SucceededCount)
+	reloaded1, err = s.repo.GetTaskByID(ctx, t1.ID)
+	require.NoError(t, err)
+	pubSnap, err := s.taskFromCurrentPublishedVersion(ctx, reloaded1)
+	require.NoError(t, err)
+	pubCfg, err := parseTaskSchedule(pubSnap.Definition)
+	require.NoError(t, err)
+	require.True(t, pubCfg.Enabled)
+	require.True(t, publishedContentMatches(reloaded1, pubSnap))
+
+	disableRes, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:            TaskBatchActionDisableSchedule,
+		TaskIDs:           []uint{t1.ID},
+		ConfirmProduction: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, disableRes.SucceededCount)
+	reloaded1, err = s.repo.GetTaskByID(ctx, t1.ID)
+	require.NoError(t, err)
+	pubSnap, err = s.taskFromCurrentPublishedVersion(ctx, reloaded1)
+	require.NoError(t, err)
+	pubCfg, err = parseTaskSchedule(pubSnap.Definition)
+	require.NoError(t, err)
+	require.False(t, pubCfg.Enabled)
+
+	moveRes, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:   TaskBatchActionMove,
+		TaskIDs:  []uint{t1.ID},
+		ParentID: dstFolder.ID,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, moveRes.SucceededCount)
+	reloaded1, err = s.repo.GetTaskByID(ctx, t1.ID)
+	require.NoError(t, err)
+	require.NotNil(t, reloaded1.ParentID)
+	require.Equal(t, dstFolder.ID, *reloaded1.ParentID)
+
+	delDry, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:  TaskBatchActionDelete,
+		TaskIDs: []uint{t1.ID, t2.ID, t3.ID},
+		DryRun:  true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, delDry.EligibleCount)
+	require.Equal(t, 1, delDry.SkipReasons["dolphin_bound"])
+	require.Equal(t, 1, delDry.SkipReasons["running_job"])
+
+	delRes, err := s.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:            TaskBatchActionDelete,
+		TaskIDs:           []uint{t1.ID, t2.ID, t3.ID},
+		ConfirmProduction: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, delRes.SucceededCount)
+	_, err = s.repo.GetTaskByID(ctx, t1.ID)
+	require.ErrorIs(t, err, ErrTaskNotFound)
+}

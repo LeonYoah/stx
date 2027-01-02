@@ -99,7 +99,7 @@ func (h *Handler) ExportBundle(c *gin.Context) {
 		return
 	}
 	data, err := h.service.ExportBundle(c.Request.Context(), currentExecutionActor(c), req)
-	taskCount, folderCount, redactedContentTaskCount := 0, 0, 0
+	taskCount, folderCount, redactedContentTaskCount, scheduledTaskCount := 0, 0, 0, 0
 	if data != nil {
 		redactedContentTaskCount = len(data.RedactedContentTasks)
 		for _, entry := range data.Entries {
@@ -107,6 +107,9 @@ func (h *Handler) ExportBundle(c *gin.Context) {
 				folderCount++
 			} else {
 				taskCount++
+				if entry.Schedule != nil && strings.TrimSpace(entry.Schedule.CronExpr) != "" {
+					scheduledTaskCount++
+				}
 			}
 		}
 	}
@@ -117,6 +120,7 @@ func (h *Handler) ExportBundle(c *gin.Context) {
 		"include_variable_values":     req.IncludeVariableValues,
 		"task_count":                  taskCount,
 		"folder_count":                folderCount,
+		"scheduled_task_count":        scheduledTaskCount,
 		"redacted_content_task_count": redactedContentTaskCount,
 	}
 	_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "export", "sync_task_bundle", bundleExportResourceID(req), "", details)
@@ -143,6 +147,8 @@ func (h *Handler) importBundle(c *gin.Context, execute bool) {
 			details["imported_variable_count"] = len(summary.CreatedVariables)
 			details["filled_shared_secret_count"] = len(summary.FilledSharedSecrets)
 			details["filled_local_secret_count"] = len(summary.FilledLocalSecrets)
+			details["imported_schedule_count"] = len(summary.ImportedScheduleTasks)
+			details["preserved_schedule_count"] = len(summary.PreservedScheduleTasks)
 		}
 		_ = audit.RecordFromGin(c, h.auditRepo, auth.GetUserIDFromContext(c), auth.GetUsernameFromContext(c), "import", "sync_task_bundle", strconv.FormatUint(uint64(req.ClusterID), 10), "", details)
 	}

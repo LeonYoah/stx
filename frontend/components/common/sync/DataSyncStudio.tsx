@@ -36,7 +36,7 @@ import {
 } from 'react';
 import {useTheme} from 'next-themes';
 import {toast} from '@/lib/toast';
-import {Check, ChevronRight, CircleHelp, Download, FileCode2, Folder, Loader2, Upload} from 'lucide-react';
+import {Check, ChevronRight, CircleHelp, Code2, Download, FileCode2, Folder, ListChecks, Loader2, Upload} from 'lucide-react';
 import {
   AnimatedActivityIcon as Activity,
   AnimatedBracesIcon as CurlyBracketsIcon,
@@ -91,6 +91,7 @@ import {useProductionConfirmation} from './use-production-confirmation';
 import {Select as ArcSelect} from '@/components/arc/select/select';
 import {environmentLabelKey} from '@/components/common/cluster/ClusterEnvironment';
 import {TaskBundleDialog} from './TaskBundleDialog';
+import {TaskManageView} from './TaskManageView';
 import {clusterEnvironment, isProduction} from './environment';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
@@ -428,7 +429,28 @@ export function DataSyncStudio() {
   const [bundleDialog, setBundleDialog] = useState<{
     mode: 'export' | 'import';
     initialId?: number;
+    initialIds?: number[];
   }>();
+  const [studioView, setStudioView] = useState<'develop' | 'manage'>(() =>
+    searchParams.get('view') === 'manage' ? 'manage' : 'develop',
+  );
+  const [manageRefreshToken, setManageRefreshToken] = useState(0);
+  const handleStudioViewChange = useCallback(
+    (next: 'develop' | 'manage') => {
+      setStudioView(next);
+      const params = new URLSearchParams(searchParams.toString());
+      if (next === 'manage') {
+        params.set('view', 'manage');
+      } else {
+        params.delete('view');
+      }
+      const query = params.toString();
+      router.replace(query ? `/workbench?${query}` : '/workbench', {
+        scroll: false,
+      });
+    },
+    [router, searchParams],
+  );
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
   const [treeCluster, setTreeCluster] = useState('all');
@@ -5340,6 +5362,89 @@ export function DataSyncStudio() {
     >
       <Card className='relative z-20 shrink-0 gap-0 border-border/60 bg-background/85 py-0 shadow-xs'>
         <CardContent className='studio-topbar relative flex min-h-12 min-w-0 flex-wrap items-center gap-2 overflow-visible px-2.5 py-1.5 sm:px-3'>
+          <div className='shrink-0'>
+            <SegmentedControl
+              label={t('studioViewSwitch')}
+              value={studioView}
+              onValueChange={(value) =>
+                handleStudioViewChange(value as 'develop' | 'manage')
+              }
+              options={[
+                {
+                  value: 'develop',
+                  ariaLabel: t('studioViewDevelop'),
+                  testId: 'workbench-view-develop',
+                  label: (
+                    <span className='inline-flex items-center gap-1.5'>
+                      <Code2 className='size-3.5 shrink-0' aria-hidden='true' />
+                      {studioTopbarTier !== 'compact' ? (
+                        <span>{t('studioViewDevelop')}</span>
+                      ) : null}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'manage',
+                  ariaLabel: t('studioViewManage'),
+                  testId: 'workbench-view-manage',
+                  label: (
+                    <span className='inline-flex items-center gap-1.5'>
+                      <ListChecks
+                        className='size-3.5 shrink-0'
+                        aria-hidden='true'
+                      />
+                      {studioTopbarTier !== 'compact' ? (
+                        <span>{t('studioViewManage')}</span>
+                      ) : null}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          </div>
+          {studioView === 'manage' ? (
+            <div className='flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2'>
+              <ArcButton
+                type='button'
+                size='sm'
+                variant='secondary'
+                data-testid='workbench-manage-import'
+                onClick={() => setBundleDialog({mode: 'import'})}
+              >
+                <Upload className='size-3.5' aria-hidden='true' />
+                {t('bundleImport')}
+              </ArcButton>
+              <ArcButton
+                type='button'
+                size='sm'
+                variant='secondary'
+                data-testid='workbench-manage-export'
+                onClick={() => setBundleDialog({mode: 'export'})}
+              >
+                <Download className='size-3.5' aria-hidden='true' />
+                {t('bundleExport')}
+              </ArcButton>
+              <ArcButton
+                type='button'
+                size='sm'
+                variant='primary'
+                data-testid='workbench-manage-create'
+                onClick={() => {
+                  const firstFolder = tree.find(
+                    (node) => node.node_type === 'folder',
+                  );
+                  openTreeDialog(
+                    firstFolder ? 'create-file' : 'create-folder',
+                    firstFolder ?? null,
+                  );
+                }}
+              >
+                <Plus className='size-3.5' aria-hidden='true' />
+                {t('newFile')}
+              </ArcButton>
+            </div>
+          ) : (
+          <>
           <div className='flex min-w-[min(100%,19rem)] flex-1 items-center gap-1.5 text-xs sm:gap-2'>
             {isLeftSidebarCollapsed ? (
               <Button
@@ -5759,6 +5864,8 @@ export function DataSyncStudio() {
               </Button>
             ) : null}
           </div>
+          </>
+          )}
         </CardContent>
       </Card>
 
@@ -5784,6 +5891,38 @@ export function DataSyncStudio() {
         </div>
       ) : null}
 
+      {studioView === 'manage' ? (
+        <TaskManageView
+          clusters={clusters}
+          tree={tree}
+          refreshToken={manageRefreshToken}
+          onOpenTask={(taskId) => {
+            handleStudioViewChange('develop');
+            const node = findTreeNode(tree, taskId);
+            if (node) {
+              void handleQuickOpenFile(node);
+            } else {
+              void loadWorkspace(taskId);
+            }
+          }}
+          onExportTasks={(taskIds) =>
+            setBundleDialog({mode: 'export', initialIds: taskIds})
+          }
+          onCreateTask={() => {
+            const firstFolder = tree.find(
+              (node) => node.node_type === 'folder',
+            );
+            openTreeDialog(
+              firstFolder ? 'create-file' : 'create-folder',
+              firstFolder ?? null,
+            );
+          }}
+          onImportBundle={() => setBundleDialog({mode: 'import'})}
+          onMutated={() => {
+            void loadWorkspace(selectedNodeId);
+          }}
+        />
+      ) : (
       <div
         ref={studioWorkspaceRef}
         className={cn(
@@ -6722,6 +6861,7 @@ export function DataSyncStudio() {
           </CardContent>
         </Card>
       </div>
+      )}
 
       <GlobalVariableDialog
         open={globalVariableDialogOpen}
@@ -7570,9 +7710,18 @@ export function DataSyncStudio() {
           clusters={clusters}
           tree={tree}
           clusterId={editor.clusterId}
-          onImported={() => void loadWorkspace(selectedNodeId)}
+          onImported={() => {
+            void loadWorkspace(selectedNodeId);
+            setManageRefreshToken((v) => v + 1);
+          }}
           refreshing={loading}
+          onManageTasks={() => {
+            setBundleDialog(undefined);
+            handleStudioViewChange('manage');
+            setManageRefreshToken((v) => v + 1);
+          }}
           onViewTask={(id) => {
+            handleStudioViewChange('develop');
             const node = findTreeNode(tree, id);
             if (!node) {
               toast.warning(tAlert('deepLinkTaskNotFound', {id}));

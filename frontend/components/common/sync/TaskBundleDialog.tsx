@@ -67,10 +67,12 @@ type Props = {
   tree: SyncTaskTreeNode[];
   clusterId?: string;
   initialId?: number;
+  initialIds?: number[];
   onClose: () => void;
   onImported: () => void;
   refreshing?: boolean;
   onViewTask?: (id: number) => void;
+  onManageTasks?: () => void;
 };
 
 function collectFolders(
@@ -251,10 +253,12 @@ export function TaskBundleDialog({
   tree,
   clusters,
   initialId,
+  initialIds,
   onClose,
   onImported,
   refreshing,
   onViewTask,
+  onManageTasks,
 }: Props) {
   const t = useTranslations('workbenchStudio');
   const importing = mode === 'import';
@@ -262,6 +266,20 @@ export function TaskBundleDialog({
   const allLeafIds = useMemo(() => collectAllLeafIds(tree), [tree]);
 
   const [selectedLeafIds, setSelectedLeafIds] = useState<Set<number>>(() => {
+    if (initialIds && initialIds.length > 0) {
+      const next = new Set<number>();
+      for (const id of initialIds) {
+        const node = findNodeById(tree, id);
+        if (!node) {
+          next.add(id);
+        } else {
+          for (const leaf of collectLeafIds(node)) {
+            next.add(leaf);
+          }
+        }
+      }
+      return next;
+    }
     if (!initialId) {
       return new Set<number>();
     }
@@ -1380,6 +1398,26 @@ export function TaskBundleDialog({
                         })}
                       </p>
                     ) : null}
+                    {summary.imported_schedule_tasks?.length ? (
+                      <p
+                        data-testid='bundle-imported-schedules'
+                        className='text-xs text-sky-700 dark:text-sky-300'
+                      >
+                        {t('bundleImportedSchedulesHint', {
+                          count: summary.imported_schedule_tasks.length,
+                        })}
+                      </p>
+                    ) : null}
+                    {summary.preserved_schedule_tasks?.length ? (
+                      <p
+                        data-testid='bundle-preserved-schedules'
+                        className='text-xs text-muted-foreground'
+                      >
+                        {t('bundlePreservedSchedulesHint', {
+                          count: summary.preserved_schedule_tasks.length,
+                        })}
+                      </p>
+                    ) : null}
                     {summary.missing.length > 0 ? (
                       <p className='text-xs text-amber-600 dark:text-amber-400'>
                         {t('bundle_missing', {
@@ -1762,15 +1800,29 @@ export function TaskBundleDialog({
                   >
                     {importCtaLabel}
                   </Button>
-                ) : firstTaskId && onViewTask ? (
-                  <Button
-                    variant='primary'
-                    disabled={refreshing}
-                    onClick={() => onViewTask(firstTaskId)}
-                  >
-                    {t('bundleViewTasks')}
-                  </Button>
-                ) : null}
+                ) : (
+                  <>
+                    {!noWrites && onManageTasks ? (
+                      <Button
+                        variant='secondary'
+                        disabled={refreshing}
+                        data-testid='bundle-go-manage'
+                        onClick={onManageTasks}
+                      >
+                        {t('bundleManageTasks')}
+                      </Button>
+                    ) : null}
+                    {firstTaskId && onViewTask ? (
+                      <Button
+                        variant='primary'
+                        disabled={refreshing}
+                        onClick={() => onViewTask(firstTaskId)}
+                      >
+                        {t('bundleViewTasks')}
+                      </Button>
+                    ) : null}
+                  </>
+                )}
               </div>
             </div>
           </>

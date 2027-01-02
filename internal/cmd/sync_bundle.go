@@ -76,15 +76,29 @@ func newSyncBundleCommand(provider authStoreProvider) *cobra.Command {
 		var meta struct {
 			ValuesOmitted        *bool    `json:"variable_values_omitted"`
 			RedactedContentTasks []string `json:"redacted_content_tasks"`
+			Entries              []struct {
+				Schedule *struct {
+					CronExpr string `json:"cron_expr"`
+				} `json:"schedule"`
+			} `json:"entries"`
 		}
 		_ = json.Unmarshal(data, &meta)
 		valuesOmitted := !includeVariableValues
 		if meta.ValuesOmitted != nil {
 			valuesOmitted = *meta.ValuesOmitted
 		}
+		scheduledCount := 0
+		for _, entry := range meta.Entries {
+			if entry.Schedule != nil && entry.Schedule.CronExpr != "" {
+				scheduledCount++
+			}
+		}
 		result := map[string]any{
 			"file":                    output,
 			"variable_values_omitted": valuesOmitted,
+		}
+		if scheduledCount > 0 {
+			result["scheduled_task_count"] = scheduledCount
 		}
 		if len(meta.RedactedContentTasks) > 0 {
 			result["redacted_content_tasks"] = meta.RedactedContentTasks

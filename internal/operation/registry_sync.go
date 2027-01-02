@@ -37,10 +37,18 @@ func syncOperationSpecs() []OperationSpec {
 	taskPaginationInputs := []InputSpec{
 		{Name: "page", Location: InputQuery, Required: false, Description: "Page number starting from 1"},
 		{Name: "page_size", Location: InputQuery, Required: false, Description: "Number of items per page"},
-		{Name: "keyword", Location: InputQuery, Required: false, Description: "Search keyword for task name"},
-		{Name: "cluster_id", Location: InputQuery, Required: false, Description: "Filter by cluster ID"},
+		{Name: "keyword", Location: InputQuery, Required: false, Description: "Search keyword for task name, folder, owner, cron, or indexed table name"},
+		{Name: "folder_id", Location: InputQuery, Required: false, Description: "Filter by ancestor folder ID"},
+		{Name: "environment", Location: InputQuery, Required: false, Description: "Filter by cluster environment (prod/test/dev/unset)"},
+		{Name: "cluster_id", Location: InputQuery, Required: false, Description: "Filter by cluster ID (0 for unbound)"},
 		{Name: "type", Location: InputQuery, Required: false, Description: "Filter by task type (folder/file)"},
+		{Name: "mode", Location: InputQuery, Required: false, Description: "Filter by task mode (batch/streaming)"},
 		{Name: "status", Location: InputQuery, Required: false, Description: "Filter by task status"},
+		{Name: "publish_status", Location: InputQuery, Required: false, Description: "Filter by publish bucket (draft/dirty/published)"},
+		{Name: "schedule_state", Location: InputQuery, Required: false, Description: "Filter by schedule state (builtin_on/builtin_off/dolphin/none)"},
+		{Name: "ids", Location: InputQuery, Required: false, Description: "Comma-separated task IDs"},
+		{Name: "lite", Location: InputQuery, Required: false, Description: "Set to 1 to omit full task content and definition payload"},
+		{Name: "with_counts", Location: InputQuery, Required: false, Description: "Set to 1 to include publish_counts over the full matching set"},
 	}
 
 	jobPaginationInputs := []InputSpec{
@@ -148,6 +156,7 @@ func syncOperationSpecs() []OperationSpec {
 		syncOp("sync.bundle.import", []string{"sync", "bundle", "import"}, "Import task bundle as drafts", "POST", "/api/v1/sync/bundles/import", RiskR1, "导入任务草稿，覆盖会追加版本。", syncWriteInputs(false, nil), "stx sync bundle import -f tasks.json --cluster 2 --conflict rename --confirm", false, false),
 		syncOp("sync.tree", []string{"sync", "tree"}, "Get sync workspace task tree", "GET", "/api/v1/sync/tree", RiskR0, "", nil, "stx sync tree", true, false),
 		syncOp("sync.task.list", []string{"sync", "task", "list"}, "List sync tasks", "GET", "/api/v1/sync/tasks", RiskR0, "", taskPaginationInputs, "stx sync task list --cluster_id 1", true, false),
+		syncOp("sync.task.batch", []string{"sync", "task", "batch"}, "Run batch management actions on sync tasks", "POST", "/api/v1/sync/tasks/batch", RiskR2, "批量变更同步任务的目标集群、发布状态、内置定时开关、目录归属或删除任务。", syncWriteInputs(true, nil), "stx sync task batch --action publish --ids 1,2 --confirm", false, false),
 		syncOp("sync.task.get", []string{"sync", "task", "get"}, "Get one sync task", "GET", "/api/v1/sync/tasks/:id", RiskR0, "", taskIDInput, "stx sync task get 1", true, false),
 		syncOp("sync.task.create", []string{"sync", "task", "create"}, "Create a sync task or folder", "POST", "/api/v1/sync/tasks", RiskR1, "创建同步任务或目录节点。", syncWriteInputs(false, nil), "stx sync task create --name my-task --confirm", false, false),
 		syncOp("sync.task.update", []string{"sync", "task", "update"}, "Update a sync task", "PUT", "/api/v1/sync/tasks/:id", RiskR1, "更新同步任务的基础信息或配置内容。", syncWriteInputs(false, taskIDInput), "stx sync task update 1 --confirm", false, false),

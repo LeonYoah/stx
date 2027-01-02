@@ -57,6 +57,9 @@ import type {
   SyncTask,
   SyncTaskAlertConfig,
   SyncTaskAlertRequest,
+  SyncTaskBatchRequest,
+  SyncTaskBatchResult,
+  SyncTaskListParams,
   SyncTaskPermissions,
   SyncTaskListData,
   SyncTaskTreeData,
@@ -125,6 +128,12 @@ function normalizeTaskBundleSummary(
       : undefined,
     redacted_content_tasks: Array.isArray(data?.redacted_content_tasks)
       ? data.redacted_content_tasks
+      : undefined,
+    imported_schedule_tasks: Array.isArray(data?.imported_schedule_tasks)
+      ? data.imported_schedule_tasks
+      : undefined,
+    preserved_schedule_tasks: Array.isArray(data?.preserved_schedule_tasks)
+      ? data.preserved_schedule_tasks
       : undefined,
     shared_variable_readiness: Array.isArray(data?.shared_variable_readiness)
       ? data.shared_variable_readiness.map((item) => ({
@@ -199,13 +208,55 @@ export class SyncService extends BaseService {
     return this.get<SyncTaskTreeData>('/tree', {lite: 1});
   }
 
-  static async listTasks(params?: {
-    current?: number;
-    size?: number;
-    status?: string;
-    name?: string;
-  }): Promise<SyncTaskListData> {
-    return this.get<SyncTaskListData>('/tasks', params);
+  static async listTasks(
+    params?: SyncTaskListParams,
+  ): Promise<SyncTaskListData> {
+    const data = await this.get<SyncTaskListData>(
+      '/tasks',
+      params ? {...params} : undefined,
+    );
+    return {
+      total: data?.total ?? 0,
+      items: Array.isArray(data?.items) ? data.items : [],
+      publish_counts: data?.publish_counts,
+    };
+  }
+
+  static async batchTasks(
+    request: SyncTaskBatchRequest,
+  ): Promise<SyncTaskBatchResult> {
+    const data = request.dry_run
+      ? await this.post<SyncTaskBatchResult>('/tasks/batch', request)
+      : await this.postWithConfig<SyncTaskBatchResult>(
+          '/tasks/batch',
+          request,
+          {
+            headers: createWebExecutionHeaders(`sync-task-batch-${request.action}`)
+              .headers,
+          },
+        );
+    return {
+      action: data?.action ?? request.action,
+      dry_run: Boolean(data?.dry_run),
+      total_count: data?.total_count ?? 0,
+      eligible_count: data?.eligible_count ?? 0,
+      succeeded_count: data?.succeeded_count ?? 0,
+      skipped_count: data?.skipped_count ?? 0,
+      failed_count: data?.failed_count ?? 0,
+      requires_prod_confirm: Boolean(data?.requires_prod_confirm),
+      prod_cluster_names: Array.isArray(data?.prod_cluster_names)
+        ? data.prod_cluster_names
+        : [],
+      drop_k8s_override_ids: Array.isArray(data?.drop_k8s_override_ids)
+        ? data.drop_k8s_override_ids
+        : [],
+      skip_reasons: data?.skip_reasons ?? {},
+      succeeded_ids: Array.isArray(data?.succeeded_ids)
+        ? data.succeeded_ids
+        : [],
+      skipped: Array.isArray(data?.skipped) ? data.skipped : [],
+      failures: Array.isArray(data?.failures) ? data.failures : [],
+    };
   }
 
   static async getTask(taskId: number): Promise<SyncTask> {

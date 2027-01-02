@@ -1048,6 +1048,7 @@ func Serve() {
 				{
 					syncTaskRouter.POST("", syncHandler.CreateTask)
 					syncTaskRouter.GET("", syncHandler.ListTasks)
+					syncTaskRouter.POST("/batch", syncHandler.BatchTasks)
 					syncTaskRouter.GET("/:id", syncHandler.GetTask)
 					syncTaskRouter.GET("/:id/permissions", syncHandler.GetTaskPermissions)
 					syncTaskRouter.PUT("/:id/permissions", syncHandler.UpdateTaskPermissions)

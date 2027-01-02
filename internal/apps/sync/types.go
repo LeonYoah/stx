@@ -129,10 +129,22 @@ type RecoverJobRequest struct {
 }
 
 type TaskFilter struct {
-	Name   string
-	Status TaskStatus
-	Page   int
-	Size   int
+	Name          string
+	Keyword       string
+	Status        TaskStatus
+	NodeType      TaskNodeType
+	FolderID      uint
+	ClusterID     uint
+	HasClusterID  bool
+	Environment   string
+	PublishStatus string
+	ScheduleState string
+	Mode          TaskMode
+	IDs           []uint
+	Lite          bool
+	WithCounts    bool
+	Page          int
+	Size          int
 }
 
 type JobFilter struct {
@@ -273,8 +285,9 @@ type CheckpointSnapshot struct {
 }
 
 type TaskListData struct {
-	Total int64   `json:"total"`
-	Items []*Task `json:"items"`
+	Total         int64            `json:"total"`
+	Items         []*Task          `json:"items"`
+	PublishCounts map[string]int64 `json:"publish_counts,omitempty"`
 }
 
 type TaskVersionListData struct {

@@ -64,6 +64,8 @@ export interface JobTableProps {
   query: JobListQuery;
   onQueryChange: (patch: Partial<JobListQuery>) => void;
   pageSize: number;
+  onPageSizeChange?: (pageSize: number) => void;
+  pageSizeOptions?: number[];
   sparklines?: SyncJobSparklines | null;
   clusterNames?: Map<number, string>;
   actor: JobActorContext | ((job: SyncJobSummary) => JobActorContext);
@@ -86,6 +88,8 @@ export function JobTable({
   query,
   onQueryChange,
   pageSize,
+  onPageSizeChange,
+  pageSizeOptions,
   sparklines = null,
   clusterNames,
   actor,
@@ -289,15 +293,18 @@ export function JobTable({
         </StudioTableScroll>
         <StudioTableFooter className='mt-auto'>
           <span>{t('total', {count: data.total})}</span>
-          {totalPages > 1 ? (
+          {totalPages > 1 || (Boolean(onPageSizeChange) && data.total > 0) ? (
             <Pagination
               currentPage={query.page}
               totalPages={totalPages}
               pageSize={pageSize}
               totalItems={data.total}
               onPageChange={(page) => onQueryChange({page})}
-              showPageSizeSelector={false}
+              onPageSizeChange={onPageSizeChange}
+              pageSizeOptions={pageSizeOptions}
+              showPageSizeSelector={Boolean(onPageSizeChange)}
               showTotalItems={false}
+              hidePagerOnSinglePage
             />
           ) : null}
         </StudioTableFooter>

@@ -52,12 +52,14 @@ export interface JobListQuery {
   keyword: string;
   environment?: string;
   clusterId?: number;
+  taskId?: number;
   sort: SyncJobListSort;
   order: 'asc' | 'desc';
   activeRange?: string;
   activeFrom?: number;
   activeTo?: number;
   page: number;
+  pageSize?: number;
 }
 
 export type JobRowAction =
@@ -119,6 +121,18 @@ export const JOB_STATUS_GROUPS: SyncJobStatusGroup[] = [
   'finished',
 ];
 
+export const DEFAULT_JOB_PAGE_SIZE = 50;
+export const JOB_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+
+export function parseJobPageSize(
+  raw: string | number | null | undefined,
+): number {
+  const value = typeof raw === 'number' ? raw : Number(raw);
+  return (JOB_PAGE_SIZE_OPTIONS as readonly number[]).includes(value)
+    ? value
+    : DEFAULT_JOB_PAGE_SIZE;
+}
+
 export const DEFAULT_JOB_LIST_QUERY: JobListQuery = {
   statusGroup: '',
   mode: '',
@@ -127,4 +141,5 @@ export const DEFAULT_JOB_LIST_QUERY: JobListQuery = {
   sort: 'started_at',
   order: 'desc',
   page: 1,
+  pageSize: DEFAULT_JOB_PAGE_SIZE,
 };

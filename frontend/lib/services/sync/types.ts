@@ -109,6 +109,8 @@ export interface TaskBundleSummary {
   missing_local_secrets?: string[];
   missing_local_secret_items?: TaskBundleLocalSecretItem[];
   redacted_content_tasks?: string[];
+  imported_schedule_tasks?: string[];
+  preserved_schedule_tasks?: string[];
   shared_variable_readiness?: TaskBundleSharedVariableReadiness[];
   planned_variables?: TaskBundleVariableAction[];
   created_variables?: TaskBundleVariableAction[];
@@ -148,7 +150,17 @@ export interface SyncTask {
   schedule_timezone?: string;
   schedule_last_triggered_at?: string;
   schedule_next_triggered_at?: string;
+  folder_path?: string;
+  cluster_name?: string;
+  cluster_environment?: string;
+  dolphin_bound?: boolean;
+  dolphin_workflow_name?: string;
+  owner_name?: string;
+  last_job_id?: number;
+  last_job_status?: SyncJobStatus;
+  last_job_started_at?: string;
   can_edit?: boolean;
+  can_delete?: boolean;
   can_run?: boolean;
   is_owner?: boolean;
   is_collaborator?: boolean;
@@ -219,7 +231,17 @@ export interface SyncTaskTreeNode {
   schedule_timezone?: string;
   schedule_last_triggered_at?: string;
   schedule_next_triggered_at?: string;
+  folder_path?: string;
+  cluster_name?: string;
+  cluster_environment?: string;
+  dolphin_bound?: boolean;
+  dolphin_workflow_name?: string;
+  owner_name?: string;
+  last_job_id?: number;
+  last_job_status?: SyncJobStatus;
+  last_job_started_at?: string;
   can_edit?: boolean;
+  can_delete?: boolean;
   can_run?: boolean;
   is_owner?: boolean;
   is_collaborator?: boolean;
@@ -618,9 +640,88 @@ export interface SyncJobSparklines {
   items: Record<string, [number, number][]>;
 }
 
+export type SyncTaskPublishBucket = 'all' | 'draft' | 'dirty' | 'published';
+
+export type SyncTaskScheduleFilter =
+  | 'all'
+  | 'builtin_on'
+  | 'builtin_off'
+  | 'dolphin'
+  | 'none';
+
+export interface SyncTaskListParams {
+  page?: number;
+  page_size?: number;
+  current?: number;
+  size?: number;
+  status?: string;
+  name?: string;
+  keyword?: string;
+  type?: SyncNodeType;
+  mode?: SyncTaskMode;
+  folder_id?: number;
+  cluster_id?: number;
+  environment?: string;
+  publish_status?: Exclude<SyncTaskPublishBucket, 'all'>;
+  schedule_state?: Exclude<SyncTaskScheduleFilter, 'all'>;
+  ids?: string;
+  lite?: 1;
+  with_counts?: 1;
+}
+
 export interface SyncTaskListData {
   total: number;
   items: SyncTask[];
+  publish_counts?: Partial<Record<SyncTaskPublishBucket, number>>;
+}
+
+export type SyncTaskBatchAction =
+  | 'set_cluster'
+  | 'publish'
+  | 'start'
+  | 'enable_schedule'
+  | 'disable_schedule'
+  | 'move'
+  | 'delete';
+
+export interface SyncTaskBatchRequest {
+  action: SyncTaskBatchAction;
+  task_ids: number[];
+  dry_run?: boolean;
+  cluster_id?: number;
+  parent_id?: number;
+  comment?: string;
+  confirm_production?: boolean;
+}
+
+export interface SyncTaskBatchSkippedItem {
+  id: number;
+  name: string;
+  reason: string;
+}
+
+export interface SyncTaskBatchFailedItem {
+  id: number;
+  name: string;
+  message: string;
+}
+
+export interface SyncTaskBatchResult {
+  action: SyncTaskBatchAction;
+  dry_run: boolean;
+  total_count: number;
+  eligible_count: number;
+  succeeded_count: number;
+  skipped_count: number;
+  failed_count: number;
+  requires_prod_confirm: boolean;
+  prod_cluster_names: string[];
+  drop_k8s_override_ids: number[];
+  published_version_start_ids: number[];
+  skip_reasons: Record<string, number>;
+  succeeded_ids: number[];
+  skipped: SyncTaskBatchSkippedItem[];
+  failures: SyncTaskBatchFailedItem[];
 }
 
 export interface SyncTaskTreeData {

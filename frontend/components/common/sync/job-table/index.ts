@@ -59,7 +59,10 @@ export {useJobTableQuery} from './use-job-table-query';
 export {useNotifiableUsers} from './use-notifiable-users';
 export {
   DEFAULT_JOB_LIST_QUERY,
+  DEFAULT_JOB_PAGE_SIZE,
+  JOB_PAGE_SIZE_OPTIONS,
   JOB_STATUS_GROUPS,
+  parseJobPageSize,
 } from './types';
 export type {
   JobActorContext,
@@ -83,4 +86,6 @@ export type {
 } from './use-job-checkpoint';
 export {JobDetailHost} from './JobDetailHost';
 export type {JobDetailHostProps} from './JobDetailHost';
+export {GlobalJobListHost} from './GlobalJobListHost';
+export type {GlobalJobListHostProps} from './GlobalJobListHost';
 export {JobCleanupSettingsDialog} from './JobCleanupSettingsDialog';

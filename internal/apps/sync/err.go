@@ -108,6 +108,9 @@ var (
 	ErrInvalidRestoreMode                     = errors.New("sync: invalid restore_mode, expected auto, checkpoint, or savepoint")
 	ErrApplicationSavepointRestoreUnsupported = errors.New("sync: Kubernetes Application mode only supports checkpoint restore")
 	ErrRestoreCheckpointNotFound              = errors.New("sync: no restorable checkpoint or savepoint found")
+	ErrInvalidTaskBatchRequest                = errors.New("sync: invalid task batch request")
+	ErrTaskBatchStartLimitExceeded            = errors.New("sync: batch start supports at most 50 tasks per request")
+	ErrProductionConfirmRequired              = errors.New("PRODUCTION_CONFIRM_REQUIRED: production confirmation is required for this batch action")
 )
 
 var (

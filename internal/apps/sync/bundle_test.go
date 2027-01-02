@@ -1472,3 +1472,143 @@ func TestTaskBundleImport2AInPlaceSecretsAndQ3Scan(t *testing.T) {
 	}, true)
 	require.ErrorIs(t, err, errInvalidBundle)
 }
+
+func TestTaskBundleExportsAndImportsBuiltinScheduleDisabledByDefault(t *testing.T) {
+	ctx := context.Background()
+	src := newTestSyncService(t)
+	dest := newTestSyncService(t)
+	require.NoError(t, src.repo.db.AutoMigrate(&clusterapp.Cluster{}))
+	require.NoError(t, dest.repo.db.AutoMigrate(&clusterapp.Cluster{}))
+
+	testCluster := &clusterapp.Cluster{Name: "test-c", Version: "2.3.13", Environment: "test"}
+	prodCluster := &clusterapp.Cluster{Name: "prod-c", Version: "2.3.13", Environment: "prod"}
+	require.NoError(t, src.repo.db.Create(testCluster).Error)
+	require.NoError(t, dest.repo.db.Create(prodCluster).Error)
+
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	srcFolder := &Task{Name: "ods", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, src.repo.db.Create(srcFolder).Error)
+	srcNew := &Task{
+		ParentID:      &srcFolder.ID,
+		Name:          "orders_daily",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     testCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 2 }",
+		Definition: JSONMap{
+			"schedule": JSONMap{
+				"enabled":   true,
+				"cron_expr": "0 2 * * *",
+				"timezone":  "Asia/Shanghai",
+			},
+		},
+	}
+	srcOverwrite := &Task{
+		ParentID:      &srcFolder.ID,
+		Name:          "refunds_daily",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     testCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 4 }",
+		Definition: JSONMap{
+			"schedule": JSONMap{
+				"enabled":   true,
+				"cron_expr": "*/5 * * * *",
+				"timezone":  "UTC",
+			},
+		},
+	}
+	require.NoError(t, src.repo.db.Create(srcNew).Error)
+	require.NoError(t, src.repo.db.Create(srcOverwrite).Error)
+
+	bundle, err := src.ExportBundle(ctx, admin, BundleSelection{IDs: []uint{srcFolder.ID}})
+	require.NoError(t, err)
+
+	rawJSON, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	require.NotContains(t, string(rawJSON), `"enabled":true`)
+
+	var exportedByName = map[string]BundleEntry{}
+	for _, entry := range bundle.Entries {
+		exportedByName[entry.Name] = entry
+	}
+	require.NotNil(t, exportedByName["orders_daily"].Schedule)
+	require.Equal(t, "0 2 * * *", exportedByName["orders_daily"].Schedule.CronExpr)
+	require.Equal(t, "Asia/Shanghai", exportedByName["orders_daily"].Schedule.Timezone)
+	require.NotNil(t, exportedByName["refunds_daily"].Schedule)
+	require.Equal(t, "*/5 * * * *", exportedByName["refunds_daily"].Schedule.CronExpr)
+
+	destFolder := &Task{Name: "ods", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, dest.repo.db.Create(destFolder).Error)
+	destExisting := &Task{
+		ParentID:      &destFolder.ID,
+		Name:          "refunds_daily",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     prodCluster.ID,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { parallelism = 1 }",
+		Definition: JSONMap{
+			"schedule": JSONMap{
+				"enabled":   true,
+				"cron_expr": "0 3 * * *",
+				"timezone":  "Asia/Shanghai",
+			},
+		},
+	}
+	require.NoError(t, dest.repo.db.Create(destExisting).Error)
+
+	plan, err := dest.ImportBundle(ctx, admin, BundleImport{
+		Bundle:    bundle,
+		ClusterID: prodCluster.ID,
+		Conflict:  "overwrite",
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"ods/orders_daily"}, plan.ImportedScheduleTasks)
+	require.Equal(t, []string{"ods/refunds_daily"}, plan.PreservedScheduleTasks)
+
+	res, err := dest.ImportBundle(ctx, admin, BundleImport{
+		Bundle:    bundle,
+		ClusterID: prodCluster.ID,
+		Conflict:  "overwrite",
+		Preflight: plan.Preflight,
+		Confirm:   true,
+	}, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"ods/orders_daily"}, res.ImportedScheduleTasks)
+	require.Equal(t, []string{"ods/refunds_daily"}, res.PreservedScheduleTasks)
+
+	allDest, err := dest.repo.ListAllTaskMetadata(ctx)
+	require.NoError(t, err)
+	byName := map[string]*Task{}
+	for _, item := range allDest {
+		byName[item.Name] = item
+	}
+
+	ordersCfg, err := parseTaskSchedule(byName["orders_daily"].Definition)
+	require.NoError(t, err)
+	require.False(t, ordersCfg.Enabled)
+	require.Equal(t, "0 2 * * *", ordersCfg.CronExpr)
+	require.Equal(t, "Asia/Shanghai", ordersCfg.Timezone)
+
+	refundsCfg, err := parseTaskSchedule(byName["refunds_daily"].Definition)
+	require.NoError(t, err)
+	require.False(t, refundsCfg.Enabled)
+	require.Equal(t, "0 3 * * *", refundsCfg.CronExpr)
+	require.Equal(t, "Asia/Shanghai", refundsCfg.Timezone)
+
+	invalidBundle := *bundle
+	invalidBundle.Entries = append([]BundleEntry(nil), bundle.Entries...)
+	for i := range invalidBundle.Entries {
+		if invalidBundle.Entries[i].Name == "orders_daily" {
+			invalidBundle.Entries[i].Schedule = &BundleSchedule{CronExpr: "bad cron"}
+		}
+	}
+	_, err = dest.ImportBundle(ctx, admin, BundleImport{Bundle: &invalidBundle, Conflict: "rename"}, false)
+	require.ErrorIs(t, err, errInvalidBundle)
+}

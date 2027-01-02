@@ -36,7 +36,7 @@ import {
 } from 'react';
 import {useTheme} from 'next-themes';
 import {toast} from '@/lib/toast';
-import {Check, ChevronRight, CircleHelp, Download, FileCode2, Folder, Loader2, Upload} from 'lucide-react';
+import {Check, ChevronRight, CircleHelp, Code2, Download, FileCode2, Folder, ListChecks, Loader2, Upload} from 'lucide-react';
 import {
   AnimatedActivityIcon as Activity,
   AnimatedBracesIcon as CurlyBracketsIcon,
@@ -91,6 +91,10 @@ import {useProductionConfirmation} from './use-production-confirmation';
 import {Select as ArcSelect} from '@/components/arc/select/select';
 import {environmentLabelKey} from '@/components/common/cluster/ClusterEnvironment';
 import {TaskBundleDialog} from './TaskBundleDialog';
+import {
+  WorkbenchManagePanel,
+  type WorkbenchManageTab,
+} from './WorkbenchManagePanel';
 import {clusterEnvironment, isProduction} from './environment';
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {NotificationRecipientUser} from '@/lib/services/monitoring';
@@ -156,6 +160,8 @@ import {
   retainedActiveJobIds,
   useJobCheckpoint,
   useJobDetail,
+  DEFAULT_JOB_PAGE_SIZE,
+  parseJobPageSize,
   useJobList,
   useJobLogs,
   useJobBulkActions,
@@ -428,7 +434,71 @@ export function DataSyncStudio() {
   const [bundleDialog, setBundleDialog] = useState<{
     mode: 'export' | 'import';
     initialId?: number;
+    initialIds?: number[];
   }>();
+  const [studioView, setStudioView] = useState<'develop' | 'manage'>(() =>
+    searchParams.get('view') === 'manage' ? 'manage' : 'develop',
+  );
+  const [manageTab, setManageTab] = useState<WorkbenchManageTab>(() =>
+    searchParams.get('tab') === 'runs' ? 'runs' : 'tasks',
+  );
+  const [managePageSize, setManagePageSize] = useState<number>(() =>
+    parseJobPageSize(searchParams.get('page_size')),
+  );
+  const [manageRefreshToken, setManageRefreshToken] = useState(0);
+  const syncWorkbenchUrl = useCallback(
+    (
+      nextView: 'develop' | 'manage',
+      nextTab: WorkbenchManageTab,
+      nextPageSize: number = managePageSize,
+    ) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (nextView === 'manage') {
+        params.set('view', 'manage');
+        params.set('tab', nextTab);
+        if (nextPageSize !== DEFAULT_JOB_PAGE_SIZE) {
+          params.set('page_size', String(nextPageSize));
+        } else {
+          params.delete('page_size');
+        }
+      } else {
+        params.delete('view');
+        params.delete('tab');
+        params.delete('page_size');
+      }
+      const query = params.toString();
+      router.replace(query ? `/workbench?${query}` : '/workbench', {
+        scroll: false,
+      });
+    },
+    [managePageSize, router, searchParams],
+  );
+  const handleStudioViewChange = useCallback(
+    (next: 'develop' | 'manage', targetTab?: WorkbenchManageTab) => {
+      const resolvedTab = targetTab ?? manageTab;
+      setStudioView(next);
+      if (targetTab) {
+        setManageTab(targetTab);
+      }
+      syncWorkbenchUrl(next, resolvedTab);
+    },
+    [manageTab, syncWorkbenchUrl],
+  );
+  const handleManageTabChange = useCallback(
+    (nextTab: WorkbenchManageTab) => {
+      setManageTab(nextTab);
+      syncWorkbenchUrl('manage', nextTab);
+    },
+    [syncWorkbenchUrl],
+  );
+  const handleManagePageSizeChange = useCallback(
+    (nextPageSize: number) => {
+      const normalized = parseJobPageSize(nextPageSize);
+      setManagePageSize(normalized);
+      syncWorkbenchUrl('manage', manageTab, normalized);
+    },
+    [manageTab, syncWorkbenchUrl],
+  );
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
   const [treeCluster, setTreeCluster] = useState('all');
@@ -711,8 +781,27 @@ export function DataSyncStudio() {
   useEffect(() => {
     const root = studioRootRef.current;
     const workspace = studioWorkspaceRef.current;
-    if (!root || !workspace || typeof ResizeObserver === 'undefined') {
+    if ((!root && !workspace) || typeof ResizeObserver === 'undefined') {
       return;
+    }
+    if (root) {
+      const initialWidth = root.getBoundingClientRect().width;
+      if (initialWidth > 0) {
+        setStudioRootWidth((prev) =>
+          Math.abs(prev - initialWidth) < 0.5 ? prev : initialWidth,
+        );
+      }
+    }
+    if (workspace) {
+      const rect = workspace.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        setStudioWorkspaceSize((prev) =>
+          Math.abs(prev.width - rect.width) < 0.5 &&
+          Math.abs(prev.height - rect.height) < 0.5
+            ? prev
+            : {width: rect.width, height: rect.height},
+        );
+      }
     }
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -731,10 +820,14 @@ export function DataSyncStudio() {
         }
       }
     });
-    observer.observe(root);
-    observer.observe(workspace);
+    if (root) {
+      observer.observe(root);
+    }
+    if (workspace) {
+      observer.observe(workspace);
+    }
     return () => observer.disconnect();
-  }, []);
+  }, [studioView]);
 
   const effectiveLayout = useMemo(
     () =>
@@ -5340,6 +5433,93 @@ export function DataSyncStudio() {
     >
       <Card className='relative z-20 shrink-0 gap-0 border-border/60 bg-background/85 py-0 shadow-xs'>
         <CardContent className='studio-topbar relative flex min-h-12 min-w-0 flex-wrap items-center gap-2 overflow-visible px-2.5 py-1.5 sm:px-3'>
+          <div className='shrink-0'>
+            <SegmentedControl
+              label={t('studioViewSwitch')}
+              value={studioView}
+              onValueChange={(value) =>
+                handleStudioViewChange(value as 'develop' | 'manage')
+              }
+              options={[
+                {
+                  value: 'develop',
+                  ariaLabel: t('studioViewDevelop'),
+                  testId: 'workbench-view-develop',
+                  label: (
+                    <span className='inline-flex items-center gap-1.5'>
+                      <Code2 className='size-3.5 shrink-0' aria-hidden='true' />
+                      {studioTopbarTier !== 'compact' ? (
+                        <span>{t('studioViewDevelop')}</span>
+                      ) : null}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'manage',
+                  ariaLabel: t('studioViewManage'),
+                  testId: 'workbench-view-manage',
+                  label: (
+                    <span className='inline-flex items-center gap-1.5'>
+                      <ListChecks
+                        className='size-3.5 shrink-0'
+                        aria-hidden='true'
+                      />
+                      {studioTopbarTier !== 'compact' ? (
+                        <span>{t('studioViewManage')}</span>
+                      ) : null}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          </div>
+          {studioView === 'manage' ? (
+            manageTab === 'tasks' ? (
+              <div className='flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2'>
+                <ArcButton
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  data-testid='workbench-manage-import'
+                  onClick={() => setBundleDialog({mode: 'import'})}
+                >
+                  <Upload className='size-3.5' aria-hidden='true' />
+                  {t('bundleImport')}
+                </ArcButton>
+                <ArcButton
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  data-testid='workbench-manage-export'
+                  onClick={() => setBundleDialog({mode: 'export'})}
+                >
+                  <Download className='size-3.5' aria-hidden='true' />
+                  {t('bundleExport')}
+                </ArcButton>
+                <ArcButton
+                  type='button'
+                  size='sm'
+                  variant='primary'
+                  data-testid='workbench-manage-create'
+                  onClick={() => {
+                    const firstFolder = tree.find(
+                      (node) => node.node_type === 'folder',
+                    );
+                    openTreeDialog(
+                      firstFolder ? 'create-file' : 'create-folder',
+                      firstFolder ?? null,
+                    );
+                  }}
+                >
+                  <Plus className='size-3.5' aria-hidden='true' />
+                  {t('newFile')}
+                </ArcButton>
+              </div>
+            ) : (
+              <div className='flex min-w-0 flex-1' />
+            )
+          ) : (
+          <>
           <div className='flex min-w-[min(100%,19rem)] flex-1 items-center gap-1.5 text-xs sm:gap-2'>
             {isLeftSidebarCollapsed ? (
               <Button
@@ -5759,6 +5939,8 @@ export function DataSyncStudio() {
               </Button>
             ) : null}
           </div>
+          </>
+          )}
         </CardContent>
       </Card>
 
@@ -5784,6 +5966,42 @@ export function DataSyncStudio() {
         </div>
       ) : null}
 
+      {studioView === 'manage' ? (
+        <WorkbenchManagePanel
+          activeTab={manageTab}
+          onTabChange={handleManageTabChange}
+          pageSize={managePageSize}
+          onPageSizeChange={handleManagePageSizeChange}
+          clusters={clusters}
+          tree={tree}
+          refreshToken={manageRefreshToken}
+          onOpenTask={(taskId) => {
+            handleStudioViewChange('develop');
+            const node = findTreeNode(tree, taskId);
+            if (node) {
+              void handleQuickOpenFile(node);
+            } else {
+              void loadWorkspace(taskId);
+            }
+          }}
+          onExportTasks={(taskIds) =>
+            setBundleDialog({mode: 'export', initialIds: taskIds})
+          }
+          onCreateTask={() => {
+            const firstFolder = tree.find(
+              (node) => node.node_type === 'folder',
+            );
+            openTreeDialog(
+              firstFolder ? 'create-file' : 'create-folder',
+              firstFolder ?? null,
+            );
+          }}
+          onImportBundle={() => setBundleDialog({mode: 'import'})}
+          onMutated={() => {
+            void loadWorkspace(selectedNodeId);
+          }}
+        />
+      ) : (
       <div
         ref={studioWorkspaceRef}
         className={cn(
@@ -6722,6 +6940,7 @@ export function DataSyncStudio() {
           </CardContent>
         </Card>
       </div>
+      )}
 
       <GlobalVariableDialog
         open={globalVariableDialogOpen}
@@ -7570,9 +7789,18 @@ export function DataSyncStudio() {
           clusters={clusters}
           tree={tree}
           clusterId={editor.clusterId}
-          onImported={() => void loadWorkspace(selectedNodeId)}
+          onImported={() => {
+            void loadWorkspace(selectedNodeId);
+            setManageRefreshToken((v) => v + 1);
+          }}
           refreshing={loading}
+          onManageTasks={() => {
+            setBundleDialog(undefined);
+            handleStudioViewChange('manage', 'tasks');
+            setManageRefreshToken((v) => v + 1);
+          }}
           onViewTask={(id) => {
+            handleStudioViewChange('develop');
             const node = findTreeNode(tree, id);
             if (!node) {
               toast.warning(tAlert('deepLinkTaskNotFound', {id}));

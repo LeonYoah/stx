@@ -186,7 +186,17 @@ type Task struct {
 	ScheduleTimezone        string               `json:"schedule_timezone,omitempty" gorm:"-"`
 	ScheduleLastTriggeredAt *time.Time           `json:"schedule_last_triggered_at,omitempty" gorm:"-"`
 	ScheduleNextTriggeredAt *time.Time           `json:"schedule_next_triggered_at,omitempty" gorm:"-"`
+	FolderPath              string               `json:"folder_path,omitempty" gorm:"-"`
+	ClusterName             string               `json:"cluster_name,omitempty" gorm:"-"`
+	ClusterEnvironment      string               `json:"cluster_environment,omitempty" gorm:"-"`
+	DolphinBound            bool                 `json:"dolphin_bound,omitempty" gorm:"-"`
+	DolphinWorkflowName     string               `json:"dolphin_workflow_name,omitempty" gorm:"-"`
+	OwnerName               string               `json:"owner_name,omitempty" gorm:"-"`
+	LastJobID               uint                 `json:"last_job_id,omitempty" gorm:"-"`
+	LastJobStatus           JobStatus            `json:"last_job_status,omitempty" gorm:"-"`
+	LastJobStartedAt        *time.Time           `json:"last_job_started_at,omitempty" gorm:"-"`
 	CanEdit                 bool                 `json:"can_edit" gorm:"-"`
+	CanDelete               bool                 `json:"can_delete" gorm:"-"`
 	CanRun                  bool                 `json:"can_run" gorm:"-"`
 	IsOwner                 bool                 `json:"is_owner" gorm:"-"`
 	IsCollaborator          bool                 `json:"is_collaborator" gorm:"-"`
@@ -343,6 +353,7 @@ func (t *Task) DecoratePermissions(userID uint, isAdmin bool) {
 		return
 	}
 	t.CanEdit = t.CanUserEdit(userID, isAdmin)
+	t.CanDelete = isAdmin || t.CreatedBy == 0 || t.CreatedBy == userID
 	t.CanRun = t.CanUserRun(userID, isAdmin)
 	t.IsOwner = isAdmin || (t.CreatedBy != 0 && t.CreatedBy == userID)
 	t.IsCollaborator = t.HasCollaborator(userID)

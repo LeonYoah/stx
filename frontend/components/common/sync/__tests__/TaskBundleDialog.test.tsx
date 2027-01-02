@@ -757,4 +757,66 @@ describe('TaskBundleDialog', () => {
       (screen.getByLabelText(/LOCAL_TOKEN/) as HTMLInputElement).disabled,
     ).toBe(false);
   });
+
+  it('shows built-in schedule notices and opens batch manage view after import', async () => {
+    sync.preflightBundle.mockResolvedValueOnce({
+      directory_count: 1,
+      created: 1,
+      overwritten: 1,
+      skipped: 0,
+      directories: ['etl'],
+      new_tasks: ['etl/orders'],
+      conflicts: ['etl/refunds'],
+      missing: [],
+      missing_secrets: [],
+      imported_schedule_tasks: ['etl/orders'],
+      preserved_schedule_tasks: ['etl/refunds'],
+      preflight: 'sched-hmac',
+    });
+    sync.importBundle.mockResolvedValueOnce({
+      first_task_id: 101,
+      directory_count: 1,
+      created: 1,
+      overwritten: 1,
+      skipped: 0,
+      directories: ['etl'],
+      new_tasks: ['etl/orders'],
+      conflicts: [],
+      missing: [],
+      missing_secrets: [],
+      imported_schedule_tasks: ['etl/orders'],
+      preserved_schedule_tasks: ['etl/refunds'],
+    });
+    const onManageTasks = vi.fn();
+
+    render(
+      <TaskBundleDialog
+        clusters={[{id: 1, name: 'TestCluster', environment: 'test'}]}
+        clusterId='1'
+        mode='import'
+        tree={sampleTree}
+        onImported={vi.fn()}
+        onManageTasks={onManageTasks}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('bundleFile'), {
+      target: {files: [{size: 2, name: 'sched.json', text: async () => '{}'}]},
+    });
+
+    expect(
+      await screen.findByTestId('bundle-imported-schedules'),
+    ).toHaveTextContent('bundleImportedSchedulesHint:1');
+    expect(
+      screen.getByTestId('bundle-preserved-schedules'),
+    ).toHaveTextContent('bundlePreservedSchedulesHint:1');
+
+    fireEvent.click(
+      screen.getByRole('button', {name: 'bundleConfirmMixedCount'}),
+    );
+    const manageBtn = await screen.findByTestId('bundle-go-manage');
+    fireEvent.click(manageBtn);
+    expect(onManageTasks).toHaveBeenCalledTimes(1);
+  });
 });

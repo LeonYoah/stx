@@ -26,6 +26,10 @@ import {
   type DashboardFocusMetric,
 } from '@/lib/observability-links';
 import type {EnvironmentFilterValue} from '@/components/common/cluster/ClusterEnvironment';
+import {
+  DEFAULT_JOB_PAGE_SIZE,
+  parseJobPageSize,
+} from '@/components/common/sync/job-table';
 
 export type HomeTab = 'cluster' | 'jobs' | 'hosts' | 'platform' | 'list';
 
@@ -51,6 +55,7 @@ export interface DashboardQuery {
   sort: string;
   order: 'asc' | 'desc' | '';
   page: number;
+  pageSize?: number;
   range: HomeRange;
   listRange: 'all' | HomeRange;
   start: number | undefined;
@@ -95,6 +100,7 @@ export function useDashboardQuery() {
       sort: searchParams.get('sort') ?? '',
       order: order === 'asc' || order === 'desc' ? order : '',
       page: Number.isInteger(page) && page > 1 ? page : 1,
+      pageSize: parseJobPageSize(searchParams.get('page_size')),
       range: isPreset ? (rawRange as HomeRange) : '1h',
       listRange: rawRange === 'all' ? 'all' : isPreset ? (rawRange as HomeRange) : 'all',
       ...customWindow(searchParams.get('start'), searchParams.get('end')),
@@ -120,6 +126,7 @@ export function useDashboardQuery() {
         sort: 'sort',
         order: 'order',
         page: 'page',
+        pageSize: 'page_size',
         range: 'range',
         listRange: 'range',
         start: 'start',
@@ -135,6 +142,8 @@ export function useDashboardQuery() {
           value === '' ||
           (field === 'environment' && value === 'all') ||
           (field === 'page' && Number(value) <= 1) ||
+          (field === 'pageSize' &&
+            parseJobPageSize(value) === DEFAULT_JOB_PAGE_SIZE) ||
           (field === 'node' && normalizeNodeParam(String(value)) === '')
         ) {
           next.delete(name);

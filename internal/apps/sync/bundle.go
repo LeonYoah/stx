@@ -65,6 +65,11 @@ type TaskBundle struct {
 	RedactedContentTasks []string         `json:"redacted_content_tasks,omitempty"`
 }
 
+type BundleSchedule struct {
+	CronExpr string `json:"cron_expr"`
+	Timezone string `json:"timezone,omitempty"`
+}
+
 type BundleEntry struct {
 	Path          string                `json:"path"`
 	Name          string                `json:"name"`
@@ -75,6 +80,7 @@ type BundleEntry struct {
 	Content       string                `json:"content,omitempty"`
 	JobName       string                `json:"job_name,omitempty"`
 	Definition    JSONMap               `json:"definition,omitempty"`
+	Schedule      *BundleSchedule       `json:"schedule,omitempty"`
 	References    []string              `json:"references,omitempty"`
 	SourceIssues  *BundleVariableIssues `json:"source_issues,omitempty"`
 }
@@ -778,6 +784,12 @@ func (s *Service) ExportBundle(ctx context.Context, actor executionapp.Actor, se
 			e.JobName = scrubPlaintextPreservingPlaceholders(audit.RedactText(t.JobName), scrub)
 			e.Content = sanitizeBundleTaskContent(t.ContentFormat, t.Content.String(), scrub)
 			e.Definition = cleaner.clean(map[string]any(t.Definition), false, false).(map[string]any)
+			if cfg, err := parseTaskSchedule(t.Definition); err == nil && cfg != nil && strings.TrimSpace(cfg.CronExpr) != "" {
+				e.Schedule = &BundleSchedule{
+					CronExpr: cfg.CronExpr,
+					Timezone: cfg.Timezone,
+				}
+			}
 			if taskHasRedactedContent(e.Content, e.Definition) {
 				redactedContentTasks = append(redactedContentTasks, e.Path)
 			}
@@ -896,12 +908,25 @@ func (b *TaskBundle) validate() error {
 		paths[e.Path] = e.NodeType
 		switch e.NodeType {
 		case TaskNodeTypeFolder:
-			if e.Content != "" || len(e.Definition) > 0 || e.Mode != "" || e.ContentFormat != "" || e.JobName != "" || len(e.References) > 0 {
+			if e.Content != "" || len(e.Definition) > 0 || e.Schedule != nil || e.Mode != "" || e.ContentFormat != "" || e.JobName != "" || len(e.References) > 0 {
 				return errInvalidBundle
 			}
 		case TaskNodeTypeFile:
 			if e.Mode != TaskModeBatch && e.Mode != TaskModeStreaming || e.ContentFormat != ContentFormatJSON && e.ContentFormat != ContentFormatHOCON || e.ContentFormat == ContentFormatJSON && e.Content != "" && !json.Valid([]byte(e.Content)) || utf8.RuneCountInString(e.JobName) > 255 {
 				return errInvalidBundle
+			}
+			if e.Schedule != nil {
+				cronExpr := strings.TrimSpace(e.Schedule.CronExpr)
+				if cronExpr == "" {
+					return errInvalidBundle
+				}
+				if err := validateTaskScheduleConfig(&taskScheduleConfig{
+					Enabled:  false,
+					CronExpr: cronExpr,
+					Timezone: strings.TrimSpace(e.Schedule.Timezone),
+				}); err != nil {
+					return errInvalidBundle
+				}
 			}
 			refs := staticReferences(e)
 			if len(e.References) != len(refs) {

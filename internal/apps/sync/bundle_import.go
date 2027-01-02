@@ -34,6 +34,7 @@ import (
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/LeonYoah/stx/internal/config"
 	"github.com/LeonYoah/stx/internal/db"
+	"github.com/LeonYoah/stx/internal/pkg/schedulex"
 	"github.com/LeonYoah/stx/internal/utils/secretbox"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -95,6 +96,8 @@ type BundleSummary struct {
 	MissingLocalSecrets      []string                  `json:"missing_local_secrets,omitempty"`
 	MissingLocalSecretItems  []BundleLocalSecretItem   `json:"missing_local_secret_items,omitempty"`
 	RedactedContentTasks     []string                  `json:"redacted_content_tasks,omitempty"`
+	ImportedScheduleTasks    []string                  `json:"imported_schedule_tasks,omitempty"`
+	PreservedScheduleTasks   []string                  `json:"preserved_schedule_tasks,omitempty"`
 	SharedVariableReadiness  []SharedVariableReadiness `json:"shared_variable_readiness,omitempty"`
 	PlannedVariables         []BundleVariableAction    `json:"planned_variables,omitempty"`
 	CreatedVariables         []BundleVariableAction    `json:"created_variables,omitempty"`
@@ -108,19 +111,30 @@ type BundleSummary struct {
 	Preflight                string                    `json:"preflight,omitempty"`
 }
 
-func preserveTaskScheduleFields(original, updated JSONMap) JSONMap {
+func applyImportedTaskSchedule(original, updated JSONMap, bundled *BundleSchedule) (JSONMap, string) {
 	if updated == nil {
 		updated = JSONMap{}
 	}
-	cfg, err := parseTaskSchedule(original)
-	if err == nil && cfg != nil && strings.TrimSpace(cfg.CronExpr) != "" {
-		updated["schedule"] = JSONMap{
-			"enabled":   false,
-			"cron_expr": cfg.CronExpr,
-			"timezone":  cfg.Timezone,
+	if original != nil {
+		cfg, err := parseTaskSchedule(original)
+		if err == nil && cfg != nil && strings.TrimSpace(cfg.CronExpr) != "" {
+			updated["schedule"] = JSONMap{
+				"enabled":   false,
+				"cron_expr": cfg.CronExpr,
+				"timezone":  cfg.Timezone,
+			}
+			return updated, "preserved"
 		}
 	}
-	return updated
+	if bundled != nil && strings.TrimSpace(bundled.CronExpr) != "" {
+		updated["schedule"] = JSONMap{
+			"enabled":   false,
+			"cron_expr": strings.TrimSpace(bundled.CronExpr),
+			"timezone":  schedulex.NormalizeTimezone(bundled.Timezone),
+		}
+		return updated, "imported"
+	}
+	return updated, ""
 }
 
 func reconcileImportedLocalSecrets(original, updated JSONMap) []string {
@@ -417,6 +431,8 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 	missingLocalTaskMap := map[string]map[string]*Task{}
 	var missingLocalSecretItems []BundleLocalSecretItem
 	var redactedContentTasks []string
+	var importedScheduleTasks []string
+	var preservedScheduleTasks []string
 	seenOverwriteClusters := map[uint]bool{}
 	overwrittenProdTask := false
 
@@ -586,8 +602,13 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 			if taskHasRedactedContent(task.Content.String(), task.Definition) {
 				redactedContentTasks = append(redactedContentTasks, actualPath)
 			}
-			if old != nil {
-				task.Definition = preserveTaskScheduleFields(origDef, task.Definition)
+			var scheduleAction string
+			task.Definition, scheduleAction = applyImportedTaskSchedule(origDef, task.Definition, e.Schedule)
+			switch scheduleAction {
+			case "imported":
+				importedScheduleTasks = append(importedScheduleTasks, actualPath)
+			case "preserved":
+				preservedScheduleTasks = append(preservedScheduleTasks, actualPath)
 			}
 			for _, secretKey := range reconcileImportedLocalSecrets(origDef, task.Definition) {
 				missingLocalSecrets[secretKey] = true
@@ -631,6 +652,14 @@ func (r *Repository) planBundle(ctx context.Context, actor executionapp.Actor, r
 	if len(redactedContentTasks) > 0 {
 		sort.Strings(redactedContentTasks)
 		summary.RedactedContentTasks = redactedContentTasks
+	}
+	if len(importedScheduleTasks) > 0 {
+		sort.Strings(importedScheduleTasks)
+		summary.ImportedScheduleTasks = importedScheduleTasks
+	}
+	if len(preservedScheduleTasks) > 0 {
+		sort.Strings(preservedScheduleTasks)
+		summary.PreservedScheduleTasks = preservedScheduleTasks
 	}
 	if len(missingLocalSecrets) > 0 {
 		summary.MissingLocalSecrets = make([]string, 0, len(missingLocalSecrets))

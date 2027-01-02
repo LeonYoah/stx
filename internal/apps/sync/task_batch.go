@@ -28,13 +28,17 @@ import (
 	"github.com/LeonYoah/stx/internal/pkg/schedulex"
 )
 
-const taskBatchMaxItems = 500
+const (
+	taskBatchMaxItems      = 500
+	taskBatchStartMaxItems = 50
+)
 
 type TaskBatchAction string
 
 const (
 	TaskBatchActionSetCluster      TaskBatchAction = "set_cluster"
 	TaskBatchActionPublish         TaskBatchAction = "publish"
+	TaskBatchActionStart           TaskBatchAction = "start"
 	TaskBatchActionEnableSchedule  TaskBatchAction = "enable_schedule"
 	TaskBatchActionDisableSchedule TaskBatchAction = "disable_schedule"
 	TaskBatchActionMove            TaskBatchAction = "move"
@@ -64,33 +68,35 @@ type TaskBatchFailedItem struct {
 }
 
 type TaskBatchResult struct {
-	Action              TaskBatchAction        `json:"action"`
-	DryRun              bool                   `json:"dry_run"`
-	TotalCount          int                    `json:"total_count"`
-	EligibleCount       int                    `json:"eligible_count"`
-	SucceededCount      int                    `json:"succeeded_count"`
-	SkippedCount        int                    `json:"skipped_count"`
-	FailedCount         int                    `json:"failed_count"`
-	RequiresProdConfirm bool                   `json:"requires_prod_confirm"`
-	ProdClusterNames    []string               `json:"prod_cluster_names"`
-	DropK8sOverrideIDs  []uint                 `json:"drop_k8s_override_ids"`
-	SkipReasons         map[string]int         `json:"skip_reasons"`
-	SucceededIDs        []uint                 `json:"succeeded_ids"`
-	Skipped             []TaskBatchSkippedItem `json:"skipped"`
-	Failures            []TaskBatchFailedItem  `json:"failures"`
+	Action                   TaskBatchAction        `json:"action"`
+	DryRun                   bool                   `json:"dry_run"`
+	TotalCount               int                    `json:"total_count"`
+	EligibleCount            int                    `json:"eligible_count"`
+	SucceededCount           int                    `json:"succeeded_count"`
+	SkippedCount             int                    `json:"skipped_count"`
+	FailedCount              int                    `json:"failed_count"`
+	RequiresProdConfirm      bool                   `json:"requires_prod_confirm"`
+	ProdClusterNames         []string               `json:"prod_cluster_names"`
+	DropK8sOverrideIDs       []uint                 `json:"drop_k8s_override_ids"`
+	PublishedVersionStartIDs []uint                 `json:"published_version_start_ids"`
+	SkipReasons              map[string]int         `json:"skip_reasons"`
+	SucceededIDs             []uint                 `json:"succeeded_ids"`
+	Skipped                  []TaskBatchSkippedItem `json:"skipped"`
+	Failures                 []TaskBatchFailedItem  `json:"failures"`
 }
 
 func newTaskBatchResult(action TaskBatchAction, dryRun bool, total int) *TaskBatchResult {
 	return &TaskBatchResult{
-		Action:             action,
-		DryRun:             dryRun,
-		TotalCount:         total,
-		ProdClusterNames:   []string{},
-		DropK8sOverrideIDs: []uint{},
-		SkipReasons:        map[string]int{},
-		SucceededIDs:       []uint{},
-		Skipped:            []TaskBatchSkippedItem{},
-		Failures:           []TaskBatchFailedItem{},
+		Action:                   action,
+		DryRun:                   dryRun,
+		TotalCount:               total,
+		ProdClusterNames:         []string{},
+		DropK8sOverrideIDs:       []uint{},
+		PublishedVersionStartIDs: []uint{},
+		SkipReasons:              map[string]int{},
+		SucceededIDs:             []uint{},
+		Skipped:                  []TaskBatchSkippedItem{},
+		Failures:                 []TaskBatchFailedItem{},
 	}
 }
 
@@ -109,6 +115,7 @@ func validTaskBatchAction(action TaskBatchAction) bool {
 	switch action {
 	case TaskBatchActionSetCluster,
 		TaskBatchActionPublish,
+		TaskBatchActionStart,
 		TaskBatchActionEnableSchedule,
 		TaskBatchActionDisableSchedule,
 		TaskBatchActionMove,
@@ -579,7 +586,7 @@ func (s *Service) loadOwnerDisplayNames(ctx context.Context, ownerIDs map[uint]s
 		end := min(start+500, len(ids))
 		var rows []userRow
 		if err := s.repo.db.WithContext(ctx).
-			Table("users").
+			Table("auth_users").
 			Select("id, username, nickname").
 			Where("id IN ?", ids[start:end]).
 			Scan(&rows).Error; err != nil {
@@ -660,6 +667,10 @@ func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Act
 		}
 		seenID[id] = true
 		uniqueIDs = append(uniqueIDs, id)
+	}
+
+	if req.Action == TaskBatchActionStart && len(uniqueIDs) > taskBatchStartMaxItems {
+		return nil, ErrTaskBatchStartLimitExceeded
 	}
 
 	uid := uint(actor.UserID)
@@ -758,7 +769,7 @@ func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Act
 		return nil, err
 	}
 	var activeJobTaskIDs map[uint]bool
-	if req.Action == TaskBatchActionDelete {
+	if req.Action == TaskBatchActionDelete || req.Action == TaskBatchActionStart {
 		activeJobTaskIDs = s.loadActiveTaskIDs(ctx, uniqueIDs)
 	}
 
@@ -830,6 +841,33 @@ func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Act
 			if t.Status == TaskStatusPublished && !t.UnpublishedChanges {
 				result.addSkip(t.ID, t.Name, "already_published")
 				continue
+			}
+			recordProdCluster(clusters[t.ClusterID])
+			eligible = append(eligible, t)
+
+		case TaskBatchActionStart:
+			if !t.CanUserRun(uid, actor.IsAdmin) {
+				result.addSkip(t.ID, t.Name, "no_permission")
+				continue
+			}
+			if t.ClusterID == 0 {
+				result.addSkip(t.ID, t.Name, "no_cluster")
+				continue
+			}
+			if t.Status != TaskStatusPublished || t.CurrentVersion <= 0 {
+				result.addSkip(t.ID, t.Name, "not_published")
+				continue
+			}
+			if activeJobTaskIDs[t.ID] {
+				result.addSkip(t.ID, t.Name, "running_job")
+				continue
+			}
+			if t.UnpublishedChanges {
+				if productionEnvironment(clusterEnvironment(clusters[t.ClusterID])) {
+					result.addSkip(t.ID, t.Name, "unpublished_changes")
+					continue
+				}
+				result.PublishedVersionStartIDs = append(result.PublishedVersionStartIDs, t.ID)
 			}
 			recordProdCluster(clusters[t.ClusterID])
 			eligible = append(eligible, t)
@@ -931,6 +969,8 @@ func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Act
 				comment = "Batch publish"
 			}
 			_, _, execErr = s.PublishTaskForActor(ctx, actor, t.ID, comment, uid)
+		case TaskBatchActionStart:
+			_, execErr = s.SubmitTaskWithOptions(ctx, t.ID, uid, &SubmitOptions{})
 		case TaskBatchActionEnableSchedule:
 			execErr = s.batchToggleTaskSchedule(ctx, actor, t, true)
 		case TaskBatchActionDisableSchedule:

@@ -250,6 +250,11 @@ export class SyncService extends BaseService {
       drop_k8s_override_ids: Array.isArray(data?.drop_k8s_override_ids)
         ? data.drop_k8s_override_ids
         : [],
+      published_version_start_ids: Array.isArray(
+        data?.published_version_start_ids,
+      )
+        ? data.published_version_start_ids
+        : [],
       skip_reasons: data?.skip_reasons ?? {},
       succeeded_ids: Array.isArray(data?.succeeded_ids)
         ? data.succeeded_ids

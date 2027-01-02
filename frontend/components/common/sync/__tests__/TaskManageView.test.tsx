@@ -23,10 +23,11 @@ import {TaskManageView} from '../TaskManageView';
 
 const listTasksMock = vi.fn();
 const batchTasksMock = vi.fn();
+const mockTranslate = (key: string, values?: Record<string, unknown>) =>
+  values ? `${key}:${JSON.stringify(values)}` : key;
 
 vi.mock('next-intl', () => ({
-  useTranslations: () => (key: string, values?: Record<string, unknown>) =>
-    values ? `${key}:${JSON.stringify(values)}` : key,
+  useTranslations: () => mockTranslate,
 }));
 
 vi.mock('@/lib/toast', () => ({
@@ -176,6 +177,7 @@ describe('TaskManageView', () => {
         requires_prod_confirm: true,
         prod_cluster_names: ['st-prod-hz'],
         drop_k8s_override_ids: [],
+        published_version_start_ids: [],
         skip_reasons: {dolphin_bound: 1},
         succeeded_ids: [],
         skipped: [{id: 102, name: 'ledger_hourly.conf', reason: 'dolphin_bound'}],
@@ -192,6 +194,7 @@ describe('TaskManageView', () => {
         requires_prod_confirm: true,
         prod_cluster_names: ['st-prod-hz'],
         drop_k8s_override_ids: [],
+        published_version_start_ids: [],
         skip_reasons: {dolphin_bound: 1},
         succeeded_ids: [101],
         skipped: [{id: 102, name: 'ledger_hourly.conf', reason: 'dolphin_bound'}],
@@ -242,5 +245,68 @@ describe('TaskManageView', () => {
 
     fireEvent.click(screen.getByTestId('task-manage-open-101'));
     expect(onOpenTask).toHaveBeenCalledWith(101);
+  });
+
+  it('shows published-version notice on batch start and keeps set-cluster unselected initially', async () => {
+    listTasksMock.mockResolvedValueOnce({
+      total: 1,
+      items: [
+        {
+          ...TASKS[0],
+          cluster_id: 2,
+          cluster_name: 'st-test-01',
+          cluster_environment: 'test',
+          unpublished_changes: true,
+          last_job_id: 909,
+          last_job_status: 'failed',
+          last_job_started_at: '2027-01-02T03:00:00Z',
+        },
+      ],
+      publish_counts: {all: 1, draft: 0, dirty: 1, published: 0},
+    });
+    batchTasksMock.mockResolvedValueOnce({
+      action: 'start',
+      dry_run: true,
+      total_count: 1,
+      eligible_count: 1,
+      succeeded_count: 0,
+      skipped_count: 0,
+      failed_count: 0,
+      requires_prod_confirm: false,
+      prod_cluster_names: [],
+      drop_k8s_override_ids: [],
+      published_version_start_ids: [101],
+      skip_reasons: {},
+      succeeded_ids: [],
+      skipped: [],
+      failures: [],
+    });
+
+    render(
+      <TaskManageView
+        clusters={CLUSTERS}
+        tree={TREE}
+        refreshToken={0}
+        onOpenTask={vi.fn()}
+        onExportTasks={vi.fn()}
+        onCreateTask={vi.fn()}
+        onImportBundle={vi.fn()}
+        onMutated={vi.fn()}
+      />,
+    );
+
+    await screen.findByTestId('task-manage-row-101');
+    expect(screen.getByText('taskManageJobStatus_failed')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', {name: 'orders_daily.conf'}));
+    fireEvent.click(screen.getByTestId('task-batch-set-cluster'));
+    expect(batchTasksMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('task-batch-confirm-submit')).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', {name: 'cancel'}));
+    fireEvent.click(screen.getByTestId('task-batch-start'));
+
+    await screen.findByTestId('task-batch-start-published-notice');
+    expect(screen.getByTestId('task-batch-confirm-submit')).toBeEnabled();
   });
 });

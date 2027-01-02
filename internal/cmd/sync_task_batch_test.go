@@ -47,7 +47,7 @@ func TestSyncTaskBatchCLI(t *testing.T) {
 		require.Contains(t, stdout, `"eligible_count":2`)
 	})
 
-	t.Run("execute requires confirm and sends production confirmation", func(t *testing.T) {
+	t.Run("execute requires explicit --confirm-production for production confirmation", func(t *testing.T) {
 		var got map[string]any
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v1/capabilities" {
@@ -55,19 +55,26 @@ func TestSyncTaskBatchCLI(t *testing.T) {
 				return
 			}
 			require.Equal(t, "/api/v1/sync/tasks/batch", r.URL.Path)
+			got = nil
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
-			_, _ = w.Write([]byte(`{"data":{"action":"publish","dry_run":false,"succeeded_count":2}}`))
+			_, _ = w.Write([]byte(`{"data":{"action":"start","dry_run":false,"succeeded_count":2}}`))
 		}))
 		defer server.Close()
 
 		store := newExecutionTestStore(t, server.URL, "token")
-		_, _, code := runSyncCommand(t, store, "sync", "task", "batch", "--action", "publish", "--ids", "1,2")
+		_, _, code := runSyncCommand(t, store, "sync", "task", "batch", "--action", "start", "--ids", "1,2")
 		require.NotZero(t, code)
 
-		stdout, stderr, code := runSyncCommand(t, store, "sync", "task", "batch", "--action", "publish", "--ids", "1,2", "--confirm")
+		stdout, stderr, code := runSyncCommand(t, store, "sync", "task", "batch", "--action", "start", "--ids", "1,2", "--confirm")
 		require.Zero(t, code, stderr)
-		require.Equal(t, "publish", got["action"])
+		require.Equal(t, "start", got["action"])
 		require.Equal(t, false, got["dry_run"])
+		_, hasProdConfirm := got["confirm_production"]
+		require.False(t, hasProdConfirm)
+		require.Contains(t, stdout, `"succeeded_count":2`)
+
+		stdout, stderr, code = runSyncCommand(t, store, "sync", "task", "batch", "--action", "start", "--ids", "1,2", "--confirm", "--confirm-production")
+		require.Zero(t, code, stderr)
 		require.Equal(t, true, got["confirm_production"])
 		require.Contains(t, stdout, `"succeeded_count":2`)
 	})

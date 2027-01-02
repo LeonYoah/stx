@@ -41,9 +41,9 @@ func newSyncTaskBatchCommand(provider authStoreProvider) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			normalizedAction := strings.ToLower(strings.TrimSpace(action))
 			switch normalizedAction {
-			case "set_cluster", "publish", "enable_schedule", "disable_schedule", "move", "delete":
+			case "set_cluster", "publish", "start", "enable_schedule", "disable_schedule", "move", "delete":
 			default:
-				return clioutput.NewError(clioutput.CodeUsage, "action must be one of set_cluster, publish, enable_schedule, disable_schedule, move, delete", clioutput.ExitUsage, false)
+				return clioutput.NewError(clioutput.CodeUsage, "action must be one of set_cluster, publish, start, enable_schedule, disable_schedule, move, delete", clioutput.ExitUsage, false)
 			}
 			if len(ids) == 0 {
 				return clioutput.NewError(clioutput.CodeUsage, "require at least one task ID via --ids", clioutput.ExitUsage, false)
@@ -72,7 +72,7 @@ func newSyncTaskBatchCommand(provider authStoreProvider) *cobra.Command {
 			if strings.TrimSpace(comment) != "" {
 				body["comment"] = strings.TrimSpace(comment)
 			}
-			if confirmProduction || (!dryRun && options.confirmed) {
+			if confirmProduction {
 				body["confirm_production"] = true
 			}
 
@@ -105,7 +105,7 @@ func newSyncTaskBatchCommand(provider authStoreProvider) *cobra.Command {
 	}
 
 	addSecureWriteFlags(command, &options)
-	command.Flags().StringVar(&action, "action", "", "Batch action: set_cluster, publish, enable_schedule, disable_schedule, move, delete")
+	command.Flags().StringVar(&action, "action", "", "Batch action: set_cluster, publish, start, enable_schedule, disable_schedule, move, delete")
 	command.Flags().UintSliceVar(&ids, "ids", nil, "Task IDs, comma separated")
 	command.Flags().UintVar(&clusterID, "cluster-id", 0, "Target cluster ID for set_cluster")
 	command.Flags().UintVar(&parentID, "parent-id", 0, "Target folder ID for move")

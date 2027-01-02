@@ -66,6 +66,7 @@ import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 
 const PAGE_SIZE = 50;
+const BATCH_START_MAX_ITEMS = 50;
 
 export interface TaskManageViewProps {
   clusters: ClusterInfo[];
@@ -402,26 +403,27 @@ export function TaskManageView({
     if (taskIds.length === 0) {
       return;
     }
-    const defaultClusterId =
-      action === 'set_cluster' && clusters.length > 0
-        ? String(clusters[0].id)
-        : '';
-    const defaultFolderId =
-      action === 'move' && folderOptions.length > 0
-        ? String(folderOptions[0].id)
-        : '';
+    const defaultClusterId = '';
+    const defaultFolderId = '';
+    const needsTargetChoice = action === 'set_cluster' || action === 'move';
+    const exceedsStartLimit =
+      action === 'start' && taskIds.length > BATCH_START_MAX_ITEMS;
     setBatchModal({
       action,
       taskIds,
       targetClusterId: defaultClusterId,
       targetFolderId: defaultFolderId,
       preview: null,
-      previewLoading: true,
-      previewError: null,
+      previewLoading: !needsTargetChoice && !exceedsStartLimit,
+      previewError: exceedsStartLimit
+        ? t('taskManageStartLimitHint', {max: BATCH_START_MAX_ITEMS})
+        : null,
       prodConfirmed: false,
       executing: false,
     });
-    void runBatchPreview(action, taskIds, defaultClusterId, defaultFolderId);
+    if (!needsTargetChoice && !exceedsStartLimit) {
+      void runBatchPreview(action, taskIds, defaultClusterId, defaultFolderId);
+    }
   };
 
   const executeBatchModal = async () => {
@@ -593,7 +595,7 @@ export function TaskManageView({
             />
           </div>
           <form
-            className='studio-search-field w-48 [--control-height-md:2rem]'
+            className='studio-search-field w-48'
             onSubmit={(event) => {
               event.preventDefault();
               setAppliedKeyword(keyword.trim());
@@ -891,7 +893,9 @@ export function TaskManageView({
                                 jobStatusTone(task.last_job_status),
                               )}
                             >
-                              {task.last_job_status || '—'}
+                              {task.last_job_status
+                                ? t(`taskManageJobStatus_${task.last_job_status}`)
+                                : '—'}
                             </span>
                             {task.last_job_started_at ? (
                               <span className='max-w-full truncate text-[11px] text-muted-foreground underline-offset-2 hover:underline'>
@@ -907,7 +911,9 @@ export function TaskManageView({
                                 jobStatusTone(task.last_job_status),
                               )}
                             >
-                              {task.last_job_status || '—'}
+                              {task.last_job_status
+                                ? t(`taskManageJobStatus_${task.last_job_status}`)
+                                : '—'}
                             </span>
                             {task.last_job_started_at ? (
                               <span className='truncate text-[11px] text-muted-foreground'>
@@ -956,20 +962,29 @@ export function TaskManageView({
         <Button
           type='button'
           size='sm'
+          variant='primary'
+          data-testid='task-batch-start'
+          onClick={() => openBatchAction('start')}
+        >
+          {t('taskManageActionStart')}
+        </Button>
+        <Button
+          type='button'
+          size='sm'
+          variant='secondary'
+          data-testid='task-batch-publish'
+          onClick={() => openBatchAction('publish')}
+        >
+          {t('taskManageActionPublish')}
+        </Button>
+        <Button
+          type='button'
+          size='sm'
           variant='secondary'
           data-testid='task-batch-set-cluster'
           onClick={() => openBatchAction('set_cluster')}
         >
           {t('taskManageActionSetCluster')}
-        </Button>
-        <Button
-          type='button'
-          size='sm'
-          variant='primary'
-          data-testid='task-batch-publish'
-          onClick={() => openBatchAction('publish')}
-        >
-          {t('taskManageActionPublish')}
         </Button>
         <Button
           type='button'
@@ -1037,6 +1052,7 @@ export function TaskManageView({
               {batchModal.action === 'set_cluster' ? (
                 <Select
                   label={t('taskManageTargetCluster')}
+                  placeholder={t('taskManageSelectClusterPlaceholder')}
                   value={batchModal.targetClusterId}
                   disabled={batchModal.executing}
                   onValueChange={(value) => {
@@ -1060,6 +1076,7 @@ export function TaskManageView({
               {batchModal.action === 'move' ? (
                 <Select
                   label={t('taskManageTargetFolder')}
+                  placeholder={t('taskManageSelectFolderPlaceholder')}
                   value={batchModal.targetFolderId}
                   disabled={batchModal.executing}
                   onValueChange={(value) => {
@@ -1131,6 +1148,18 @@ export function TaskManageView({
                     <p className='text-xs text-amber-600 dark:text-amber-400'>
                       {t('taskManageDropK8sHint', {
                         count: batchModal.preview.drop_k8s_override_ids.length,
+                      })}
+                    </p>
+                  ) : null}
+
+                  {batchModal.preview.published_version_start_ids.length > 0 ? (
+                    <p
+                      data-testid='task-batch-start-published-notice'
+                      className='text-xs text-amber-600 dark:text-amber-400'
+                    >
+                      {t('taskManageStartPublishedNotice', {
+                        count:
+                          batchModal.preview.published_version_start_ids.length,
                       })}
                     </p>
                   ) : null}

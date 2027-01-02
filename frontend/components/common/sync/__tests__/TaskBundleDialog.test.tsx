@@ -813,7 +813,7 @@ describe('TaskBundleDialog', () => {
     ).toHaveTextContent('bundlePreservedSchedulesHint:1');
 
     fireEvent.click(
-      screen.getByRole('button', {name: 'bundleConfirmOverwriteCount:1'}),
+      screen.getByRole('button', {name: 'bundleConfirmMixedCount'}),
     );
     const manageBtn = await screen.findByTestId('bundle-go-manage');
     fireEvent.click(manageBtn);

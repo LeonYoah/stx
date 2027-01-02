@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	authapp "github.com/LeonYoah/stx/internal/apps/auth"
 	clusterapp "github.com/LeonYoah/stx/internal/apps/cluster"
 	executionapp "github.com/LeonYoah/stx/internal/apps/execution"
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,8 @@ import (
 func TestListTasksWithMetadataFiltersAndCounts(t *testing.T) {
 	ctx := context.Background()
 	s := newTestSyncService(t)
-	require.NoError(t, s.repo.db.AutoMigrate(&clusterapp.Cluster{}, &TaskSchedulerBinding{}, &JobTable{}))
+	require.NoError(t, s.repo.db.AutoMigrate(&authapp.User{}, &clusterapp.Cluster{}, &TaskSchedulerBinding{}, &JobTable{}))
+	require.NoError(t, s.repo.db.Save(&authapp.User{ID: 1, Username: "admin", Nickname: "系统管理员", IsActive: true}).Error)
 
 	prodCluster := &clusterapp.Cluster{Name: "st-prod-hz", Version: "2.3.13", Environment: "prod"}
 	testCluster := &clusterapp.Cluster{Name: "st-test-01", Version: "2.3.13", Environment: "test"}
@@ -133,6 +135,7 @@ func TestListTasksWithMetadataFiltersAndCounts(t *testing.T) {
 		byID[item.ID] = item
 	}
 	require.Equal(t, "ods/orders", byID[draftTask.ID].FolderPath)
+	require.Equal(t, "系统管理员", byID[draftTask.ID].OwnerName)
 	require.Equal(t, "st-test-01", byID[draftTask.ID].ClusterName)
 	require.Equal(t, "test", byID[draftTask.ID].ClusterEnvironment)
 	require.Equal(t, "0 2 * * *", byID[draftTask.ID].ScheduleCronExpr)
@@ -346,4 +349,126 @@ func TestBatchTasksLifecycleAndGuards(t *testing.T) {
 	require.Equal(t, 1, delRes.SucceededCount)
 	_, err = s.repo.GetTaskByID(ctx, t1.ID)
 	require.ErrorIs(t, err, ErrTaskNotFound)
+}
+
+func TestBatchTaskStartGuardsAndExecution(t *testing.T) {
+	ctx := context.Background()
+	service, engine, file := newOutcomeTestService(t, nil)
+	service.SetApplicationClusterProvider(&multiClusterProvider{
+		clusters: map[uint]*clusterapp.Cluster{
+			1: {ID: 1, Name: "st-prod-hz", Version: "2.3.13", Environment: "prod"},
+			2: {ID: 2, Name: "st-test-01", Version: "2.3.13", Environment: "test"},
+		},
+	})
+
+	parentID := file.ParentID
+	prodClean, err := service.repo.GetTaskByID(ctx, file.ID)
+	require.NoError(t, err)
+	prodClean.ClusterID = 1
+	prodClean.Content = "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }"
+	require.NoError(t, service.repo.UpdateTask(ctx, prodClean))
+	prodClean, _, err = service.PublishTask(ctx, prodClean.ID, "v1", 1)
+	require.NoError(t, err)
+
+	testDirty := &Task{
+		ParentID:      parentID,
+		Name:          "test_dirty",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     2,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+	}
+	require.NoError(t, service.repo.db.Create(testDirty).Error)
+	testDirty, _, err = service.PublishTask(ctx, testDirty.ID, "v1", 1)
+	require.NoError(t, err)
+	testDirty.Content = "env { job.mode = \"BATCH\"; parallelism = 2 }\nsource { FakeSource {} }\nsink { Console {} }"
+	require.NoError(t, service.repo.UpdateTask(ctx, testDirty))
+
+	prodDirty := &Task{
+		ParentID:      parentID,
+		Name:          "prod_dirty",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     1,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+	}
+	require.NoError(t, service.repo.db.Create(prodDirty).Error)
+	prodDirty, _, err = service.PublishTask(ctx, prodDirty.ID, "v1", 1)
+	require.NoError(t, err)
+	prodDirty.Content = "env { job.mode = \"BATCH\"; parallelism = 4 }\nsource { FakeSource {} }\nsink { Console {} }"
+	require.NoError(t, service.repo.UpdateTask(ctx, prodDirty))
+
+	draftTask := &Task{
+		ParentID:      parentID,
+		Name:          "draft_only",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     2,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { job.mode = \"BATCH\" }",
+	}
+	runningTask := &Task{
+		ParentID:      parentID,
+		Name:          "already_running",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     2,
+		Mode:          TaskModeStreaming,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { job.mode = \"STREAMING\" }",
+	}
+	require.NoError(t, service.repo.db.Create(draftTask).Error)
+	require.NoError(t, service.repo.db.Create(runningTask).Error)
+	runningTask, _, err = service.PublishTask(ctx, runningTask.ID, "v1", 1)
+	require.NoError(t, err)
+	require.NoError(t, service.repo.db.Create(&JobInstance{
+		TaskID: runningTask.ID, ClusterID: 2, PlatformJobID: "pj-active", RunType: RunTypeRun, Status: JobStatusRunning,
+	}).Error)
+
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+
+	tooMany := make([]uint, 51)
+	for i := range tooMany {
+		tooMany[i] = uint(i + 1)
+	}
+	_, err = service.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:  TaskBatchActionStart,
+		TaskIDs: tooMany,
+		DryRun:  true,
+	})
+	require.ErrorIs(t, err, ErrTaskBatchStartLimitExceeded)
+
+	allIDs := []uint{prodClean.ID, testDirty.ID, prodDirty.ID, draftTask.ID, runningTask.ID}
+	dryRes, err := service.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:  TaskBatchActionStart,
+		TaskIDs: allIDs,
+		DryRun:  true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, dryRes.EligibleCount)
+	require.Equal(t, 1, dryRes.SkipReasons["not_published"])
+	require.Equal(t, 1, dryRes.SkipReasons["running_job"])
+	require.Equal(t, 1, dryRes.SkipReasons["unpublished_changes"])
+	require.Equal(t, []uint{testDirty.ID}, dryRes.PublishedVersionStartIDs)
+	require.True(t, dryRes.RequiresProdConfirm)
+
+	_, err = service.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:  TaskBatchActionStart,
+		TaskIDs: allIDs,
+	})
+	require.ErrorIs(t, err, ErrProductionConfirmRequired)
+
+	execRes, err := service.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
+		Action:            TaskBatchActionStart,
+		TaskIDs:           allIDs,
+		ConfirmProduction: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, execRes.SucceededCount)
+	require.Equal(t, 2, engine.submitCalls)
 }

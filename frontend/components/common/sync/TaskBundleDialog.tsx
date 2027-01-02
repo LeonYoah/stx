@@ -893,11 +893,16 @@ export function TaskBundleDialog({
     : t('bundleRoot');
   const importCtaLabel = noWrites
     ? t('bundleSummaryNothing')
-    : summary?.overwritten
-      ? t('bundleConfirmOverwriteCount', {count: summary.overwritten})
-      : summary?.created
-        ? t('bundleConfirmCount', {count: summary.created})
-        : t('bundleConfirm');
+    : summary?.created && summary?.overwritten
+      ? t('bundleConfirmMixedCount', {
+          total: summary.created + summary.overwritten,
+          overwrite: summary.overwritten,
+        })
+      : summary?.overwritten
+        ? t('bundleConfirmOverwriteCount', {count: summary.overwritten})
+        : summary?.created
+          ? t('bundleConfirmCount', {count: summary.created})
+          : t('bundleConfirm');
 
   const exportCtaLabel =
     selectedCount > 0

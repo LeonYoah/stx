@@ -678,6 +678,7 @@ export interface SyncTaskListData {
 export type SyncTaskBatchAction =
   | 'set_cluster'
   | 'publish'
+  | 'start'
   | 'enable_schedule'
   | 'disable_schedule'
   | 'move'
@@ -716,6 +717,7 @@ export interface SyncTaskBatchResult {
   requires_prod_confirm: boolean;
   prod_cluster_names: string[];
   drop_k8s_override_ids: number[];
+  published_version_start_ids: number[];
   skip_reasons: Record<string, number>;
   succeeded_ids: number[];
   skipped: SyncTaskBatchSkippedItem[];

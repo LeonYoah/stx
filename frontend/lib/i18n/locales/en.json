@@ -6729,6 +6729,7 @@
     "taskManageSkip_same_folder": "{count} already in target folder",
     "taskManageSkip_name_conflict": "{count} have name conflicts in target folder",
     "taskManageSkip_running_job": "{count} have active running jobs",
+    "taskManageSkip_submit_outcome_pending": "{count} have pending submit confirmation",
     "taskManageDropK8sHint": "Kubernetes overrides on {count} tasks will be cleared for the non-Kubernetes cluster.",
     "taskManageProdWarning": "Affects production cluster(s): {clusters}. Changes take effect on production tasks.",
     "taskManageProdConfirmCheck": "I understand the production impact and confirm execution",

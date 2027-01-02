@@ -650,6 +650,10 @@ func (s *Service) loadActiveTaskIDs(ctx context.Context, taskIDs []uint) map[uin
 }
 
 func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Actor, req *TaskBatchRequest) (*TaskBatchResult, error) {
+	return s.BatchTasksForActorWithExecution(ctx, actor, req, ExecutionRequest{})
+}
+
+func (s *Service) BatchTasksForActorWithExecution(ctx context.Context, actor executionapp.Actor, req *TaskBatchRequest, execReq ExecutionRequest) (*TaskBatchResult, error) {
 	if actor.UserID == 0 && !actor.IsAdmin {
 		return nil, ErrTaskPermissionDenied
 	}
@@ -858,6 +862,10 @@ func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Act
 				result.addSkip(t.ID, t.Name, "not_published")
 				continue
 			}
+			if err := s.guardSubmitOutcomePending(ctx, t.ID); err != nil {
+				result.addSkip(t.ID, t.Name, "submit_outcome_pending")
+				continue
+			}
 			if activeJobTaskIDs[t.ID] {
 				result.addSkip(t.ID, t.Name, "running_job")
 				continue
@@ -936,6 +944,10 @@ func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Act
 				result.addSkip(t.ID, t.Name, "dolphin_bound")
 				continue
 			}
+			if err := s.guardSubmitOutcomePending(ctx, t.ID); err != nil {
+				result.addSkip(t.ID, t.Name, "submit_outcome_pending")
+				continue
+			}
 			if activeJobTaskIDs[t.ID] {
 				result.addSkip(t.ID, t.Name, "running_job")
 				continue
@@ -970,7 +982,11 @@ func (s *Service) BatchTasksForActor(ctx context.Context, actor executionapp.Act
 			}
 			_, _, execErr = s.PublishTaskForActor(ctx, actor, t.ID, comment, uid)
 		case TaskBatchActionStart:
-			_, execErr = s.SubmitTaskWithOptions(ctx, t.ID, uid, &SubmitOptions{})
+			taskExecReq := execReq
+			if strings.TrimSpace(taskExecReq.IdempotencyKey) != "" {
+				taskExecReq.IdempotencyKey = fmt.Sprintf("%s:task:%d", strings.TrimSpace(taskExecReq.IdempotencyKey), t.ID)
+			}
+			_, execErr = s.SubmitTaskForActorWithOptions(ctx, actor, t.ID, &SubmitOptions{}, taskExecReq)
 		case TaskBatchActionEnableSchedule:
 			execErr = s.batchToggleTaskSchedule(ctx, actor, t, true)
 		case TaskBatchActionDisableSchedule:

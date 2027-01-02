@@ -264,23 +264,41 @@ describe('TaskManageView', () => {
       ],
       publish_counts: {all: 1, draft: 0, dirty: 1, published: 0},
     });
-    batchTasksMock.mockResolvedValueOnce({
-      action: 'start',
-      dry_run: true,
-      total_count: 1,
-      eligible_count: 1,
-      succeeded_count: 0,
-      skipped_count: 0,
-      failed_count: 0,
-      requires_prod_confirm: false,
-      prod_cluster_names: [],
-      drop_k8s_override_ids: [],
-      published_version_start_ids: [101],
-      skip_reasons: {},
-      succeeded_ids: [],
-      skipped: [],
-      failures: [],
-    });
+    batchTasksMock
+      .mockResolvedValueOnce({
+        action: 'start',
+        dry_run: true,
+        total_count: 1,
+        eligible_count: 1,
+        succeeded_count: 0,
+        skipped_count: 0,
+        failed_count: 0,
+        requires_prod_confirm: false,
+        prod_cluster_names: [],
+        drop_k8s_override_ids: [],
+        published_version_start_ids: [101],
+        skip_reasons: {},
+        succeeded_ids: [],
+        skipped: [],
+        failures: [],
+      })
+      .mockResolvedValueOnce({
+        action: 'start',
+        dry_run: false,
+        total_count: 1,
+        eligible_count: 1,
+        succeeded_count: 0,
+        skipped_count: 0,
+        failed_count: 1,
+        requires_prod_confirm: false,
+        prod_cluster_names: [],
+        drop_k8s_override_ids: [],
+        published_version_start_ids: [101],
+        skip_reasons: {},
+        succeeded_ids: [],
+        skipped: [],
+        failures: [{id: 101, name: 'orders_daily.conf', message: 'engine unavailable'}],
+      });
 
     render(
       <TaskManageView
@@ -307,6 +325,18 @@ describe('TaskManageView', () => {
     fireEvent.click(screen.getByTestId('task-batch-start'));
 
     await screen.findByTestId('task-batch-start-published-notice');
-    expect(screen.getByTestId('task-batch-confirm-submit')).toBeEnabled();
+    const confirmSubmit = screen.getByTestId('task-batch-confirm-submit');
+    expect(confirmSubmit).toBeEnabled();
+    fireEvent.click(confirmSubmit);
+
+    await waitFor(() => {
+      expect(batchTasksMock).toHaveBeenCalledWith({
+        action: 'start',
+        task_ids: [101],
+        dry_run: false,
+        confirm_production: true,
+      });
+    });
+    expect(screen.getByRole('checkbox', {name: 'orders_daily.conf'})).toBeChecked();
   });
 });

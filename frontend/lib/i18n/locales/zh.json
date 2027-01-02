@@ -6729,6 +6729,7 @@
     "taskManageSkip_same_folder": "{count} 个已在目标目录下",
     "taskManageSkip_name_conflict": "{count} 个在目标目录存在同名冲突",
     "taskManageSkip_running_job": "{count} 个存在运行中实例，已保护跳过",
+    "taskManageSkip_submit_outcome_pending": "{count} 个提交结果待确认，已保护跳过",
     "taskManageDropK8sHint": "{count} 个作业的 Kubernetes 覆盖项将在切换至非 Kubernetes 集群后自动清理",
     "taskManageProdWarning": "涉及生产集群（{clusters}），执行后将直接影响生产任务。",
     "taskManageProdConfirmCheck": "我已核对生产集群影响范围并确认执行",

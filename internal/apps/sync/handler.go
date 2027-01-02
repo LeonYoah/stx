@@ -229,7 +229,13 @@ func (h *Handler) BatchTasks(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, BasicResponse{ErrorMsg: httpx.FormatBindError(c.Request.Context(), err)})
 		return
 	}
-	result, err := h.service.BatchTasksForActor(c.Request.Context(), currentExecutionActor(c), &req)
+	execReq := syncExecutionRequest(c, map[string]any{
+		"action":     req.Action,
+		"task_ids":   req.TaskIDs,
+		"cluster_id": req.ClusterID,
+		"parent_id":  req.ParentID,
+	})
+	result, err := h.service.BatchTasksForActorWithExecution(c.Request.Context(), currentExecutionActor(c), &req, execReq)
 	if !req.DryRun {
 		details := audit.AuditDetails{
 			"operation_id": "sync.task.batch",

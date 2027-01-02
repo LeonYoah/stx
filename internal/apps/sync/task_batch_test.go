@@ -422,13 +422,31 @@ func TestBatchTaskStartGuardsAndExecution(t *testing.T) {
 		CreatedBy:     1,
 		Content:       "env { job.mode = \"STREAMING\" }",
 	}
+	pendingOutcomeTask := &Task{
+		ParentID:      parentID,
+		Name:          "pending_outcome",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     2,
+		Mode:          TaskModeStreaming,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { job.mode = \"STREAMING\" }",
+	}
 	require.NoError(t, service.repo.db.Create(draftTask).Error)
 	require.NoError(t, service.repo.db.Create(runningTask).Error)
+	require.NoError(t, service.repo.db.Create(pendingOutcomeTask).Error)
 	runningTask, _, err = service.PublishTask(ctx, runningTask.ID, "v1", 1)
+	require.NoError(t, err)
+	pendingOutcomeTask, _, err = service.PublishTask(ctx, pendingOutcomeTask.ID, "v1", 1)
 	require.NoError(t, err)
 	require.NoError(t, service.repo.db.Create(&JobInstance{
 		TaskID: runningTask.ID, ClusterID: 2, PlatformJobID: "pj-active", RunType: RunTypeRun, Status: JobStatusRunning,
 	}).Error)
+	pendingJob := &JobInstance{
+		TaskID: pendingOutcomeTask.ID, ClusterID: 2, PlatformJobID: "pj-pending", RunType: RunTypeRun, Status: JobStatusPending,
+	}
+	markSubmitOutcome(pendingJob, submitOutcomeUnknown, time.Now())
+	require.NoError(t, service.repo.db.Create(pendingJob).Error)
 
 	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
 
@@ -443,16 +461,31 @@ func TestBatchTaskStartGuardsAndExecution(t *testing.T) {
 	})
 	require.ErrorIs(t, err, ErrTaskBatchStartLimitExceeded)
 
-	allIDs := []uint{prodClean.ID, testDirty.ID, prodDirty.ID, draftTask.ID, runningTask.ID}
+	brokenClusterTask := &Task{
+		ParentID:      parentID,
+		Name:          "broken_cluster_task",
+		NodeType:      TaskNodeTypeFile,
+		ClusterID:     999,
+		Mode:          TaskModeBatch,
+		ContentFormat: ContentFormatHOCON,
+		CreatedBy:     1,
+		Content:       "env { job.mode = \"BATCH\" }\nsource { FakeSource {} }\nsink { Console {} }",
+	}
+	require.NoError(t, service.repo.db.Create(brokenClusterTask).Error)
+	brokenClusterTask, _, err = service.PublishTask(ctx, brokenClusterTask.ID, "v1", 1)
+	require.NoError(t, err)
+
+	allIDs := []uint{prodClean.ID, testDirty.ID, prodDirty.ID, draftTask.ID, runningTask.ID, pendingOutcomeTask.ID, brokenClusterTask.ID}
 	dryRes, err := service.BatchTasksForActor(ctx, admin, &TaskBatchRequest{
 		Action:  TaskBatchActionStart,
 		TaskIDs: allIDs,
 		DryRun:  true,
 	})
 	require.NoError(t, err)
-	require.Equal(t, 2, dryRes.EligibleCount)
+	require.Equal(t, 3, dryRes.EligibleCount)
 	require.Equal(t, 1, dryRes.SkipReasons["not_published"])
 	require.Equal(t, 1, dryRes.SkipReasons["running_job"])
+	require.Equal(t, 1, dryRes.SkipReasons["submit_outcome_pending"])
 	require.Equal(t, 1, dryRes.SkipReasons["unpublished_changes"])
 	require.Equal(t, []uint{testDirty.ID}, dryRes.PublishedVersionStartIDs)
 	require.True(t, dryRes.RequiresProdConfirm)
@@ -470,5 +503,7 @@ func TestBatchTaskStartGuardsAndExecution(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, execRes.SucceededCount)
+	require.Equal(t, 1, execRes.FailedCount)
+	require.Equal(t, brokenClusterTask.ID, execRes.Failures[0].ID)
 	require.Equal(t, 2, engine.submitCalls)
 }

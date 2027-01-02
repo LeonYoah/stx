@@ -507,3 +507,59 @@ func TestBatchTaskStartGuardsAndExecution(t *testing.T) {
 	require.Equal(t, brokenClusterTask.ID, execRes.Failures[0].ID)
 	require.Equal(t, 2, engine.submitCalls)
 }
+
+func TestListTasksAndJobsPaginationSupportsPageSize100(t *testing.T) {
+	ctx := context.Background()
+	s := newTestSyncService(t)
+	require.NoError(t, s.repo.db.AutoMigrate(&authapp.User{}, &clusterapp.Cluster{}, &TaskSchedulerBinding{}, &JobTable{}))
+
+	folder := &Task{Name: "batch_folder", NodeType: TaskNodeTypeFolder, CreatedBy: 1}
+	require.NoError(t, s.repo.db.Create(folder).Error)
+
+	const totalSeed = 105
+	tasks := make([]*Task, 0, totalSeed)
+	for i := 0; i < totalSeed; i++ {
+		tasks = append(tasks, &Task{
+			ParentID:      &folder.ID,
+			Name:          time.Now().Add(time.Duration(i)*time.Second).Format("job_150405") + "_" + string(rune('a'+(i%26))) + "_" + string(rune('0'+(i/26))),
+			NodeType:      TaskNodeTypeFile,
+			Mode:          TaskModeBatch,
+			ContentFormat: ContentFormatHOCON,
+			CreatedBy:     1,
+			Content:       "env { parallelism = 1 }",
+		})
+	}
+	require.NoError(t, s.repo.db.CreateInBatches(tasks, 50).Error)
+
+	jobs := make([]*JobInstance, 0, totalSeed)
+	for i := 0; i < totalSeed; i++ {
+		jobs = append(jobs, &JobInstance{
+			TaskID:        tasks[0].ID,
+			ClusterID:     1,
+			PlatformJobID: "pj-" + string(rune('a'+(i%26))) + "-" + string(rune('0'+(i/26))),
+			RunType:       RunTypeRun,
+			Status:        JobStatusSuccess,
+		})
+	}
+	require.NoError(t, s.repo.db.CreateInBatches(jobs, 50).Error)
+
+	admin := executionapp.Actor{UserID: 1, IsAdmin: true}
+	items, total, _, err := s.ListTasksWithMetadataForActor(ctx, admin, &TaskFilter{
+		NodeType:   TaskNodeTypeFile,
+		Lite:       true,
+		WithCounts: true,
+		Page:       1,
+		Size:       100,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(totalSeed), total)
+	require.Len(t, items, 100)
+
+	jobItems, jobTotal, err := s.ListJobsForActor(ctx, admin, &JobFilter{
+		Page: 1,
+		Size: 100,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(totalSeed), jobTotal)
+	require.Len(t, jobItems, 100)
+}

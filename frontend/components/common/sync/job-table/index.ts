@@ -59,7 +59,10 @@ export {useJobTableQuery} from './use-job-table-query';
 export {useNotifiableUsers} from './use-notifiable-users';
 export {
   DEFAULT_JOB_LIST_QUERY,
+  DEFAULT_JOB_PAGE_SIZE,
+  JOB_PAGE_SIZE_OPTIONS,
   JOB_STATUS_GROUPS,
+  parseJobPageSize,
 } from './types';
 export type {
   JobActorContext,

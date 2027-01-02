@@ -58,7 +58,13 @@ import {JobTable} from './JobTable';
 import {JobTableToolbar} from './JobTableToolbar';
 import {buildRecoverRequest, restoreModeRestriction} from './job-recovery';
 import {mergeKnownJobs} from './known-jobs';
-import type {JobActorContext, JobListQuery, JobRowAction} from './types';
+import {
+  DEFAULT_JOB_PAGE_SIZE,
+  JOB_PAGE_SIZE_OPTIONS,
+  type JobActorContext,
+  type JobListQuery,
+  type JobRowAction,
+} from './types';
 import {
   RECOVERABLE_JOB_STATUSES,
   canApplyJobBulkAction,
@@ -72,7 +78,6 @@ import {useJobList} from './use-job-list';
 import {useJobSparklines} from './use-job-sparklines';
 import {useNotifiableUsers} from './use-notifiable-users';
 
-const PAGE_SIZE = 50;
 const LIST_POLL_MS = 30_000;
 const RECOVERY_MODES: SyncRestoreMode[] = ['auto', 'checkpoint', 'savepoint'];
 
@@ -155,10 +160,11 @@ export function GlobalJobListHost({
   const [actionError, setActionError] = useState<string | null>(null);
   const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
 
+  const pageSize = query.pageSize ?? DEFAULT_JOB_PAGE_SIZE;
   const list = useJobList({
     scope: {kind: 'all'},
     query,
-    pageSize: PAGE_SIZE,
+    pageSize,
     pollMs: LIST_POLL_MS,
     enabled,
   });
@@ -631,7 +637,11 @@ export function GlobalJobListHost({
         data={list}
         query={query}
         onQueryChange={onQueryChange}
-        pageSize={PAGE_SIZE}
+        pageSize={pageSize}
+        pageSizeOptions={[...JOB_PAGE_SIZE_OPTIONS]}
+        onPageSizeChange={(nextSize) =>
+          onQueryChange({pageSize: nextSize, page: 1})
+        }
         sparklines={sparklines}
         clusterNames={clusterNames}
         actor={actor}

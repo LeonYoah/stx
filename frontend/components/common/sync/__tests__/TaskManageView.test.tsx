@@ -138,6 +138,12 @@ const TASKS: SyncTask[] = [
 
 describe('TaskManageView', () => {
   beforeEach(() => {
+    if (!HTMLElement.prototype.hasPointerCapture) {
+      HTMLElement.prototype.hasPointerCapture = () => false;
+    }
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = () => {};
+    }
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -338,5 +344,48 @@ describe('TaskManageView', () => {
       });
     });
     expect(screen.getByRole('checkbox', {name: 'orders_daily.conf'})).toBeChecked();
+  });
+
+  it('changes page size, resets to page 1, and preserves cross-page selection', async () => {
+    listTasksMock.mockResolvedValue({
+      total: 120,
+      items: TASKS,
+      publish_counts: {all: 120, draft: 0, dirty: 0, published: 120},
+    });
+
+    render(
+      <TaskManageView
+        clusters={CLUSTERS}
+        tree={TREE}
+        refreshToken={0}
+        onOpenTask={vi.fn()}
+        onExportTasks={vi.fn()}
+        onCreateTask={vi.fn()}
+        onImportBundle={vi.fn()}
+        onMutated={vi.fn()}
+      />,
+    );
+
+    await screen.findByTestId('task-manage-row-101');
+    fireEvent.click(screen.getByRole('checkbox', {name: 'orders_daily.conf'}));
+
+    fireEvent.click(screen.getByTitle('nextPage'));
+    await waitFor(() => {
+      expect(listTasksMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({page: 2, page_size: 50}),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('pagination-page-size'));
+    fireEvent.click(await screen.findByRole('option', {name: '20'}));
+
+    await waitFor(() => {
+      expect(listTasksMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({page: 1, page_size: 20}),
+      );
+    });
+    expect(
+      screen.getByRole('checkbox', {name: 'orders_daily.conf'}),
+    ).toBeChecked();
   });
 });

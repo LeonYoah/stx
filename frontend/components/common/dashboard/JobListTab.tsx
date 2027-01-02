@@ -23,6 +23,7 @@ import type {
   SyncJobStatusGroup,
 } from '@/lib/services/sync';
 import {
+  DEFAULT_JOB_PAGE_SIZE,
   GlobalJobListHost,
   JOB_STATUS_GROUPS,
   type JobListQuery,
@@ -79,6 +80,7 @@ export function JobListTab({
       activeFrom: query.start,
       activeTo: query.end,
       page: query.page,
+      pageSize: query.pageSize ?? DEFAULT_JOB_PAGE_SIZE,
     }),
     [query],
   );
@@ -111,6 +113,9 @@ export function JobListTab({
       }
       if (patch.page !== undefined) {
         urlPatch.page = patch.page;
+      }
+      if (patch.pageSize !== undefined) {
+        urlPatch.pageSize = patch.pageSize;
       }
       update(urlPatch);
     },

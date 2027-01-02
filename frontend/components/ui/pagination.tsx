@@ -41,6 +41,7 @@ interface PaginationProps {
   pageSizeOptions?: number[];
   showPageSizeSelector?: boolean;
   showTotalItems?: boolean;
+  hidePagerOnSinglePage?: boolean;
   className?: string;
 }
 
@@ -54,6 +55,7 @@ export function Pagination({
   pageSizeOptions = [10, 20, 50, 100],
   showPageSizeSelector = true,
   showTotalItems = true,
+  hidePagerOnSinglePage = false,
   className,
 }: PaginationProps) {
   const t = useTranslations('common');
@@ -113,7 +115,11 @@ export function Pagination({
               value={String(pageSize)}
               onValueChange={(value) => onPageSizeChange(Number(value))}
             >
-              <SelectTrigger className="h-8 min-w-[70px]">
+              <SelectTrigger
+                className="h-8 min-w-[70px]"
+                aria-label={t('perPage')}
+                data-testid="pagination-page-size"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -128,57 +134,59 @@ export function Pagination({
           </div>
         )}
 
-        <nav className="flex items-center gap-1">
+        {!hidePagerOnSinglePage || safeTotalPages > 1 ? (
+          <nav className="flex items-center gap-1">
 
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => onPageChange(currentPage - 1)}
-            disabled={currentPage <= 1}
-            title={t('prevPage')}
-            aria-label={t('prevPage')}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => onPageChange(currentPage - 1)}
+              disabled={currentPage <= 1}
+              title={t('prevPage')}
+              aria-label={t('prevPage')}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
 
-          {pageNumbers.map((page, index) => {
-            if (page === 'ellipsis') {
+            {pageNumbers.map((page, index) => {
+              if (page === 'ellipsis') {
+                return (
+                  <span
+                    key={`ellipsis-${index}`}
+                    className="flex h-8 w-8 items-center justify-center"
+                  >
+                    <MoreHorizontal className="h-4 w-4 text-muted-foreground" />
+                  </span>
+                );
+              }
+
               return (
-                <span
-                  key={`ellipsis-${index}`}
-                  className="flex h-8 w-8 items-center justify-center"
+                <Button
+                  key={page}
+                  variant={currentPage === page ? 'default' : 'outline'}
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={() => onPageChange(page)}
                 >
-                  <MoreHorizontal className="h-4 w-4 text-muted-foreground" />
-                </span>
+                  {page}
+                </Button>
               );
-            }
+            })}
 
-            return (
-              <Button
-                key={page}
-                variant={currentPage === page ? 'default' : 'outline'}
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => onPageChange(page)}
-              >
-                {page}
-              </Button>
-            );
-          })}
-
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => onPageChange(currentPage + 1)}
-            disabled={currentPage >= safeTotalPages}
-            title={t('nextPage')}
-            aria-label={t('nextPage')}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </nav>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => onPageChange(currentPage + 1)}
+              disabled={currentPage >= safeTotalPages}
+              title={t('nextPage')}
+              aria-label={t('nextPage')}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </nav>
+        ) : null}
       </div>
     </div>
   );

@@ -48,6 +48,12 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     disconnect() {}
   } as unknown as typeof ResizeObserver;
 }
+if (!HTMLElement.prototype.hasPointerCapture) {
+  HTMLElement.prototype.hasPointerCapture = () => false;
+}
+if (!HTMLElement.prototype.scrollIntoView) {
+  HTMLElement.prototype.scrollIntoView = () => {};
+}
 
 const sync = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -589,5 +595,18 @@ describe('JobListTab', () => {
     fireEvent.click(screen.getByTestId('home-job-prod-retry'));
     const warning = await screen.findByTestId('home-job-prod-warning');
     expect(warning.textContent).toMatch(/live-west.*生产.*v5/);
+  });
+
+  it('changes page size on home job list, resets to page 1, and passes size to backend', async () => {
+    const update = vi.fn();
+    renderTab({page: 2, pageSize: 100}, update);
+    await screen.findByTestId('home-job-row-1');
+    expect(sync.listJobs).toHaveBeenCalledWith(
+      expect.objectContaining({current: 2, size: 100}),
+    );
+
+    fireEvent.click(screen.getByTestId('pagination-page-size'));
+    fireEvent.click(await screen.findByRole('option', {name: '20'}));
+    expect(update).toHaveBeenCalledWith({pageSize: 20, page: 1});
   });
 });

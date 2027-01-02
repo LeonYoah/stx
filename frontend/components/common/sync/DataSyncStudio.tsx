@@ -160,6 +160,8 @@ import {
   retainedActiveJobIds,
   useJobCheckpoint,
   useJobDetail,
+  DEFAULT_JOB_PAGE_SIZE,
+  parseJobPageSize,
   useJobList,
   useJobLogs,
   useJobBulkActions,
@@ -440,23 +442,36 @@ export function DataSyncStudio() {
   const [manageTab, setManageTab] = useState<WorkbenchManageTab>(() =>
     searchParams.get('tab') === 'runs' ? 'runs' : 'tasks',
   );
+  const [managePageSize, setManagePageSize] = useState<number>(() =>
+    parseJobPageSize(searchParams.get('page_size')),
+  );
   const [manageRefreshToken, setManageRefreshToken] = useState(0);
   const syncWorkbenchUrl = useCallback(
-    (nextView: 'develop' | 'manage', nextTab: WorkbenchManageTab) => {
+    (
+      nextView: 'develop' | 'manage',
+      nextTab: WorkbenchManageTab,
+      nextPageSize: number = managePageSize,
+    ) => {
       const params = new URLSearchParams(searchParams.toString());
       if (nextView === 'manage') {
         params.set('view', 'manage');
         params.set('tab', nextTab);
+        if (nextPageSize !== DEFAULT_JOB_PAGE_SIZE) {
+          params.set('page_size', String(nextPageSize));
+        } else {
+          params.delete('page_size');
+        }
       } else {
         params.delete('view');
         params.delete('tab');
+        params.delete('page_size');
       }
       const query = params.toString();
       router.replace(query ? `/workbench?${query}` : '/workbench', {
         scroll: false,
       });
     },
-    [router, searchParams],
+    [managePageSize, router, searchParams],
   );
   const handleStudioViewChange = useCallback(
     (next: 'develop' | 'manage', targetTab?: WorkbenchManageTab) => {
@@ -475,6 +490,14 @@ export function DataSyncStudio() {
       syncWorkbenchUrl('manage', nextTab);
     },
     [syncWorkbenchUrl],
+  );
+  const handleManagePageSizeChange = useCallback(
+    (nextPageSize: number) => {
+      const normalized = parseJobPageSize(nextPageSize);
+      setManagePageSize(normalized);
+      syncWorkbenchUrl('manage', manageTab, normalized);
+    },
+    [manageTab, syncWorkbenchUrl],
   );
   const [tree, setTree] = useState<SyncTaskTreeNode[]>([]);
   const [keyword, setKeyword] = useState('');
@@ -5947,6 +5970,8 @@ export function DataSyncStudio() {
         <WorkbenchManagePanel
           activeTab={manageTab}
           onTabChange={handleManageTabChange}
+          pageSize={managePageSize}
+          onPageSizeChange={handleManagePageSizeChange}
           clusters={clusters}
           tree={tree}
           refreshToken={manageRefreshToken}

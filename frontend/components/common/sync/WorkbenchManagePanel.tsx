@@ -29,7 +29,9 @@ import {
 import type {ClusterInfo} from '@/lib/services/cluster';
 import type {SyncTask, SyncTaskTreeNode} from '@/lib/services/sync/types';
 import {
+  DEFAULT_JOB_PAGE_SIZE,
   GlobalJobListHost,
+  parseJobPageSize,
   type JobListQuery,
 } from './job-table';
 import {TaskManageView} from './TaskManageView';
@@ -42,6 +44,8 @@ type RunTimeRange = (typeof RUN_TIME_RANGES)[number];
 export interface WorkbenchManagePanelProps {
   activeTab: WorkbenchManageTab;
   onTabChange: (tab: WorkbenchManageTab) => void;
+  pageSize?: number;
+  onPageSizeChange?: (pageSize: number) => void;
   clusters: ClusterInfo[];
   tree: SyncTaskTreeNode[];
   refreshToken: number;
@@ -55,6 +59,8 @@ export interface WorkbenchManagePanelProps {
 export function WorkbenchManagePanel({
   activeTab,
   onTabChange,
+  pageSize: controlledPageSize,
+  onPageSizeChange,
   clusters,
   tree,
   refreshToken,
@@ -69,6 +75,10 @@ export function WorkbenchManagePanel({
   const [envFilter, setEnvFilter] = useState<EnvironmentFilterValue>('all');
   const [clusterId, setClusterId] = useState<string>('all');
   const [runRange, setRunRange] = useState<RunTimeRange>('all');
+  const [internalPageSize, setInternalPageSize] = useState(
+    DEFAULT_JOB_PAGE_SIZE,
+  );
+  const pageSize = parseJobPageSize(controlledPageSize ?? internalPageSize);
   const [taskFilter, setTaskFilter] = useState<{
     id: number;
     name: string;
@@ -82,7 +92,21 @@ export function WorkbenchManagePanel({
     order: 'desc',
     activeRange: '',
     page: 1,
+    pageSize,
   });
+
+  const handlePageSizeChange = useCallback(
+    (nextSize: number) => {
+      const normalized = parseJobPageSize(nextSize);
+      if (onPageSizeChange) {
+        onPageSizeChange(normalized);
+      } else {
+        setInternalPageSize(normalized);
+      }
+      setRunsQuery((prev) => ({...prev, pageSize: normalized, page: 1}));
+    },
+    [onPageSizeChange],
+  );
 
   const clusterNames = useMemo(
     () => new Map(clusters.map((item) => [item.id, item.name])),
@@ -96,19 +120,33 @@ export function WorkbenchManagePanel({
         : undefined;
     return {
       ...runsQuery,
+      pageSize,
       environment: environmentFilterToParam(envFilter),
       clusterId: parsedCluster,
       taskId: taskFilter?.id,
       activeRange: runRange === 'all' ? '' : runRange,
     };
-  }, [clusterId, envFilter, runRange, runsQuery, taskFilter]);
+  }, [clusterId, envFilter, pageSize, runRange, runsQuery, taskFilter]);
 
-  const handleRunsQueryChange = useCallback((patch: Partial<JobListQuery>) => {
-    if (patch.clusterId !== undefined) {
-      setClusterId(patch.clusterId > 0 ? String(patch.clusterId) : 'all');
-    }
-    setRunsQuery((prev) => ({...prev, ...patch}));
-  }, []);
+  const handleRunsQueryChange = useCallback(
+    (patch: Partial<JobListQuery>) => {
+      if (patch.clusterId !== undefined) {
+        setClusterId(patch.clusterId > 0 ? String(patch.clusterId) : 'all');
+      }
+      if (patch.pageSize !== undefined) {
+        const normalized = parseJobPageSize(patch.pageSize);
+        if (onPageSizeChange) {
+          onPageSizeChange(normalized);
+        } else {
+          setInternalPageSize(normalized);
+        }
+        setRunsQuery((prev) => ({...prev, ...patch, pageSize: normalized}));
+        return;
+      }
+      setRunsQuery((prev) => ({...prev, ...patch}));
+    },
+    [onPageSizeChange],
+  );
 
   const handleViewTaskRuns = useCallback(
     (task: SyncTask) => {
@@ -159,6 +197,8 @@ export function WorkbenchManagePanel({
           clusters={clusters}
           tree={tree}
           refreshToken={refreshToken}
+          pageSize={pageSize}
+          onPageSizeChange={handlePageSizeChange}
           envFilter={envFilter}
           onEnvFilterChange={handleSharedEnvChange}
           clusterId={clusterId}

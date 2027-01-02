@@ -28,10 +28,11 @@ import {
 const listTasksMock = vi.fn();
 const listJobsMock = vi.fn();
 const getJobSparklinesMock = vi.fn();
+const mockTranslate = (key: string, values?: Record<string, unknown>) =>
+  values ? `${key}:${JSON.stringify(values)}` : key;
 
 vi.mock('next-intl', () => ({
-  useTranslations: () => (key: string, values?: Record<string, unknown>) =>
-    values ? `${key}:${JSON.stringify(values)}` : key,
+  useTranslations: () => mockTranslate,
   useFormatter: () => ({
     dateTime: (d: Date) => d.toISOString(),
   }),
@@ -124,6 +125,12 @@ function Harness() {
 
 describe('WorkbenchManagePanel', () => {
   beforeEach(() => {
+    if (!HTMLElement.prototype.hasPointerCapture) {
+      HTMLElement.prototype.hasPointerCapture = () => false;
+    }
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = () => {};
+    }
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -200,5 +207,75 @@ describe('WorkbenchManagePanel', () => {
     fireEvent.click(screen.getByTestId('workbench-manage-tab-tasks'));
     await screen.findByTestId('workbench-manage-view');
     expect(screen.queryByTestId('workbench-run-list')).toBeNull();
+  });
+
+  it('switches page size on runs tab, resets page to 1, and passes size to backend', async () => {
+    const onPageSizeChange = vi.fn();
+    listJobsMock.mockResolvedValue({
+      total: 120,
+      items: [
+        {
+          id: 901,
+          task_id: 101,
+          task_name: 'orders_daily.conf',
+          cluster_id: 1,
+          mode: 'batch',
+          run_type: 'schedule',
+          source: 'stx',
+          status: 'success',
+          platform_job_id: 'pj-901',
+          engine_job_id: 'ej-901',
+          submit_spec: {mode: 'batch', cluster_id: 1},
+          created_by: 1,
+          created_at: '2027-01-02T03:00:00Z',
+          updated_at: '2027-01-02T03:01:00Z',
+        },
+      ],
+      status_counts: {finished: 120},
+    });
+
+    function RunsHarness() {
+      const [tab, setTab] = useState<WorkbenchManageTab>('runs');
+      const [pageSize, setPageSize] = useState(50);
+      return (
+        <WorkbenchManagePanel
+          activeTab={tab}
+          onTabChange={setTab}
+          pageSize={pageSize}
+          onPageSizeChange={(next) => {
+            onPageSizeChange(next);
+            setPageSize(next);
+          }}
+          clusters={CLUSTERS}
+          tree={TREE}
+          refreshToken={0}
+          onOpenTask={vi.fn()}
+          onExportTasks={vi.fn()}
+          onCreateTask={vi.fn()}
+          onImportBundle={vi.fn()}
+          onMutated={vi.fn()}
+        />
+      );
+    }
+
+    render(<RunsHarness />);
+
+    await screen.findByTestId('workbench-run-row-901');
+    fireEvent.click(screen.getByTitle('nextPage'));
+    await waitFor(() => {
+      expect(listJobsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({current: 2, size: 50}),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('pagination-page-size'));
+    fireEvent.click(await screen.findByRole('option', {name: '20'}));
+
+    await waitFor(() => {
+      expect(onPageSizeChange).toHaveBeenCalledWith(20);
+      expect(listJobsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({current: 1, size: 20}),
+      );
+    });
   });
 });

@@ -65,13 +65,20 @@ import {formatTimeTz} from '@/lib/timezone';
 import {toast} from '@/lib/toast';
 import {cn} from '@/lib/utils';
 
-const PAGE_SIZE = 50;
+import {
+  DEFAULT_JOB_PAGE_SIZE,
+  JOB_PAGE_SIZE_OPTIONS,
+  parseJobPageSize,
+} from './job-table';
+
 const BATCH_START_MAX_ITEMS = 50;
 
 export interface TaskManageViewProps {
   clusters: ClusterInfo[];
   tree: SyncTaskTreeNode[];
   refreshToken: number;
+  pageSize?: number;
+  onPageSizeChange?: (pageSize: number) => void;
   envFilter?: EnvironmentFilterValue;
   onEnvFilterChange?: (value: EnvironmentFilterValue) => void;
   clusterId?: string;
@@ -133,6 +140,8 @@ export function TaskManageView({
   clusters,
   tree,
   refreshToken,
+  pageSize: controlledPageSize,
+  onPageSizeChange,
   envFilter: controlledEnvFilter,
   onEnvFilterChange,
   clusterId: controlledClusterId,
@@ -181,6 +190,31 @@ export function TaskManageView({
   const [appliedKeyword, setAppliedKeyword] = useState('');
   const [composing, setComposing] = useState(false);
   const [page, setPage] = useState(1);
+  const [internalPageSize, setInternalPageSize] = useState(
+    DEFAULT_JOB_PAGE_SIZE,
+  );
+  const pageSize = parseJobPageSize(controlledPageSize ?? internalPageSize);
+  const prevPageSizeRef = useRef(pageSize);
+
+  useEffect(() => {
+    if (prevPageSizeRef.current !== pageSize) {
+      prevPageSizeRef.current = pageSize;
+      setPage(1);
+    }
+  }, [pageSize]);
+
+  const handlePageSizeChange = useCallback(
+    (nextSize: number) => {
+      const normalized = parseJobPageSize(nextSize);
+      setPage(1);
+      if (onPageSizeChange) {
+        onPageSizeChange(normalized);
+      } else {
+        setInternalPageSize(normalized);
+      }
+    },
+    [onPageSizeChange],
+  );
 
   const [items, setItems] = useState<SyncTask[]>([]);
   const [total, setTotal] = useState(0);
@@ -234,7 +268,7 @@ export function TaskManageView({
       lite: 1,
       with_counts: 1,
       page,
-      page_size: PAGE_SIZE,
+      page_size: pageSize,
     };
     if (publishBucket !== 'all') {
       params.publish_status = publishBucket;
@@ -281,6 +315,7 @@ export function TaskManageView({
     }
   }, [
     page,
+    pageSize,
     publishBucket,
     folderId,
     envFilter,
@@ -485,7 +520,7 @@ export function TaskManageView({
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const publishOptions = useMemo(
     () =>
       (['all', 'draft', 'dirty', 'published'] as const).map((bucket) => ({
@@ -674,9 +709,11 @@ export function TaskManageView({
             ? {
                 currentPage: page,
                 totalPages,
-                pageSize: PAGE_SIZE,
+                pageSize,
                 totalItems: total,
                 onPageChange: setPage,
+                onPageSizeChange: handlePageSizeChange,
+                pageSizeOptions: [...JOB_PAGE_SIZE_OPTIONS],
               }
             : undefined
         }

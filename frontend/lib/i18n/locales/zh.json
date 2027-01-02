@@ -6644,8 +6644,6 @@
     "taskManageRange_24h": "近 24 小时",
     "taskManageRange_7d": "近 7 天",
     "taskManageViewRunsTip": "查看该作业运行实例",
-    "modeStreamingShort": "流",
-    "modeBatchShort": "批",
     "taskManageLoadFailed": "加载作业列表失败",
     "taskManageBatchFailed": "批量操作失败",
     "taskManageBatchResult": "已完成：成功 {ok}，跳过 {skipped}，失败 {failed}",

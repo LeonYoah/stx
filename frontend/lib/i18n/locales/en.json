@@ -6644,8 +6644,6 @@
     "taskManageRange_24h": "24h",
     "taskManageRange_7d": "7d",
     "taskManageViewRunsTip": "View runs for this task",
-    "modeStreamingShort": "Stream",
-    "modeBatchShort": "Batch",
     "taskManageLoadFailed": "Failed to load task list",
     "taskManageBatchFailed": "Batch operation failed",
     "taskManageBatchResult": "Done: {ok} succeeded, {skipped} skipped, {failed} failed",

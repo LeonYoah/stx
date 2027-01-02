@@ -795,21 +795,12 @@ export function TaskManageView({
                             className='max-w-full'
                           />
                         </button>
-                        <div className='flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground'>
-                          <TruncatedText
-                            text={
-                              task.folder_path ? `${task.folder_path}/` : '/'
-                            }
-                            mono
-                            mode='path'
-                            className='min-w-0 flex-1'
-                          />
-                          <span className='shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0 text-[10px] leading-4'>
-                            {task.mode === 'streaming'
-                              ? t('modeStreamingShort')
-                              : t('modeBatchShort')}
-                          </span>
-                        </div>
+                        <TruncatedText
+                          text={task.folder_path ? `${task.folder_path}/` : '/'}
+                          mono
+                          mode='path'
+                          className='max-w-full text-[11px] text-muted-foreground'
+                        />
                       </div>
                     </TableCell>
                     <TableCell className='overflow-hidden'>

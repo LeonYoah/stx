@@ -39,7 +39,7 @@ import styles from "./segmented-control.module.css";
 // 本地修改：label 放宽为 ReactNode 以支持纯图标段；纯图标段必须传 ariaLabel。
 // Local modification: label accepts ReactNode for icon-only segments, which
 // must then provide ariaLabel for an accessible name.
-export interface Segment { value: string; label: ReactNode; /** Optional content after the label, such as a badge. */ accessory?: ReactNode; /** Accessible name for icon-only segments. / 纯图标段的无障碍名。 */ ariaLabel?: string; title?: string; /** Stable hook for tests. / 测试锚点。 */ testId?: string; }
+export interface Segment { value: string; label: ReactNode; accessory?: ReactNode; ariaLabel?: string; title?: string; testId?: string; }
 export interface SegmentedControlProps {
   options: Segment[];
   value: string;
